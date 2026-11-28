@@ -9,3 +9,10 @@ declare module 'node:path' {
 	export function resolve(...paths: string[]): string;
 }
 declare const process: { cwd(): string; env: Record<string, string | undefined> };
+declare module 'node:fs' {
+	export function realpathSync(path: string): string;
+}
+declare module 'node:path' {
+	export function join(...paths: string[]): string;
+	export const sep: string;
+}
