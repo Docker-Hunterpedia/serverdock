@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -620,6 +620,20 @@ test.describe('leak check', () => {
 		expect(() => outDir(resolve('.'))).toThrow(/must not be/); // the working directory itself (an ancestor of itself)
 		expect(() => outDir('')).toThrow(/must name a scratch/);
 		expect(outDir(join(tmpdir(), 'serverdock-screens-test-new'))).toContain('serverdock-screens-test-new');
+	});
+	test('a SCREENS_OUT that is a symlink to site/public/screens is refused', () => {
+		const link = join(tmpdir(), `sd-screens-link-${process.pid}`);
+		rmSync(link, { force: true });
+		mkdirSync(COMMITTED, { recursive: true });
+		const created = !existsSync(join(COMMITTED, 'manifest.json'));
+		symlinkSync(COMMITTED, link);
+		try {
+			expect(() => outDir(link)).toThrow(/must not be/);
+			expect(() => outDir(join(link, 'sub'))).toThrow(/must not be/);
+		} finally {
+			rmSync(link, { force: true });
+			if (created) rmSync(COMMITTED, { recursive: true, force: true });
+		}
 	});
 	test('prepareOut: a non-empty directory it did not make throws; its own marked directory is emptied; stray webp files are replaced', () => {
 		const base = join(tmpdir(), `sd-screens-prepare-${process.pid}`);
