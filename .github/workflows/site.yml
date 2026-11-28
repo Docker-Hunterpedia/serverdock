@@ -89,7 +89,11 @@ jobs:
       - name: install Playwright system libraries (browsers came from the cache)
         if: steps.pw-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium webkit
+      # WebKit runs on pushes to main (where it will block the deploy) and on manual runs, not on
+      # pull requests: the job must stay at 9 minutes or less (plan 0014, step 3 record).
       - name: Playwright + axe under the real CSP
+        env:
+          SITE_E2E_SKIP_WEBKIT: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: npm run e2e
       - name: Playwright traces (failures only)
         if: failure()

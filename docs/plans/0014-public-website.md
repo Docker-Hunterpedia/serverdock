@@ -1262,3 +1262,5 @@ No doc had a broken link, a `style=` or a script, so nothing else needed changin
 3. Extra per-page specs run on desktop and phone only.
 4. If the job goes over 9 minutes, first move WebKit to push-on-`main` (where it blocks the deploy), then apply `runsIn` to layout-only tests.
 5. Never raise the timeout and never add retries.
+
+**CI after `zoom-400` was added (run 46197389694): cancelled at the 10-minute timeout.** The Playwright step had run 9 min 7 s (1,913 tests), against 7 min 5 s for 1,732 tests the run before: more than the extra tests explain, so the runner was also slower, and the 9-minute rule had no margin. Footprint's rule applied: **WebKit now runs only on pushes to `main` and manual runs, not on pull requests** (`SITE_E2E_SKIP_WEBKIT=1` in `site.yml` for `pull_request`, read by `playwright.config.ts`). On `main` the same `build` job runs WebKit, and the `deploy` job (step 6) has `needs: build`, so a WebKit failure blocks the deploy as section 7 requires. This uses the plan's own fallback; it is a second step beyond the reduced matrix above. Accessibility should know that PRs no longer run WebKit.

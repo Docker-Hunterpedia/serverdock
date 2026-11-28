@@ -38,5 +38,5 @@ export default defineConfig({
 		{ name: 'forced-colors', use: { ...desktop, forcedColors: 'active' } },
 		{ name: 'contrast-more', use: { ...desktop, contrast: 'more' } },
 		{ name: 'webkit', use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 800 } } },
-	],
+	].filter((p) => !(process.env.SITE_E2E_SKIP_WEBKIT === '1' && p.name === 'webkit')), // CI skips WebKit on pull requests (site.yml)
 });
