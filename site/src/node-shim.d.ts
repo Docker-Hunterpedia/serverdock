@@ -11,6 +11,7 @@ declare module 'node:path' {
 declare const process: { cwd(): string; env: Record<string, string | undefined> };
 declare module 'node:fs' {
 	export function realpathSync(path: string): string;
+	export function statSync(path: string): { isFile(): boolean };
 }
 declare module 'node:path' {
 	export function join(...paths: string[]): string;

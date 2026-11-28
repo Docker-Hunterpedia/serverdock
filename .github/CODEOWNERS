@@ -22,3 +22,7 @@
 /site/src/data/screens.json @Docker-Hunterpedia
 /site/scripts/screens.mjs @Docker-Hunterpedia
 /web/playwright.screens.config.ts @Docker-Hunterpedia
+
+# The docs pipeline's path checks: the link rewriter (outside-the-repo and symlink rules) and the image endpoint (plan 0014 step 3)
+/site/src/lib/rewrite-links.mjs @Docker-Hunterpedia
+/site/src/pages/docs-assets/[...path].ts @Docker-Hunterpedia

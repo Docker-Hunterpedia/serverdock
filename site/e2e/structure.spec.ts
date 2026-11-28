@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { sitePaths } from './pages';
+import { runsIn, sitePaths } from './pages';
 
 const TARGETS = [
 	'.site-header a', '.site-header summary', '.pill', '.chip', '.site-footer a', '.docs-nav a', '.docs-nav summary',
@@ -8,6 +8,10 @@ const TARGETS = [
 
 for (const path of sitePaths()) {
 	test.describe(path, () => {
+		test.beforeEach(({}, info) => {
+			test.skip(!runsIn(path, info.project.name), 'reduced matrix for generated doc pages');
+		});
+
 		test('skip link is the first tab stop and moves focus to main', async ({ page, browserName }) => {
 			test.skip(browserName === 'webkit' && process.platform === 'darwin', 'WebKit on macOS does not Tab to links by default (Safari needs Option+Tab)');
 			await page.goto(path);

@@ -9,7 +9,7 @@
 //  4. An image under docs/ is served from /docs-assets/<path under docs/>, with width,
 //     height and loading="lazy".
 //  5. A missing target fails the build, naming the file and line.
-//  6. An absolute URL (http, https, mailto, ...) is left as it is.
+//  6. An absolute http, https or mailto URL is left as it is; any other scheme fails the build.
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +21,12 @@ export class LinkError extends Error {
 	}
 }
 
+const ABSOLUTE_SCHEMES = new Set(['http', 'https', 'mailto']);
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 export const ASSET_BASE = '/docs-assets/';
+// The hidden words for assistive technology, and a visible arrow (drawn by CSS, so it is not read) that marks a link leaving the site.
 export const GITHUB_HINT = '<span class="sr-only"> (on GitHub)</span>';
+export const GITHUB_ARROW = '<span class="ext" aria-hidden="true"></span>';
 
 const within = (root, p) => p === root || p.startsWith(root + sep);
 const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
@@ -65,8 +68,11 @@ export function resolveTarget(href, where, opts) {
 	const { docFile, repoRoot, published, repo, image = false } = opts;
 	const raw = href.trim();
 	if (raw === '') throw new LinkError(where, 'empty link target');
-	if (SCHEME.test(raw) || raw.startsWith('//')) {
+	if (raw.startsWith('//')) throw new LinkError(where, `"${raw}" is a protocol-relative URL; write https://`);
+	if (SCHEME.test(raw)) {
 		if (image) throw new LinkError(where, `remote image "${raw}": the site's CSP allows only its own images`);
+		const scheme = raw.slice(0, raw.indexOf(':')).toLowerCase();
+		if (!ABSOLUTE_SCHEMES.has(scheme)) throw new LinkError(where, `"${raw}": only http, https and mailto links are allowed`);
 		return { href: raw, same: true }; // rule 6
 	}
 	if (raw.startsWith('#')) {
@@ -134,7 +140,10 @@ export function rewriteLinksPlugin(settings) {
 				const r = resolveTarget(node.url ?? '', whereOf(node, ctx), { ...settings, docFile: base(ctx) });
 				if (r.same) return;
 				ctx.setField(node, 'url', r.href);
-				if (r.github) ctx.appendChild(node, { type: 'html', value: GITHUB_HINT });
+				if (r.github) {
+					ctx.appendChild(node, { type: 'html', value: GITHUB_HINT });
+					ctx.appendChild(node, { type: 'html', value: GITHUB_ARROW });
+				}
 			},
 			image(node, ctx) {
 				const r = resolveTarget(node.url ?? '', whereOf(node, ctx), { ...settings, docFile: base(ctx), image: true });

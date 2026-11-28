@@ -280,3 +280,8 @@ pre code { overflow-wrap: normal; }
 .milestones { padding-inline-start: 0; list-style: none; display: grid; gap: 0.25rem; }
 .milestones b { display: inline-block; min-width: 3rem; color: var(--accent-text); }
 .note { color: var(--muted); }
+
+/* Links that leave the site for GitHub: a visible arrow (generated, so it is not read; the hidden words say "on GitHub") */
+.ext::after { content: "\2197"; content: "\2197" / ""; margin-inline-start: 0.15em; font-size: 0.85em; }
+.doc ul[role="list"] { list-style: none; padding-inline-start: 1.25rem; }
+.table-region caption.sr-only { padding: 0; }

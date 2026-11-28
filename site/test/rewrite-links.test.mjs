@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { GITHUB_HINT, LinkError, imageSize, resolveTarget, rewriteLinksPlugin } from '../src/lib/rewrite-links.mjs';
+import { GITHUB_ARROW, GITHUB_HINT, LinkError, imageSize, resolveTarget, rewriteLinksPlugin } from '../src/lib/rewrite-links.mjs';
 
 // A small repo on disk:
 //   <tmp>/outside.txt                     (outside the repo)
@@ -60,6 +60,7 @@ test('rule 3: an unpublished doc goes to GitHub blob/main, flagged for the hidde
 	assert.deepEqual(link('../LICENSE'), { href: `${REPO}/blob/main/LICENSE`, github: true });
 	assert.equal(link('plans/p.md#step-1').href, `${REPO}/blob/main/docs/plans/p.md#step-1`);
 	assert.match(GITHUB_HINT, /class="sr-only"> \(on GitHub\)</);
+	assert.match(GITHUB_ARROW, /class="ext" aria-hidden="true"/);
 });
 
 test('rule 3: a folder goes to GitHub tree/main', () => {
@@ -87,7 +88,13 @@ test('rule 1: a symlink inside the repo resolves to its real target', () => {
 
 test('an absolute path is refused, an absolute URL is left alone (rule 6)', () => {
 	fails('/etc/passwd', /absolute path/);
-	for (const u of ['https://example.com/x#y', 'http://example.com', 'mailto:a@example.com', '//cdn.example.com/x']) assert.deepEqual(link(u), { href: u, same: true });
+	for (const u of ['https://example.com/x#y', 'http://example.com', 'mailto:a@example.com']) assert.deepEqual(link(u), { href: u, same: true });
+});
+
+test('only http, https and mailto may be absolute; any other scheme and protocol-relative URLs fail at the line', () => {
+	for (const u of ['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,x', 'ftp://example.com/a', 'file:///etc/passwd', 'vbscript:x']) fails(u, /only http, https and mailto/);
+	fails('//cdn.example.com/x', /protocol-relative/);
+	assert.ok(link('HTTPS://example.com').same);
 });
 
 test('percent-escapes are decoded before the file is looked up; bad ones and NUL fail', () => {
@@ -128,6 +135,7 @@ test('the Markdown plugin rewrites a link, appends the hidden text only for GitH
 		['set', 'url', '/docs/vision/#a'],
 		['set', 'url', `${REPO}/blob/main/docs/plans/p.md`],
 		['append', GITHUB_HINT],
+		['append', GITHUB_ARROW],
 	]);
 	assert.throws(() => v.link({ url: 'gone.md', position: { start: { line: 9 } } }, ctx), /^LinkError: docs\/vision\.md:9: "gone\.md" does not exist/);
 	assert.throws(() => v.definition({ position: { start: { line: 1 } } }, ctx), /reference-style/);

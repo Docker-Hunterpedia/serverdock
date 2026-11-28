@@ -1,8 +1,8 @@
 import { getCollection, render } from 'astro:content';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO } from '../config';
-import { REPO_ROOT, addScrollCue, docDescription, focusablePre, docTitle, lastChanged, routeFor } from './docs.mjs';
+import { REPO_ROOT, addScrollCue, taskListRole, docDescription, focusablePre, docTitle, lastChanged, routeFor } from './docs.mjs';
 
 export interface Heading { depth: number; slug: string; text: string; }
 export interface LoadedDoc {
@@ -34,6 +34,8 @@ async function load(id: string): Promise<LoadedDoc> {
 	const entry = (await getCollection('docs')).find((d) => d.id === id);
 	if (!entry) throw new Error(`"${id}" is not in the docs allowlist (src/docs.config.ts)`);
 	const repoPath = `${id}.md`;
+	// Symlinks are refused by design: the file and every folder above it must be real.
+	if (realpathSync(join(REPO_ROOT, repoPath)) !== join(realpathSync(REPO_ROOT), repoPath)) throw new Error(`${repoPath} (or a folder above it) is a symlink; symlinks are refused`);
 	const body = entry.body ?? '';
 	const title = docTitle(body);
 	if (!title) throw new Error(`${repoPath}: the doc must start with a "# " heading`);
@@ -41,7 +43,7 @@ async function load(id: string): Promise<LoadedDoc> {
 	const m = /^\s*(<h1\b[^>]*>[\s\S]*?<\/h1>)\s*/.exec(html);
 	if (!m) throw new Error(`${repoPath}: the first element must be the "# " heading`);
 	const { headings } = await render(entry);
-	let bodyHtml = addScrollCue(focusablePre(html.slice(m[0].length)));
+	let bodyHtml = taskListRole(addScrollCue(focusablePre(html.slice(m[0].length))));
 	if (id === 'docs/roadmap') bodyHtml = roadmapChart(bodyHtml, headings as Heading[]);
 	return {
 		id,
@@ -76,7 +78,7 @@ function roadmapChart(html: string, headings: Heading[]): string {
 	const fig = [
 		'<figure class="chart">',
 		`<img src="${m[1]}" alt="Chart of the ServerDock phases 0 to 5${drawn ? `, as drawn on ${drawn}` : ''}. A text version follows the chart." width="${m[2]}" height="${m[3]}" loading="lazy" decoding="async">`,
-		`<figcaption>${drawn ? `The chart was drawn on ${drawn}` : 'The chart is a drawing'} and can lag the checklists below, which are the current record. <a href="${m[1]}">Open the chart as an image file</a>.</figcaption>`,
+		`<figcaption>${drawn ? `The chart was drawn on ${drawn}` : 'The chart is a drawing'} and can lag the checklists below, which are the current record. <a href="${m[1]}">Open the chart as an image file</a>, or pinch to zoom.</figcaption>`,
 		`<p>Chart as text: ${links}.</p>`,
 		'</figure>',
 	].join('\n');

@@ -1,7 +1,7 @@
 // Helpers for the published docs (plan 0014 section 3.3). Plain .mjs on Node built-ins
 // only, so the Astro config, the pages and the unit tests can all import it.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { DOC_PATTERNS, ROOT_ROUTES } from '../docs.config.ts';
 
@@ -14,10 +14,28 @@ export const REPO_ROOT = resolve(process.cwd(), '..');
 if (!existsSync(join(REPO_ROOT, 'site', 'src', 'docs.config.ts'))) throw new Error('docs.mjs: run from the site/ directory (the repo root was expected one level up)');
 
 /**
+ * Symlinks are refused by design: a doc, or a folder on its path, that is a symlink could
+ * publish a file from anywhere. Throws when `rel` (a repo path) or any folder above it is a
+ * symlink, or when `rel` is not a regular file (`dirOnly`: not a directory).
+ */
+export function assertNoSymlinks(root, rel, dirOnly = false) {
+	const parts = rel.split('/');
+	for (let i = 1; i <= parts.length; i++) {
+		const sub = parts.slice(0, i).join('/');
+		const st = lstatSync(join(root, sub));
+		if (st.isSymbolicLink()) throw new Error(`docs.config.ts: "${sub}" is a symlink; symlinks are refused (they could publish a file from outside the allowlist)`);
+		const last = i === parts.length;
+		if (last ? (dirOnly ? !st.isDirectory() : !st.isFile()) : !st.isDirectory()) throw new Error(`docs.config.ts: "${sub}" is not a ${last && !dirOnly ? 'regular file' : 'folder'}`);
+	}
+}
+
+/**
  * Expand allowlist patterns to the repo files they match, sorted. Only an exact path or a
  * "*" in the last segment is supported; anything else throws, so a pattern can never match
  * more than its author expected.
  */
+const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+
 export function expandPatterns(root, patterns) {
 	const out = new Set();
 	for (const p of patterns) {
@@ -26,14 +44,21 @@ export function expandPatterns(root, patterns) {
 		const base = posix.basename(p);
 		if (dir.includes('*')) throw new Error(`docs.config.ts: "*" is allowed in the last path segment only ("${p}")`);
 		if (!base.includes('*')) {
-			const abs = join(root, p);
-			if (existsSync(abs) && statSync(abs).isFile()) out.add(p);
+			if (!existsSync(join(root, p)) && !isLink(join(root, p))) continue;
+			assertNoSymlinks(root, p);
+			out.add(p);
 			continue;
 		}
 		const re = new RegExp('^' + base.split('*').map((s) => s.replace(/[.+^$()|\\]/g, '\\$&')).join('[^/]*') + '$');
 		const abs = join(root, dir === '.' ? '' : dir);
-		if (!existsSync(abs)) continue;
-		for (const e of readdirSync(abs, { withFileTypes: true })) if (e.isFile() && re.test(e.name)) out.add(dir === '.' ? e.name : `${dir}/${e.name}`);
+		if (!existsSync(abs) && !isLink(abs)) continue;
+		if (dir !== '.') assertNoSymlinks(root, dir, true);
+		for (const e of readdirSync(abs, { withFileTypes: true })) {
+			if (!re.test(e.name)) continue;
+			const rel = dir === '.' ? e.name : `${dir}/${e.name}`;
+			assertNoSymlinks(root, rel);
+			out.add(rel);
+		}
 	}
 	return [...out].sort();
 }
@@ -137,6 +162,9 @@ export function lastChanged(root, repoPath, git = execFileSync) {
  * replaces the <pre> after the Markdown plugins have run.
  */
 export const focusablePre = (html) => html.replace(/<pre(?=[\s>])(?![^>]*\btabindex=)/g, '<pre tabindex="0"');
+
+/** role="list" on task lists, whose items lose their bullets (Safari drops list semantics from unstyled lists). */
+export const taskListRole = (html) => html.replace(/<ul>(\s*<li><span class="sr-only">(?:Done|Not done yet): )/g, '<ul role="list">$1');
 
 /** The "Scroll sideways" cue before every table region (shown below 37.5rem by CSS). */
 export const addScrollCue = (html) =>

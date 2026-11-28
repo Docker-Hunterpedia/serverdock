@@ -15,7 +15,7 @@ const doc = await loadDoc(id);
 const current = id.startsWith('docs/decisions/') ? '/docs/#decisions' : doc.route;
 ---
 
-<Base title={doc.title} description={doc.description} path={doc.route} docs>
+<Base title={doc.title} description={doc.description} path={doc.route} canonicalPath={id === 'docs/roadmap' ? '/roadmap/' : doc.route} docs>
 	<DocsNav slot="sidebar" items={[...DOCS_NAV]} current={current} />
 	<DocBody doc={doc} />
 </Base>

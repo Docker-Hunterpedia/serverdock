@@ -6,7 +6,7 @@
 // --dist-only runs gates 1-5 (what the deploy job re-checks). Without it, gates
 // 6 and 7 also run. Exit 0 when every gate passes, 1 otherwise. Output names
 // files and gates only, never file contents.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -191,13 +191,28 @@ export function expandAllowlist(repoRoot, patterns) {
 		const dir = at < 0 ? '' : p.slice(0, at);
 		const last = p.slice(at + 1);
 		const before = files.size;
+		const errsBefore = errs.length;
 		const abs = join(repoRoot, dir);
+		// Symlinks are refused: neither the file nor any folder above it may be one.
+		const link = (rel) => { try { return lstatSync(join(repoRoot, rel)).isSymbolicLink(); } catch { return false; } };
+		const parts = dir ? dir.split('/') : [];
+		const badDir = parts.map((_, i) => parts.slice(0, i + 1).join('/')).find(link);
+		if (badDir) {
+			errs.push(`docs.config.ts: "${badDir}" is a symlink; symlinks are refused`);
+			continue;
+		}
+		const take = (rel) => {
+			if (link(rel)) errs.push(`docs.config.ts: "${rel}" is a symlink; symlinks are refused`);
+			else if (lstatSync(join(repoRoot, rel)).isFile()) files.add(rel);
+			else errs.push(`docs.config.ts: "${rel}" is not a regular file`);
+		};
 		if (!last.includes('*')) {
-			if (existsSync(join(abs, last)) && statSync(join(abs, last)).isFile()) files.add(p);
+			if (existsSync(join(abs, last)) || link(p)) take(p);
 		} else if (existsSync(abs)) {
 			const re = new RegExp('^' + last.split('*').map((x) => x.replace(/[.+^$()|\\]/g, '\\$&')).join('[^/]*') + '$');
-			for (const e of readdirSync(abs, { withFileTypes: true })) if (e.isFile() && re.test(e.name)) files.add(dir ? `${dir}/${e.name}` : e.name);
+			for (const e of readdirSync(abs, { withFileTypes: true })) if (re.test(e.name)) take(dir ? `${dir}/${e.name}` : e.name);
 		}
+		if (errs.length > errsBefore) continue;
 		if (files.size === before) errs.push(`docs.config.ts: pattern "${p}" matches no file`);
 	}
 	return { files: [...files].sort(), errs };

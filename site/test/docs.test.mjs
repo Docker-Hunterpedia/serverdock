@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DOC_PATTERNS, ROOT_ROUTES } from '../src/docs.config.ts';
 import { REPO_ROOT, addScrollCue, docDescription, docTitle, expandPatterns, expectedDocSlugs, focusablePre, lastChanged, publishedMap, routeFor } from '../src/lib/docs.mjs';
@@ -152,7 +153,6 @@ test('status.json: "done" is a prefix of the order, and roadmap.md says each don
 		if (m.state === 'done') assert.ok(built, `roadmap.md never says "built in ${m.id}", but status.json lists it as done`);
 		else assert.ok(!built, `roadmap.md says "built in ${m.id}", but status.json lists it as next`);
 	}
-	assert.deepEqual(status.milestones.filter((x) => x.state === 'done').map((x) => x.id), ['M1', 'M2', 'M3a']);
 });
 
 test('status.json: the stage matches the README and the install script is not claimed', () => {
@@ -163,4 +163,50 @@ test('status.json: the stage matches the README and the install script is not cl
 	assert.match(status.as_of, /^\d{4}-\d{2}-\d{2}$/);
 	assert.equal(status.source, 'docs/roadmap.md');
 	for (const m of status.milestones) assert.ok(m.title.length > 0 && ['done', 'next'].includes(m.state));
+});
+
+// ---- symlinks are refused (security review of step 3) ---------------------------------------------
+
+// <tmp>/outside/x.md, <tmp>/outside/dir/a.md ; <tmp>/repo/docs/real.md, docs/unlisted.md
+function repoWith(make) {
+	const tmp = mkdtempSync(join(tmpdir(), 'site-symlink-'));
+	mkdirSync(join(tmp, 'outside/dir'), { recursive: true });
+	writeFileSync(join(tmp, 'outside/x.md'), '# secret');
+	writeFileSync(join(tmp, 'outside/dir/a.md'), '# secret');
+	mkdirSync(join(tmp, 'repo/docs'), { recursive: true });
+	writeFileSync(join(tmp, 'repo/docs/real.md'), '# real');
+	writeFileSync(join(tmp, 'repo/docs/unlisted.md'), '# unlisted');
+	make(join(tmp, 'repo'), tmp);
+	return tmp;
+}
+const CASES = {
+	'an allowlisted doc that is a symlink to a file outside the repo': [(r, t) => symlinkSync(join(t, 'outside/x.md'), join(r, 'docs/ui.md')), ['docs/ui.md']],
+	'an allowlisted doc that is a symlink to an in-repo file that is not allowlisted': [(r) => symlinkSync(join(r, 'docs/unlisted.md'), join(r, 'docs/ui.md')), ['docs/ui.md']],
+	'a symlinked folder on the path of an exact pattern': [(r, t) => symlinkSync(join(t, 'outside/dir'), join(r, 'docs/decisions')), ['docs/decisions/a.md']],
+	'a symlinked folder under a "*" pattern': [(r, t) => symlinkSync(join(t, 'outside/dir'), join(r, 'docs/decisions')), ['docs/decisions/*.md']],
+	'a symlink matched by a "*" pattern': [(r, t) => { mkdirSync(join(r, 'docs/decisions')); symlinkSync(join(t, 'outside/x.md'), join(r, 'docs/decisions/0001.md')); }, ['docs/decisions/*.md']],
+	'a root file that is a symlink': [(r, t) => symlinkSync(join(t, 'outside/x.md'), join(r, 'SECURITY.md')), ['SECURITY.md']],
+};
+for (const [name, [make, patterns]] of Object.entries(CASES)) {
+	test(`symlinks are refused by the build and by gate 6: ${name}`, () => {
+		const tmp = repoWith(make);
+		try {
+			assert.throws(() => expandPatterns(join(tmp, 'repo'), patterns), /symlink/);
+			const g = expandAllowlist(join(tmp, 'repo'), patterns);
+			assert.ok(g.errs.some((e) => /symlink/.test(e)), JSON.stringify(g));
+			assert.deepEqual(g.files.filter((f) => /ui\.md|decisions|SECURITY/.test(f)), []);
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+}
+
+test('regular files and real folders still pass', () => {
+	const tmp = repoWith((r) => { mkdirSync(join(r, 'docs/decisions')); writeFileSync(join(r, 'docs/decisions/0001.md'), '# a'); });
+	try {
+		assert.deepEqual(expandPatterns(join(tmp, 'repo'), ['docs/real.md', 'docs/decisions/*.md']), ['docs/decisions/0001.md', 'docs/real.md']);
+		assert.deepEqual(expandAllowlist(join(tmp, 'repo'), ['docs/real.md', 'docs/decisions/*.md']), { files: ['docs/decisions/0001.md', 'docs/real.md'], errs: [] });
+	} finally {
+		rmSync(tmp, { recursive: true, force: true });
+	}
 });

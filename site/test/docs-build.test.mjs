@@ -14,6 +14,8 @@ import { gateDocsRoutes, gateLinks, gateNoInlineCode, runGates } from '../script
 const root = fileURLToPath(new URL('..', import.meta.url));
 let out;
 before(() => {
+	// Astro's content cache is keyed by file content, not by the plugin code: a stale cache would hide a plugin change.
+	for (const d of ['.astro', 'node_modules/.astro']) rmSync(join(root, d), { recursive: true, force: true });
 	out = mkdtempSync(join(tmpdir(), 'site-docs-build-'));
 	const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
 	delete env.SITE_STYLEGUIDE;
@@ -187,17 +189,28 @@ test('/security/ and /contributing/ are the root files, with the threat model on
 	assert.match(read(join(out, 'sitemap.xml')), /<loc>https:\/\/serverdock\.oday-bakkour\.com\/docs\/decisions\/0001-license\/<\/loc>/);
 });
 
-test('budgets.json: /docs/security/ is the one HTML exception, at the measured size plus at most 15%, and no other doc needs one', async () => {
+test('budgets.json: no HTML exception is needed, because every doc page is under the default 60 KB HTML limit', async () => {
 	const { measure, validateExceptions } = await import('../scripts/page-weight.mjs');
 	const ex = JSON.parse(read(join(root, 'budgets.json'))).exceptions;
 	assert.deepEqual(validateExceptions(ex), []);
-	assert.deepEqual(ex.map((e) => e.page), ['/docs/security/']);
-	const m = measure(out, ex);
-	assert.deepEqual(m.errs, []);
-	const security = m.rows.find((r) => r.route === '/docs/security/');
-	assert.ok(security.html <= ex[0].html_kb * 1000, 'within its ceiling');
-	assert.ok(ex[0].html_kb * 1000 <= Math.ceil((security.html * 1.15) / 1000) * 1000, `the ceiling (${ex[0].html_kb} KB) is more than 15% over the measured ${security.html} bytes`);
-	assert.ok(ex[0].html_kb <= 100);
-	// without the exception the other docs pass the default 60 KB HTML limit, so none needs one
-	assert.deepEqual(measure(out, []).errs.filter((e) => !e.startsWith('/docs/security/')), []);
+	// An exception is allowed only for a page over 60 KB (plan 0014 section 4). If /docs/security/
+	// grows past it, this fails with the page named, and an exception needs footprint sign-off.
+	assert.deepEqual(ex, []);
+	assert.deepEqual(measure(out, ex).errs, []);
+});
+
+test('review fixes: roadmap duplicate is canonical to /roadmap/, GitHub links show an arrow, lists keep their role, copy', () => {
+	assert.match(read(pageOf('docs/roadmap.md')), /<link rel="canonical" href="https:\/\/serverdock\.oday-bakkour\.com\/roadmap\/">/);
+	assert.match(read(join(out, 'roadmap/index.html')), /<link rel="canonical" href="https:\/\/serverdock\.oday-bakkour\.com\/roadmap\/">/);
+	assert.match(read(pageOf('docs/vision.md')), /<link rel="canonical" href="https:\/\/serverdock\.oday-bakkour\.com\/docs\/vision\/">/);
+	const rm = read(pageOf('docs/roadmap.md'));
+	assert.match(rm, /\(on GitHub\)<\/span><span class="ext" aria-hidden="true"><\/span><\/a>/);
+	assert.match(rm, /<ul role="list">\s*<li><span class="sr-only">(Done|Not done yet): /);
+	assert.ok(!/<ul>\s*<li><span class="sr-only">(Done|Not done)/.test(rm), 'a task list without role="list"');
+	assert.match(rm, /or pinch to zoom\./);
+	assert.match(read(join(out, 'security/index.html')), /The contact details are also in <a href="\/\.well-known\/security\.txt">security\.txt<\/a>\./);
+	const road = read(join(out, 'roadmap/index.html'));
+	assert.match(road, /name="description" content="[^"]*there is no install script yet/);
+	assert.match(road, /<ol class="milestones" role="list">/);
+	assert.deepEqual(readdirSync(join(out, 'docs-assets/diagrams')), ['roadmap-phases.svg']);
 });

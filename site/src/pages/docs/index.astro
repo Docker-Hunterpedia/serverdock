@@ -26,34 +26,34 @@ const records = [
 	<p>These pages are built from the files in the repository's <code>docs/</code> folder, so they match the repo. Each page links to its source on GitHub.</p>
 
 	<h2 id="start-here">Start here</h2>
-	<ul class="doc-list">
+	<ul class="doc-list" role="list">
 		{start.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
 	</ul>
 
 	<h2 id="security">Security</h2>
-	<ul class="doc-list">
+	<ul class="doc-list" role="list">
 		{security.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
 		<li><a href="/security/">Security policy</a><p>How to report a vulnerability, and what is in scope.</p></li>
 	</ul>
 
 	<h2 id="design">Design</h2>
-	<ul class="doc-list">
+	<ul class="doc-list" role="list">
 		{design.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
 	</ul>
 
 	<h2 id="decisions">Decisions</h2>
-	<ul class="doc-list">
+	<ul class="doc-list" role="list">
 		{decisions.map((d) => <li><a href={d.route}>{d.title}</a></li>)}
 	</ul>
 
 	<h2 id="reference">Reference</h2>
-	<ul class="doc-list">
+	<ul class="doc-list" role="list">
 		<li><a href={gh('docs/api/openapi.json')}>REST API (OpenAPI 3.1)<span class="sr-only"> (on GitHub)</span></a><p>The machine-readable description of the REST API, generated from the code.</p></li>
 	</ul>
 
 	<h2 id="records">Engineering records</h2>
 	<p>These are not published as pages. They are on GitHub.</p>
-	<ul class="doc-list">
+	<ul class="doc-list" role="list">
 		{records.map((r) => <li><a href={gh(r.path)}>{r.label}<span class="sr-only"> (on GitHub)</span></a><p>{r.text}</p></li>)}
 	</ul>
 </Base>

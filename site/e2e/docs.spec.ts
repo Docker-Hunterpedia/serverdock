@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { sitePaths } from './pages';
+import { runsIn, sitePaths } from './pages';
 
 // The generated doc pages (plan 0014 step 3). axe, heading order, targets, focus and the no-other-host
 // and CSP checks already run on every sitemap page (axe.spec.ts, structure.spec.ts); this file adds the
@@ -12,6 +12,10 @@ test('the sitemap lists the generated pages', () => {
 
 for (const path of docPaths) {
 	test.describe(path, () => {
+		test.beforeEach(({}, info) => {
+			test.skip(!runsIn(path, info.project.name), 'reduced matrix for generated doc pages');
+		});
+
 		test('tables are labelled scroll regions, code blocks are focusable, images have a size and load', async ({ page }) => {
 			await page.goto(path);
 			const regions = await page.$$eval('.table-region', (rs) => rs.map((r) => ({
