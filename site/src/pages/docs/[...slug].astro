@@ -1,0 +1,21 @@
+---
+import { getCollection } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import DocsNav from '../../components/DocsNav.astro';
+import DocBody from '../../components/DocBody.astro';
+import { loadDoc } from '../../lib/load-doc';
+import { DOCS_NAV } from '../../nav';
+
+export async function getStaticPaths() {
+	const docs = await getCollection('docs');
+	return docs.filter((d) => d.id.startsWith('docs/')).map((d) => ({ params: { slug: d.id.slice('docs/'.length) }, props: { id: d.id } }));
+}
+const { id } = Astro.props;
+const doc = await loadDoc(id);
+const current = id.startsWith('docs/decisions/') ? '/docs/#decisions' : doc.route;
+---
+
+<Base title={doc.title} description={doc.description} path={doc.route} docs>
+	<DocsNav slot="sidebar" items={[...DOCS_NAV]} current={current} />
+	<DocBody doc={doc} />
+</Base>

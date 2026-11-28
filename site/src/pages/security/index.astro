@@ -1,8 +1,12 @@
 ---
 import Base from '../../layouts/Base.astro';
+import DocBody from '../../components/DocBody.astro';
+import { loadDoc } from '../../lib/load-doc';
+
+const doc = await loadDoc('SECURITY');
 ---
 
-<Base title="Security" description="Security page of the ServerDock site. Its content is added in a later step." path="/security/">
-	<h1>Security</h1>
-	<p>This page is a placeholder. Its content arrives in a later step of plan 0014.</p>
+<Base title={doc.title} description={doc.description} path="/security/">
+	<DocBody doc={doc} />
+	<p>The full design rules are in the <a href="/docs/security/">threat model</a>. This policy is also published as <a href="/.well-known/security.txt">security.txt</a>.</p>
 </Base>

@@ -1,8 +1,59 @@
 ---
+import { getCollection } from 'astro:content';
 import Base from '../../layouts/Base.astro';
+import DocsNav from '../../components/DocsNav.astro';
+import { loadDoc } from '../../lib/load-doc';
+import { REPO } from '../../config';
+import { DOCS_NAV } from '../../nav';
+
+const gh = (path: string) => `${REPO}/${path.endsWith('/') ? 'tree' : 'blob'}/main/${path}`;
+const group = async (ids: string[]) => Promise.all(ids.map((id) => loadDoc(id)));
+const start = await group(['docs/vision', 'docs/features', 'docs/architecture', 'docs/roadmap']);
+const security = await group(['docs/security']);
+const design = await group(['docs/ui']);
+const adrs = (await getCollection('docs')).filter((d) => d.id.startsWith('docs/decisions/')).map((d) => d.id).sort();
+const decisions = await group(adrs);
+const records = [
+	{ path: 'docs/plans/', label: 'Plans', text: 'The written plan behind each piece of work, with its review fixes.' },
+	{ path: 'docs/research/', label: 'Research', text: 'The sources and measurements behind the claims, with dates.' },
+	{ path: 'docs/wireframes/', label: 'Wireframes', text: 'The screens as first sketched.' },
+];
 ---
 
-<Base title="Docs" description="Docs page of the ServerDock site. Its content is added in a later step." path="/docs/">
+<Base title="Docs" description="The ServerDock docs, published from the repository at build time: vision, features, architecture, roadmap, the threat model, the UI guide and every architecture decision." path="/docs/" docs>
+	<DocsNav slot="sidebar" items={[...DOCS_NAV]} current="/docs/" />
 	<h1>Docs</h1>
-	<p>This page is a placeholder. Its content arrives in a later step of plan 0014.</p>
+	<p>These pages are built from the files in the repository's <code>docs/</code> folder, so they match the repo. Each page links to its source on GitHub.</p>
+
+	<h2 id="start-here">Start here</h2>
+	<ul class="doc-list">
+		{start.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
+	</ul>
+
+	<h2 id="security">Security</h2>
+	<ul class="doc-list">
+		{security.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
+		<li><a href="/security/">Security policy</a><p>How to report a vulnerability, and what is in scope.</p></li>
+	</ul>
+
+	<h2 id="design">Design</h2>
+	<ul class="doc-list">
+		{design.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
+	</ul>
+
+	<h2 id="decisions">Decisions</h2>
+	<ul class="doc-list">
+		{decisions.map((d) => <li><a href={d.route}>{d.title}</a></li>)}
+	</ul>
+
+	<h2 id="reference">Reference</h2>
+	<ul class="doc-list">
+		<li><a href={gh('docs/api/openapi.json')}>REST API (OpenAPI 3.1)<span class="sr-only"> (on GitHub)</span></a><p>The machine-readable description of the REST API, generated from the code.</p></li>
+	</ul>
+
+	<h2 id="records">Engineering records</h2>
+	<p>These are not published as pages. They are on GitHub.</p>
+	<ul class="doc-list">
+		{records.map((r) => <li><a href={gh(r.path)}>{r.label}<span class="sr-only"> (on GitHub)</span></a><p>{r.text}</p></li>)}
+	</ul>
 </Base>

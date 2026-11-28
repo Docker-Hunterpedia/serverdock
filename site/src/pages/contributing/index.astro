@@ -1,8 +1,11 @@
 ---
 import Base from '../../layouts/Base.astro';
+import DocBody from '../../components/DocBody.astro';
+import { loadDoc } from '../../lib/load-doc';
+
+const doc = await loadDoc('CONTRIBUTING');
 ---
 
-<Base title="Contributing" description="Contributing page of the ServerDock site. Its content is added in a later step." path="/contributing/">
-	<h1>Contributing</h1>
-	<p>This page is a placeholder. Its content arrives in a later step of plan 0014.</p>
+<Base title={doc.title} description={doc.description} path="/contributing/">
+	<DocBody doc={doc} />
 </Base>
