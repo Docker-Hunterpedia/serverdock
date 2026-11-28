@@ -193,13 +193,32 @@ test('verifyGrowth: a conflict-resolved merge manifest warns instead of failing'
 		commit(d, 'main refresh');
 		try { sh(d, 'merge', '--no-ff', '-q', '-m', 'merge pr', 'pr'); } catch { /* conflict, as expected */ }
 		put(d, DIR + 'a-dark-800.webp', 'q'.repeat(12));
-		put(d, DIR + 'manifest.json', growthOf(10, 13, 11, 12)); // hand-resolved: four entries, two more than the first parent
+		put(d, DIR + 'manifest.json', growthOf(10, 13, 11, 12, 12)); // hand-resolved: five entries, no parent has four
 		sh(d, 'add', '-A');
 		sh(d, 'commit', '-qm', 'merge pr (resolved by hand)');
 		const r = verifyGrowth(d);
 		assert.equal(r.ok, true, r.message);
 		assert.equal(r.warning, true);
 		assert.match(r.message, /cannot verify/);
+	} finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('verifyGrowth: a no-ff merge of an understated refresh fails', () => {
+	const d = repo();
+	try {
+		put(d, DIR + 'a-dark-800.webp', 'x'.repeat(10));
+		put(d, DIR + 'manifest.json', growthOf(10));
+		commit(d, 'first set');
+		const main = sh(d, 'rev-parse', '--abbrev-ref', 'HEAD').trim();
+		sh(d, 'checkout', '-q', '-b', 'pr');
+		put(d, DIR + 'a-dark-800.webp', 'y'.repeat(900)); // 900 bytes added
+		put(d, DIR + 'manifest.json', growthOf(10, 10)); // but the manifest says 10
+		commit(d, 'understated refresh');
+		sh(d, 'checkout', '-q', main);
+		sh(d, 'merge', '--no-ff', '-q', '-m', 'merge pr', 'pr');
+		const r = verifyGrowth(d);
+		assert.equal(r.ok, false);
+		assert.match(r.message, /says 10 bytes.*added 900/);
 	} finally { rmSync(d, { recursive: true, force: true }); }
 });
 

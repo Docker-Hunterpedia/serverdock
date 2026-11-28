@@ -134,8 +134,8 @@ function addedBytes(repo, from, commit, dir) {
 /**
  * The last growth entry must equal the bytes the last commit that touched the manifest added or changed. For a
  * merge commit the comparison is against the parent whose growth list is one entry shorter; if no parent fits (a
- * hand-resolved manifest, or a merge of several refreshes) the result is a warning, never a failure. A merge whose numbers
- * differ also only warns; an ordinary commit that differs fails.
+ * hand-resolved manifest, or a merge of several refreshes) the result is a warning, never a failure. When a parent fits,
+ * the numbers must agree, as for an ordinary commit.
  */
 export function verifyGrowth(repo = '.', manifestPath = 'site/public/screens/manifest.json') {
 	const m = readManifest(resolve(repo, manifestPath));
@@ -154,8 +154,8 @@ export function verifyGrowth(repo = '.', manifestPath = 'site/public/screens/man
 	const added = addedBytes(repo, from, commit, dir);
 	if (last === added) return { ok: true, message: `last growth entry matches: ${added} bytes` };
 	const text = `the last growth entry says ${last} bytes, commit ${commit.slice(0, 8)} added ${added}`;
-	// a merge can legitimately differ (a hand-resolved manifest): warn there, fail only on an ordinary commit
-	return parents.length > 1 ? { ok: true, warning: true, message: `cannot verify the last growth entry of a merge: ${text}` } : { ok: false, message: text };
+	// a parent with one entry fewer was found, so the numbers must agree, as for an ordinary commit
+	return { ok: false, message: text };
 }
 
 function arg(args, name) {
