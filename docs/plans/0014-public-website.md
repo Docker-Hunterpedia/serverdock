@@ -1177,3 +1177,59 @@ AI-written; the maintainer has not confirmed it. The first numbers below were me
 - **First committed set (2026-11-28):** downloaded from run 46166411187 (head `7601e08`) with the refresh procedure (gh 2.104.0; `git status` showed changes only under `site/public/screens/`). 24 files, 1.2 MB. The site build passes gates 1–7, "5 screenshot files", 10 and 10b, and `screens.mjs state` reports the set fresh.
 - **Aggregator under `continue-on-error`:** in that run `screens-capture` concluded `failure` (stale, as expected before the first commit) and the `screens` job concluded `success`, confirming that a failed job under job-level `continue-on-error` reads as success in `needs`. This is why both jobs must drop `continue-on-error` at the flip.
 
+
+## Step 3 record (implementer, 2026-11-29)
+
+AI-written; the maintainer has not confirmed it. Measured and decided while building step 3 (docs pipeline and Roadmap), on Astro 7.4.13 and Node 24.18.
+
+**Loader and renderer**
+- **Loader: Astro's built-in `glob()`** with `base: '..'` and the allowlist as `pattern` (`site/src/content.config.ts`). The out-of-root base is accepted. `astro build` needs no setting. `astro dev` served `/docs/*/` and `/roadmap/` without `vite.server.fs.allow`, because the content layer reads the files with Node, not through Vite. The ~30-line `node:fs` fallback loader was not needed and not written. Entry ids keep the repo path (`docs/vision`, `SECURITY`) through `generateId`.
+- **Astro 7 renders Markdown with Sätteri, not remark/rehype.** So `rewrite-links.mjs` is a Sätteri mdast plugin (`link`, `image`, `definition` visitors, with `position` for the line number), not a remark plugin. Plugins reach the pipeline through a tiny inline integration in `astro.config.mjs` that adds them to `config.markdown.processor.options` (a hook the pipeline's own source comment names for integrations; it is not in Astro's public docs, so a later Astro major may need this touched). **No dependency was added**: `@astrojs/markdown-remark` (for `unified()`) and a direct import of `@astrojs/markdown-satteri` would both have been new `package.json` entries. `package.json` and the lockfile are unchanged apart from the `test` script (below).
+- **Prism**: `markdown.syntaxHighlight: 'prism'` in `astro.config.mjs` (class-based, no inline styles; `@astrojs/prism` is already inside Astro). Smart punctuation is turned off, so doc text is exactly as written and heading ids match GitHub.
+- **Heading ids** come from Astro's `github-slugger` and are checked against a second GitHub-slug implementation in `test/docs-build.test.mjs`: all 115 headings of the 20 published files, and every `#anchor` written in a published doc, resolve.
+- **Title and description**: `docTitle` (first `# ` heading outside code fences) and `docDescription` (first paragraph after the title, flattened, cut to 160 characters at a word boundary with "…"), in `src/lib/docs.mjs`. Several docs start with a status line ("Draft 1, 2026-11-20. AI-written; not yet confirmed by the maintainer."), so that is their meta description. It is honest, and the plan asked for the first paragraph.
+- **Last changed** comes from `git log -1 --format=%cs -- <path>` (date only). A shallow clone gives every file the same wrong date, so `lastChanged` returns null there (checked with `git rev-parse --is-shallow-repository`) and the page shows no date. `site.yml` already has `fetch-depth: 0` in the build job (step 1); nothing to change. The Docker and deploy paths do not build the site.
+
+**Rewrite rules (all six)**: `realpath` on both the repo root and the target; a path outside the repo (lexically, or through a symlink) fails; a missing target fails with `file:line`; an unpublished file goes to `blob/main/`, a folder to `tree/main/`, with a visually hidden " (on GitHub)"; an image under `docs/` is served at `/docs-assets/<path under docs/>` with `width`, `height`, `loading="lazy"` and `decoding="async"` (gate 10 requires the last); an absolute URL is left alone. Stricter than the plan, deliberately: a leading-`/` path, a remote image (the CSP allows `img-src 'self'`) and a reference-style `[x]: url` definition fail the build. Images are copied by a static endpoint (`src/pages/docs-assets/[...path].ts`) that reads the list from the rendered docs and re-checks `realpath` inside `docs/`, so the cached content store cannot hide an asset.
+
+**Pages**: `/docs/` (index with the groups from section 3.2), `/docs/<slug>/` (18 pages: 6 docs and 12 ADRs), `/security/` and `/contributing/` (root files, with a link to the threat model and `security.txt`), `/roadmap/` (status block with `#status`, then the whole `docs/roadmap.md`). The doc's own `# ` heading is the page's single h1; then "Source", "Last changed", "Edit <title> on GitHub" and "On this page" (h2 and h3). The sidebar comes before `main`. Sidebar labels differ from the main nav's ("Feature list", "Roadmap (full text)") so one link name never has two destinations.
+
+**Roadmap honesty**
+- `status.json` holds the order M1, M2, M3a (done), then M3b, M4a, M7a (the early usable version), M7b, M5, M6, M4b, M8, M9. A unit test compares it with the "Milestone order" sentence of `docs/roadmap.md`, requires `roadmap.md` to say "built in Mx" for every done milestone and for none of the next ones, and checks "Install script: not yet". As-of date 2026-11-29.
+- `docs/roadmap.md` is published twice, at `/roadmap/` and `/docs/roadmap/` (the allowlist and gate 6 require the second). Both are self-canonical; the duplicate is a known cost.
+- **The chart is stale, and the page says so.** `docs/diagrams/roadmap-phases.svg` was drawn on 2026-11-20 and still shows Phase 0 "IN PROGRESS". The figure's caption states the drawing date and that the checklists below it are the current record (the date is read from the SVG). The chart is not edited here: it is generated by `make_roadmap.py`, and redrawing it is the maintainer's call. The figure has a proper alt text, a link to the image file and a "Chart as text" list that links to the phase headings.
+
+**Other rendering choices not named in the plan**
+- Task-list checkboxes (`- [x]`) become a hidden word ("Done: " / "Not done yet: ") plus a drawn mark (`aria-hidden`, CSS only, `print-color-adjust: exact`, system colours in forced colours). A disabled `<input>` without a label is an axe error, and the roadmap is mostly task lists.
+- Each table gets a visually hidden `<caption>` ("Table 3, under \"Attackers\"") because Markdown tables have none; the region is `aria-labelledby` that caption. `<pre>` gets `tabindex="0"` (axe `scrollable-region-focusable`). The "Scroll sideways" cue and `tabindex` are added to the rendered HTML (`addScrollCue`, `focusablePre`), because a Sätteri plugin cannot both wrap a node and insert a sibling, and the highlighter replaces `<pre>` after the plugins run.
+- Prism's mermaid grammar emits `inter-arrow-label`; it now shares the `--prism-string` colour. The contrast test already covered every `--prism-*` token in both themes; a new test checks that every token class in the built docs has a rule.
+
+**Gates and tests**
+- **Gate 6 now reads the real allowlist.** `gates.mjs` expands `src/docs.config.ts` itself (a second, independent implementation; the file is plain data and Node 24 loads it directly). It fails on a pattern that matches nothing, a `*` in a directory, a file with no route, a surprise route under `dist/docs`, and a missing `/security/` or `/contributing/`. The old "fails closed while `docs.config.ts` exists" stub is gone. `--dist-only` (the deploy job's run, gates 1 to 5) is unchanged and never reads the allowlist; `gates.mjs` still imports only `node:` built-ins statically.
+- `npm test`: **132 tests**, all passing (about 6.6 s locally). New files: `rewrite-links.test.mjs` (16: each rule, an anchor, a symlink inside and one that escapes, a missing file, a path outside, images), `docs.test.mjs` (17: title and description, expansion, the two expansions agreeing, `lastChanged`, `status.json` against `roadmap.md`) and `docs-build.test.mjs` (12: builds the real site and checks routes = allowlist, GitHub anchors, rendering rules, links, Prism, budgets). `npm test` now runs with `--test-concurrency=1`, because three test files run `astro build` and parallel builds raced on Astro's content cache.
+- `npm run e2e`: **2650 passed, 705 skipped by design, 0 failed**, 11 projects including WebKit, run locally on macOS (Apple silicon). axe runs on every sitemap page, and the sitemap now lists all generated pages, so axe covers every doc page in every project. `e2e/docs.spec.ts` adds table regions, focusable code, image sizes, sidebar order, the Source and Edit links, the chart and the task marks. The "same link name goes to the same place" check now covers the site's own links only: inside a rendered doc (`.doc`) the doc's prose reuses names like "security.md" for different anchors.
+- Known: in `astro dev`, `/docs-assets/...` images load only with a trailing slash (an Astro dev quirk of `[...path]` endpoints under `trailingSlash: 'always'`); the build writes the files correctly.
+
+**HTML budgets (measured, gzip -9, per page)**
+
+| Page | HTML | Exception |
+|---|---|---|
+| `/docs/security/` | 58,231 B (180,763 raw) | **yes: ceiling 67 KB** (measured plus 15%, rounded up; the cap is 100 KB). It is under the default 60 KB today, but 1.8 KB of headroom would fail on the next edit to the threat model. Far below the 87 KB point where a split would be considered. |
+| `/docs/architecture/` | 19,057 B | no |
+| `/roadmap/` | 8,824 B | no |
+| `/docs/roadmap/` | 8,527 B | no |
+| every other doc page | at most 23.1 KB total page weight (`/docs/architecture/`) | no |
+
+`dist`: 59 files, 1961 KB raw (ceiling 5 MB and 500 files). One CSS file, 3.9 KB gzip (ceiling 15 KB). Footprint sign-off is still required for the exception.
+
+**Edits to real docs (minimal, meaning kept)**
+1. `CONTRIBUTING.md`, first line: "ServerDock is in **Phase 0 (foundations)**: there is no code yet, only the plan." became "ServerDock is **pre-release, in Phase 1**: deploying from an image is built and tested, and there is no install script yet." The old sentence was false and would now be public.
+2. `SECURITY.md`, "Supported versions": "ServerDock is in the planning stage and has no releases yet." became "ServerDock is pre-release (Phase 1) and has no releases yet."
+
+No doc had a broken link, a `style=` or a script, so nothing else needed changing. The link rewriter found no missing target in the 20 published files.
+
+**Deviations and open points**
+- Sätteri plugins through an integration, not a "remark plugin" (above). No dependency added.
+- The stale phase chart (above) is for the maintainer.
+- Not done: no `CODEOWNERS` entry for `src/lib/rewrite-links.mjs` (the plan names only `docs.config.ts`); suggested, since it holds the outside-the-repo check. `package.json` (code-owned) changed by one script flag.
+- **CI time: the 10-minute ceiling is at risk, and this needs the footprint reviewer.** Step 2's CI Playwright run took 2 min 29 s for 736 tests (35 s locally). Step 3 adds 18 generated doc pages (25 in the sitemap, 27 test pages with the 404 and styleguide, against 9 before), and the local run is now about 2 min for 3,355 tests (2,650 run), 3.5 times longer. Scaled the same way, CI Playwright would take about 8.5 min and the whole `build` job about 10 to 11 min, over `timeout-minutes: 10`. This is an estimate, not a CI measurement: the first CI run of this PR gives the real figure. If it is over, the plan's rule applies (section 7): WebKit only moves to push-on-`main`, where it blocks the deploy. Forced colours, 320 px, zoom and reduced motion stay on PRs. I changed nothing in `site.yml`.
