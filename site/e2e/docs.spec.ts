@@ -88,3 +88,15 @@ test('GitHub links in a doc say so for screen readers and stay in the same tab',
 	await expect(a.locator('.sr-only')).toHaveText(' (on GitHub)');
 	expect(await a.getAttribute('target')).toBeNull();
 });
+
+test('every link that says "(on GitHub)" has the visible, hidden-from-readers arrow', async ({ page }) => {
+	for (const path of ['/docs/', '/docs/roadmap/', '/docs/security/', '/security/', '/contributing/', '/docs/decisions/0001-license/']) {
+		await page.goto(path);
+		const bad = await page.$$eval('a', (as) =>
+			as
+				.filter((a) => [...a.querySelectorAll('.sr-only')].some((s) => (s.textContent ?? '').trim().endsWith('(on GitHub)')))
+				.filter((a) => !a.querySelector('.ext[aria-hidden="true"]'))
+				.map((a) => a.getAttribute('href')));
+		expect(bad, `${path}: GitHub links without the arrow`).toEqual([]);
+	}
+});

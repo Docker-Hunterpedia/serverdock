@@ -186,6 +186,7 @@ test('/security/ and /contributing/ are the root files, with the threat model on
 	assert.match(sec, /href="\/docs\/security\/"/);
 	assert.match(sec, /security\/advisories\/new/);
 	assert.match(read(join(out, 'contributing/index.html')), /<h1[^>]*>Contributing to ServerDock<\/h1>/);
+	assert.ok(!read(join(out, 'sitemap.xml')).includes('/docs/roadmap/'), 'the duplicate of /roadmap/ is not in the sitemap');
 	assert.match(read(join(out, 'sitemap.xml')), /<loc>https:\/\/serverdock\.oday-bakkour\.com\/docs\/decisions\/0001-license\/<\/loc>/);
 });
 

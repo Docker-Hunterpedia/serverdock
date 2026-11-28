@@ -4,4 +4,4 @@ interface Props { href: string; subject: string; label?: string; external?: bool
 const { href, subject, label = 'Evidence for', external = false } = Astro.props;
 ---
 
-<a class="evidence" href={href}>{label} {subject}{external && <span class="sr-only"> (on GitHub)</span>}</a>
+<a class="evidence" href={href}>{label} {subject}{external && <><span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></>}</a>

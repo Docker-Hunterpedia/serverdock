@@ -6,7 +6,8 @@ import { routeFor } from '../lib/docs.mjs';
 const PAGES = ['/', '/features/', '/benchmarks/', '/roadmap/', '/docs/'];
 
 export async function GET() {
-	const docs = (await getCollection('docs')).map((d) => routeFor(`${d.id}.md`));
+	// /docs/roadmap/ duplicates /roadmap/ (its canonical page), so it is not listed.
+	const docs = (await getCollection('docs')).filter((d) => d.id !== 'docs/roadmap').map((d) => routeFor(`${d.id}.md`));
 	const paths = [...PAGES, ...docs].sort((a, b) => (a === '/' ? -1 : b === '/' ? 1 : a < b ? -1 : a > b ? 1 : 0));
 	const urls = paths.map((p) => `<url><loc>${SITE}${p}</loc></url>`).join('');
 	const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`;

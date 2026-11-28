@@ -13,7 +13,7 @@ const date = doc.changed
 
 {!noHeading && <Fragment set:html={doc.h1Html} />}
 <ul class="doc-meta">
-	<li>Source: <a class="source" href={doc.sourceUrl}>{doc.repoPath}<span class="sr-only"> (on GitHub)</span></a></li>
+	<li>Source: <a class="source" href={doc.sourceUrl}>{doc.repoPath}<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
 	{doc.changed && <li>Last changed <time datetime={doc.changed}>{date}</time></li>}
 	<li><a class="edit" href={doc.editUrl}>Edit {doc.title} on GitHub</a></li>
 </ul>
