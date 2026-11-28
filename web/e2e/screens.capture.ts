@@ -625,7 +625,7 @@ test.describe('leak check', () => {
 		const link = join(tmpdir(), `sd-screens-link-${process.pid}`);
 		rmSync(link, { force: true });
 		mkdirSync(COMMITTED, { recursive: true });
-		const created = !existsSync(join(COMMITTED, 'manifest.json'));
+		const created = !existsSync(COMMITTED);
 		symlinkSync(COMMITTED, link);
 		try {
 			expect(() => outDir(link)).toThrow(/must not be/);
