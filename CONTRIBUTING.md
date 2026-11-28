@@ -37,7 +37,8 @@ CI runs only the jobs your change needs (`.github/scripts/ci-scope.sh` and `benc
 | You changed | CI runs |
 |---|---|
 | Docs, Markdown or `site/` only | Nothing heavy; the required checks pass without building |
-| `web/` (not `web/dist/`), or the committed screenshots | The web app, its end-to-end tests and the bench |
+| `web/` (not `web/dist/`) | The web app, its end-to-end tests and the bench |
+| The committed screenshots (`site/public/screens/`) | The web app, its end-to-end tests and the screenshot check |
 | Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/api/` or `web/dist/` | Everything |
 
 The public website has its own workflow, `site.yml`, which runs only for `site/` and published docs. To run everything on a PR anyway, add the label `ci:full`, then push or re-run the workflow. Pushes to `main` use the same scope; the nightly run checks everything.

@@ -403,7 +403,9 @@ jobs:
           CAPTURE_RESULT: ${{ needs.screens-capture.result }}
           STALE: ${{ needs.screens-hash.outputs.stale }}
           WEB: ${{ needs.changes.outputs.web }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
         run: |
+          [ "$CHANGES_RESULT" = success ] || { echo "changes job did not succeed"; exit 1; }
           echo "screens-hash: $HASH_RESULT (stale: $STALE), screens-capture: $CAPTURE_RESULT"
           [ "$HASH_RESULT" = success ] || { echo "the hash job did not succeed"; exit 1; }
           case "$CAPTURE_RESULT" in
@@ -488,8 +490,8 @@ jobs:
           path: serverdock-linux-${{ matrix.goarch }}
 
   # Decides the scope for the whole workflow: go and web (.github/scripts/ci-scope.sh,
-  # see the top of this file) and the bench below.
-  # Decide whether the (slow) bench needs to run (.github/scripts/bench-needed.sh):
+  # see the top of this file), and whether the (slow) bench needs to run
+  # (.github/scripts/bench-needed.sh):
   # only when Go code, module files, bench/web files, workflows or CI scripts
   # changed. Docs-only and site/-only (the public website) changes skip it. A
   # docs-only increment reuses a passing bench-gate of this workflow. The same
