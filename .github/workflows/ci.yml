@@ -248,9 +248,10 @@ jobs:
   # artifact `site-screens` (changed files plus the manifest). Nothing is ever pushed from CI; the
   # refresh procedure is in CONTRIBUTING.md. WARNING WEEK: continue-on-error, not a required check.
   # Once main shows the same bytes for an unchanged hash for a clean week, remove continue-on-error
-  # and the maintainer makes the job `screens` required. Require `screens`, not `screens-capture`:
-  # a required job that is skipped counts as passing, and screens-capture is skipped on the fast path
-  # and whenever `web` or `screens-hash` fails. `screens` always runs and fails in those cases.
+  # from BOTH `screens-capture` and `screens` (the aggregator below), and the maintainer makes the job
+  # `screens` required. Require `screens`, not `screens-capture`: a required job that is skipped counts
+  # as passing, and screens-capture is skipped on the fast path and whenever `web` or `screens-hash`
+  # fails. `screens` always runs and fails in those cases.
   screens-hash:
     runs-on: ubuntu-latest
     timeout-minutes: 5

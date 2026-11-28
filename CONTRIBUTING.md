@@ -63,6 +63,8 @@ To refresh:
 3. Run `git status`. It must show changes **only under `site/public/screens/`**. Stop and report anything else. Commit with the message "Refresh screenshots (run <run-id>)" and push. On a stale `main`, open a PR named "Refresh screenshots" with only that commit.
 4. The re-run of `screens-hash` then takes the fast path, and `screens-capture` is skipped.
 
+Once the `screens` check is required, also turn on "Require branches to be up to date before merging" for `main`: the check hashes the merge result, so a second UI PR must rebase and refresh before it merges.
+
 If the job reports that committed files are no longer produced, remove them with `git rm`. Review every changed image in the PR: GitHub shows image diffs, and the pictures must show only demo data.
 
 ## The web app
