@@ -1174,3 +1174,6 @@ AI-written; the maintainer has not confirmed it. The first numbers below were me
   - Per-view clip heights are 820, 600, 620, 760, 560 and 560 CSS px; the service detail and phone views scroll to the Deploys and Stages headings first.
   - The `screens` job (always runs) is the one to make required, because a skipped required job counts as passing.
   - Mocked answers are type-checked, and their state, stage, status and kind values are checked at run time against lists copied from `internal/deploy`.
+- **First committed set (2026-11-28):** downloaded from run 46166411187 (head `7601e08`) with the refresh procedure (gh 2.104.0; `git status` showed changes only under `site/public/screens/`). 24 files, 1.2 MB. The site build passes gates 1–7, "5 screenshot files", 10 and 10b, and `screens.mjs state` reports the set fresh.
+- **Aggregator under `continue-on-error`:** in that run `screens-capture` concluded `failure` (stale, as expected before the first commit) and the `screens` job concluded `success`, confirming that a failed job under job-level `continue-on-error` reads as success in `needs`. This is why both jobs must drop `continue-on-error` at the flip.
+
