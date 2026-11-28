@@ -67,6 +67,12 @@ check "bench file" true true bench/run.sh
 check "sitex is not site" true true sitex/a
 check "web/site is web" false true web/site/a
 check "web plus docs" false true web/src/a.ts docs/a.md
+check "web/dist is embedded by Go" true true web/dist/index.html
+check "committed screenshots" false true site/public/screens/x.webp
+check "screenshot script" false true site/scripts/screens.mjs
+check "other site script" false false site/scripts/gates.mjs
+check "docsx is not docs" true true docsx/a
+check "PR template" false false .github/pull_request_template.md
 
 # Unknown base: run everything.
 out=$tmp/out
