@@ -1,0 +1,203 @@
+// Builds the real site once and checks the docs pipeline against the real docs:
+// the routes equal the allowlist, GitHub-style anchors resolve, and the rendering rules hold.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DOC_PATTERNS, ROOT_ROUTES } from '../src/docs.config.ts';
+import { REPO_ROOT, expandPatterns, expectedDocSlugs, routeFor } from '../src/lib/docs.mjs';
+import { gateDocsRoutes, gateLinks, gateNoInlineCode, runGates } from '../scripts/gates.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+let out;
+before(() => {
+	out = mkdtempSync(join(tmpdir(), 'site-docs-build-'));
+	const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
+	delete env.SITE_STYLEGUIDE;
+	const r = spawnSync('npx', ['--no-install', 'astro', 'build', '--outDir', out], { cwd: root, env });
+	assert.equal(r.status, 0, r.stderr.toString() + r.stdout.toString());
+});
+after(() => rmSync(out, { recursive: true, force: true }));
+
+const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+const read = (p) => readFileSync(p, 'utf8');
+const files = expandPatterns(REPO_ROOT, DOC_PATTERNS);
+const pageOf = (f) => join(out, routeFor(f), 'index.html');
+
+test('the dist/docs routes equal the expanded allowlist, and the root files are built at their own routes', () => {
+	const built = walk(join(out, 'docs'))
+		.map((f) => relative(join(out, 'docs'), f).split(sep).join('/'))
+		.filter((f) => f.endsWith('/index.html'))
+		.map((f) => f.slice(0, -'/index.html'.length))
+		.sort();
+	assert.deepEqual(built, expectedDocSlugs());
+	assert.deepEqual(gateDocsRoutes(out, expectedDocSlugs(), Object.values(ROOT_ROUTES)), []);
+	for (const f of files) assert.ok(existsSync(pageOf(f)), `${f} was not built`);
+});
+
+test('nothing outside the allowlist is published: plans, research, wireframes and the other docs have no page', () => {
+	for (const p of ['plans', 'research', 'wireframes', 'accessibility', 'diagrams', 'assets', 'api', 'decisions']) assert.ok(!existsSync(join(out, 'docs', p, 'index.html')), p);
+	const html = walk(out).filter((f) => f.endsWith('.html')).map(read).join('\n');
+	assert.ok(!/\/docs\/(plans|research|wireframes)\//.test(html.replace(/https:\/\/github\.com[^"]*/g, '')), 'a link points at an unpublished doc on this site');
+});
+
+test('every gate that runs on dist passes for the docs pages', () => {
+	assert.deepEqual(gateNoInlineCode(out), []);
+	assert.deepEqual(gateLinks(out), []);
+	const g = runGates(out, { expectedDocs: expectedDocSlugs(), expectedRoots: Object.values(ROOT_ROUTES) });
+	for (const x of g) assert.deepEqual(x.errs, [], x.name);
+});
+
+// GitHub's heading slug rules, written out here a second time so a bug in the build's slugger
+// (github-slugger, inside Astro) cannot hide a broken anchor: lower-case, drop everything except
+// letters, marks, numbers, "_", "-" and spaces, spaces become "-", a repeat gets "-1", "-2", ...
+function githubSlugs(md) {
+	const seen = new Map();
+	const slugs = [];
+	let fence = null;
+	for (const line of md.split('\n')) {
+		const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+		if (f) {
+			fence = fence === null ? f[1][0] : fence === f[1][0] ? null : fence;
+			continue;
+		}
+		if (fence !== null) continue;
+		const h = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+		if (!h) continue;
+		const text = h[1].replace(/`([^`]*)`/g, '$1').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_]{1,3}([^*_]+)[*_]{1,3}/g, '$1').replace(/<[^>]+>/g, '');
+		const base = text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '').replace(/ /g, '-');
+		const n = seen.get(base) ?? 0;
+		seen.set(base, n + 1);
+		slugs.push(n === 0 ? base : `${base}-${n}`);
+	}
+	return slugs;
+}
+const idsOf = (html) => new Set([...html.matchAll(/<h[1-6]\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]));
+
+test('every heading of every published doc has the id GitHub would give it', () => {
+	let total = 0;
+	for (const f of files) {
+		const ids = idsOf(read(pageOf(f)));
+		for (const slug of githubSlugs(read(join(REPO_ROOT, f)))) {
+			total++;
+			assert.ok(ids.has(slug), `${f}: GitHub's anchor #${slug} is not an id on ${routeFor(f)}`);
+		}
+	}
+	assert.ok(total > 100, `only ${total} headings were checked`);
+});
+
+test('every #anchor written in a published doc exists on its target, by GitHub rules and in the built page', () => {
+	const published = new Map(files.map((f) => [f, null]));
+	let checked = 0;
+	for (const f of files) {
+		let fence = false;
+		const lines = read(join(REPO_ROOT, f)).split('\n');
+		lines.forEach((line, i) => {
+			if (/^\s{0,3}(```|~~~)/.test(line)) fence = !fence;
+			if (fence) return;
+			for (const m of line.matchAll(/\]\(([^)\s]*?)#([^)\s]+)\)/g)) {
+				if (/^[a-z]+:/i.test(m[1])) continue;
+				const target = m[1] === '' ? f : relative(REPO_ROOT, join(REPO_ROOT, f, '..', decodeURIComponent(m[1]))).split(sep).join('/');
+				if (!published.has(target)) continue; // an unpublished doc: the link goes to GitHub
+				checked++;
+				const md = read(join(REPO_ROOT, target));
+				assert.ok(githubSlugs(md).includes(m[2]), `${f}:${i + 1}: #${m[2]} is not a heading of ${target} by GitHub's rules`);
+				assert.ok(idsOf(read(pageOf(target))).has(m[2]), `${f}:${i + 1}: #${m[2]} is not an id on ${routeFor(target)}`);
+			}
+		});
+	}
+	assert.ok(checked >= 8, `only ${checked} anchors to published docs were checked`);
+});
+
+test('rendering rules: one h1 first, source and edit links, tables in labelled regions, code focusable, task marks instead of checkboxes', () => {
+	for (const f of files) {
+		const html = read(pageOf(f));
+		assert.equal((html.match(/<h1\b/g) ?? []).length, 1, `${f}: exactly one h1`);
+		assert.ok(html.indexOf('<h1') < html.indexOf('class="doc-meta"'), `${f}: the h1 comes first`);
+		assert.match(html, new RegExp(`class="source" href="https://github\\.com/[^"]+/blob/main/${f.replace(/[.]/g, '\\.')}"`), `${f}: source link`);
+		assert.match(html, new RegExp(`class="edit" href="https://github\\.com/[^"]+/edit/main/${f.replace(/[.]/g, '\\.')}"`), `${f}: edit link`);
+		if (/<h[23]\b/.test(html)) assert.match(html, /<nav class="toc" aria-label="On this page">/, `${f}: On this page`);
+		else assert.ok(!html.includes('class="toc"'), `${f}: an empty On this page`);
+		assert.ok(!/<input\b/.test(html), `${f}: no form controls in a doc`);
+		assert.ok(!/<pre(?![^>]*tabindex="0")/.test(html), `${f}: every code block is focusable`);
+		for (const m of html.matchAll(/<div class="table-region" role="region" tabindex="0" aria-labelledby="([^"]+)"/g)) {
+			assert.ok(html.includes(`<caption id="${m[1]}"`), `${f}: region ${m[1]} has no caption`);
+		}
+		assert.equal((html.match(/<table\b/g) ?? []).length, (html.match(/<div class="table-region"/g) ?? []).length, `${f}: every table is in a region`);
+		assert.equal((html.match(/class="scroll-cue"/g) ?? []).length, (html.match(/<table\b/g) ?? []).length, `${f}: every table has the cue`);
+		for (const m of html.matchAll(/<img\b[^>]*>/g)) for (const a of ['width=', 'height=', 'alt=', 'loading="lazy"', 'decoding="async"']) assert.ok(m[0].includes(a), `${f}: <img> lacks ${a}`);
+	}
+	assert.match(read(pageOf('docs/security.md')), /<div class="table-region"/);
+});
+
+test('links: no relative file link survives, GitHub links carry the hidden text, and there is no target=_blank', () => {
+	for (const f of files) {
+		const html = read(pageOf(f));
+		for (const m of html.matchAll(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)) {
+			const href = m[1];
+			assert.ok(!/\.md(#|$)/.test(href) || href.startsWith('http'), `${f}: a link still points at a .md file: ${href}`);
+			if (href.includes('/blob/main/') || href.includes('/tree/main/')) {
+				if (href.includes('/blob/main/' + f) && m[0].includes('class="source"')) continue;
+				if (m[0].includes('class="edit"')) continue;
+				assert.ok(m[2].includes('<span class="sr-only"> (on GitHub)</span>'), `${f}: GitHub link without the hidden text: ${href}`);
+			}
+		}
+		assert.ok(!/target="_blank"/.test(html), `${f}: target=_blank`);
+	}
+});
+
+test('the roadmap chart is a served image with a figure, and the doc images exist in dist', () => {
+	const html = read(pageOf('docs/roadmap.md'));
+	assert.match(html, /<figure class="chart">\s*<img src="\/docs-assets\/diagrams\/roadmap-phases\.svg" alt="[^"]+" width="1640" height="1230" loading="lazy" decoding="async">/);
+	assert.ok(statSync(join(out, 'docs-assets/diagrams/roadmap-phases.svg')).size > 1000);
+	assert.deepEqual(gateNoInlineCode(out), []);
+});
+
+test('/roadmap/ carries the status block, #status, the full roadmap and the same milestone order as status.json', () => {
+	const html = read(join(out, 'roadmap/index.html'));
+	assert.match(html, /<h2 id="status">/);
+	const order = [...html.matchAll(/<li><b>(M\d[ab]?)<\/b>/g)].map((m) => m[1]);
+	const status = JSON.parse(read(join(root, 'src/data/status.json')));
+	assert.deepEqual(order, status.milestones.map((m) => m.id));
+	assert.match(html, /Install script<\/dt><dd>Not yet\./);
+	assert.match(html, /<h2 id="phase-1--mvp-solo-on-one-server">/);
+	assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+});
+
+test('Prism: every token class in the built code blocks has a colour rule in components.css', () => {
+	const css = read(join(root, 'src/styles/components.css'));
+	const defined = new Set([...css.matchAll(/\.token\.([a-z-]+)/g)].map((m) => m[1]));
+	for (const f of files) {
+		for (const m of read(pageOf(f)).matchAll(/class="token ([a-z -]+)"/g)) {
+			assert.ok(m[1].split(' ').some((c) => defined.has(c)), `${f}: token "${m[1]}" has no colour rule`);
+		}
+	}
+	for (const f of files) assert.ok(!/style="/.test(read(pageOf(f))), `${f}: style attribute`);
+});
+
+test('/security/ and /contributing/ are the root files, with the threat model one link away', () => {
+	const sec = read(join(out, 'security/index.html'));
+	assert.match(sec, /<h1[^>]*>Security Policy<\/h1>/);
+	assert.match(sec, /href="\/docs\/security\/"/);
+	assert.match(sec, /security\/advisories\/new/);
+	assert.match(read(join(out, 'contributing/index.html')), /<h1[^>]*>Contributing to ServerDock<\/h1>/);
+	assert.match(read(join(out, 'sitemap.xml')), /<loc>https:\/\/serverdock\.oday-bakkour\.com\/docs\/decisions\/0001-license\/<\/loc>/);
+});
+
+test('budgets.json: /docs/security/ is the one HTML exception, at the measured size plus at most 15%, and no other doc needs one', async () => {
+	const { measure, validateExceptions } = await import('../scripts/page-weight.mjs');
+	const ex = JSON.parse(read(join(root, 'budgets.json'))).exceptions;
+	assert.deepEqual(validateExceptions(ex), []);
+	assert.deepEqual(ex.map((e) => e.page), ['/docs/security/']);
+	const m = measure(out, ex);
+	assert.deepEqual(m.errs, []);
+	const security = m.rows.find((r) => r.route === '/docs/security/');
+	assert.ok(security.html <= ex[0].html_kb * 1000, 'within its ceiling');
+	assert.ok(ex[0].html_kb * 1000 <= Math.ceil((security.html * 1.15) / 1000) * 1000, `the ceiling (${ex[0].html_kb} KB) is more than 15% over the measured ${security.html} bytes`);
+	assert.ok(ex[0].html_kb <= 100);
+	// without the exception the other docs pass the default 60 KB HTML limit, so none needs one
+	assert.deepEqual(measure(out, []).errs.filter((e) => !e.startsWith('/docs/security/')), []);
+});

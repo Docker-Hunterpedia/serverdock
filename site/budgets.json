@@ -1,3 +1,9 @@
 {
-  "exceptions": []
+  "exceptions": [
+    {
+      "page": "/docs/security/",
+      "html_kb": 67,
+      "reason": "docs/security.md is one document, about 181 KB of HTML (58.2 KB gzip, measured in plan 0014 step 3); splitting it would break the anchors other docs link to. Ceiling is the measured size plus 15%, rounded up, and under the 100 KB cap. Footprint sign-off is needed to raise it."
+    }
+  ]
 }
