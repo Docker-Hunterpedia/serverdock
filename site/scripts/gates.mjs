@@ -6,7 +6,7 @@
 // --dist-only runs gates 1-5 (what the deploy job re-checks). Without it, gates
 // 6 and 7 also run. Exit 0 when every gate passes, 1 otherwise. Output names
 // files and gates only, never file contents.
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -544,16 +544,16 @@ export function gateStages(siteDir) {
 	return errs;
 }
 
-// ---- Gate 11: the benchmark numbers against their source lines (plan 0014 section 3.2) -----------
+// ---- Gate 12: the benchmark numbers against their source lines (plan 0014 section 3.2) -----------
 
 /** GitHub's heading slug: links and emphasis reduced to their text, lowercase, punctuation dropped, spaces to "-". */
 export function headingSlug(heading) {
 	return heading
 		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-		.replace(/[*_`]/g, '')
+		.replace(/[*`]/g, '')
 		.trim()
 		.toLowerCase()
-		.replace(/[^\p{L}\p{N}\p{M}\s-]/gu, '')
+		.replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
 		.replace(/\s/g, '-');
 }
 
@@ -586,6 +586,9 @@ export function hasValue(line, value) {
 	return false;
 }
 
+/** "800–850" and "800 to 850" are the same figure. */
+const norm = (v) => v.replace(/\s*–\s*/g, ' to ');
+
 const BENCH_KEYS = ['id', 'label', 'value', 'match_label', 'match_value', 'source_path', 'source_anchor', 'primary_url', 'environment', 'commit', 'date'];
 
 /**
@@ -598,8 +601,11 @@ export function gateBenchmarks(siteDir) {
 	const path = join(siteDir, 'src', 'data', 'benchmarks.json');
 	if (!existsSync(path)) return ['src/data/benchmarks.json is missing'];
 	const data = readJson(path, errs, 'benchmarks.json');
-	if (!data) return errs;
-	const root = resolve(siteDir, '..');
+	if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+		if (errs.length === 0) errs.push('benchmarks.json must be a JSON object');
+		return errs;
+	}
+	const root = realpathSync(resolve(siteDir, '..'));
 	const cache = new Map();
 	const ids = new Set();
 	const str = (v) => typeof v === 'string' && v.trim() !== '';
@@ -623,8 +629,14 @@ export function gateBenchmarks(siteDir) {
 			if (str(row.date) && !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) errs.push(`${who}: date must be YYYY-MM-DD`);
 			if (str(row.primary_url) && !/^https:\/\//.test(row.primary_url)) errs.push(`${who}: primary_url must be https`);
 			if (!str(row.source_path) || !str(row.match_label) || !str(row.match_value) || !str(row.source_anchor)) continue;
-			const file = resolve(root, row.source_path);
-			if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
+			let file = resolve(root, row.source_path);
+			try {
+				file = realpathSync(file); // a symlink inside the repo cannot lead out of it
+			} catch {
+				errs.push(`${who}: source_path ${row.source_path} does not exist in the repository`);
+				continue;
+			}
+			if (!file.startsWith(root + sep) || !statSync(file).isFile()) {
 				errs.push(`${who}: source_path ${row.source_path} does not exist in the repository`);
 				continue;
 			}
@@ -632,7 +644,9 @@ export function gateBenchmarks(siteDir) {
 			const text = cache.get(file);
 			const lines = text.split('\n').filter((l) => l.includes(row.match_label));
 			if (lines.length === 0) errs.push(`${who}: match_label is not in ${row.source_path}`);
-			else if (!lines.some((l) => hasValue(l, row.match_value))) errs.push(`${who}: match_value is not on a line with match_label in ${row.source_path}`);
+			else if (lines.length > 1) errs.push(`${who}: match_label is on ${lines.length} lines of ${row.source_path}; it must name exactly one`);
+			else if (!hasValue(lines[0], row.match_value)) errs.push(`${who}: match_value is not on the line with match_label in ${row.source_path}`);
+			if (str(row.value) && !norm(row.value).includes(norm(row.match_value))) errs.push(`${who}: the displayed value does not contain match_value`);
 			if (!headingAnchors(text).has(row.source_anchor)) errs.push(`${who}: no heading in ${row.source_path} gives the anchor #${row.source_anchor}`);
 		}
 	}
@@ -658,7 +672,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 		if (siteDir) {
 			out.push(['10 screens', gateScreens(siteDir, dist)]);
 			out.push(['10 stages', gateStages(siteDir)]);
-			out.push(['11 benchmarks', gateBenchmarks(siteDir)]);
+			out.push(['12 benchmarks', gateBenchmarks(siteDir)]);
 		}
 	}
 	return out.map(([name, errs]) => ({ name, errs }));

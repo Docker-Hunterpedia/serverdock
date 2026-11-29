@@ -64,7 +64,7 @@ jobs:
         run: npm test
       - name: production build
         run: npm run build
-      - name: build gates 1-7
+      - name: build gates (gates.mjs)
         run: node scripts/gates.mjs dist
       - name: page weight and dist total (gates 8-9)
         run: node scripts/page-weight.mjs dist

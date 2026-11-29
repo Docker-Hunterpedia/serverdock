@@ -42,11 +42,9 @@ test.describe('Benchmarks', () => {
 		await expect(page.locator('main')).toContainText('not our measurements');
 	});
 
-	test('the Home figures are the ones in Table A, and Home links to the table anchors', async ({ page }) => {
+	test('Table A shows the Home figures, and Home links to the table anchors', async ({ page }) => {
 		const ram = data.tableA.find((r: { id: string }) => r.id === 'idle-ram');
-		expect(`${IDLE_RAM_MB}`).toBe(String(Math.round(parseFloat(ram.value))));
 		await page.goto('/benchmarks/');
-		await expect(page.locator('#cap-a')).toBeAttached();
 		await expect(page.locator('.table-region[aria-labelledby="cap-a"] tbody tr').first()).toContainText(ram.value);
 		await expect(page.locator('.table-region[aria-labelledby="cap-a"]')).toContainText(IDLE_CPU);
 		await page.goto('/');
@@ -65,10 +63,15 @@ test.describe('Benchmarks', () => {
 			const m = await region.evaluate((el) => {
 				const r = el.getBoundingClientRect();
 				const th = el.querySelector('tbody th')!;
-				return { w: th.getBoundingClientRect().width / r.width, pos: getComputedStyle(th).position, scrolls: el.scrollWidth > el.clientWidth };
+				const heights = [...el.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect().height);
+				const thHeights = [...el.querySelectorAll('tbody th')].map((x) => x.getBoundingClientRect().height);
+				return { px: th.getBoundingClientRect().width, w: th.getBoundingClientRect().width / r.width, pos: getComputedStyle(th).position, scrolls: el.scrollWidth > el.clientWidth, row: Math.max(...heights), thh: Math.max(...thHeights), table: el.querySelector('table')!.getBoundingClientRect().height };
 			});
 			expect(m.pos).toBe('sticky');
 			expect(m.w, 'the first column takes at most 40% of the region').toBeLessThanOrEqual(0.41);
+			expect(m.px, 'the first column is wide enough to read, not collapsed').toBeGreaterThanOrEqual(96);
+			expect(m.row, 'no row is a tall strip of one-character lines').toBeLessThan(250);
+			expect(m.thh, 'no row label wraps into a tall strip').toBeLessThan(200);
 			expect(m.scrolls, 'the table scrolls sideways').toBe(true);
 			await region.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
 			// Scrolled to the far end, every row label is still inside the region and not clipped.
@@ -82,6 +85,39 @@ test.describe('Benchmarks', () => {
 			expect(labels.length).toBeGreaterThan(0);
 			for (const l of labels) expect(l, `row label "${l.text}" stays visible`).toMatchObject({ inside: true, scrollW: true });
 		}
+	});
+
+	test('a link focused after scrolling is not hidden under the sticky first column (WCAG 2.4.11)', async ({ page, viewport }) => {
+		test.skip((viewport?.width ?? 1280) >= 600, 'sticky column: phone widths only');
+		await page.goto('/benchmarks/');
+		const region = page.locator('.table-region[aria-labelledby="cap-a"]');
+		await region.evaluate((el) => { el.scrollLeft = 0; });
+		const last = region.locator('tbody tr').first().locator('a').last();
+		await last.focus();
+		const m = await last.evaluate((a) => {
+			const row = a.closest('tr')!;
+			const th = row.querySelector('th')!.getBoundingClientRect();
+			const b = a.getBoundingClientRect();
+			const r = a.closest('.table-region')!.getBoundingClientRect();
+			return { left: b.left, thRight: th.right, right: b.right, regionRight: r.right };
+		});
+		expect(m.left, 'the focused link starts after the sticky column').toBeGreaterThanOrEqual(m.thRight - 1);
+		expect(m.right).toBeLessThanOrEqual(m.regionRight + 1);
+	});
+
+	test('the Home chips show the figures from the data', async ({ page }) => {
+		await page.goto('/');
+		await expect(page.locator('.chips a[href="/benchmarks/#table-a"]').first()).toContainText(`${IDLE_RAM_MB} MB`);
+		await expect(page.locator('.chips a[href="/benchmarks/#table-a"]').nth(1)).toContainText(IDLE_CPU);
+	});
+
+	test('external source links carry the visible cue and a hidden destination', async ({ page }) => {
+		await page.goto('/benchmarks/');
+		const n = await page.locator('.table-region td a').count();
+		expect(await page.locator('.table-region td a .ext[aria-hidden="true"]').count()).toBe(n);
+		const hidden = await page.$$eval('.table-region td a .sr-only', (els) => els.map((e) => e.textContent!));
+		for (const h of hidden) expect(h).toMatch(/\((on GitHub|external site)\)$/);
+		expect(hidden.some((h) => h.includes('external site'))).toBe(true);
 	});
 
 	test('no style attributes, and every source link has a unique accessible name', async ({ page }) => {

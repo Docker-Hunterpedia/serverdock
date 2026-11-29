@@ -68,27 +68,27 @@
 		},
 		{
 			"id": "zero-downtime",
-			"label": "Blue-green deploy under load: requests not answered with 2xx",
+			"label": "Blue-green deploy under load: non-2xx answers",
 			"value": "0, in 3 of 3 runs",
 			"match_label": "Blue-green, healthy candidate",
 			"match_value": "3 of 3",
 			"source_path": "docs/research/05-phase0-measurements.md",
 			"source_anchor": "zero-downtime-recording-plan-0004-exit-evidence",
 			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#zero-downtime-recording-plan-0004-exit-evidence",
-			"environment": "Cloud container, real embedded proxy and a real app container, 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests per run",
+			"environment": "Integration test rig (-race), not the built binary. Cloud container, real embedded proxy and a real app container, 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests per run",
 			"commit": "d5f0327",
 			"date": "2026-11-27"
 		},
 		{
 			"id": "restart-outage",
-			"label": "Apps offline while ServerDock restarts after a kill -9 (blue-green stages)",
+			"label": "Apps offline during a ServerDock restart (blue-green)",
 			"value": "59 to 99 ms",
-			"match_label": "stop-first 58 to 118 ms",
+			"match_label": "blue-green 59 to 99 ms at every stage",
 			"match_value": "59 to 99",
 			"source_path": "docs/research/05-phase0-measurements.md",
 			"source_anchor": "restart-outage-qm3a-9",
 			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#restart-outage-qm3a-9",
-			"environment": "Cloud container with 4 vCPUs, 3 runs, one or two services. Stop-first stages that start the old version again took about 2.4 s",
+			"environment": "Cloud container, 4 vCPUs, 3 runs, 1 or 2 services. Stop-first: 58 to 118 ms, except the four stages where a candidate is stopped first, about 2.4 s with the test's 2 s grace (up to the 10 s cap plus the old version's start on a real service)",
 			"commit": "e76aa77",
 			"date": null
 		}
@@ -111,7 +111,7 @@
 			"id": "dokploy-minimum",
 			"label": "Dokploy: official minimum",
 			"value": "2 GB",
-			"match_label": "minimum",
+			"match_label": "**Footprint.** 2 GB minimum",
 			"match_value": "2 GB",
 			"source_path": "docs/research/01-coolify-dokploy.md",
 			"source_anchor": "dokploy-dokploydokploy",
@@ -122,20 +122,20 @@
 		},
 		{
 			"id": "dokploy-app",
-			"label": "Dokploy: app container, as reported in issue #3909",
-			"value": "800 to 850 MiB, and about 1 GB on a fresh install",
+			"label": "Dokploy: app container (issue #3909)",
+			"value": "800 to 850 MiB",
 			"match_label": "#3909",
 			"match_value": "800–850 MiB",
 			"source_path": "docs/research/01-coolify-dokploy.md",
 			"source_anchor": "dokploy-dokploydokploy",
 			"primary_url": "https://github.com/Dokploy/dokploy/issues/3909",
-			"environment": "Reported by a user in a public issue. Not our measurement",
+			"environment": "Reported in a public issue, which also reports about 1 GB on a fresh install. Not our measurement",
 			"commit": null,
 			"date": "2026-11-20"
 		},
 		{
 			"id": "research-conclusion",
-			"label": "Coolify and Dokploy: idle cost of the control plane (research conclusion)",
+			"label": "Both panels: idle cost (research)",
 			"value": "about 0.7 to 1.2 GB",
 			"match_label": "Real idle cost of both",
 			"match_value": "0.7–1.2 GB",
@@ -148,8 +148,20 @@
 		}
 	],
 	"notMeasured": [
-		{ "id": "vps", "label": "Idle RAM on a real 1 GB VPS", "why": "No 1 GB VPS is available yet. The CI numbers above come from a container capped at 1 GB and 1 CPU on a real Linux kernel." },
-		{ "id": "arm64", "label": "arm64 build of this release (reported, not gated)", "why": "Not measured for this release." },
-		{ "id": "pull-buffers", "label": "Memory used by image pull buffers", "why": "Not measured for this release." }
+		{
+			"id": "vps",
+			"label": "Idle RAM on a real 1 GB VPS",
+			"why": "No 1 GB VPS is available yet. The CI numbers above come from a container capped at 1 GB and 1 CPU on a real Linux kernel."
+		},
+		{
+			"id": "arm64",
+			"label": "arm64 numbers for this release",
+			"why": "CI reports arm64 but does not gate it; no arm64 number is recorded for this release."
+		},
+		{
+			"id": "pull-buffers",
+			"label": "Memory used by image pull buffers",
+			"why": "Not measured for this release."
+		}
 	]
 }
