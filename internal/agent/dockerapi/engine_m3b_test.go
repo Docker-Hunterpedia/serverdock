@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -198,7 +199,7 @@ func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
 			t.Fatalf("%s %s ?%s", r.Method, r.Path, r.Query)
 		}
 	})
-	t.Run("an endpoint still connected is a conflict", func(t *testing.T) {
+	t.Run("an endpoint still connected is a conflict (403 active endpoints, and 409)", func(t *testing.T) {
 		c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == "DELETE" {
 				w.WriteHeader(403)
@@ -208,7 +209,20 @@ func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
 			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
 		})
 		var ae *APIError
-		if err := c.NetworkRemove(ctx, otherN); !errors.As(err, &ae) || ae.Status != 403 {
+		err := c.NetworkRemove(ctx, otherN)
+		if !errors.Is(err, ErrConflict) || !errors.As(err, &ae) || ae.Status != 403 || !strings.Contains(err.Error(), "active endpoints") {
+			t.Fatalf("an in-use network must be ErrConflict with the Engine's text: %v", err)
+		}
+		// Any other 403 stays a plain API error.
+		c3, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "DELETE" {
+				w.WriteHeader(403)
+				io.WriteString(w, `{"message":"bridge is a pre-defined network and cannot be removed"}`)
+				return
+			}
+			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
+		})
+		if err := c3.NetworkRemove(ctx, otherN); errors.Is(err, ErrConflict) || !errors.As(err, &ae) {
 			t.Fatalf("%v", err)
 		}
 		c2, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
@@ -318,7 +332,7 @@ func TestProjectNetworkEnsure(t *testing.T) {
 	refuse("another subnet", projInspectJSON(spec.Name, "10.250.0.128/25", ours, true, ""), ErrSubnetMismatch)
 	refuse("not internal", projInspectJSON(spec.Name, "10.250.0.0/25", ours, false, ""), ErrNetworkSettings)
 	refuse("nat-unprotected", projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, `"com.docker.network.bridge.gateway_mode_ipv4":"nat-unprotected"`), ErrNetworkSettings)
-	refuse("routed v6", projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, `"com.docker.network.bridge.gateway_mode_ipv6":"routed"`), ErrNetworkSettings)
+	refuse("routed v6", strings.Replace(projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, `"com.docker.network.bridge.gateway_mode_ipv6":"routed"`), `"Driver":"bridge",`, `"Driver":"bridge","EnableIPv6":true,`, 1), ErrNetworkSettings)
 	t.Run("nat is accepted and bad specs send nothing", func(t *testing.T) {
 		c, e := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, `"com.docker.network.bridge.gateway_mode_ipv4":"nat"`)))
 		if _, err := c.ProjectNetworkEnsure(ctx, spec); err != nil {
@@ -397,40 +411,239 @@ func TestNetworkEnsureRefusesNatUnprotected(t *testing.T) {
 	withOpt := func(opt, val string) string {
 		return strings.Replace(base, `"Options":{`, `"Options":{"com.docker.network.bridge.`+opt+`":"`+val+`",`, 1)
 	}
+	v6 := func(body string) string {
+		return strings.Replace(body, `"Driver":"bridge",`, `"Driver":"bridge","EnableIPv6":true,`, 1)
+	}
 	for name, body := range map[string]string{
 		"v4 nat-unprotected": withOpt("gateway_mode_ipv4", "nat-unprotected"),
-		"v6 nat-unprotected": withOpt("gateway_mode_ipv6", "nat-unprotected"),
+		"v6 nat-unprotected": v6(withOpt("gateway_mode_ipv6", "nat-unprotected")),
 		"v4 routed":          withOpt("gateway_mode_ipv4", "routed"),
 		"v4 isolated":        withOpt("gateway_mode_ipv4", "isolated"),
 	} {
 		c, e := startEngine(t, reply(200, body))
 		_, err := c.NetworkEnsure(ctx, spec)
-		if !errors.Is(err, ErrNetworkSettings) {
+		if !errors.Is(err, ErrGatewayMode) || !errors.Is(err, ErrNetworkSettings) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
 		if e.last().Method != "GET" {
 			t.Errorf("%s: touched the network", name)
 		}
-		// The recovery steps, in the plan's order, and the downtime.
-		msg := err.Error()
-		prev := -1
-		for _, step := range []string{"1. stop ServerDock", "2. docker rm -f $(docker ps -aq --filter label=serverdock.instance=abc)", "3. docker network rm " + otherN,
-			"4. start ServerDock, which recreates the network with the recorded subnet", "5. redeploy each service"} {
-			i := strings.Index(msg, step)
-			if i < 0 || i < prev {
-				t.Errorf("%s: step %q missing or out of order in %q", name, step, msg)
-			}
-			prev = i
+		// Short, and it keeps the pointer to the recovery steps; the steps are in the docs.
+		msg := strings.TrimPrefix(err.Error(), "dockerapi: ")
+		if len(msg) > 240 || !strings.HasSuffix(msg, GatewayModeDocs) || !strings.Contains(msg, otherN) || !strings.Contains(msg, "LAN") {
+			t.Errorf("%s: %d bytes: %q", name, len(msg), msg)
 		}
-		if !strings.Contains(msg, "app downtime") {
-			t.Errorf("%s: the downtime is not stated: %q", name, msg)
-		}
+	}
+	// The IPv6 mode is ignored when the network has IPv6 off; nat and unset are fine.
+	c0, _ := startEngine(t, reply(200, withOpt("gateway_mode_ipv6", "nat-unprotected")))
+	if _, err := c0.NetworkEnsure(ctx, spec); err != nil {
+		t.Errorf("an IPv6 mode on a network with IPv6 off was refused: %v", err)
 	}
 	for _, ok := range []string{"nat", ""} {
 		c, _ := startEngine(t, reply(200, withOpt("gateway_mode_ipv4", ok)))
 		if _, err := c.NetworkEnsure(ctx, spec); err != nil {
 			t.Errorf("mode %q refused: %v", ok, err)
+		}
+	}
+	// The longest message stays under what a boot reason keeps (240).
+	long := NetworkSpec{Name: strings.Repeat("n", 64), Subnet: "10.250.0.0/24", Labels: ours}
+	cl, _ := startEngine(t, reply(200, strings.Replace(netInspectJSON(long.Name, "10.250.0.0/24", ours), `"Options":{`, `"Options":{"com.docker.network.bridge.gateway_mode_ipv4":"`+strings.Repeat("m", 40)+`",`, 1)))
+	_, err := cl.NetworkEnsure(ctx, long)
+	if msg := strings.TrimPrefix(fmt.Sprint(err), "dockerapi: "); len(msg) > 240 || !strings.HasSuffix(msg, GatewayModeDocs) {
+		t.Errorf("longest message %d bytes: %q", len(msg), msg)
+	}
+}
+
+// A new network asks for the nat mode itself on an engine that knows the option,
+// so a daemon-wide default-network-opts cannot make a fresh install refuse its own
+// network; an older engine gets the body it always got.
+func TestNetworkCreateSetsTheGatewayModeOnlyOnAPI148(t *testing.T) {
+	ctx := context.Background()
+	ours := map[string]string{"serverdock.instance": "abc", "serverdock.project": "3"}
+	create := func(api string, project bool) []byte {
+		created := false
+		c, e := startEngineAPI(t, api, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == "GET" && !created:
+				http.NotFound(w, r)
+			case r.Method == "POST":
+				created = true
+				w.WriteHeader(201)
+				io.WriteString(w, `{"Id":"`+netID+`"}`)
+			case project:
+				io.WriteString(w, projInspectJSON(otherN+"-p3", "10.250.0.0/25", ours, true, ""))
+			default:
+				io.WriteString(w, netInspectJSON(otherN, "10.250.0.0/24", ours))
+			}
+		})
+		var err error
+		if project {
+			_, err = c.ProjectNetworkEnsure(ctx, ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: ours})
+		} else {
+			_, err = c.NetworkEnsure(ctx, NetworkSpec{Name: otherN, Subnet: "10.250.0.0/24", Labels: ours})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range e.reqs {
+			if r.Method == "POST" {
+				return r.Body
+			}
+		}
+		t.Fatal("no create")
+		return nil
+	}
+	const nat = `"com.docker.network.bridge.gateway_mode_ipv4":"nat","com.docker.network.bridge.gateway_mode_ipv6":"nat"`
+	for _, project := range []bool{false, true} {
+		old := string(create("1.45", project))
+		if strings.Contains(old, "gateway_mode") {
+			t.Errorf("project=%v: an engine before API 1.48 got the option: %s", project, old)
+		}
+		newer := string(create("1.48", project))
+		if !strings.Contains(newer, nat) {
+			t.Errorf("project=%v: API 1.48 body lacks the nat mode: %s", project, newer)
+		}
+	}
+	// The pre-28 app network body is exactly what M3a sent.
+	want := `{"Name":"` + otherN + `","Driver":"bridge","IPAM":{"Driver":"default","Config":[{"Subnet":"10.250.0.0/24","IPRange":"10.250.0.192/26","Gateway":"10.250.0.1"}]},"Options":{"com.docker.network.bridge.enable_icc":"false"},"Labels":{"serverdock.instance":"abc","serverdock.project":"3"}}`
+	if got := string(create("1.45", false)); got != want {
+		t.Errorf("the pre-28 app network body changed:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestProjectNetworkLostCreateThenGoneIsAConflict(t *testing.T) {
+	ours := map[string]string{"serverdock.instance": "abc"}
+	c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			w.WriteHeader(409)
+			io.WriteString(w, `{"message":"exists"}`)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	_, err := c.ProjectNetworkEnsure(context.Background(), ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: ours})
+	if !errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "try again") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A 3xx is not followed, so a request header (X-Registry-Auth) goes to one place only.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	auth := "dXNlcjpwdw"
+	var mu sync.Mutex
+	hits := map[string]int{}
+	c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.Path+"|"+r.Header.Get("X-Registry-Auth")]++
+		mu.Unlock()
+		if r.URL.Path == "/images/create" {
+			w.Header().Set("Location", "/elsewhere")
+			w.WriteHeader(307)
+			return
+		}
+		io.WriteString(w, `{"Id":"sha256:`+id64+`"}`)
+	})
+	err := c.ImagePullAuth(context.Background(), "reg.example/app:1", auth, nil)
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 307 {
+		t.Fatalf("%v", err)
+	}
+	if _, err := c.ImageInspect(context.Background(), "reg.example/app:1"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits["/elsewhere|"+auth] != 0 || hits["/elsewhere|"] != 0 || hits["/images/create|"+auth] != 1 {
+		t.Fatalf("%v", hits)
+	}
+}
+
+// A secret is removed while it is whole: not after the text was cleaned (a tab
+// becomes a space) or cut to 256 bytes, and in the forms a JSON body gives it.
+func TestErrorsScrubSecretsBeforeCleaningAndCutting(t *testing.T) {
+	ctx := context.Background()
+	fragmentSurvives := func(text, secret string) (string, bool) {
+		for i := 0; i+4 <= len(secret); i++ {
+			if f := secret[i : i+4]; strings.Contains(text, f) {
+				return f, true
+			}
+		}
+		return "", false
+	}
+	// Passwords that clean, escape or straddle differently.
+	pws := map[string]string{
+		"tab":     "pw\tTAB-secret\tvalue",
+		"quote":   "q\"uote-secret\"-value",
+		"angle":   "<tag>-secret-&-value",
+		"percent": "pct secret/100%value",
+	}
+	for name, pw := range pws {
+		pw := pw
+		t.Run("pull/"+name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"username": "u", "password": pw, "serveraddress": "reg.example"})
+			auth := base64.URLEncoding.EncodeToString(raw)
+			for _, pad := range []int{0, 200, 240, 250, 254} { // the password starts at, and straddles, the 256 cut
+				prefix := strings.Repeat("x", pad)
+				c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+					m, _ := json.Marshal(map[string]string{"message": prefix + "denied for " + pw + " and again " + pw})
+					w.WriteHeader(401)
+					w.Write(m)
+				})
+				err := c.ImagePullAuth(ctx, "reg.example/app:1", auth, nil)
+				if err == nil {
+					t.Fatal("no error")
+				}
+				if f, bad := fragmentSurvives(err.Error(), pw); bad {
+					t.Errorf("pad %d: fragment %q of the password survived: %v", pad, f, err)
+				}
+			}
+		})
+		t.Run("create/"+name, func(t *testing.T) {
+			spec := goodSpec()
+			spec.Env = []string{"SECRET=" + pw}
+			for _, pad := range []int{0, 200, 240, 250, 254} {
+				prefix := strings.Repeat("x", pad)
+				c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+					m, _ := json.Marshal(map[string]string{"message": prefix + "bad env SECRET=" + pw})
+					w.WriteHeader(400)
+					w.Write(m)
+				})
+				_, err := c.ContainerCreate(ctx, "n", spec, okVerify)
+				if err == nil {
+					t.Fatal("no error")
+				}
+				if f, bad := fragmentSurvives(err.Error(), pw); bad {
+					t.Errorf("pad %d: fragment %q of the value survived: %v", pad, f, err)
+				}
+			}
+		})
+	}
+}
+
+// More forms of a registry credential: the "auth" field (user:pass) and its base64,
+// and a password quoted in the progress status that goes to onProgress.
+func TestAuthScrubberCoversTheOtherForms(t *testing.T) {
+	const pw = "p4ss-w0rd-xyz"
+	std := base64.StdEncoding.EncodeToString([]byte("u:" + pw))
+	raw, _ := json.Marshal(map[string]string{"username": "u", "password": pw, "auth": std, "serveraddress": "reg.example"})
+	auth := base64.URLEncoding.EncodeToString(raw)
+	scrub := authScrubber(auth)
+	for _, form := range []string{pw, "u:" + pw, std, strings.TrimRight(std, "="), auth, string(raw), "%22" + pw} {
+		if out := scrub("see " + form + " here"); strings.Contains(out, pw) || strings.Contains(out, std) {
+			t.Errorf("form %q survived: %q", form, out)
+		}
+	}
+	c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"status":"Pulling with `+pw+`"}`+"\r\n"+`{"status":"Status: Image is up to date for x"}`+"\r\n")
+	})
+	var seen []string
+	if err := c.ImagePullAuth(context.Background(), "reg.example/app:1", auth, func(p PullProgress) { seen = append(seen, p.Status) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range seen {
+		if strings.Contains(s, pw) {
+			t.Errorf("a progress status carries the password: %q", s)
 		}
 	}
 }
@@ -599,7 +812,7 @@ func TestInfoParsesVersionsLeniently(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(f.Version, "27.5.1") || strings.Contains(f.Version, "\x1b") ||
-		f.APIVersion != "1.47" || f.MemTotal != 1<<30 || f.NCPU != 2 || f.DockerRootDir != "/var/lib/docker" {
+		f.DaemonAPIVersion != "1.47" || f.MemTotal != 1<<30 || f.NCPU != 2 || f.DockerRootDir != "/var/lib/docker" {
 		t.Errorf("%+v", f)
 	}
 	if pre, known := Pre28(f.Version); !pre || !known {

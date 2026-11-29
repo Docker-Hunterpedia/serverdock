@@ -47,8 +47,14 @@ func (e *engine) count() int { e.mu.Lock(); defer e.mu.Unlock(); return len(e.re
 // handled) and returns a client with a short deadline of 300 ms.
 func startEngine(t *testing.T, h func(w http.ResponseWriter, r *http.Request)) (*Client, *engine) {
 	t.Helper()
+	return startEngineAPI(t, "1.45", h)
+}
+
+// startEngineAPI is startEngine for a daemon that reports API version api.
+func startEngineAPI(t *testing.T, api string, h func(w http.ResponseWriter, r *http.Request)) (*Client, *engine) {
+	t.Helper()
 	e := &engine{h: h}
-	fd := &fakeDocker{api: "1.45"}
+	fd := &fakeDocker{api: api}
 	dir, err := os.MkdirTemp("", "sd")
 	if err != nil {
 		t.Fatal(err)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,15 +16,10 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
-var (
-	fullIDRe   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	createName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
-)
-
 // ValidFullID reports whether id is a full 64-hex container id. Every method
 // that changes a container takes only this form: a name or a short prefix could
 // match a different container than the caller inspected.
-func ValidFullID(id string) bool { return fullIDRe.MatchString(id) }
+func ValidFullID(id string) bool { return isHex64(id) }
 
 // CreateSpec is the container create body. It has only the fields ServerDock
 // is allowed to set (plan 0004, "Policy check"); a field that is not here can't
@@ -123,7 +117,7 @@ func (c *Client) ContainerCreate(ctx context.Context, name string, spec CreateSp
 	if verify == nil {
 		return "", errors.New("dockerapi: create needs a verify function")
 	}
-	if !createName.MatchString(name) {
+	if !isName(name, 128) {
 		return "", errors.New("dockerapi: invalid container name")
 	}
 	body, err := spec.Marshal()
@@ -142,7 +136,7 @@ func (c *Client) ContainerCreate(ctx context.Context, name string, spec CreateSp
 		return "", err
 	}
 	if st != http.StatusCreated {
-		return "", scrubError(newAPIError("container create", st, []byte(scrub(string(resp)))), scrub)
+		return "", newAPIErrorScrub("container create", st, resp, scrub)
 	}
 	var r struct{ Id string }
 	if err := json.Unmarshal(resp, &r); err != nil || !ValidFullID(r.Id) {
@@ -460,23 +454,14 @@ func (c *Client) ContainerPorts(ctx context.Context) ([]PublishingContainer, err
 const minScrubLen = 4
 
 // envScrubber returns a function that removes every value of the NAME=value
-// entries from a text, so an error from the daemon or a policy check never
-// carries an env value.
+// entries (in every form it can take in a text, see secretForms) from a text, so
+// an error from the daemon or a policy check never carries an env value.
 func envScrubber(env []string) func(string) string {
 	var vals []string
 	for _, kv := range env {
-		if _, v, ok := strings.Cut(kv, "="); ok && len(v) >= minScrubLen {
+		if _, v, ok := strings.Cut(kv, "="); ok {
 			vals = append(vals, v)
 		}
 	}
-	if len(vals) == 0 {
-		return func(s string) string { return s }
-	}
-	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
-	return func(s string) string {
-		for _, v := range vals {
-			s = strings.ReplaceAll(s, v, "[redacted]")
-		}
-		return s
-	}
+	return scrubberFor(vals)
 }

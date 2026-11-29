@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -40,8 +39,6 @@ func validRef(ref string) bool {
 	return ref[0] != '/' && ref[0] != '-'
 }
 
-var digestRefRe = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
-
 // validPullRef is validRef plus the rule that a pull names exactly one image: a
 // ref with no tag and no digest makes the daemon pull every tag of the
 // repository. The last path segment must carry ":tag" (a registry port such as
@@ -53,7 +50,7 @@ func validPullRef(ref string) bool {
 		return false
 	}
 	if strings.Contains(ref, "@") {
-		return digestRefRe.MatchString(ref) && strings.Count(ref, "@") == 1
+		return endsWithDigest(ref) && strings.Count(ref, "@") == 1
 	}
 	last := ref[strings.LastIndex(ref, "/")+1:]
 	_, tag, ok := strings.Cut(last, ":")
@@ -117,8 +114,10 @@ func validRegistryAuth(auth string) bool {
 }
 
 // authScrubber returns a function that removes everything derived from auth
-// from a text: the header value (with and without padding), its decoded JSON
-// and the password inside it. It never returns the auth itself.
+// from a text: the header value (with and without padding), its decoded JSON,
+// the password and tokens in it, the decoded "auth" field (user:pass) and its
+// standard base64, each in the forms of secretForms. It never returns the auth
+// itself.
 func authScrubber(auth string) func(string) string {
 	if auth == "" {
 		return func(s string) string { return s }
@@ -127,6 +126,7 @@ func authScrubber(auth string) func(string) string {
 	if raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(auth, "=")); err == nil {
 		vals = append(vals, string(raw))
 		var cred struct {
+			Username      string `json:"username"`
 			Password      string `json:"password"`
 			IdentityToken string `json:"identitytoken"`
 			RegistryToken string `json:"registrytoken"`
@@ -134,18 +134,25 @@ func authScrubber(auth string) func(string) string {
 		}
 		if json.Unmarshal(raw, &cred) == nil {
 			vals = append(vals, cred.Password, cred.IdentityToken, cred.RegistryToken, cred.Auth)
-		}
-	}
-	// Longest first, so a value that contains another is replaced whole.
-	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
-	return func(s string) string {
-		for _, v := range vals {
-			if v != "" {
-				s = strings.ReplaceAll(s, v, "[redacted]")
+			if cred.Password != "" {
+				up := cred.Username + ":" + cred.Password
+				vals = append(vals, up, base64.StdEncoding.EncodeToString([]byte(up)), base64.RawStdEncoding.EncodeToString([]byte(up)),
+					base64.URLEncoding.EncodeToString([]byte(up)))
+			}
+			if cred.Auth != "" {
+				for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+					if d, err := enc.DecodeString(cred.Auth); err == nil {
+						vals = append(vals, string(d))
+						if _, pw, ok := strings.Cut(string(d), ":"); ok {
+							vals = append(vals, pw)
+						}
+						break
+					}
+				}
 			}
 		}
-		return s
 	}
+	return scrubberFor(vals)
 }
 
 // ImagePullAuth is ImagePull with an optional X-Registry-Auth value (base64url
@@ -213,7 +220,7 @@ func (c *Client) ImagePullAuth(ctx context.Context, ref, auth string, onProgress
 			}
 			return &PullError{Msg: agent.CleanText(msg, maxErrMsg)}
 		}
-		p.Status = agent.CleanText(m.Status, maxErrMsg)
+		p.Status = agent.CleanText(scrub(m.Status), maxErrMsg)
 		switch {
 		case strings.HasPrefix(m.Status, "Status: Downloaded newer image for "),
 			strings.HasPrefix(m.Status, "Status: Image is up to date for "):
@@ -286,8 +293,6 @@ const (
 	maxImageText = 256 // bytes kept per entry
 )
 
-var imageIDRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
 // ImageInspect inspects an image by reference or id.
 func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error) {
 	if !validRef(ref) {
@@ -312,7 +317,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 	if err := json.Unmarshal(body, &r); err != nil {
 		return ImageInfo{}, fmt.Errorf("dockerapi: image inspect: %w", err)
 	}
-	if !imageIDRe.MatchString(r.ID) {
+	if !isImageID(r.ID) {
 		return ImageInfo{}, errors.New("dockerapi: image inspect: bad image id")
 	}
 	info := ImageInfo{ID: r.ID, RepoDigests: capList(r.RepoDigests)}

@@ -70,7 +70,10 @@ func New(socket string) *Client {
 		MaxIdleConns:    1,
 		IdleConnTimeout: 0,
 	}
-	return &Client{hc: &http.Client{Transport: tr}, short: DefaultCallTimeout, slack: stopMargin}
+	// A redirect is never followed: the daemon does not redirect, and a followed
+	// one could carry a request header (X-Registry-Auth) to another place.
+	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &Client{hc: hc, short: DefaultCallTimeout, slack: stopMargin}
 }
 
 // Close releases the client's idle connections. In-flight calls are not
@@ -263,10 +266,7 @@ func (c *Client) streamWith(ctx context.Context, method, path string, reqBody []
 		bt.Stop()
 		resp.Body.Close()
 		cancel()
-		if scrub != nil {
-			body = []byte(scrub(string(body)))
-		}
-		return nil, newAPIError(path, resp.StatusCode, body)
+		return nil, newAPIErrorScrub(path, resp.StatusCode, body, scrub)
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
@@ -419,11 +419,13 @@ func (c *Client) DataRoot(ctx context.Context) (string, error) {
 // HostFacts is what the control plane keeps about the Docker host (in memory):
 // the engine, its API, memory, CPUs and data root.
 type HostFacts struct {
-	Version       string // the engine's version string, cleaned and capped (never parsed here)
-	APIVersion    string // the daemon's own API version
-	MemTotal      int64  // bytes
-	NCPU          int
-	DockerRootDir string
+	Version string // the engine's version string, cleaned and capped (never parsed here)
+	// DaemonAPIVersion is the newest API the daemon supports (/version ApiVersion),
+	// not the version the client negotiated (NegotiatedAPI).
+	DaemonAPIVersion string
+	MemTotal         int64 // bytes
+	NCPU             int
+	DockerRootDir    string
 }
 
 // Facts reads /version and /info. It does not change what Info returns.
@@ -458,11 +460,11 @@ func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
 		return HostFacts{}, fmt.Errorf("dockerapi: info: %w", err)
 	}
 	return HostFacts{
-		Version:       agent.CleanText(v.Version, 64),
-		APIVersion:    agent.CleanText(v.APIVersion, 16),
-		MemTotal:      max(i.MemTotal, 0),
-		NCPU:          max(i.NCPU, 0),
-		DockerRootDir: agent.CleanText(i.DockerRootDir, 512),
+		Version:          agent.CleanText(v.Version, 64),
+		DaemonAPIVersion: agent.CleanText(v.APIVersion, 16),
+		MemTotal:         max(i.MemTotal, 0),
+		NCPU:             max(i.NCPU, 0),
+		DockerRootDir:    agent.CleanText(i.DockerRootDir, 512),
 	}, nil
 }
 

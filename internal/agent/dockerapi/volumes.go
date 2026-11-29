@@ -7,12 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
-
-var volumeNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 // VolumeInfo is a volume as ServerDock sees it. Only the fields an ownership
 // and settings check needs are kept; the mountpoint is never read.
@@ -33,7 +30,7 @@ type VolumeInfo struct {
 // check the existing volume is theirs. A name that exists with another driver is
 // ErrConflict. Labels are required: an unlabelled volume has no owner.
 func (c *Client) VolumeCreate(ctx context.Context, name string, labels map[string]string) (VolumeInfo, error) {
-	if !volumeNameRe.MatchString(name) {
+	if !isName(name, 128) {
 		return VolumeInfo{}, errors.New("dockerapi: invalid volume name")
 	}
 	if len(labels) == 0 {
@@ -56,7 +53,7 @@ func (c *Client) VolumeCreate(ctx context.Context, name string, labels map[strin
 
 // VolumeInspect inspects a volume by exact name. A missing volume is ErrNotFound.
 func (c *Client) VolumeInspect(ctx context.Context, name string) (VolumeInfo, error) {
-	if !volumeNameRe.MatchString(name) {
+	if !isName(name, 128) {
 		return VolumeInfo{}, errors.New("dockerapi: invalid volume name")
 	}
 	st, body, err := c.call(ctx, c.short, http.MethodGet, "/volumes/"+url.PathEscape(name), nil)
@@ -90,7 +87,7 @@ func decodeVolume(op, name string, body []byte) (VolumeInfo, error) {
 // ErrConflict; a missing one is ErrNotFound. The caller has already inspected the
 // volume and checked that it is ServerDock's own and belongs to the service.
 func (c *Client) VolumeRemove(ctx context.Context, name string) error {
-	if !volumeNameRe.MatchString(name) {
+	if !isName(name, 128) {
 		return errors.New("dockerapi: invalid volume name")
 	}
 	st, body, err := c.call(ctx, c.short, http.MethodDelete, "/volumes/"+url.PathEscape(name)+"?force=0", nil)

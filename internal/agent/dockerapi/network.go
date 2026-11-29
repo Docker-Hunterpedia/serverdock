@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -34,8 +33,6 @@ var ErrSubnetMismatch = errors.New("dockerapi: the network exists with another s
 // ErrInvalidSubnet is a subnet NetworkEnsure refuses before asking Docker.
 var ErrInvalidSubnet = errors.New("dockerapi: subnet must be a canonical IPv4 CIDR from /16 to /26")
 
-var networkNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
-
 // NetworkSpec describes the app network.
 type NetworkSpec struct {
 	Name   string
@@ -56,7 +53,9 @@ type NetworkInfo struct {
 	// GatewayModeIPv4 and GatewayModeIPv6 are the com.docker.network.bridge.
 	// gateway_mode_* options ("" when unset, which Docker treats as nat).
 	GatewayModeIPv4, GatewayModeIPv6 string
-	Labels                           map[string]string
+	// EnableIPv6 is the network's EnableIPv6 flag.
+	EnableIPv6 bool
+	Labels     map[string]string
 	// Used maps the address of every connected endpoint to the container id.
 	// Docker lists only connected endpoints, so a stopped container is absent.
 	Used map[string]string
@@ -88,7 +87,7 @@ func DynamicRange(subnet string) (netip.Prefix, error) {
 // set to the top quarter so a hand-attached container never takes an address
 // ServerDock allocates, and inter-container traffic off.
 func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkInfo, error) {
-	if !networkNameRe.MatchString(spec.Name) {
+	if !isName(spec.Name, 64) {
 		return NetworkInfo{}, errors.New("dockerapi: invalid network name")
 	}
 	if len(spec.Labels) == 0 {
@@ -111,7 +110,7 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		if info.Subnet != spec.Subnet {
 			return NetworkInfo{}, fmt.Errorf("%w (%s, asked for %s)", ErrSubnetMismatch, info.Subnet, spec.Subnet)
 		}
-		if err := checkGatewayMode(info, natRecovery(spec)); err != nil {
+		if err := checkGatewayMode(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
 		switch {
@@ -136,7 +135,7 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		IPAM: createIPAM{Driver: "default", Config: []createIPAMConfig{
 			{Subnet: spec.Subnet, IPRange: rng.String(), Gateway: gw.String()},
 		}},
-		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
+		Options: c.gatewayModeOptions(map[string]string{"com.docker.network.bridge.enable_icc": "false"}),
 		Labels:  spec.Labels,
 	})
 	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/networks/create", body)
@@ -145,7 +144,7 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 	}
 	if err := statusErr("network create", st, resp, http.StatusCreated); err != nil {
 		if errors.Is(err, ErrConflict) { // created by someone else in between
-			return check()
+			return afterLostCreate(check())
 		}
 		var ae *APIError
 		if errors.As(err, &ae) && ae.Status == http.StatusForbidden && strings.Contains(strings.ToLower(ae.Msg), "overlap") {
@@ -179,7 +178,7 @@ type createIPAMConfig struct {
 // NetworkInspect inspects a network by name. A missing network is ErrNotFound.
 // Only the first IPv4 IPAM entry is read.
 func (c *Client) NetworkInspect(ctx context.Context, name string) (NetworkInfo, error) {
-	if !networkNameRe.MatchString(name) {
+	if !isName(name, 64) {
 		return NetworkInfo{}, errors.New("dockerapi: invalid network name")
 	}
 	st, body, err := c.call(ctx, c.short, http.MethodGet, "/networks/"+url.PathEscape(name), nil)
@@ -190,13 +189,14 @@ func (c *Client) NetworkInspect(ctx context.Context, name string) (NetworkInfo, 
 		return NetworkInfo{}, err
 	}
 	var r struct {
-		Id       string
-		Name     string
-		Driver   string
-		Internal bool
-		Options  map[string]string
-		Labels   map[string]string
-		IPAM     struct {
+		Id         string
+		Name       string
+		Driver     string
+		Internal   bool
+		EnableIPv6 bool
+		Options    map[string]string
+		Labels     map[string]string
+		IPAM       struct {
 			Config []struct{ Subnet, IPRange, Gateway string }
 		}
 		Containers map[string]struct{ IPv4Address string }
@@ -207,7 +207,7 @@ func (c *Client) NetworkInspect(ctx context.Context, name string) (NetworkInfo, 
 	if r.Name != name { // Docker also matches id prefixes
 		return NetworkInfo{}, &APIError{Op: "network inspect", Status: http.StatusNotFound}
 	}
-	info := NetworkInfo{ID: r.Id, Driver: r.Driver, ICC: r.Options["com.docker.network.bridge.enable_icc"], Internal: r.Internal, Labels: r.Labels, Used: map[string]string{},
+	info := NetworkInfo{ID: r.Id, Driver: r.Driver, ICC: r.Options["com.docker.network.bridge.enable_icc"], Internal: r.Internal, EnableIPv6: r.EnableIPv6, Labels: r.Labels, Used: map[string]string{},
 		GatewayModeIPv4: r.Options[optGatewayModeIPv4], GatewayModeIPv6: r.Options[optGatewayModeIPv6]}
 	for _, cfg := range r.IPAM.Config {
 		if p, err := netip.ParsePrefix(cfg.Subnet); err == nil && p.Addr().Is4() {
@@ -292,31 +292,57 @@ const (
 // container's unpublished ports, which ServerDock's isolation relies on.
 func natOK(mode string) bool { return mode == "" || mode == "nat" }
 
-// natRecovery builds the recovery text for an app network (the M3a network)
-// whose gateway mode was changed. It means downtime, so it says so.
-func natRecovery(spec NetworkSpec) string {
-	inst := agent.CleanText(spec.Labels["serverdock.instance"], 64)
-	if inst == "" {
-		inst = "<id>"
-	}
-	return "Recovery, which means app downtime: " +
-		"1. stop ServerDock; " +
-		"2. docker rm -f $(docker ps -aq --filter label=serverdock.instance=" + inst + "); " +
-		"3. docker network rm " + spec.Name + "; " +
-		"4. start ServerDock, which recreates the network with the recorded subnet; " +
-		"5. redeploy each service. " +
-		"New deploys are refused until then; running apps keep serving until step 2"
+// ErrGatewayMode is a network whose gateway mode is not nat. It is an
+// ErrNetworkSettings too (errors.Is matches both).
+var ErrGatewayMode = errors.New("dockerapi: the network's gateway mode is not nat")
+
+// GatewayModeDocs is where the recovery steps for ErrGatewayMode are written.
+const GatewayModeDocs = "docs/architecture.md#gateway-mode-recovery"
+
+type gatewayModeError struct{ msg string }
+
+func (e *gatewayModeError) Error() string { return e.msg }
+func (e *gatewayModeError) Is(target error) bool {
+	return target == ErrGatewayMode || target == ErrNetworkSettings
 }
 
-// checkGatewayMode refuses a network whose gateway mode is not nat.
-func checkGatewayMode(info NetworkInfo, recovery string) error {
-	for _, m := range []struct{ opt, mode string }{{"gateway_mode_ipv4", info.GatewayModeIPv4}, {"gateway_mode_ipv6", info.GatewayModeIPv6}} {
+// checkGatewayMode refuses a network whose gateway mode is not nat. The text is
+// short on purpose: it is cut to 512 bytes on the wire and to 240 in a boot
+// reason, so it names the network, the option and its value, the exposure and
+// the docs anchor that holds the recovery steps. The IPv6 mode is ignored on a
+// network that has IPv6 off.
+func checkGatewayMode(name string, info NetworkInfo) error {
+	modes := []struct{ opt, mode string }{{"gateway_mode_ipv4", info.GatewayModeIPv4}}
+	if info.EnableIPv6 {
+		modes = append(modes, struct{ opt, mode string }{"gateway_mode_ipv6", info.GatewayModeIPv6})
+	}
+	for _, m := range modes {
 		if !natOK(m.mode) {
-			return fmt.Errorf("%w: %s is %q, not nat, so unpublished container ports may be reachable from the LAN. %s",
-				ErrNetworkSettings, m.opt, agent.CleanText(m.mode, 32), recovery)
+			return &gatewayModeError{fmt.Sprintf("dockerapi: network %s: %s is %q, not nat; unpublished ports may be reachable from the LAN. Steps: %s",
+				agent.CleanText(name, 64), m.opt, agent.CleanText(m.mode, 24), GatewayModeDocs)}
 		}
 	}
 	return nil
+}
+
+// gatewayModeOptions are the options a new network is created with on an engine
+// that knows them (API 1.48, Engine 28.0), so a daemon-wide default-network-opts
+// cannot give a new network another mode. Older engines get no new option.
+func (c *Client) gatewayModeOptions(opts map[string]string) map[string]string {
+	if v := c.NegotiatedAPI(); v != "" && !apiLess(v, "1.48") {
+		opts[optGatewayModeIPv4] = "nat"
+		opts[optGatewayModeIPv6] = "nat"
+	}
+	return opts
+}
+
+// afterLostCreate re-inspects after a create that answered 409. A network that
+// is gone again is a changed network, not a missing one.
+func afterLostCreate(info NetworkInfo, err error) (NetworkInfo, error) {
+	if errors.Is(err, ErrNotFound) {
+		return NetworkInfo{}, fmt.Errorf("%w: the network changed while it was being created; try again", ErrConflict)
+	}
+	return info, err
 }
 
 // ProjectNetworkSpec describes a project's internal network.
@@ -334,7 +360,7 @@ type ProjectNetworkSpec struct {
 // (ErrSubnetMismatch), be an internal bridge and have a gateway mode of nat or
 // none (ErrNetworkSettings); it is never recreated or changed.
 func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSpec) (NetworkInfo, error) {
-	if !networkNameRe.MatchString(spec.Name) {
+	if !isName(spec.Name, 64) {
 		return NetworkInfo{}, errors.New("dockerapi: invalid network name")
 	}
 	if len(spec.Labels) == 0 {
@@ -356,7 +382,7 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 		if info.Subnet != spec.Subnet {
 			return NetworkInfo{}, fmt.Errorf("%w (%s, asked for %s)", ErrSubnetMismatch, info.Subnet, spec.Subnet)
 		}
-		if err := checkGatewayMode(info, "Remove the project's containers and the network "+spec.Name+" and deploy again (this means downtime for the project's services)"); err != nil {
+		if err := checkGatewayMode(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
 		switch {
@@ -375,7 +401,7 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 		Name:     spec.Name,
 		Driver:   "bridge",
 		IPAM:     createIPAM{Driver: "default", Config: []createIPAMConfig{{Subnet: spec.Subnet}}},
-		Options:  map[string]string{},
+		Options:  c.gatewayModeOptions(map[string]string{}),
 		Labels:   spec.Labels,
 		Internal: true,
 	})
@@ -385,7 +411,7 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 	}
 	if err := statusErr("network create", st, resp, http.StatusCreated); err != nil {
 		if errors.Is(err, ErrConflict) { // created by someone else in between
-			return check()
+			return afterLostCreate(check())
 		}
 		var ae *APIError
 		if errors.As(err, &ae) && ae.Status == http.StatusForbidden && strings.Contains(strings.ToLower(ae.Msg), "overlap") {
@@ -397,7 +423,9 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 }
 
 // NetworkRemove removes a network by exact name, never forced (the Engine API
-// has no force for networks: a network with connected endpoints is ErrConflict).
+// has no force for networks). A network that still has endpoints is ErrConflict:
+// the Engine answers 403 "has active endpoints", and that is mapped here with
+// its message kept (still an *APIError with status 403).
 // The name is inspected first and the removal goes by the full id, because
 // Docker also matches an id prefix: a name that looks like one must not remove
 // another network. A missing network is ErrNotFound. The caller checks that the
@@ -414,9 +442,19 @@ func (c *Client) NetworkRemove(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	return statusErr("network remove", st, body, http.StatusNoContent)
+	err = statusErr("network remove", st, body, http.StatusNoContent)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == http.StatusForbidden && strings.Contains(ae.Msg, "active endpoints") {
+		return &inUseError{ae}
+	}
+	return err
 }
 
-var networkIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+// inUseError is a network removal the Engine refused with 403 because endpoints
+// are still connected. It matches ErrConflict and unwraps to the *APIError.
+type inUseError struct{ *APIError }
 
-func validNetworkID(id string) bool { return networkIDRe.MatchString(id) }
+func (e *inUseError) Unwrap() error        { return e.APIError }
+func (e *inUseError) Is(target error) bool { return target == ErrConflict }
+
+func validNetworkID(id string) bool { return isHex64(id) }
