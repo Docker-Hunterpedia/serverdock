@@ -285,3 +285,22 @@ pre code { overflow-wrap: normal; }
 .ext::after { content: "\2197"; content: "\2197" / ""; margin-inline-start: 0.15em; font-size: 0.85em; }
 .doc ul[role="list"]:has(> li > .task-mark) { list-style: none; padding-inline-start: 1.25rem; }
 .table-region caption.sr-only { padding: 0; }
+
+/* Home and Features (plan 0014 step 4) */
+.hero { display: grid; gap: 1.5rem; align-items: start; margin-block-end: 1rem; }
+@media (min-width: 60rem) { .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); } }
+.hero-title { font-size: clamp(1.75rem, 6vw, 2.75rem); margin-block: 0 0.75rem; color: var(--accent-text); }
+.eyebrow { margin: 0 0 0.25rem; font-weight: 700; color: var(--muted); }
+.block-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.hero-shot .screen { margin: 0; }
+.lead { font-size: 1.1rem; max-width: 40rem; }
+section > h2 { margin-block-start: 2rem; }
+.pipeline { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; margin-block: 1rem; list-style: none; counter-reset: step; }
+.pipeline li { counter-increment: step; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); }
+.pipeline li::before { content: counter(step) "."; content: counter(step) "." / ""; color: var(--accent-text); font-weight: 800; }
+.today, .planned { padding-inline-start: 0; list-style: none; display: grid; gap: 0.5rem; }
+.tag { display: inline-block; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 999px; color: var(--warn-text); font-size: 0.8rem; font-weight: 700; }
+.card .screen { margin-block: 0.75rem; }
+.closing { margin-block-start: 2.5rem; }
+@media (forced-colors: active) { .pipeline li, .tag { border: 1px solid CanvasText; } }
+.hero-text h2 { margin-block-start: 1.5rem; }

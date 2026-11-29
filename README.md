@@ -55,7 +55,7 @@ Built and tested in milestones M1 to M3a:
 
 - **First run over HTTPS**: setup token, admin account with TOTP and recovery codes, sessions, and API tokens that must expire.
 - **Deploy from a container image**: blue-green or stop-first, a health gate, automatic rollback when the health check fails, one-click rollback to an earlier deploy, redeploy and restart.
-- **Public ports** through the embedded Caddy proxy, switched without a reload.
+- **Public ports** through the embedded Caddy proxy. A deploy switches traffic without a proxy reload; adding or changing a port does reload it.
 - **Recovery after crashes**: a reconciler that settles interrupted deploys and cleans up leftover containers.
 - **Deploy logs and live progress**, with terminal-control characters removed.
 - **Delete** that needs fresh 2FA and the service name typed out.
