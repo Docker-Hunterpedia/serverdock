@@ -51,6 +51,27 @@ Playwright with `@axe-core/playwright` runs against `site/scripts/serve.mjs`, wh
 
 A 1 GB VPS check is not relevant: nothing runs on the user's server.
 
+## After-deploy checks (step 6; need the live deploy)
+
+**Result: PENDING.** None of these has been run. They can only be checked once the `deploy` job has succeeded on `main` and the custom domain is attached. Record the commit, the date and the tester; never mark a row done without both. This is AI-written and has not been confirmed by the maintainer.
+
+| # | Check | Tool | Date | Result | Sign-off |
+|---|---|---|---|---|---|
+| D1 | `curl -sI https://serverdock.oday-bakkour.com/` shows every header in `site/public/_headers` for `/*`: Content-Security-Policy, Referrer-Policy, X-Content-Type-Options, Permissions-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, X-Frame-Options, Strict-Transport-Security. Repeat for `/docs/security/`, `/404` and a missing path | curl | | | |
+| D2 | The same on `https://serverdock.pages.dev/`, and the same on a preview hostname (`<id>.serverdock.pages.dev`) | curl | | | |
+| D3 | `X-Robots-Tag: noindex` is present on the `*.pages.dev` hostnames and **absent** on the custom domain | curl | | | |
+| D4 | `/_astro/*` has `Cache-Control: public, max-age=31536000, immutable`; HTML does not | curl | | | |
+| D5 | `https://serverdock.oday-bakkour.com/.well-known/security.txt` is served, and `/_worker.js`, `/_routes.json` and `/functions/` are 404 | curl | | | |
+| D6 | The canonical URL of Home, Features, Benchmarks, a doc page and `/docs/roadmap/` (canonical to `/roadmap/`) uses `https://serverdock.oday-bakkour.com`, and `sitemap` and `robots.txt` use the same host | curl, view source | | | |
+| D7 | Zero CSP violations in the console on every page type on the custom domain. **Known exception (Q5):** the zone keeps JavaScript detections on, so Cloudflare injects a script that the CSP blocks. That one console message is recorded as known and harmless; any other violation fails the check | Chrome DevTools | | | |
+| D8 | Email Obfuscation is off for this hostname: no `/cdn-cgi/l/email-protection` rewriting of any address on the page | curl, view source | | | |
+| D9 | Ordering: two quick pushes to `main` that each touch `site/` both build; their deploys run one after the other in `site-deploy-main`; at the end the newer commit is live (the deployment's commit hash matches) | GitHub Actions, Cloudflare dashboard | | | |
+| D10 | Ordering: a site push followed by a non-site push to `main` still deploys the site change | GitHub Actions | | | |
+| D11 | A failing `e2e` shard (or a WebKit failure on `main`) stops the deploy: the `deploy` job is skipped, and the last good version stays live | GitHub Actions (for example a throwaway branch run through `workflow_dispatch` does not deploy; use a deliberate failing commit on a test repository fork) | | | |
+| D12 | `workflow_dispatch` on a branch other than `main` builds and does not deploy | GitHub Actions | | | |
+| D13 | The deploy job's step summary reads "deployed ..." after a good run, and "deploy failed ..." after a failed one | GitHub Actions | | | |
+| D14 | The README site link opens the live site | Browser | | | |
+
 ## Results
 
 Record the commit, the date and the tester for each row above, and attach screenshots for rows 9 and 10.

@@ -1,0 +1,27 @@
+# 0013 — Public website: Astro static site on Cloudflare Pages, deployed from Actions
+
+**Status:** accepted · **Date:** 2026-11-29 · AI-written; the maintainer has not confirmed this text. Plan: [0014](../plans/0014-public-website.md).
+
+**Context.** ServerDock needs a public site that tells the truth about a pre-release product: a home page, the feature list, the benchmark evidence and the docs, rendered from the same Markdown that lives in this repo. The site must follow the product's own promises: small, fast, no tracking, no client JavaScript, and usable with a keyboard and a screen reader. It must not become a second thing to keep in sync by hand, and it must not hold secrets or weaken the repository's security.
+
+**Decision.**
+1. **Astro, static output, no client JavaScript.** `site/` is a separate npm project, not embedded in the binary and not benched. The docs pages are built from an explicit allowlist of repo Markdown files (`site/src/docs.config.ts`); anything not listed is not published. Links, anchors and images are checked at build time; a broken one fails the build.
+2. **Cloudflare Pages, Direct Upload.** The project `serverdock` has the production branch `main`; the custom domain is `serverdock.oday-bakkour.com`. A static `_headers` file sets a strict CSP (`default-src 'none'`, no script) and the other security headers, and marks `*.pages.dev` hostnames `noindex` so only the custom domain is indexed. The site uses no Pages Functions and no `_worker.js`.
+3. **Deploy from GitHub Actions, from `main` only.** The `deploy` job in `.github/workflows/site.yml` needs both `build` and every `e2e` shard, so a failing test, an accessibility violation or a WebKit failure stops it. The build job has no secrets. The deploy job runs the build's own artifact (not a rebuild), re-checks it with `gates.mjs --dist-only`, and then runs `wrangler pages deploy`. It is not a required check, because a path-filtered required check that is skipped would block merges; a broken site only stops the deploy, and the last good version stays live.
+4. **Token controls.**
+   - The Cloudflare API token is an account token with only Pages Write, expires after 90 days, and is stored as a secret of the GitHub environment `production`, which only `main` may deploy to (no tag rules). A required reviewer on the environment is recommended.
+   - It reaches exactly one step, the wrangler step, as step-level `env`. The job has `permissions: {}` and a sparse checkout of only `site/deploy/` and `site/scripts/gates.mjs`, with `persist-credentials: false`.
+   - Wrangler is the only dependency of the job. It is pinned to an exact version in its own lockfile (`site/deploy/`), installed with `npm ci --ignore-scripts` before the token exists, and was at least two weeks old when pinned. `WRANGLER_SEND_METRICS` is `false`. `site/deploy/`, `gates.mjs`, `_headers` and the docs allowlist are in CODEOWNERS; Dependabot updates the lockfile weekly.
+   - Deploys share one concurrency group, `site-deploy-main`, that never cancels: they queue, and the newest commit is the last to deploy.
+   - The job summary says "deployed" only after wrangler exits 0.
+5. **Same Cloudflare account as the zone (accepted risk).** The `oday-bakkour.com` zone is in the account that also serves the maintainer's other Pages sites, so a Pages-write token could deploy to, or change, those projects. The maintainer chose this knowingly (plan 0014, Q3) rather than a dedicated account. The controls above (a narrow token, one step, the isolated lockfile, an environment limited to `main`, a 90-day expiry) are what limit it. Moving the project to a dedicated account later means a new token and a DNS-only CNAME in the zone; nothing else changes.
+6. **JavaScript detections stays on for the zone (Q5).** Cloudflare injects a script that the site's CSP blocks. That one console message is recorded as a known, harmless exception in the launch checklist; every other CSP violation fails it. Email Obfuscation is turned off for this hostname only, by a Configuration Rule.
+7. **CI scope.** `site/` is excluded from the bench and integration trigger (`bench-needed.sh`, `ci-scope.sh`), but a `.go` file anywhere still counts, and `.github/workflows/site.yml` is not excluded, so changing the workflow still runs the bench.
+
+**Consequences.**
+- The site costs the product nothing at run time: no server, no embedded files, no change to the idle numbers. It costs CI minutes on `site/` and `docs/` changes.
+- Publishing is automatic on merge to `main`, so the build gates and the end-to-end tests are the only review of a site change after merge. The token-holding path is small enough to review in one file.
+- Every 90 days the token must be rotated by hand; an expired token makes the deploy fail visibly (the job reads "failed"), and the old site stays up. A `workflow_dispatch` on `main` redeploys after a rotation.
+- The accepted same-account risk stays until the maintainer moves the project; it is recorded here so it is a decision, not an oversight.
+- Docs pages are published twice in one case (`/roadmap/` and `/docs/roadmap/`, the second canonical to the first). The phase chart in the roadmap is a drawn image and can go stale; the page says so.
+- If Cloudflare Pages stops fitting (limits, pricing, a policy change), the output is plain static files and moves to any static host; only the `deploy` job and `_headers` handling change.
