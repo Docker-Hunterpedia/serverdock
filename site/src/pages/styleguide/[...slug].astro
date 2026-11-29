@@ -2,12 +2,12 @@
 // Built only in test builds (SITE_STYLEGUIDE=1). Shows every component, including the focus
 // ring, summaries, the skip link and a scrolling table. A production build has no /styleguide/.
 import Base from '../../layouts/Base.astro';
-import Card from '../../components/Card.astro';
-import Chip from '../../components/Chip.astro';
+import FeatureCard from '../../components/FeatureCard.astro';
+import PreviewBadge from '../../components/PreviewBadge.astro';
+import WireframeFigure from '../../components/WireframeFigure.astro';
 import Callout from '../../components/Callout.astro';
 import Evidence from '../../components/Evidence.astro';
 import Stages from '../../components/Stages.astro';
-import Meter from '../../components/Meter.astro';
 import TableRegion from '../../components/TableRegion.astro';
 import DocsNav from '../../components/DocsNav.astro';
 import Toc from '../../components/Toc.astro';
@@ -33,20 +33,29 @@ const docs = [
 	<DocsNav slot="sidebar" items={docs} current="/styleguide/" />
 	<h1>Styleguide</h1>
 	<p>This page exists in test builds only. A <a href="/">link in running text</a> sits here.</p>
-	<Screen screen={fixture('styleguide-desktop', 'desktop', 'Styleguide fixture: a desktop frame with its badge, caption and full-size link.')} eager />
-	<Toc items={[{ href: '#chips', label: 'Chips' }, { href: '#cards', label: 'Cards' }, { href: '#callouts', label: 'Callouts' }, { href: '#stages', label: 'Deploy stages' }, { href: '#meter', label: 'Meter' }, { href: '#table', label: 'Table' }, { href: '#code', label: 'Code' }, { href: '#screens', label: 'Screenshots' }]} />
+	<Screen screen={fixture('styleguide-desktop', 'desktop', 'Styleguide fixture: a desktop frame with its badge, caption and full-size link.')} eager frame="window" path="serverdock / demo / api / deploy #7" />
+	<Toc items={[{ href: '#buttons', label: 'Buttons and pill' }, { href: '#band', label: 'Number band' }, { href: '#cards', label: 'Feature cards' }, { href: '#callouts', label: 'Callouts' }, { href: '#stages', label: 'Deploy stages' }, { href: '#table', label: 'Table' }, { href: '#code', label: 'Code' }, { href: '#screens', label: 'Screenshots' }, { href: '#wireframes', label: 'Wireframes' }]} />
 
-	<h2 id="chips">Chips</h2>
-	<ul class="chips">
-		<li><Chip href="/benchmarks/"><b>54 MB</b> idle RAM: see benchmarks</Chip></li>
-		<li><Chip href="/roadmap/">Pre-release: see roadmap</Chip></li>
+	<h2 id="buttons">Buttons and pill</h2>
+	<p class="pill-status"><span class="dot-amber" aria-hidden="true"></span>Pre-release · Phase 1 · not ready for production yet</p>
+	<div class="cta">
+		<a class="btn btn-primary" href="/docs/">Read the docs</a>
+		<a class="btn btn-secondary" href="/benchmarks/">See the benchmarks</a>
+	</div>
+
+	<h2 id="band">Number band</h2>
+	<ul class="band" role="list">
+		<li><p><strong class="stat">54&nbsp;MB</strong> <span>idle RAM: panel, agent and proxy</span></p></li>
+		<li><p><strong class="stat">0.00%</strong> <span>idle CPU</span></p></li>
+		<li><p><strong class="stat">0</strong> <span>failed requests in blue-green deploys under load, 3 of 3 runs</span></p></li>
+		<li><p><strong class="stat">20</strong> <span>crash points tested across blue-green and stop-first deploys; each recovers</span></p></li>
 	</ul>
 
-	<h2 id="cards">Cards</h2>
-	<div class="cards">
-		<Card heading="Light"><p>Small footprint on a 1 GB VPS.</p><Evidence href="/benchmarks/" subject="Light" /></Card>
-		<Card heading="Honest"><p>State is reported only when the work finishes.</p><Evidence href={`${REPO}/blob/main/README.md`} subject="Honest" external /></Card>
-	</div>
+	<h2 id="cards">Feature cards</h2>
+	<ul class="features" role="list">
+		<FeatureCard icon="deploy" title="Blue-green deploys" subject="blue-green deploys" href="/benchmarks/">Traffic moves to the new version only after its health check passes.</FeatureCard>
+		<FeatureCard icon="status" title="Honest status" subject="honest state" href={`${REPO}/blob/main/README.md`} external>State is reported only when the work finishes.</FeatureCard>
+	</ul>
 
 	<h2 id="callouts">Callouts</h2>
 	<Callout kind="info"><p>Pre-release. There is no install script yet.</p></Callout>
@@ -62,9 +71,6 @@ const docs = [
 		result="Deployed with no dropped requests (example)"
 		caption="Example of a blue-green deploy in ServerDock, not a live deploy"
 	/>
-
-	<h2 id="meter">Meter</h2>
-	<Meter text="54 MB of 1 GB" value={54} max={1024} />
 
 	<h2 id="table">Table</h2>
 	<TableRegion captionId="sg-table-cap">
@@ -89,4 +95,11 @@ const docs = [
 
 	<h2 id="screens">Screenshots</h2>
 	<Screen screen={fixture('styleguide-phone', 'phone', 'Styleguide fixture: a phone frame, narrower than the column.')} />
+
+	<h2 id="wireframes">Wireframes</h2>
+	<PreviewBadge />
+	<div class="wireframes">
+		<WireframeFigure id="overview" wide />
+		<WireframeFigure id="servers" />
+	</div>
 </Base>

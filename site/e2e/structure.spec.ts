@@ -2,8 +2,9 @@ import { expect, test } from './fixtures';
 import { runsIn, sitePaths } from './pages';
 
 const TARGETS = [
-	'.site-header a', '.site-header summary', '.pill', '.chip', '.site-footer a', '.docs-nav a', '.docs-nav summary',
-	'.toc a', '.evidence', 'a.edit', 'a.source', 'summary',
+	'.site-header a', '.site-header summary', '.site-footer a', '.docs-nav a', '.docs-nav summary',
+	'.toc a', '.evidence', 'a.edit', 'a.source', 'summary', '.btn', '.link-strong', '.block-link', '.band-source a', '.prerelease',
+	'.screen-full a', '.cards a', '.planned a', '.gh-links a',
 ].join(', ');
 
 for (const path of sitePaths()) {
@@ -108,7 +109,8 @@ for (const path of sitePaths()) {
 				await page.$$eval('details', (ds) => ds.forEach((d) => d.setAttribute('open', '')));
 				const clipped = await page.$$eval('body *', (els) =>
 					els.filter((e) => {
-						if (e.closest('.sr-only') || e.classList.contains('sr-only') || e.closest('svg')) return false;
+						// aria-hidden decoration (the window frame's path, truncated with an ellipsis by design, R4-7) carries no information.
+						if (e.closest('.sr-only') || e.classList.contains('sr-only') || e.closest('svg') || e.closest('[aria-hidden="true"]')) return false;
 						const s = getComputedStyle(e);
 						const clips = ['hidden', 'clip'].includes(s.overflowX) || ['hidden', 'clip'].includes(s.overflowY);
 						return clips && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1);
@@ -122,3 +124,81 @@ for (const path of sitePaths()) {
 		});
 	});
 }
+
+// ---- Revision 4: header at narrow widths, colour scheme, screenshot markup ----
+
+test('the header at 320 px and 400% zoom: no sideways scroll, "Pre-release" visible without the menu, no overlap, tab order', async ({ page, browserName }, info) => {
+	test.skip(!['phone-320', 'zoom-400'].includes(info.project.name), '320 px and 400% zoom only');
+	await page.goto('/');
+	const m = await page.evaluate(() => {
+		const box = (sel: string) => {
+			const r = document.querySelector(sel)!.getBoundingClientRect();
+			return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
+		};
+		const header = document.querySelector('header')!;
+		return { scroll: header.scrollWidth, client: header.clientWidth, brand: box('.brand'), link: box('.prerelease'), summary: box('.nav-narrow summary'), visible: document.querySelector('.prerelease')!.getClientRects().length > 0 };
+	});
+	expect(m.scroll).toBeLessThanOrEqual(m.client);
+	expect(m.visible).toBe(true);
+	expect(m.link.w).toBeGreaterThanOrEqual(44);
+	expect(m.link.h).toBeGreaterThanOrEqual(44);
+	const overlap = (a: typeof m.brand, b: typeof m.brand) => a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1;
+	expect(overlap(m.brand, m.link)).toBe(false);
+	expect(overlap(m.brand, m.summary)).toBe(false);
+	expect(overlap(m.link, m.summary)).toBe(false);
+	test.skip(browserName === 'webkit' && process.platform === 'darwin', 'WebKit on macOS does not Tab to links by default');
+	const order: string[] = [];
+	await page.keyboard.press('Tab'); // the skip link
+	for (let i = 0; i < 3; i++) {
+		await page.keyboard.press('Tab');
+		order.push(await page.evaluate(() => (document.activeElement as HTMLElement).className || document.activeElement!.tagName));
+	}
+	expect(order).toEqual(['brand', 'prerelease', 'SUMMARY']);
+});
+
+test('the site is dark under any colour-scheme setting, and the page says so', async ({ browser, baseURL }, info) => {
+	test.skip(info.project.name !== 'desktop', 'one project is enough: it sets its own colour scheme');
+	for (const colorScheme of ['light', 'no-preference'] as const) {
+		const ctx = await browser.newContext({ colorScheme, baseURL });
+		try {
+			const page = await ctx.newPage();
+			await page.goto('/');
+			expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), colorScheme).toBe('rgb(10, 12, 15)');
+			await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'dark');
+		} finally { await ctx.close(); }
+	}
+});
+
+test('forced colours: the page does not force a light theme of its own', async ({ page }, info) => {
+	test.skip(info.project.name !== 'forced-colors', 'forced-colors project only');
+	await page.goto('/');
+	await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'dark');
+	expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+});
+
+test('screenshot markup: the default image is the dark capture, light files appear only in <source media="print">', async ({ page }, info) => {
+	test.skip(info.project.name !== 'desktop', 'markup is the same in every project');
+	for (const path of ['/', '/features/']) {
+		await page.goto(path);
+		const m = await page.$$eval('figure.screen', (figs) => figs.map((f) => ({
+			src: f.querySelector('img')!.getAttribute('src')!,
+			srcset: f.querySelector('img')!.getAttribute('srcset')!,
+			sources: [...f.querySelectorAll('source')].map((x) => ({ media: x.getAttribute('media'), srcset: x.getAttribute('srcset')! })),
+			links: [...f.querySelectorAll('.screen-full a')].map((a) => a.getAttribute('href')!),
+		})));
+		expect(m.length, path).toBeGreaterThan(0);
+		for (const f of m) {
+			expect(f.src).toContain('-dark-');
+			expect(f.srcset).not.toContain('-light-');
+			for (const x of f.sources) expect(x.media === 'print' && x.srcset.includes('-light-') && !x.srcset.includes('-dark-')).toBe(true);
+			for (const l of f.links) expect(l).toContain('-dark-');
+		}
+	}
+});
+
+test('no transition or animation runs under reduced motion on Home', async ({ page }, info) => {
+	test.skip(info.project.name !== 'reduced-motion', 'reduced-motion project only');
+	await page.goto('/');
+	const n = await page.evaluate(() => [...document.querySelectorAll('*')].filter((e) => { const s = getComputedStyle(e); return s.animationName !== 'none' || parseFloat(s.transitionDuration) > 0; }).length);
+	expect(n).toBe(0);
+});

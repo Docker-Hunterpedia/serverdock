@@ -1,0 +1,20 @@
+---
+// A design that is not built yet: a dashed frame, "Not built yet" and the phase in the caption (plan 0014 R4-8).
+import { getWireframe } from '../lib/wireframes';
+
+interface Props {
+	id: string;
+	/** The overview is shown at the full container width. */
+	wide?: boolean;
+}
+const { id, wide = false } = Astro.props;
+const w = getWireframe(id);
+const last = w.files[w.files.length - 1];
+const srcset = w.files.map((f) => `/wireframes/${f.name} ${f.width}w`).join(', ');
+const sizes = wide ? '(min-width: 75rem) 70rem, 100vw' : '(min-width: 64rem) 34rem, 100vw';
+---
+
+<figure class={`wireframe${wide ? ' wireframe--wide' : ''}`}>
+	<img src={`/wireframes/${last.name}`} srcset={srcset} sizes={sizes} width={last.width} height={last.height} alt={w.alt} loading="lazy" decoding="async" />
+	<figcaption><strong>{w.title}</strong> <span>{w.text}</span> <span class="phase">{w.phaseLabel}</span></figcaption>
+</figure>

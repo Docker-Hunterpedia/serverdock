@@ -1,153 +1,158 @@
-/* Components (plan 0014 section 3.4). Text sits on solid surfaces only. */
+/* Components (plan 0014, Revision 4). Text sits on solid surfaces only. Colour is never the only cue. */
 
-/* Chip */
-.chip {
+/* ---- Home: hero ---- */
+.hero { text-align: center; padding-block: var(--space-8) var(--space-7); }
+.pill-status {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.4rem;
-	min-height: 2.75rem;
-	padding: 0 1rem;
-	border: 1px solid var(--border);
-	border-radius: 999px;
-	background: var(--card);
-	color: var(--text);
-	text-decoration: none;
+	gap: var(--space-2);
+	margin: 0 0 var(--space-5);
+	padding: 0.375rem 0.875rem;
+	border: 1px solid var(--line-2);
+	border-radius: var(--r-pill);
+	font-size: var(--fs-small);
+	color: var(--muted);
 }
-.chip b { color: var(--accent-text); }
-.chips { display: flex; flex-wrap: wrap; gap: 0.75rem; padding: 0; margin: 1rem 0; list-style: none; }
-
-/* Card */
-.card {
-	border: 1px solid var(--border);
-	border-radius: 1rem;
-	background: var(--card);
-	padding: 1.25rem;
-	overflow-wrap: anywhere;
-}
-.card > :first-child { margin-block-start: 0; }
-.card > :last-child { margin-block-end: 0; }
-.cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
-
-/* Evidence / Edit / Source links */
-.evidence {
-	display: inline-flex;
-	align-items: center;
-	min-height: 2.75rem;
-	min-width: 2.75rem;
-	color: var(--accent2-text);
+.hero h1 { font-size: var(--fs-hero); line-height: 1.05; letter-spacing: -0.035em; margin: 0 auto; }
+.h1-line { display: block; }
+.h1-accent { color: var(--accent-ink); }
+.hero .lead { margin: var(--space-5) auto 0; }
+.cta { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); margin-block-start: var(--space-7); }
+.hero-fig { max-inline-size: 50rem; margin-inline: auto; }
+@media (max-width: 29.99rem) {
+	.hero { padding-block-start: var(--space-4); }
+	.cta { flex-direction: column; align-items: stretch; }
 }
 
-/* Status pill is styled in global.css (.pill). */
+/* ---- Screenshot figure: a solid green-lined frame = built and working today ---- */
+.screen { margin: 0; }
+.frame { border: 1px solid var(--line-frame); border-radius: var(--r-xl); background: var(--surface-2); overflow: hidden; }
+.frame--window { box-shadow: var(--glow); }
+.frame-head { display: flex; align-items: center; gap: var(--space-2); padding: 0.75rem var(--space-4); border-block-end: 1px solid var(--line-frame); min-inline-size: 0; }
+.frame-dots { display: inline-flex; gap: var(--space-2); flex: none; }
+.frame-dots i { display: block; inline-size: 0; block-size: 0; border: 0.34rem solid var(--line-2); border-radius: 50%; }
+.frame-path { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-label); color: var(--faint); margin-inline-start: var(--space-2); }
+.badge-demo { margin-inline-start: auto; flex: none; font-size: var(--fs-label); color: var(--faint); }
+.screen picture { display: block; }
+.screen img { display: block; inline-size: 100%; max-inline-size: 100%; block-size: auto; }
+.screen figcaption { margin-block-start: var(--space-3); color: var(--faint); font-size: var(--fs-small); }
+.screen-full { margin: 0; }
+.screen--phone { max-inline-size: 300px; }
+.screen--phone .frame { border-radius: var(--r-lg); }
+@media print { .screen-full { display: none; } .screen { break-inside: avoid; } .frame--window { box-shadow: none; } }
 
-/* Callout (info / warn): a real border and a text label, so colour is never the only cue */
-.callout {
-	border: 1px solid var(--border);
-	border-inline-start-width: 0.35rem;
-	border-radius: 0.5rem;
-	background: var(--bg2);
-	padding: 0.75rem 1rem;
-	margin-block: 1rem;
+/* ---- Number band: a list of four figures, each item draws its own border ---- */
+.band { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-inline-end: 0; border-block-end: 0; border-radius: var(--r-lg); overflow: hidden; }
+.band li { padding: var(--space-5) var(--space-5); border-inline-end: 1px solid var(--line); border-block-end: 1px solid var(--line); background: var(--bg); }
+@media (min-width: 30rem) { .band { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 64rem) { .band { grid-template-columns: repeat(4, minmax(0, 1fr)); } .band li { padding: 1.75rem; } }
+.band p { margin: 0; }
+.stat { display: block; font-size: var(--fs-stat); font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; }
+.band li span { display: block; margin-block-start: 0.375rem; color: var(--muted); font-size: 0.9375rem; }
+.band-source { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); margin: var(--space-2) 0 0; color: var(--faint); font-size: var(--fs-small); }
+
+/* ---- Section heads, feature cards ---- */
+.section > h2, .section-head > h2 { margin: 0; }
+.section-lead { margin: 0.875rem 0 0; max-inline-size: 35rem; color: var(--muted); font-size: 1.125rem; line-height: 1.55; }
+.features { list-style: none; margin: var(--space-7) 0 0; padding: 0; display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 48rem) { .features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 64rem) { .features { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.feature { display: flex; flex-direction: column; align-items: flex-start; padding: 1.75rem; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow-wrap: anywhere; }
+@media (max-width: 29.99rem) { .feature { padding: 1.25rem; } }
+.feature svg { inline-size: 1.75rem; block-size: 1.75rem; color: var(--accent-ink); }
+.feature h3 { margin: 1.125rem 0 var(--space-2); }
+.feature p { margin: 0 0 var(--space-3); color: var(--muted); line-height: 1.6; }
+.evidence, .link-strong { font-weight: 600; text-decoration: underline; }
+.evidence { display: inline-flex; align-items: center; min-block-size: 2.75rem; min-inline-size: 2.75rem; color: var(--accent-ink); margin-block-start: auto; }
+
+/* ---- Split: text and one screenshot ---- */
+.split { display: grid; gap: var(--space-7); align-items: center; }
+@media (min-width: 64rem) { .split { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+.split p { color: var(--muted); font-size: 1.125rem; line-height: 1.6; max-inline-size: 35rem; }
+
+/* ---- Wireframes: a dashed frame with an amber label = not built yet ---- */
+.preview-badge { display: inline-flex; align-items: center; margin: 0 0 var(--space-4); padding: 0.25rem 0.75rem; border: 1px dashed var(--amber); border-radius: var(--r-pill); color: var(--amber-ink); font-size: var(--fs-small); }
+.wireframes { display: grid; gap: var(--space-4); margin-block-start: var(--space-7); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 64rem) { .wireframes { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } .wireframe--wide { grid-column: 1 / -1; } }
+.wireframe { margin: 0; padding: var(--space-4); border: 1px dashed var(--line-dashed); border-radius: var(--r-xl); background: var(--surface); }
+@media (max-width: 29.99rem) { .wireframe { padding: var(--space-3); } }
+.wireframe img { display: block; inline-size: 100%; block-size: auto; border-radius: var(--r-sm); }
+.wireframe figcaption { margin-block-start: 0.875rem; color: var(--muted); font-size: var(--fs-small); line-height: 1.5; }
+.wireframe figcaption strong { display: block; color: var(--text); }
+.wireframe .phase { display: block; margin-block-start: 0.375rem; font-family: var(--font-mono); font-size: var(--fs-small); color: var(--amber-ink); }
+@media (min-width: 64rem) {
+	.wireframe--wide figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
+	.wireframe--wide figcaption strong { display: inline; }
+	.wireframe--wide .phase { margin: 0 0 0 auto; }
 }
+
+/* ---- Pre-release band ---- */
+.prerelease-band { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); padding: 2.5rem; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--surface-2); }
+.prerelease-band .text { flex: 1 1 26rem; max-inline-size: 40rem; }
+.prerelease-band h2 { font-size: 1.875rem; letter-spacing: -0.02em; margin: var(--space-2) 0 0; }
+.prerelease-band p { margin: var(--space-3) 0 0; color: var(--muted); line-height: 1.6; }
+.prerelease-band .label { margin: 0; font-family: var(--font-mono); font-size: var(--fs-small); color: var(--amber-ink); text-transform: uppercase; letter-spacing: 0.06em; }
+.band-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); }
+@media (max-width: 47.99rem) { .prerelease-band { padding: var(--space-5); } }
+@media (max-width: 29.99rem) { .band-links { flex-direction: column; align-items: stretch; inline-size: 100%; } .band-links .btn { inline-size: 100%; } .band-links .link-strong { justify-content: center; } }
+
+/* ---- Callout (info / warn): a real border and a text label ---- */
+.callout { border: 1px solid var(--border); border-inline-start-width: 0.35rem; border-radius: var(--r-md); background: var(--surface); padding: var(--space-3) var(--space-4); margin-block: var(--space-4); }
 .callout > :first-child { margin-block-start: 0; }
 .callout > :last-child { margin-block-end: 0; }
 .callout-title { font-weight: 800; }
-.callout--info { border-inline-start-color: var(--accent2-text); }
-.callout--info .callout-title { color: var(--accent2-text); }
-.callout--warn { border-inline-start-color: var(--warn-text); }
-.callout--warn .callout-title { color: var(--warn-text); }
+.callout--info { border-inline-start-color: var(--accent); }
+.callout--info .callout-title { color: var(--accent-ink); }
+.callout--warn { border-inline-start-color: var(--amber); }
+.callout--warn .callout-title { color: var(--amber-ink); }
 
-/* Deploy stages: an <ol> in a <figure> */
-.stages-figure { margin: 1rem 0; }
-.stages-figure figcaption { color: var(--muted); font-size: 0.9rem; margin-block-start: 0.5rem; }
+/* ---- Deploy stages (Features): an <ol> in a <figure> ---- */
+.stages-figure { margin: 0; padding: var(--space-5); border: 1px solid var(--line-frame); border-radius: var(--r-xl); background: var(--surface); }
+.stages-figure figcaption { color: var(--faint); font-size: var(--fs-small); margin-block-start: var(--space-3); }
 .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 .stages li { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: 0.2rem 0.75rem; align-items: center; }
-.stages .dot {
-	display: grid;
-	place-items: center;
-	width: 1.4rem;
-	height: 1.4rem;
-	border-radius: 50%;
-	background: var(--accent-text);
-	color: var(--bg);
-	font-size: 0.8rem;
-	font-weight: 800;
-}
-.stages .note { grid-column: 2; color: var(--muted); font-size: 0.9rem; font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
-.stages-result {
-	margin-block-start: 1rem;
-	padding: 0.6rem 0.9rem;
-	border: 1px solid var(--accent-text);
-	border-radius: 0.5rem;
-	color: var(--accent-text);
-	font-weight: 700;
-}
-
+.stages .dot { display: grid; place-items: center; inline-size: 1.4rem; block-size: 1.4rem; border: 2px solid var(--accent); border-radius: 50%; color: var(--accent-ink); font-size: 0.8rem; font-weight: 800; }
+.stages .note { grid-column: 2; color: var(--muted); font-size: var(--fs-small); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.stages-result { margin-block-start: var(--space-4); padding: 0.6rem 0.9rem; border: 1px solid var(--accent); border-radius: var(--r-md); color: var(--accent-ink); font-weight: 700; }
 /* The tick is generated content: axe cannot measure a symbol glyph (nonBmp), and the colours are covered by contrast.test.mjs. */
 .stages .dot::before { content: "\2713"; content: "\2713" / ""; }
 
-/* Meter: a fixed figure. The visible text carries the meaning; the SVG is decorative. */
-.meter { margin: 1rem 0; }
-.meter-text { margin: 0 0 0.4rem; font-weight: 700; }
-.meter svg { display: block; width: 100%; height: 0.75rem; }
-.meter .track { fill: var(--meter-track); stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.meter .fill { fill: var(--meter-fill); }
-
-/* Table region: scrolls sideways when it must, with a sticky first column */
-.scroll-cue { display: none; margin: 0 0 0.25rem; color: var(--muted); font-size: 0.9rem; }
-.table-region {
-	position: relative; /* contains the absolutely placed .sr-only text inside cells */
-	container-type: inline-size;
-	overflow: auto;
-	border: 1px solid var(--border);
-	border-radius: 0.5rem;
-	background: var(--card);
-	margin-block: 0.5rem 1.5rem;
-	padding: 2px;
-}
-.table-region table { border-collapse: separate; border-spacing: 0; min-width: 100%; }
+/* ---- Table region: scrolls sideways when it must, with a sticky first column ---- */
+.scroll-cue { display: none; margin: 0 0 0.25rem; color: var(--faint); font-size: var(--fs-small); }
+.table-region { position: relative; container-type: inline-size; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); margin-block: var(--space-2) var(--space-5); padding: 2px; }
+.table-region table { border-collapse: separate; border-spacing: 0; min-inline-size: 100%; }
 .table-region caption { text-align: start; font-weight: 700; padding: 0.6rem 0.75rem; }
-.table-region th, .table-region td {
-	padding: 0.6rem 0.75rem;
-	text-align: start;
-	vertical-align: top;
-	border-block-start: 1px solid var(--border);
-	overflow-wrap: anywhere;
-}
-.table-region thead th { background: var(--bg2); }
+.table-region th, .table-region td { padding: 0.6rem 0.75rem; text-align: start; vertical-align: top; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.table-region thead th { background: var(--surface-2); color: var(--muted); font-size: var(--fs-small); font-weight: 600; border-block-start: 0; }
+.table-region tbody th { font-weight: 600; }
+.table-region td b { font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 37.49rem) {
 	.scroll-cue { display: block; }
 	/* The sticky first column has a real width, so its labels wrap at words and keep rows short. */
 	.table-region { --first-col: 7rem; scroll-padding-inline-start: var(--first-col); }
-	.table-region td, .table-region th { min-width: 8rem; }
+	.table-region td, .table-region th { min-inline-size: 8rem; }
 	.table-region th:first-child, .table-region td:first-child {
 		position: sticky;
 		inset-inline-start: 0;
 		box-sizing: border-box;
-		width: var(--first-col);
-		min-width: var(--first-col);
-		max-width: var(--first-col);
+		inline-size: var(--first-col);
+		min-inline-size: var(--first-col);
+		max-inline-size: var(--first-col);
 		overflow-wrap: break-word;
-		background: var(--card);
-		border-inline-end: 1px solid var(--border);
+		background: var(--surface);
+		border-inline-end: 1px solid var(--line);
 	}
-	.table-region thead th:first-child { background: var(--bg2); }
-	.bench td { min-width: 20rem; }
+	.table-region thead th:first-child { background: var(--surface-2); }
+	.bench td { min-inline-size: 20rem; }
 }
 /* Benchmarks tables: scroll rather than crush the columns, and keep dates and SHAs on one line. */
-.bench { min-width: 40rem; }
+.bench { min-inline-size: 40rem; }
 .bench .nowrap { white-space: nowrap; }
 
-/* Code (Prism token classes; colours are tokens in tokens.css) */
-pre {
-	background: var(--code-bg);
-	color: var(--text);
-	border: 1px solid var(--border);
-	border-radius: 0.5rem;
-	padding: 0.75rem 1rem;
-	overflow: auto;
-}
-pre code { overflow-wrap: normal; }
-:not(pre) > code { background: var(--code-bg); padding: 0.1em 0.3em; border-radius: 0.25rem; }
+/* ---- Code (Prism token classes; colours are tokens in tokens.css) ---- */
+pre { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--space-3) var(--space-4); overflow: auto; font-family: var(--font-mono); font-size: var(--fs-small); }
+pre code { overflow-wrap: normal; font-size: inherit; }
+:not(pre) > code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 0.3rem; }
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--prism-comment); }
 .token.punctuation { color: var(--prism-punctuation); }
 .token.property { color: var(--prism-property); }
@@ -176,118 +181,54 @@ pre code { overflow-wrap: normal; }
 .token.variable { color: var(--prism-variable); }
 .token.italic { font-style: italic; }
 
-/* Forced colours: system colours, real borders, no colour-only meaning */
-@media (forced-colors: active) {
-	.stages .dot { background: Highlight; color: HighlightText; border: 1px solid CanvasText; }
-	.meter .fill { fill: Highlight; }
-	.meter .track { fill: Canvas; stroke: CanvasText; }
-	.pill, .chip, .callout, .card, .table-region, summary, .toc, pre, .stages-result { border: 1px solid CanvasText; }
-	.callout { border-inline-start-width: 0.35rem; }
-	:focus-visible { outline-color: Highlight; }
-}
-
-/* A <details> opening may ease in, but only when motion is welcome. */
-@media (prefers-reduced-motion: no-preference) {
-	details > nav { animation: nav-in 0.15s ease-out; }
-	@keyframes nav-in { from { opacity: 0; } to { opacity: 1; } }
-}
-
-/* Screenshot figure (Revision 3): a real dashboard image with a "Demo data" badge outside the crop */
-.screen { margin: 1rem 0; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--card); overflow: hidden; }
-.screen--phone { max-width: 300px; }
-.screen-head { display: flex; justify-content: flex-end; padding: 0.4rem 0.6rem; background: var(--bg2); border-block-end: 1px solid var(--border); }
-.badge { border: 1px solid var(--border); border-radius: 999px; padding: 0.1rem 0.6rem; background: var(--card); color: var(--text); font-size: 0.8rem; font-weight: 700; }
-.screen picture { display: block; }
-.screen img { display: block; width: 100%; max-width: 100%; height: auto; }
-.screen figcaption { padding: 0.6rem 0.75rem; color: var(--text); background: var(--card); font-size: 0.9rem; border-block-start: 1px solid var(--border); }
-.screen-full { margin: 0; padding: 0 0.75rem 0.5rem; background: var(--card); }
-.screen-full a { display: inline-flex; align-items: center; min-height: 2.75rem; }
-.screen-full .only-light { display: none; }
-@media print, (prefers-color-scheme: light) {
-	.screen-full .only-dark { display: none; }
-	.screen-full .only-light { display: inline-flex; }
-}
-@media (forced-colors: active) {
-	.screen, .screen-head, .badge { border: 1px solid CanvasText; }
-}
-@media print {
-	.screen-full { display: none; }
-	.screen { break-inside: avoid; }
-}
-
-/* Print: backgrounds are dropped unless asked for, so the tick and the meter keep a border and exact colour */
-.stages .dot, .meter .fill { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-@media print {
-	.stages .dot { border: 1px solid CanvasText; }
-	.meter .fill { stroke: CanvasText; stroke-width: 1; }
-}
-
-/* Docs pages (plan 0014 step 3): the rendered Markdown, its meta line, and the docs index */
-.doc-meta { list-style: none; margin: 0 0 1rem; padding: 0; color: var(--muted); font-size: 0.9rem; }
+/* ---- Docs pages ---- */
+.doc-meta { list-style: none; margin: 0 0 var(--space-4); padding: 0; color: var(--faint); font-size: var(--fs-small); }
 .doc-meta li { margin: 0; }
-.doc-meta a.source, .doc-meta a.edit {
-	display: inline-flex;
-	align-items: center;
-	min-height: 2.75rem;
-	padding-inline: 0.25rem;
-	overflow-wrap: anywhere;
-}
-.doc { min-width: 0; overflow-wrap: break-word; }
+.doc-meta a.source, .doc-meta a.edit { display: inline-flex; align-items: center; min-block-size: 2.75rem; padding-inline: 0.25rem; overflow-wrap: anywhere; }
+.doc { min-inline-size: 0; overflow-wrap: break-word; font-size: var(--fs-prose); line-height: 1.7; }
 .doc > :first-child { margin-block-start: 0; }
-.doc h2 { margin-block-start: 2rem; }
-.doc h3, .doc h4 { margin-block-start: 1.5rem; }
-.doc blockquote { margin-inline: 0; padding: 0.1rem 1rem; border-inline-start: 0.25rem solid var(--border); background: var(--bg2); }
-.doc hr { border: 0; border-block-start: 1px solid var(--border); margin-block: 2rem; }
+.doc > :where(p, ul, ol, blockquote, h1, h2, h3, h4) { max-inline-size: var(--prose); }
+.doc h2 { margin-block-start: var(--space-8); font-size: 1.75rem; }
+.doc h3, .doc h4 { margin-block-start: var(--space-5); }
+.doc a { text-decoration: underline; }
+.doc blockquote { margin-inline: 0; padding: 0.1rem var(--space-4); border-inline-start: 0.25rem solid var(--border); background: var(--surface); }
+.doc hr { border: 0; border-block-start: 1px solid var(--line); margin-block: var(--space-6); }
 .doc img { height: auto; }
 .doc li > p { margin-block: 0.25rem; }
 .doc li { margin-block: 0.15rem; }
 .doc li:has(> .task-mark), .doc li:has(> .sr-only + .task-mark) { list-style: none; margin-inline-start: -1.25rem; }
-.doc pre { max-width: 100%; }
+.doc pre { max-inline-size: 100%; }
 .doc table { font-size: 0.95rem; }
 .doc .table-region { margin-block-start: 0.25rem; }
-.doc-list { list-style: none; padding: 0; margin-block: 0.5rem 1.5rem; }
+.doc-list { list-style: none; padding: 0; margin-block: var(--space-2) var(--space-5); }
 .doc-list li { margin-block: 0.25rem; }
-.doc-list li > a { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 700; }
-.doc-list p { margin: 0 0 0.5rem; color: var(--muted); max-width: 60ch; }
+.doc-list li > a { display: inline-flex; align-items: center; min-block-size: 2.75rem; font-weight: 700; }
+.doc-list p { margin: 0 0 var(--space-2); color: var(--muted); max-inline-size: 60ch; }
 
 /* A task-list mark: a hidden word for screen readers (in the HTML) plus a drawn tick or circle */
-.task-mark {
-	display: inline-grid;
-	place-items: center;
-	inline-size: 1.15em;
-	block-size: 1.15em;
-	margin-inline-end: 0.5em;
-	border: 1px solid var(--border);
-	border-radius: 50%;
-	font-size: 0.8em;
-	line-height: 1;
-	vertical-align: 0.05em;
-}
-.task-done { background: var(--accent-text); border-color: var(--accent-text); color: var(--bg); }
+.task-mark { display: inline-grid; place-items: center; inline-size: 1.15em; block-size: 1.15em; margin-inline-end: 0.5em; border: 1px solid var(--border); border-radius: 50%; font-size: 0.8em; line-height: 1; vertical-align: 0.05em; }
+.task-done { border-color: var(--accent); color: var(--accent-ink); }
 .task-done::before { content: "\2713"; content: "\2713" / ""; font-weight: 800; }
-@media (forced-colors: active) {
-	.task-done { background: Highlight; color: HighlightText; border-color: CanvasText; }
-}
-@media print {
-	.task-mark { print-color-adjust: exact; -webkit-print-color-adjust: exact; border-color: CanvasText; }
-}
 
-/* The roadmap chart: a drawing on its own solid light panel in both themes */
-.chart { margin: 1rem 0; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--card); overflow: hidden; }
-.chart img { display: block; width: 100%; height: auto; background: #ffffff; }
+/* The roadmap chart: a drawing on its own solid light panel */
+.chart { margin: var(--space-4) 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+.chart img { display: block; inline-size: 100%; block-size: auto; background: #ffffff; }
 .chart figcaption, .chart p { margin: 0; padding: 0.5rem 0.75rem; }
-.chart figcaption { color: var(--text); font-size: 0.9rem; border-block-start: 1px solid var(--border); }
-.chart p { font-size: 0.9rem; overflow-wrap: anywhere; }
-@media (forced-colors: active) { .chart { border: 1px solid CanvasText; } }
+.chart figcaption { color: var(--muted); font-size: var(--fs-small); border-block-start: 1px solid var(--line); }
+.chart p { font-size: var(--fs-small); overflow-wrap: anywhere; }
 
-/* The status block on the roadmap */
-.status-list { display: grid; gap: 0.5rem; margin: 1rem 0; }
-.status-list > div { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 0.25rem 1rem; }
-.status-list dt { font-weight: 700; }
+/* The status card on the roadmap */
+.status-card { padding: var(--space-5); border: 1px solid var(--line-frame); border-radius: var(--r-xl); background: var(--surface); }
+.status-list { display: grid; gap: var(--space-2); margin: 0 0 var(--space-5); }
+.status-list > div { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 0.25rem var(--space-4); }
+.status-list dt { font-weight: 700; color: var(--muted); }
 .status-list dd { margin: 0; }
 @media (max-width: 37.49rem) { .status-list > div { grid-template-columns: minmax(0, 1fr); } }
-.milestones { padding-inline-start: 0; list-style: none; display: grid; gap: 0.25rem; }
-.milestones b { display: inline-block; min-width: 3rem; color: var(--accent-text); }
+.status-cols { display: grid; gap: var(--space-5); }
+@media (min-width: 48rem) { .status-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.status-cols h3 { margin-block: 0 var(--space-2); }
+.milestones { padding-inline-start: 0; list-style: none; display: grid; gap: 0.25rem; margin: 0; }
+.milestones b { display: inline-block; min-inline-size: 3rem; color: var(--accent-ink); }
 .note { color: var(--muted); }
 
 /* Links that leave the site for GitHub: a visible arrow (generated, so it is not read; the hidden words say "on GitHub") */
@@ -295,21 +236,53 @@ pre code { overflow-wrap: normal; }
 .doc ul[role="list"]:has(> li > .task-mark) { list-style: none; padding-inline-start: 1.25rem; }
 .table-region caption.sr-only { padding: 0; }
 
-/* Home and Features (plan 0014 step 4) */
-.hero { display: grid; gap: 1.5rem; align-items: start; margin-block-end: 1rem; }
-@media (min-width: 60rem) { .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); } }
-.hero-title { font-size: clamp(1.75rem, 6vw, 2.75rem); margin-block: 0 0.75rem; color: var(--accent-text); }
-.eyebrow { margin: 0 0 0.25rem; font-weight: 700; color: var(--muted); }
-.block-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
-.hero-shot .screen { margin: 0; }
-.lead { font-size: 1.1rem; max-width: 40rem; }
-section > h2 { margin-block-start: 2rem; }
-.pipeline { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; margin-block: 1rem; list-style: none; counter-reset: step; }
-.pipeline li { counter-increment: step; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); }
-.pipeline li::before { content: counter(step) "."; content: counter(step) "." / ""; color: var(--accent-text); font-weight: 800; }
-.today, .planned { padding-inline-start: 0; list-style: none; display: grid; gap: 0.5rem; }
-.tag { display: inline-block; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 999px; color: var(--warn-text); font-size: 0.8rem; font-weight: 700; }
-.card .screen { margin-block: 0.75rem; }
-.closing { margin-block-start: 2.5rem; }
-@media (forced-colors: active) { .pipeline li, .tag { border: 1px solid CanvasText; } }
-.hero-text h2 { margin-block-start: 1.5rem; }
+/* ---- Features and other pages ---- */
+.page-head { margin-block-end: var(--space-6); }
+.page-head h1 { margin-block-end: var(--space-3); }
+.row-split { display: grid; gap: var(--space-5); align-items: start; margin-block-start: var(--space-8); }
+@media (min-width: 64rem) { .row-split { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--space-7); } }
+@media (max-width: 47.99rem) { .row-split { margin-block-start: 3.5rem; } }
+.row-split h3 { margin: 0 0 var(--space-2); font-size: 1.375rem; }
+.row-split p { color: var(--muted); max-inline-size: 35rem; }
+.cards { list-style: none; margin: var(--space-5) 0 0; padding: 0; display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 48rem) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 64rem) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.cards > li { padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.cards h3 { margin: 0 0 var(--space-2); }
+.cards p { margin: 0; color: var(--muted); }
+.planned-group { margin-block-start: var(--space-6); }
+.planned-group h3 { margin-block: 0 var(--space-3); }
+.planned { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 48rem) { .planned { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.planned li { padding: var(--space-4); border: 1px dashed var(--line-dashed); border-radius: var(--r-md); background: var(--surface); display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+.tag { display: inline-block; padding: 0 0.5rem; border: 1px dashed var(--border); border-radius: var(--r-pill); color: var(--amber-ink); font-size: var(--fs-small); font-weight: 700; }
+.pipeline { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0; margin-block: var(--space-4); list-style: none; counter-reset: step; }
+.pipeline li { counter-increment: step; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.8rem; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); }
+.pipeline li::before { content: counter(step) "."; content: counter(step) "." / ""; color: var(--accent-ink); font-weight: 800; }
+.gh-links { margin-block: var(--space-3) 0; }
+.today-list { padding-inline-start: 1.25rem; }
+.block-link { display: inline-flex; align-items: center; min-block-size: 2.75rem; font-weight: 600; text-decoration: underline; }
+.closing { margin-block-start: var(--space-7); }
+
+/* ---- Forced colours: system colours; every frame, divider, dot and button is a real border or outline ---- */
+@media (forced-colors: active) {
+	/* Chromium keeps the author colour in -webkit-text-fill-color while it forces `color`; axe reads the fill. System text colour. */
+	:root { -webkit-text-fill-color: CanvasText; }
+	.btn, .btn-primary, .btn-secondary, summary, .callout, .toc, pre, .table-region, .feature, .frame, .wireframe, .prerelease-band, .preview-badge, .tag, .stages-figure, .stages-result, .status-card, .chart, .cards > li, .planned li, .pipeline li, .pill-status { border-color: CanvasText; }
+	.btn-primary { border-color: ButtonText; }
+	.band, .band li { border-color: CanvasText; }
+	.dot-amber, .dot-stage { border-color: CanvasText; }
+	.frame-dots i { border-color: CanvasText; }
+	.wireframe, .preview-badge, .planned li, .tag { border-style: dashed; }
+	:focus-visible { outline-color: Highlight; }
+}
+@media (prefers-reduced-motion: no-preference) {
+	details > nav { animation: nav-in 0.15s ease-out; }
+	@keyframes nav-in { from { opacity: 0; } to { opacity: 1; } }
+}
+@media print {
+	.task-mark { print-color-adjust: exact; -webkit-print-color-adjust: exact; border-color: CanvasText; }
+}
+
+/* Links inside the "Built with AI" paragraph are 44px targets (R4-5). */
+.gh-links a { display: inline-flex; align-items: center; min-block-size: 2.75rem; }
