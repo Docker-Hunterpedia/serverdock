@@ -2044,4 +2044,20 @@ Reviewer and accessibility said REVISE; footprint approved with conditions. Each
 - **A4.** `crash-points` row (Table A, after `zero-downtime`): `match_label` "The kill -9 suite ×3", `match_value` "20", source plan 0004 l.1158 (unique in the file), anchor `revision-16-step-10-implementation-notes`, `commit` and `date` null. `leadingInteger()`, `BAND_SOURCE_PHRASES` and `bandSources()` in `src/lib/benchmarks.ts`, with unit tests.
 - **A5. Home image total.** Projected from the built files: `deploy-live` hero 89.7 KB (eager, heavier theme) + `services` 800 w only (about 29 KB) + 53.6 + 39.4 + 47.6 = about 259 KB, under the 290 KB line of F-B. The real built total is recorded after the Home markup lands (see "R4-B record").
 
+### R4-B record (implementer, 2026-11-29)
+
+One PR with R4-A (maintainer decision). Commits: `c61980a` (R4-A), then the R4-B commits on `public-site-redesign`.
+
+- **Home image total (F-B), measured from the built `dist`:** 258.9 KB worst case (`deploy-live` 89.7 + `services` 800 w only + `overview-1440` 53.6 + `deploy-failed-1080` 39.4 + `servers-1080` 47.6), under the 290 KB line and the 300 KB ceiling. The first view is unchanged: one eager image and 4 requests.
+- **Page weight (gate 9):** CSS 6.2 KB gzip in one file (ceiling 15 KB); Home HTML 4.6 KB gzip, Home total 11.0 KB gzip; Features images unchanged at 430.4 KB.
+- **The h1 at 1440 (R4-5), measured on macOS (system font, SF Pro) in Chromium:** 76 px (`--fs-hero` maximum, `4.75rem`), each sentence on one line. The same holds in the Playwright noble image (Linux fonts). So the clamp is not lowered, and `design.spec.ts` pins 76 px.
+- **Deviations from the plan text:**
+  1. Under forced colours Chromium keeps the author colour in `-webkit-text-fill-color` while it forces `color`, and axe reads the fill, so it reported every text as light on white. With the light theme gone this showed up in the `forced-colors` project. Fix: `:root { -webkit-text-fill-color: CanvasText; }` inside `@media (forced-colors: active)`. Real rendering was already black on white.
+  2. The text-spacing test (WCAG 1.4.12) skips `aria-hidden` decoration, because the window frame's path is truncated with an ellipsis by design (R4-7).
+  3. The stage dot is a ring (a real `border`) with a tick inside, not a filled disc, so that it survives forced colours.
+  4. The band's dividers are `border-inline-end` and `border-block-end` on each item, with the outer top and left edges on the `<ul>`, so every item has a computed border.
+  5. The styleguide fixtures use plain file names (`dark-800.webp`); the full-size link test matches that.
+  6. The `design-shots` branch name is `design-shots/public-site-redesign` until a PR number exists; rename it to `design-shots/pr-<N>` when the PR is opened.
+- **Tests (local):** `npm test` 193 passed; Playwright on all 9 projects (Chromium, forced colours, contrast, WebKit) 1585 passed, 0 failed; Playwright noble image (Linux fonts), desktop, phone-320 and zoom-400: 905 passed; gates 1-13 ok; page weight ok.
+
 **Plan status (2026-11-29):** Revision 4 is APPROVED by reviewer (after the `crash-points` `match_value` fix), accessibility and footprint (with conditions F-A to F-D, folded in). Implementation starts with PR R4-A.
