@@ -1,8 +1,179 @@
 ---
 import Base from '../layouts/Base.astro';
+import Card from '../components/Card.astro';
+import Callout from '../components/Callout.astro';
+import Chip from '../components/Chip.astro';
+import Evidence from '../components/Evidence.astro';
+import Meter from '../components/Meter.astro';
+import Screen from '../components/Screen.astro';
+import Stages from '../components/Stages.astro';
+import { IDLE_CPU, IDLE_RAM_MB, REPO } from '../config';
+import { getScreen } from '../lib/screens';
+import { DONE, NEXT, STATUS } from '../lib/status';
+import stageList from '../data/stages.json';
+
+const deploy = getScreen('deploy-live');
+const phone = getScreen('phone-deploy');
+const gh = (path: string) => `${REPO}/blob/main/${path}`;
+const doneRange = `${DONE[0].id}–${DONE[DONE.length - 1].id}`;
+const early = STATUS.milestones.find((m) => m.id === STATUS.early_usable)!;
+
+// What each stage does, in the product's own order. The labels come from stages.json (gate 10b).
+const notes: Record<string, string> = {
+	pull: 'the new image is pulled while the old version keeps serving',
+	check: 'the deploy is checked before anything starts',
+	start: 'the new version starts next to the old one',
+	health: 'the new version must pass its health check',
+	switch: 'traffic moves only after the health check passes',
+	commit: 'the switch is recorded, so a crash can be settled correctly',
+	drain: 'requests already running on the old version get time to finish',
+	stop_old: 'the old version is stopped',
+};
+const stages = stageList.map((s) => ({ name: s.label, note: notes[s.key] }));
+
+const pipeline = ['Idea', 'Plan', 'Plan review', 'Build', 'Tests', 'Reviews by specialists', 'The maintainer decides', 'Merge'];
+
+const details = [
+	{
+		heading: 'Light',
+		text: `The panel, agent and proxy idle at about ${IDLE_RAM_MB} MB RAM and ${IDLE_CPU} CPU in our CI benchmark. Our research summary concludes that popular panels idle at 0.7–1.2 GB. That is a conclusion from published sources, not our measurement.`,
+		href: '/benchmarks/',
+		external: false,
+	},
+	{
+		heading: 'No dropped requests',
+		text: 'Blue-green deploys switch traffic without reloading the proxy. A failing new version never takes traffic.',
+		href: gh('docs/research/05-phase0-measurements.md'),
+		external: true,
+	},
+	{
+		heading: 'Crash-safe',
+		text: 'Kill ServerDock at any of 20 deploy stages and it comes back to a correct state: finished, rolled back, or cleaned up.',
+		href: '/docs/security/#m3a-close-out-status',
+		external: false,
+	},
+	{
+		heading: 'Honest',
+		text: 'The UI says unknown when it does not know, and never reports success before the work is done. Failures come with evidence and a next step.',
+		href: gh('CLAUDE.md'),
+		external: true,
+	},
+	{
+		heading: 'Safe',
+		text: 'Typed Docker API calls, never shell strings. 2FA for dangerous actions, an audit log, secrets kept out of logs.',
+		href: '/docs/security/',
+		external: false,
+	},
+	{
+		heading: 'Usable',
+		text: 'Works on a phone, at 200% zoom, in dark mode, with forced colours and with a keyboard only.',
+		href: gh('docs/accessibility/m3a-screen-reader-checklist.md'),
+		external: true,
+	},
+	{
+		heading: 'Simple',
+		text: 'One Go binary, SQLite inside. No Redis, no Swarm, no Kubernetes.',
+		href: '/docs/architecture/',
+		external: false,
+	},
+	{
+		heading: 'Open',
+		text: 'AGPL-3.0, team features included, no telemetry.',
+		href: gh('LICENSE'),
+		external: true,
+	},
+];
+
+const today = [
+	['First run over HTTPS', 'setup token, admin account with TOTP and recovery codes, sessions, and API tokens that must expire.'],
+	['Deploy from a container image', 'blue-green or stop-first, a health gate, automatic rollback when the health check fails, one-click rollback to an earlier deploy, redeploy and restart.'],
+	['Public ports', 'through the embedded Caddy proxy, switched without a reload.'],
+	['Recovery after crashes', 'a reconciler that settles interrupted deploys and cleans up leftover containers.'],
+	['Deploy logs and live progress', 'with terminal-control characters removed.'],
+	['Delete', 'needs fresh 2FA and the service name typed out.'],
+	['REST API', 'with an OpenAPI document, and an audit log of every action.'],
+	['A web UI', 'that works on desktop and phone.'],
+];
 ---
 
-<Base title="Home" description="ServerDock is a lightweight, open-source, self-hosted server manager. Pre-release." path="/">
-	<h1>Anyone can build a server manager. We sweat the details.</h1>
-	<p>ServerDock is pre-release (Phase 1). There is no install script yet.</p>
+<Base title="Home" description="ServerDock is a lightweight, open-source, self-hosted server manager that fits on a 1 GB VPS. Pre-release: there is no install script yet." path="/">
+	<section class="hero" aria-labelledby="hero-title">
+		<div class="hero-text">
+			<h1 id="hero-title" class="hero-title">Anyone can build a server manager. <span>We sweat the details.</span></h1>
+			<p class="lead">A self-hosted server manager and PaaS, built to run on a 1 GB VPS beside your apps. Open source, AGPL-3.0.</p>
+			<ul class="chips">
+				<li><Chip href="/benchmarks/"><b>{IDLE_RAM_MB} MB</b> idle RAM: see benchmarks</Chip></li>
+				<li><Chip href="/benchmarks/"><b>{IDLE_CPU}</b> idle CPU: see benchmarks</Chip></li>
+				<li><Chip href="/roadmap/#status">Pre-release, Phase 1: see project status</Chip></li>
+			</ul>
+			<Meter text={`${IDLE_RAM_MB} MB of 1 GB`} value={IDLE_RAM_MB} max={1024} />
+		</div>
+		<div class="hero-shot">
+			<Screen screen={deploy} eager />
+		</div>
+	</section>
+
+	<Callout kind="warn" title="Pre-release">
+		<p>Deploying from an image is built and tested; there is no install script yet. The early usable version arrives with milestone {early.id}: {early.title.toLowerCase()}. See the <a href="/roadmap/">Roadmap</a> for the order.</p>
+	</Callout>
+
+	<section aria-labelledby="deploy-title">
+		<h2 id="deploy-title">How a blue-green deploy runs</h2>
+		<p>Traffic switches to the new version only after its health check passes. If the check fails, the old version keeps serving and the deploy rolls back.</p>
+		<Stages stages={stages} result="Result: the new version serves traffic and the old one is retired." caption="Example of a blue-green deploy in ServerDock, not a live deploy" />
+	</section>
+
+	<section aria-labelledby="details-title">
+		<h2 id="details-title">The details we care about</h2>
+		<div class="cards">
+			{
+				details.map((d) => (
+					<Card heading={d.heading}>
+						<p>{d.text}</p>
+						{d.heading === 'Usable' && <Screen screen={phone} />}
+						<Evidence href={d.href} subject={d.heading} external={d.external} />
+					</Card>
+				))
+			}
+		</div>
+	</section>
+
+	<section aria-labelledby="ai-title">
+		<h2 id="ai-title">Built with AI, led by a human</h2>
+		<p>AI can build almost anything you ask for. Getting the right thing still needs someone to set the goals, check the work and say no. ServerDock is written by AI agents under one maintainer's direction, and every change follows the same path.</p>
+		<ol class="pipeline" role="list">
+			{pipeline.map((p) => <li>{p}</li>)}
+		</ol>
+		<ul>
+			<li><b>Plans first.</b> Each milestone has a written plan with steps, tests and a memory budget.</li>
+			<li><b>Specialist reviewers.</b> Separate agents review security, distributed-system failure modes, memory footprint and accessibility. A change merges only when the required ones approve.</li>
+			<li><b>Measured, not claimed.</b> Memory and CPU are benchmarked in CI on every change, against published ceilings.</li>
+			<li><b>The maintainer decides.</b> Trade-offs, accepted risks and merges are the maintainer's call, and they are recorded in the plans.</li>
+		</ul>
+		<p>
+			The agents and their roles are in
+			<a href={gh('CLAUDE.md')}>CLAUDE.md<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>
+			and
+			<a href={`${REPO}/tree/main/.claude/agents`}>the agents folder<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>.
+		</p>
+	</section>
+
+	<section aria-labelledby="today-title">
+		<h2 id="today-title">What works today ({doneRange})</h2>
+		<ul class="today" role="list">
+			{today.map(([name, text]) => <li><b>{name}</b>: {text}</li>)}
+		</ul>
+		<p><a href="/features/">All features, with screens and the plan</a></p>
+	</section>
+
+	<section aria-labelledby="next-title">
+		<h2 id="next-title">What's next</h2>
+		<p>The next steps lead to the early usable version. After that come self-update, git builds, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint.</p>
+		<ol class="milestones" role="list">
+			{NEXT.map((m) => <li><b>{m.id}</b> {m.title}</li>)}
+		</ol>
+		<p>Order and exit checks are on the <a href="/roadmap/#status">project status</a>.</p>
+	</section>
+
+	<p class="closing">Want to try it before the install script exists? <a href="/contributing/">Build from source</a>. This is for contributors only.</p>
 </Base>
