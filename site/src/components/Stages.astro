@@ -2,11 +2,11 @@
 // The deploy card: an <ol> of stages in a <figure>. Each stage has a visible tick, a hidden
 // state word and the note. No role=img, no aria-live.
 interface Stage { name: string; note: string; state?: string; }
-interface Props { stages: Stage[]; result: string; caption: string; }
-const { stages, result, caption } = Astro.props;
+interface Props { stages: Stage[]; result: string; caption: string; captionId?: string; }
+const { stages, result, caption, captionId } = Astro.props;
 ---
 
-<figure class="stages-figure">
+<figure class="stages-figure" aria-labelledby={captionId}>
 	<ol class="stages" role="list">
 		{stages.map((s) => (
 			<li>
@@ -17,5 +17,5 @@ const { stages, result, caption } = Astro.props;
 		))}
 	</ol>
 	<p class="stages-result">{result}</p>
-	<figcaption>{caption}</figcaption>
+	<figcaption id={captionId}>{caption}</figcaption>
 </figure>

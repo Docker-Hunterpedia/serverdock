@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { IDLE_RAM_MB } from '../src/config';
 import { expect, test } from './fixtures';
 
 // Extra per-page specs run on desktop and phone only (plan 0014, footprint rule 3); axe and structure.spec.ts
@@ -17,25 +18,29 @@ test.describe('Home', () => {
 			return { lines: Math.round(el.getBoundingClientRect().height / lh), size: parseFloat(getComputedStyle(el).fontSize) };
 		});
 		expect(h.lines).toBeLessThanOrEqual(2);
-		expect(h.size, 'the h1 stays larger than body text').toBeGreaterThanOrEqual(20);
+		expect(h.size, 'the h1 stays larger than body text').toBeGreaterThanOrEqual(24);
 	});
 
-	test('the h1, the sub line and the chips come before the hero image', async ({ page }) => {
+	test('the h1, the sub line, the chips and the stage list come before the hero image when stacked', async ({ page }) => {
 		await page.goto('/');
 		const order = await page.evaluate(() => {
 			const y = (s: string) => document.querySelector(s)!.getBoundingClientRect();
-			return { h1: y('h1').top, lead: y('.lead').top, img: y('.hero-shot img').top, left: y('.hero-text').left, imgLeft: y('.hero-shot').left };
+			return { h1: y('h1').top, lead: y('.lead').top, chips: y('.chips').top, stages: y('.stages').top, img: y('.hero-shot img').top, left: y('.hero-text').left, imgLeft: y('.hero-shot').left };
 		});
 		expect(order.h1).toBeLessThan(order.lead);
 		const stacked = order.imgLeft <= order.left + 1;
-		if (stacked) expect(order.lead).toBeLessThan(order.img);
+		if (stacked) {
+			expect(order.lead).toBeLessThan(order.img);
+			expect(order.chips).toBeLessThan(order.img);
+			expect(order.stages).toBeLessThan(order.img);
+		}
 	});
 
 	test('the meter: a decorative SVG rect with a width attribute, text carries the meaning', async ({ page }) => {
 		await page.goto('/');
 		await expect(page.locator('.meter svg')).toHaveAttribute('aria-hidden', 'true');
-		await expect(page.locator('.meter .fill')).toHaveAttribute('width', '5.3');
-		await expect(page.locator('.meter-text')).toHaveText('54 MB of 1 GB');
+		await expect(page.locator('.meter .fill')).toHaveAttribute('width', String(Math.round((IDLE_RAM_MB / 1024) * 1000) / 10));
+		await expect(page.locator('.meter-text')).toHaveText(`Idle RAM: ${IDLE_RAM_MB} MB of 1 GB`);
 	});
 
 	test('eight detail cards, each with a unique Evidence link; the Light card says research, not measurement', async ({ page }) => {
@@ -44,6 +49,7 @@ test.describe('Home', () => {
 		const names = await page.$$eval('.card a.evidence', (as) => as.map((a) => a.textContent!.replace(/\s+/g, ' ').trim()));
 		expect(names).toHaveLength(8);
 		expect(new Set(names).size).toBe(8);
+		for (const n of names) expect(n).toMatch(/^Evidence for .+: .+/);
 		await expect(page.locator('.card', { hasText: 'Light' }).first()).toContainText('not our measurement');
 	});
 
@@ -52,8 +58,10 @@ test.describe('Home', () => {
 		await expect(page.locator('.callout')).toContainText('there is no install script yet');
 		await expect(page.locator('.callout a[href="/roadmap/"]')).toHaveCount(1);
 		await expect(page.locator('.stages li')).toHaveCount(8);
+		await expect(page.locator('.stages li').first().locator('.sr-only')).toHaveText('step 1: ');
+		await expect(page.locator('.stages-figure')).toHaveAccessibleName('Example of a blue-green deploy in ServerDock, not a live deploy');
 		await expect(page.locator('.stages-figure figcaption')).toHaveText('Example of a blue-green deploy in ServerDock, not a live deploy');
-		await expect(page.getByRole('heading', { name: 'What works today (M1–M3a)' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'What works today (M1 to M3a)' })).toBeVisible();
 		await expect(page.locator('#next-title + p + ol li').first()).toContainText('M3b');
 	});
 
@@ -63,6 +71,16 @@ test.describe('Home', () => {
 		expect(eager).toBe(1);
 		expect(await page.locator('[style]').count()).toBe(0);
 	});
+});
+
+test('the h1 is larger than the h2 at every width', async ({ page }, info) => {
+	test.skip(!['desktop', 'phone-320', 'zoom-400'].includes(info.project.name), 'desktop, 320 px and 400% zoom');
+	for (const path of ['/', '/features/']) {
+		await page.goto(path);
+		const size = (sel: string) => page.locator(sel).first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+		expect(await size('h1'), path).toBeGreaterThan(await size('h2'));
+		expect(await size('h2'), path).toBeGreaterThan(await size('h3'));
+	}
 });
 
 test.describe('Features', () => {

@@ -323,7 +323,7 @@ The benchmark source check and the link rewriter fail inside `astro build` itsel
   **Job time ceiling: 10 minutes.** Step 2 measures the job time and records it in this plan. If it is over the ceiling, the footprint reviewer decides at step 2 what moves (section 7). `timeout-minutes: 10`, matching the 4 min 13 s measured in step 2.
 - **Job `deploy`** (security B1–B3, reviewer 5/6).
   - **Conditions.**
-    - `needs: build`.
+    - `needs: [build, e2e]` (step 4 split the Playwright run into the `e2e` job; the deploy must wait for the build and for both shards). Step 6 acceptance check: a failing `e2e` shard, or a WebKit failure on `main`, stops the deploy.
     - `if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')`.
     - `environment: production`.
     - `permissions: {}`. Step 6 confirms that the sparse checkout of the public repo still works with no permissions. If it does not, the job gets `contents: read` only.
@@ -581,7 +581,7 @@ Each step is one PR into `main` and can be tested on its own.
     - **no request to any other host**;
     - **no CSP violation** in the console;
     - unique accessible names for Evidence, Edit and Source links.
-  - **Job time.** Ceiling 10 minutes. Step 2 records the measured value here, and the footprint reviewer acts on it at step 2. If it is over, **WebKit only** moves to push-on-`main`, where it **blocks the deploy** (`deploy` needs it) rather than only warning. Forced colours, 320 px, zoom and reduced motion always run on PRs. (This disagrees with a footprint NIT; see Revision 1.)
+  - **Job time.** Ceiling 10 minutes. Step 2 records the measured value here, and the footprint reviewer acts on it at step 2. If it is over, **WebKit only** moves to push-on-`main`, where it **blocks the deploy** (`deploy` has `needs: [build, e2e]`) rather than only warning. Forced colours, 320 px, zoom and reduced motion always run on PRs. (This disagrees with a footprint NIT; see Revision 1.)
 - **Not used:** Lighthouse CI. One manual Lighthouse run at launch is recorded for information only.
 - **Manual launch checklist** (step 6). A file, `docs/accessibility/site-launch-checklist.md`, with columns for tool, browser, date, result and sign-off. It covers:
   - screen readers:
@@ -745,7 +745,7 @@ Accessibility and footprint approved revision 1. The reviewer and security asked
   - the GitHub link's hidden text is " (on GitHub)";
   - the pill's name starts with its visible text, using appended hidden text instead of `aria-label`;
   - the Prism tokens are listed explicitly in `tokens.css` before step 2 closes.
-- **WebKit:** if it moves to `main`, the deploy needs it, so a WebKit failure blocks the deploy.
+- **WebKit:** if it moves to `main`, the deploy has `needs: [build, e2e]`, so a WebKit failure blocks the deploy.
 
 ## Step 1 record (implementer, 2026-11-28)
 
@@ -1263,7 +1263,7 @@ No doc had a broken link, a `style=` or a script, so nothing else needed changin
 4. If the job goes over 9 minutes, first move WebKit to push-on-`main` (where it blocks the deploy), then apply `runsIn` to layout-only tests.
 5. Never raise the timeout and never add retries.
 
-**CI after `zoom-400` was added (run 46197389694): cancelled at the 10-minute timeout.** The Playwright step had run 9 min 7 s (1,913 tests), against 7 min 5 s for 1,732 tests the run before: more than the extra tests explain, so the runner was also slower, and the 9-minute rule had no margin. Footprint's rule applied: **WebKit now runs only on pushes to `main` and manual runs, not on pull requests** (`SITE_E2E_SKIP_WEBKIT=1` in `site.yml` for `pull_request`, read by `playwright.config.ts`). On `main` the same `build` job runs WebKit, and the `deploy` job (step 6) has `needs: build`, so a WebKit failure blocks the deploy as section 7 requires. This uses the plan's own fallback; it is a second step beyond the reduced matrix above. Accessibility should know that PRs no longer run WebKit.
+**CI after `zoom-400` was added (run 46197389694): cancelled at the 10-minute timeout.** The Playwright step had run 9 min 7 s (1,913 tests), against 7 min 5 s for 1,732 tests the run before: more than the extra tests explain, so the runner was also slower, and the 9-minute rule had no margin. Footprint's rule applied: **WebKit now runs only on pushes to `main` and manual runs, not on pull requests** (`SITE_E2E_SKIP_WEBKIT=1` in `site.yml` for `pull_request`, read by `playwright.config.ts`). On `main` the same `build` job runs WebKit, and the `deploy` job (step 6) has `needs: [build, e2e]` (the Playwright run moved to the `e2e` job in step 4), so a WebKit failure blocks the deploy as section 7 requires. This uses the plan's own fallback; it is a second step beyond the reduced matrix above. Accessibility should know that PRs no longer run WebKit.
 
 **CI measured with WebKit off on pull requests (run 46198311739, success):** the `build` job took **8 min 14 s** (limit 9 min); the Playwright step took 7 min 15 s for 3,060 listed tests. Runner speed varies by about a minute between runs (the same 1,732 tests took 7 min 5 s; 1,913 tests took 9 min 7 s), so the margin under 9 minutes is about 45 s. The footprint reviewer should watch the next runs.
 
@@ -1275,7 +1275,7 @@ AI-written; the maintainer has not confirmed it. Home and Features, built on Ast
 - **Home** (`site/src/pages/index.astro`): the hero (h1 "Anyone can build a server manager. We sweat the details.", sub line, three chips, the meter, the real `deploy-live` screenshot through `Screen`, eager); the status callout (names M7a as the early usable version and links to the Roadmap); "How a blue-green deploy runs" (the `Stages` list from `stages.json`, with the plan's caption and one sentence: traffic switches only after the health check passes); the eight "details we care about" cards, each with a unique Evidence link; "Built with AI, led by a human" (an `<ol>` pipeline, the four README bullets, links to `CLAUDE.md` and `.claude/agents/` on GitHub); "What works today (M1–M3a)", with the range computed from `status.json`; "What's next", from `status.json`; and the Build from source line for contributors.
 - **Features** (`site/src/pages/features/index.astro`): "Works today (M1 to M3a)" with all six screenshots (only `new-service` is eager) and the README's other items; "Planned", grouped by phase, every item with a text tag "Planned" and no tick; a link to `/docs/features/`.
 - **Meter**: `Meter.astro` computes 54/1024 = 5.3. `benchmarks.json` does not exist before step 5, so the 54 MB and 0.00% are two constants in `site/src/config.ts` (source: research 05, S2 live watcher in CI, 2026-11-28). Step 5 replaces them with `benchmarks.json`, whose source check then guards the value.
-- **Honesty choices.** The deploy card is the `Stages` list (R3-Q1: the hero shows the real screenshot). Its stage labels come from `stages.json` (gate 10b), and the notes are the generic behaviour roadmap.md lists as built in M3a; no stage claims more. The Light card says the 0.7–1.2 GB figure is the conclusion of our research summary, not our measurement, and links to Benchmarks. "20 deploy stages" is from plan 0004 (the kill -9 suite); its Evidence link goes to the M3a close-out status in the threat model. Every "Works today" item is a bullet that roadmap.md lists as `[x]` and built in M1, M2 or M3a. Nothing depends on the pixel content of the screenshots; `site/public/screens/` was not touched.
+- **Honesty choices.** The deploy card is the `Stages` list (R3-Q1: the hero shows the real screenshot). Its stage labels come from `stages.json` (gate 10b), and the notes are the generic behaviour roadmap.md lists as built in M3a; no stage claims more. The Light card says the 0.7–1.2 GB figure is the conclusion of our research summary, not our measurement, and links to Benchmarks. "20 deploy stages" is from plan 0004 (the kill -9 suite); its Evidence link goes to the M3a close-out status in the threat model. The "Works today" items are all recorded as built in M1, M2 or M3a, but not all are a ticked bullet: stop-first, redeploy and restart, deploy logs and deploy from image are "built in M3a" inside roadmap items that stay open, and public ports, the reconciler and Delete are recorded in security.md (lines 436-438). Nothing depends on the pixel content of the screenshots; `site/public/screens/` was not touched.
 - **CSS** (about 1 KB): `.hero`, `.pipeline`, `.tag` and a few list rules. The h1 is `clamp(1.25rem, 6.2vw, 2.75rem)`: at 320 px it is 20 px and fits two lines (23 px at 6.6vw gave three).
 - **Phone hero decision** (open from step 3b): no art-direction `<source>`. The worst case on a 3x phone is the 1600 w hero, 89.7 KB, inside the 120 KB eager cap. Home images measure 122.5 KB worst case (budget 190 KB); 4 requests on the first view (budget 5); Features images 430.4 KB (budget 700 KB), 4 requests; Home HTML 4.6 KB gzip, CSS 4.2 KB gzip, total 9.0 KB without images.
 
@@ -1297,3 +1297,27 @@ AI-written; the maintainer has not confirmed it. Home and Features, built on Ast
 - The screenshots on `main` are stale and are being refreshed by the maintainer; their alt text and captions are in `screens.json`, which this step did not change. The text around them does not describe pixels.
 - The chips and the Light/Evidence links to Benchmarks point at `/benchmarks/` (a placeholder page until step 5).
 - Reviews needed: accessibility (required: UI change, alt and captions in context, h1 size at 320 px), footprint (required: the sharding deviation, Home images 122.5 KB, the CI time on the first run), reviewer (honesty: every claim against roadmap.md and the Light card wording), security (not required; there is no new input path or dependency).
+
+### Step 4 review fixes (implementer, 2026-11-29)
+
+AI-written; the maintainer has not confirmed it. Fixes for review round 1 on PR #21.
+
+**Blocking**
+- **A. h1 size and the 2-line check.** The full h1 cannot be two lines at 320 px and also be larger than the 24 px h2: it needed about 20 px, and on Linux fonts even 20 px gave three lines (CI run 46259116739). Decision: the h1 is now **"We sweat the details."**, and "Anyone can build a server manager." is the line just before it (`.eyebrow`, a paragraph). The words and their order on the page are unchanged; this is a deviation from section 3.2, which makes the whole line the h1 (the page `<title>` and meta still carry the full line, via og). The h1 uses `clamp(1.75rem, 6vw, 2.75rem)`, so it is 28 px at 320 px, larger than the h2 (24 px) and h3 (19.2 px) at every width, and it is one or two lines with margin. New e2e test: h1 font-size > h2 > h3 on Home and Features, in desktop, phone-320 and zoom-400; the 2-line assertion is unchanged except that the h1 must be at least 24 px. Verified on Linux with the official image `mcr.microsoft.com/playwright:v1.65.1-noble` (phone-320, desktop and zoom-400, `home.spec.ts`): 19 passed, 11 skipped by design. No retries.
+- **B. Public ports.** Home, Features and the README now say: "A deploy switches traffic without a proxy reload; adding or changing a port does reload it." (the README is the source of truth, so it changed in the same PR).
+- **C.** The Crash-safe card's Evidence link goes to research 05 `#m3a-outage-while-serverdock-is-killed-and-restarted-qm3a-9`; the text says "20 crash points during a deploy". The card is titled "Built to recover from crashes".
+- **D.** Section 6 step 6 (`deploy` conditions), section 7, the revision 1 WebKit line and the step 3 record now say `needs: [build, e2e]`, with an explicit step 6 acceptance check: a failing `e2e` shard, or a WebKit failure on `main`, stops the deploy.
+- **E.** The Step 4 record's "Works today" sentence now says which items are recorded where.
+
+**Accessibility**
+- **F.** The Home stage list says "step N:" instead of "done:", and its `<figure>` is named by its caption through `aria-labelledby` (`Stages.astro` takes an optional `captionId`). The list now sits in the hero's text column, after the h1, sub line, chips and meter, and before the image when stacked (the Revision 3 rule); a test checks the order.
+- **G.** The meter text is "Idle RAM: 54 MB of 1 GB". `home.spec.ts` computes the expected text and width from `config.ts`.
+- **H.** No `aria-labelledby` on any Home or Features section, and the phase groups are plain `div`s. The `h2` ids stay as anchors.
+- **I.** In `screens.json`, the captions of `deploy-live` and `services` are shorter ("A deploy in progress: deploy #7 of the demo service api."), so the alt text carries the stage and service states and the caption does not repeat it. The Demo data sentence is untouched.
+- **J.** Evidence names: "Evidence for light footprint: benchmarks", "…deploy switching: zero-downtime recording", "…crash recovery: outage measurements", "…honest state: project rules", "…safe operations: threat model", "…keyboard and zoom support: checklist", "…simple design: architecture", "…open source: license". The test checks the pattern and that the 8 names are unique. The visible text is the name's start; external links add the hidden "(on GitHub)".
+- **K.** Home says "M1 to M3a". Softened: "Built to drop no requests" (designed to; 0 failed requests and 0 proxy reloads in our tests under load; requests that outlast the drain time end when the old version stops) and "Built to recover from crashes".
+- **L.** The "All features" link has `.block-link` (44 px tall).
+
+**Nits**: M, the check stage note is "the image and settings are checked before the new version starts". N, the order test now checks the chips and the stage list against the image. O, the dropped-requests link goes to research 05 `#zero-downtime-recording-plan-0004-exit-evidence`. P, `playwright.config.ts` has `retries: 0`; unchanged.
+
+**Local results**: `npm run check` 0 errors; `npm test` 141 passed; build, gates and `page-weight.mjs` pass (Home images 122.5 KB, 4 requests; Features 430.4 KB); full Playwright, 11 projects including WebKit: 1,939 passed, 1,537 skipped by design, 0 failed.
