@@ -23,7 +23,7 @@
 
 ## Addendum A (2026-11-29, plan 0005 step 2): networks, volumes and registry credentials for M3b
 
-*Proposed with plan 0005; accepted once `security` and `systems` approve step 2.* Decisions 1, 2 and 4 to 7 stand. Step 2 adds only client methods; the ops that use them come in step 3.
+*Accepted 2026-11-29, after `security` and `systems` approved plan 0005 step 2 (plan 0005 Revision 3).* Decisions 1, 2 and 4 to 7 stand. Step 2 adds only client methods; the ops that use them come in step 3.
 
 **Decision.**
 

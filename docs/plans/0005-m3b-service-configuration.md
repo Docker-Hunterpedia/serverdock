@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -146,6 +146,120 @@ Each round-1 item and where it landed:
 - **Footprint:** check that the no-package-init test covers `policy`, `deploy` and `secretbox`.
 - **Env version pruning:** env versions pile up with each save. Pruning, keeping those referenced by kept deploys, goes to a later step or to M8 cleanup.
 - **Later migrations** that rebuild `services` must recreate the two `services_env_version_own_*` triggers. The existence test enforces this.
+
+## Revision 3 (step 2 implemented)
+
+**Step 2 is done on PR #15.** The commits are:
+- `af02dbb`: dockerapi client methods and fake-daemon tests;
+- `7525725`: integration tests;
+- `8c68f89`: ADR 0012 addendum A;
+- `1c3290d` and `5125cf4`: review fixes;
+- `fb0b5a0`: test note;
+- `7ed773c`: design-text amendments in this plan.
+
+Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`).
+
+### What step 2 built
+- **Volumes:** `VolumeCreate` uses the local driver, requires labels and is idempotent. `VolumeInspect`. `VolumeRemove` never forces; a volume in use comes back as `ErrConflict`.
+- **`NetworkRemove`:** inspects, then deletes by the full id (Docker matches id prefixes). It never forces. The Engine's 403 "has active endpoints" maps to `ErrConflict`.
+- **`ProjectNetworkEnsure`:** an internal bridge, an explicit subnet and our labels.
+  - It refuses a foreign network, another subnet, another driver, a non-internal network or a gateway mode other than `nat`.
+  - A 409 on create leads to inspect and compare. A 409 followed by a 404 is `ErrConflict` ("changed while it was being created"). `NetworkEnsure` got the same fix.
+- **Labels in the network list:** `NetworkSubnet.Labels`.
+- **`ImagePullAuth`:** `X-Registry-Auth` on that request only, base64url and ≤ 4 KiB. The value is scrubbed in every encoded form (as-is, cleaned, JSON, `%q`, URL, the decoded `auth` field, base64 of `user:pass`) from error bodies, stream error lines and status lines, before cleaning and truncation. The client refuses redirects.
+- **`Facts(ctx)`:** version, `DaemonAPIVersion` (the daemon's maximum, not the negotiated API), `MemTotal`, `NCPU`, `DockerRootDir`. Also `ParseEngineVersion` and `Pre28`, which read leniently.
+- **`CreateSpec`:** `Env`, `Mounts` (with `BindOptions.Propagation`), `Memory`, `MemorySwap`, `NanoCpus`, `SecurityOpt`, and endpoint `Aliases`, for two endpoints at create.
+  - The M3a create body is byte-identical (golden test).
+  - `ContainerCreate` scrubs Env values of 4 bytes or more, in every form, from error text.
+  - Nothing new reaches Docker before step 4: `policy.CheckCreate` still refuses the new fields.
+- **Network creates set `gateway_mode_ipv4` and `_ipv6` to `nat` explicitly when the negotiated API is ≥ 1.48 (Engine 28).** Below that, the body is byte-identical. Without this, a `daemon.json` `default-network-opts` of `nat-unprotected` would make ServerDock refuse a network it had just created, and the recovery would loop.
+- **The `nat-unprotected` refusal:** `ErrGatewayMode` (it also matches `ErrNetworkSettings`).
+  - The message is ≤ 240 bytes: network, option, value, the exposure, and the docs pointer.
+  - The recovery steps are in [architecture.md, Gateway mode recovery](../architecture.md#gateway-mode-recovery). They cover the `daemon.json` step first, quoted ids, that `docker rm -f` keeps named volumes, and the downtime.
+  - `gateway_mode_ipv6` is ignored when IPv6 is off.
+  - The boot pass no longer appends "running apps are not affected" for this cause, because those apps are exposed.
+- **No load-time work in `dockerapi`:** its 7 package-level regexps are now hand-written validators, checked against the old patterns. The no-package-init test now covers `agent/dockerapi` and `agent/proxy`, and `policy` is on its "must" list. That answers the step 1 follow-up: `policy`, `deploy` and `secretbox` were already covered.
+- **ADR 0012 addendum A** is accepted.
+
+### Departures from the plan text, all approved
+1. **`Facts` instead of extending `Info`.** `Info` is used by the agent and the actions interface, so step 7 switches to `Facts` and makes `Info` and `DataRoot` thin wrappers or removes them. The design text above is amended.
+2. **`NetworkRemove` inspects first and deletes by full id.**
+3. **Env scrubbing in the client already** (the plan had it in step 3). The threshold is 4 bytes; secrets are at least 8 bytes by input rule. Step 3 still owns the agent-level `TestCreateErrorsNeverEchoEnvValues`. The design text above is qualified.
+4. **`ProjectNetworkEnsure` sets no Gateway, IPRange or `enable_icc`.** ICC on is what in-project DNS needs.
+5. **The explicit `nat` mode at create, and the short error with the steps in the docs** (review fixes).
+6. **A `pickSubnet25` test helper** for /25 overlap.
+
+### Recorded findings (Docker 29.10.0, API 1.57; record tests in `integration_m3b_test.go`)
+- **(a) Docker clears `OOMKilled` on restart.** Consequence for step 10, amended above: with `unless-stopped`, an OOM-killed candidate restarts within about 100 ms. So the health gate records `RestartCount` at its start and fails when it grows. The reason is `oom` only if an `oom` event for that container id arrived during the gate. Inspect stays as a backstop.
+- **(b) A container on an internal network reaches host listeners on 0.0.0.0 through the gateway, but not outside addresses.** It has no default route. This is no host reach beyond B10's app-network gateway. ServerDock's own listeners are unaffected: the control socket is a unix socket and the agent listener uses mTLS. The real risk is third-party host listeners, such as a Docker TCP API. `security.md` B10 gains the project-network path and that example **in step 15**.
+- **(c) A stopped container keeps both endpoints, and its alias resolves again after a restart.**
+- **Cross-project isolation holds.** Project A's container cannot reach project B's container at B's app-network address or at B's project-network address. A peer on B's network can.
+- **A network can be removed while only stopped containers reference it.** If it is then recreated under the same name, starting those containers fails ("network <old id> not found"). The design text above is amended: ServerDock never removes a project network while any container labelled `serverdock.project=N` exists, in any state. The accepted manual `docker network rm` case ends `previous_version_down` until a redeploy.
+- **The Docker Hub `serveraddress`** is `https://index.docker.io/v1/` (the daemon's `IndexServerAddress`). It was **not verified with real Hub credentials**; step 6 keeps that note.
+- **Service DNS on hosts with a search domain** (this caused the first CI failure):
+  - On the CI runner, busybox `nslookup` on an internal-only network tried `peer.<search domain>`, got SERVFAIL from Docker's resolver (no upstream there) and failed. `--dns-option ndots:0` did not change it.
+  - **busybox `nslookup` applies the search list itself, so it does not show how apps resolve.** Measured separately (Docker 29.10.0, a simulated search domain `example.invalid`): `getent hosts peer` resolves on **musl (Alpine)** and on **glibc (Debian)**, with a client that is internal-only and with one on both networks. Docker writes `ndots:0` into the container's resolv.conf, so real resolvers try the bare name first.
+  - **Decision (`systems` and `reviewer`): no `DnsSearch` or `DnsOptions` on created containers.** Step 9's `TestServicesResolveEachOtherByName` must run on a host with a search domain, **without** `--dns-search .`, with a client on both networks, using one glibc and one musl image. If it fails, step 9 brings `DnsSearch: ["."]` back as a plan amendment with its cost stated: it drops the host search list and needs a new `CheckCreate` field. The step 2 tests keep `--dns-search .` only because their busybox clients are internal-only, and a code comment says so.
+
+### Results
+- **Local, at the head:**
+  - `go build ./...` passes; `go vet` is clean with default, `integration` and `testhooks`.
+  - `go test -race -count=1 ./...`: 24 of 24 packages ok.
+  - dockerapi integration, run 3 times: 86 passed, 0 failed, 0 skipped each time.
+  - All four named tests pass: `TestPullSendsRegistryAuthOnlyOnThatRequest`, `TestPullErrorNeverEchoesTheAuthHeader`, `TestNetworkEnsureRefusesNatUnprotected`, `TestInfoParsesVersionsLeniently`.
+- **CI:**
+  - `integration` failed on `8c68f89` (the search-domain issue above) and is fixed in `5125cf4`.
+  - The `e2e` failures on superseded commits were cancelled runs.
+  - bench-gate fails on a draft by design.
+- **Binary** (`-trimpath -ldflags "-s -w"`, against `ccf06fd`): +45,056 bytes raw, **+18,424 bytes gzip -9** (19.79 MB).
+- **QUICK S4** (scenario 4, one run each, from a clean worktree with temporary `vendor/` and cgroup shims, never committed):
+  - `8c68f89`: 49.7 and 49.8 MB.
+  - Alternating A/B: `ccf06fd` 50.0, `8c68f89` 49.9, `ccf06fd` 49.1, `8c68f89` 49.1 MB.
+  - `5125cf4`: 49.3 and **50.5** MB.
+  - Idle CPU was 0.01 % in every run, and all gates pass.
+  - The 50.5 MB reading crosses the local 50 MB tripwire, which is a warning. The same commit varies by more than 1 MB on this machine, and step 1 code alone read 50.1 MB. The A/B pairs show no step 2 delta, and step 2 adds no S4 path, goroutine, timer or load-time work.
+  - This machine reads about 2.5–3.5 MB above CI. The CI bench is the reference, and the full S4 after step 4 decides.
+- **The RC leg was not run.** Downloading a second Docker engine was refused in this session. The newest RC (29.10.0-rc.2) is also older than the stable engine tested. **Step 12's first RC run must include `integration_m3b_test.go` and its record tests**, and its summary must say so when the test channel's newest build is older than stable. Until then, the findings above count as recorded on 29.10.0 stable only.
+
+### Verdicts
+| Reviewer | Round 1 (`8c68f89`) | Round 2 (`5125cf4`) |
+|---|---|---|
+| `reviewer` | REVISE (in-use network was not `ErrConflict`) | **APPROVE**, with F1–F3 recorded here |
+| `security` (required) | REVISE (a scrub after cleaning and truncation leaked; the refusal text was cut off and claimed apps were unaffected; ADR wording) | **APPROVE** |
+| `systems` | REVISE (gateway-mode default loop; text cut off; in-use network; Revision 3 content) | **APPROVE**, with this revision's content |
+| `footprint` | REVISE (package-level regexps; test coverage) | **APPROVE** |
+
+### Follow-ups
+- **Kept from step 1** (not done now):
+  - step 7: the run-time `env_lost` re-check; refuse a cross-service env version; create order (service, version, then pointer);
+  - env version pruning.
+  - *(Closed: the no-package-init coverage of `policy`, `deploy` and `secretbox` is confirmed.)*
+- **Step 3:**
+  - `volume_remove` and `network_remove` check the instance label and `serverdock.service` or `serverdock.project` before calling the client. `security` checks this in the step 3 review.
+  - Avoid a second inspect race in `network_remove`: pass the checked id, or check labels in one inspect.
+  - Default-deny network options; at least refuse `com.docker.network.bridge.trusted_host_interfaces`. Step 3 or step 9.
+  - Record the daemon-wide `allow-direct-routing` in N13.
+  - Replace the boot pass's message-text match for the gateway-mode cause (and `NetworkRemove`'s 403 match) with a distinct agent error code when the protocol changes. Keep the integration test that pins the Engine text.
+- **Step 4 policy:**
+  - `SecurityOpt` exactly `no-new-privileges:true`;
+  - `MemorySwap` equal to `Memory`, never -1 (it is `omitempty`);
+  - `Mount.Type` only `volume` or `bind`, with an allowlisted bind source and `rprivate` propagation;
+  - the volume's `s<id>` tied to the container's own service label.
+- **Step 7:** call `Facts` only, at events reconnect; make `Info` and `DataRoot` wrappers or remove them.
+- **Step 8:** detect a missing project network after a create failure with `NetworkInspect`, not by message (a 404 also means a missing image).
+- **Step 9:**
+  - never remove a project network while a labelled container exists;
+  - the DNS test as decided above;
+  - `TestOtherProjectsCannotResolveOrReach` asserts both addresses;
+  - document that host firewall rules written for a bridge name don't cover the per-project bridges.
+- **Step 10:** the OOM gate design above.
+- **Step 12:** the RC entry runs `integration_m3b_test.go` with the record tests, as above.
+- **Step 15:**
+  - `security.md` B10: the project-network gateway path and the Docker TCP API example.
+  - `security.md` N13: `allow-direct-routing`.
+- **Not in a plan step yet:**
+  - `internal/agent` has a load-time `regexp.MustCompile` (`protocol.go`) and `reflect.TypeOf` (`v1.go`), so it is not yet in the no-package-init test.
+  - The test's new `ParenExpr` skip also lets `(f)()` through; narrow it to conversions.
 
 ## Entry gate
 
