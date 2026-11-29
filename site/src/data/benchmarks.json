@@ -68,20 +68,20 @@
 		},
 		{
 			"id": "zero-downtime",
-			"label": "Blue-green deploy under load: non-2xx answers",
+			"label": "Deploy under load: non-2xx",
 			"value": "0, in 3 of 3 runs",
 			"match_label": "Blue-green, healthy candidate",
 			"match_value": "3 of 3",
 			"source_path": "docs/research/05-phase0-measurements.md",
 			"source_anchor": "zero-downtime-recording-plan-0004-exit-evidence",
 			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#zero-downtime-recording-plan-0004-exit-evidence",
-			"environment": "Integration test rig (-race), not the built binary. Only \"3 of 3\" is checked automatically; the 0 is read from the same table row. Cloud container, real embedded proxy and a real app container, 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests per run",
+			"environment": "Blue-green deploy with a healthy new version. Integration test rig (-race), not the built binary. Only \"3 of 3\" is checked automatically; the 0 is read from the same table row. Cloud container, real embedded proxy and a real app container, 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests per run",
 			"commit": "d5f0327",
 			"date": "2026-11-27"
 		},
 		{
 			"id": "restart-outage",
-			"label": "Apps offline during a ServerDock restart (blue-green)",
+			"label": "Restart outage (blue-green)",
 			"value": "59 to 99 ms",
 			"match_label": "blue-green 59 to 99 ms at every stage",
 			"match_value": "59 to 99",

@@ -64,7 +64,8 @@ test.describe('Benchmarks', () => {
 				const r = el.getBoundingClientRect();
 				const th = el.querySelector('tbody th')!;
 				const heights = [...el.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect().height);
-				const thHeights = [...el.querySelectorAll('tbody th')].map((x) => x.getBoundingClientRect().height);
+				// The label's own text, not the cell: a th stretches to its row's height, which the row check covers.
+				const thHeights = [...el.querySelectorAll('tbody th')].map((x) => { const range = document.createRange(); range.selectNodeContents(x); return range.getBoundingClientRect().height; });
 				return { px: th.getBoundingClientRect().width, w: th.getBoundingClientRect().width / r.width, pos: getComputedStyle(th).position, scrolls: el.scrollWidth > el.clientWidth, row: Math.max(...heights), thh: Math.max(...thHeights), table: el.querySelector('table')!.getBoundingClientRect().height };
 			});
 			expect(m.pos).toBe('sticky');
