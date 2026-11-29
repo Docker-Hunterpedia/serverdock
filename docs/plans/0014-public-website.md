@@ -1757,7 +1757,8 @@ AI-written; the maintainer has not confirmed it. Round 1: security and reviewer 
   5. **Built pages** (when `dist` is given): every `<img>` or `<source>` that names `/wireframes/` sits inside a `<figure class="wireframe">`. That figure's `<figcaption>` contains "Not built yet" and its entry's `phase_label`, contains none of the banned words or ticks of rule 5, and does not contain "Demo data". The `<img>` alt starts with "Not built yet." The figure sits after the badge text "Design preview · the target product, not built yet" within the same `<section>`. Wireframe images appear only on `/` (and on `/styleguide/` in test builds). No `figure.wireframe` holds a `/screens/` image. Every wireframe `<img>` is `loading="lazy"`.
   - **Gate 5 (`--dist-only`, run again in the deploy job)** extends its WebP chunk check from `dist/screens/` to `dist/wireframes/`.
   - **Fixtures:** one failing fixture each for a stale source hash, an unknown manifest key, a stray file, an EXIF chunk, a caption without "Not built yet", a missing phase label, a done milestone in `phase_refs`, "Phase 1" matched only by a "Phase 10" heading or by body text, "works today" in a `text` field, a tick in a figcaption, an alt that does not start with "Not built yet.", a wireframe outside `figure.wireframe`, a wireframe on another page, and an eager wireframe.
-- **R4-A puts the files live before any page links them.** The deploy after R4-A merges serves `/wireframes/*.webp` with no page pointing to them. That is accepted: the same designs are already public as PNGs on GitHub in `docs/wireframes/`, and nothing in them is secret (R4 security notes).
+- **~~R4-A puts the files live before any page links them.~~ Superseded (one PR, 2026-11-29):** R4-A and R4-B now ship as one PR, so no deploy serves the files without a page that shows them. The designs are in any case public as PNGs on GitHub in `docs/wireframes/`, and nothing in them is secret (R4 security notes).
+- **Footprint decision (2026-11-29, F-B fix).** `servers` is the tallest source (1440 × 1261), and its 1080 w file does not fit 40 KB at any quality of at least 0.4 (40,890 B at 0.4, 44,056 B at 0.5, 46,886 B at 0.6). Footprint approved these exact caps in raw bytes, enforced by gates 11 and 13: `overview-1440` 55,000; `overview-720` 30,000; `deploy-failed-1080` 40,000; `deploy-failed-540` 20,000; `servers-1080` **48,000** (a per-id override); `servers-540` 20,000. The per-file quality floor for wireframes is **0.5** (the encoder's tooling floor stays 0.4; the wireframe script uses 0.5), so no file is made less readable than 0.5. The total cap stays 250,000 B and the Home image ceiling stays 300,000 B. `servers` keeps the widths 540 and 1080 (no 720 w file). Home's `services` screenshot offers only its 800 w files in `srcset` (with `sizes` of about 34rem); the 1600 w files stay on Features. Gate 11 counts the largest candidate, so the `services` worst case on Home is about 29 KB. Expected Home worst case: about 259 to 262 KB; over 290 KB stops the work.
 - **Gate 11 (`page-weight.mjs`) counts wireframes.**
   - Images under `/wireframes/` are added to the image worst case for each `<picture>` or `<img>` (raw bytes, largest candidate).
   - They count as lazy, so they are left out of first-view bytes and requests.
@@ -1821,11 +1822,11 @@ AI-written; the maintainer has not confirmed it. Round 1: security and reviewer 
 
 **R4-12. Design review (new).**
 - **When it is required (mechanical trigger):** before merging any PR that changes a file under `site/src/styles/**`, `site/src/components/**`, `site/src/layouts/**` or `site/src/pages/**`, starting with R4-B. The reviewer checks the PR's file list; content-only edits to those paths still trigger it.
-- **Shots.** Full page, before and after, of **Home, Features, Benchmarks, Roadmap and `/docs/architecture/`**, at **1440 × 900, 820 × 1180 (mid width) and 390 × 844**: 5 pages × 3 widths × before and after = 30 images. Plus these accessibility shots of Home (after only): **320 px**, **200% zoom** (640 × 400 at scale 2), **forced colours** (desktop), and **keyboard focus** (desktop, with focus on the GitHub button, a primary CTA, a card's Evidence link and the band's source link, one shot each).
-  - Taken with a new local script, `site/scripts/shots.mjs` (`npm run shots -- <base-url> <out-dir>`), which uses Playwright (already a dependency) against `serve.mjs`. "Before" is a build of `origin/main`; "after" is a build of the PR head.
+- **Shots.** Full page, of the new version only (maintainer decision, 2026-11-29: no "before" set), of **Home, Features, Benchmarks, Roadmap and `/docs/architecture/`**, at **1440 × 900, 820 × 1180 (mid width) and 390 × 844**: 5 pages × 3 widths = 15 images. Plus these accessibility shots of Home: **320 px**, **200% zoom** (640 × 400 at scale 2), **forced colours** (desktop), and **keyboard focus** (desktop, with focus on the GitHub button, a primary CTA, a card's Evidence link and the band's source link, one shot each).
+  - Taken with a new local script, `site/scripts/shots.mjs` (`npm run shots -- <base-url> <out-dir>`), which uses Playwright (already a dependency) against `serve.mjs`. The shots are of a build of the PR head.
   - **Primary set on macOS** (the system font is close to Inter). **Plus a Linux set** of Home at 1440 and 390, from the official Playwright image, to show the fallback font.
   - The script is not part of `npm test` or CI, so it costs no CI time.
-- **Where they go: always** pushed to a throwaway branch `design-shots/pr-<N>` (never merged, deleted after merge), so that every reviewer can open them, and linked from a PR comment, one link per image with its page, width and before/after in the link text. They are never committed to `main`.
+- **Where they go: always** pushed to a throwaway branch `design-shots/pr-<N>` (never merged, deleted after merge), so that every reviewer can open them, and linked from a PR comment, one link per image with its page and width in the link text. They are never committed to `main`.
 - **Automated drift pin** (a new Playwright test, `design.spec.ts`, desktop project only, so it adds a handful of tests to CI). On Home at 1280 × 800 (the desktop project's size) and at 1440 × 900 (set in the test):
   - the hero h1's computed `font-size` equals `--fs-hero`'s maximum (76 px, or the value R4-5 records after step B3);
   - an h2's computed `font-size` is 44 px;
@@ -1910,11 +1911,11 @@ AI-written; the maintainer has not confirmed it. Round 1: security and reviewer 
 - **`dist` and repo:** 6 wireframe files, expected about 150–200 KB raw (cap 250 KB). Each refresh happens only when a source PNG changes.
 - **CI:** R4-13.
 
-### Steps (two PRs)
+### Steps (one PR)
 
-Two PRs, because R4-A is invisible and reviewable on its own (encoder, gates, budget sign-off), and R4-B then changes the whole look at once. The live site never shows half a redesign: every merge to `main` deploys, so a tokens-only PR would put the old Home layout in new colours on the live site.
+**One PR (maintainer decision, 2026-11-29),** committed in logical steps (R4-A first, then B1 to B6). It was two PRs in the first approved text, so that the invisible part (encoder, gates, budget sign-off) could be reviewed alone. The live site must never show half a redesign: every merge to `main` deploys, so the whole look lands at once. The R4-A commits stay separate, so the reviewer can still read them alone.
 
-**PR R4-A: "Site: wireframe assets and gates" (no visual change except one Benchmarks row).**
+**R4-A: "Site: wireframe assets and gates" (first commits of the PR; no visual change except one Benchmarks row).**
 1. **A1.** P-R4 is met (`bfb9cd8`). Record the three source PNGs' pixel sizes.
 2. **A2.** `site/scripts/webp.mjs` and `site/scripts/wireframes.mjs` (`npm run wireframes`); generate `public/wireframes/` and `manifest.json`; tune the quality to the caps; record the file sizes.
    - *Test:* `webp.mjs` unit tests; running it twice gives identical files on the same machine.
@@ -1925,7 +1926,7 @@ Two PRs, because R4-A is invisible and reviewable on its own (encoder, gates, bu
 5. **A5.** Record in this plan ("Revision 4, step A record"): the six wireframe files' sizes and chosen qualities, the Home image total (F-B: over 290 KB goes back to footprint), the gate times and the CI times.
 - **Reviews:** reviewer; footprint (the F-B record); accessibility (alt text, captions and phase wording in `wireframes.json`, before they appear on a page).
 
-**PR R4-B: "Site: Quiet dark redesign".** It needs R4-A merged and P-R4 met.
+**R4-B: "Site: Quiet dark redesign" (the rest of the PR).** It needs R4-A committed first and P-R4 met.
 1. **B1. Tokens, type and global.**
    - Work: `tokens.css` (R4-4, dark plus print), the type scale and layout tokens (R4-5), `global.css` (reset, container, buttons, focus, skip link, header and footer base), `color-scheme: dark`, one `theme-color`, the `contrast.test.mjs` rewrite, and removing the `dark` and `light` Playwright projects plus the new light-emulation check.
    - *Test:* `npm test`, axe on every page (the old Home layout still renders in the new tokens inside this PR), and the gates.
@@ -1940,7 +1941,7 @@ Two PRs, because R4-A is invisible and reviewable on its own (encoder, gates, bu
 5. **B5. Docs, Roadmap, security, contributing and 404** (R4-9): prose width, code blocks, sidebar and the status card.
    - *Test:* `docs.spec.ts` (regions, focusable code, sidebar order, links), axe on the doc pages in their `runsIn` projects, and `docs-build.test.mjs`.
 6. **B6. Design review pack and record.**
-   - Work: `site/scripts/shots.mjs`; the 30 before and after shots, the Linux set and the accessibility shots, pushed to `design-shots/pr-<N>` and linked from the PR (R4-12); a record in this plan of the CSS and HTML sizes, the page weight table, the CI times of the `build` job and both shards on the PR and on the first `main` run (F-D), and any drift fixed after the visual pass.
+   - Work: `site/scripts/shots.mjs`; the 15 shots of the new version, the Linux set and the accessibility shots, pushed to `design-shots/pr-<N>` and linked from the PR (R4-12); a record in this plan of the CSS and HTML sizes, the page weight table, the CI times of the `build` job and both shards on the PR and on the first `main` run (F-D), and any drift fixed after the visual pass.
 - **Reviews:** reviewer (honesty rules R4-7 and R4-8, **plus the visual-quality pass**), accessibility (**required**), footprint (CSS size, page weight, CI time). Security is not required (no CSP or font change).
 
 ### Test plan (Revision 4)
@@ -1992,7 +1993,7 @@ Reviewer and accessibility said REVISE; footprint approved with conditions. Each
 7. **Drift:** defined once at the top of the revision (an R4 value or rule, or the mockup's composition where R4 is silent); the deviation list became "differences this revision prescribes"; `--line-frame` (`#1F252D`) added for frames. Top of R4, R4-4, R4-12.
 8. **Phone layout:** a per-breakpoint table (explicit columns, never `auto-fit`; band 4 → 2×2 → 1; features 3 → 2 → 1; CTAs stacked below 30rem; section 6 split 5fr/7fr; wireframe pair 2 columns at 64rem, stacked below). R4-7 "Layout at every width".
 9. **Header at 320:** logo and "Pre-release" on row 1, "Menu" on row 2, DOM order kept, no CSS `order`; the link is never in the menu; a phone-320 and zoom-400 test. R4-6, R4-11.
-10. **Design review:** mechanical trigger on `styles`, `components`, `layouts` and `pages`; an 820 px width and the Roadmap page added; the `design.spec.ts` drift pin; an "ugly even if it matches" checklist; shots always on `design-shots/pr-<N>`. R4-12.
+10. **Design review:** mechanical trigger on `styles`, `components`, `layouts` and `pages`; an 820 px width and the Roadmap page added; the `design.spec.ts` drift pin; an "ugly even if it matches" checklist; shots always on `design-shots/pr-<N>`. R4-12. (Later: one PR, and no "before" shots; see Steps.)
 11. **Maintainer answers:** the R4-2 and R4-3 headings say decided; P-R4 is recorded as met, with no phone render. Top of R4, R4-2, R4-3, maintainer questions.
 12. **Superseded list:** added above.
 13. **Phase match:** `^## Phase N\b`. R4-8 rule 7, gate 13 item 4, with a "Phase 10" fixture.
@@ -2022,5 +2023,25 @@ Reviewer and accessibility said REVISE; footprint approved with conditions. Each
 - F-D. Both shard times are recorded on the first PR run and the first `main` WebKit-on run; an even split across the 9 projects is checked; over 7.5 min means `runsIn` first, and a third shard needs sign-off. R4-13, step B6.
 - The "services to 800 w (about −42 KB)" fallback is kept as the first fallback. R4-10.
 
+
+### R4-A record (implementer, 2026-11-29)
+
+- **A1. Source PNGs** (`docs/wireframes/`): `Main.png` (overview) 1440 × 1000; `DeployFailed.png` 1440 × 1000; `Servers.png` 1440 × 1261. All three are at least as wide as their 2x width, so no width was dropped.
+- **A2. Measured files** (`npm run wireframes`, Chromium from `site/node_modules`; a second run gave byte-identical files):
+
+| File | Size | Raw bytes | Cap | Quality chosen |
+|---|---|---|---|---|
+| `overview-720.webp` | 720 × 500 | 23,198 | 30,000 | 0.80 |
+| `overview-1440.webp` | 1440 × 1000 | 53,600 | 55,000 | 0.70 |
+| `deploy-failed-540.webp` | 540 × 375 | 13,704 | 20,000 | 0.80 |
+| `deploy-failed-1080.webp` | 1080 × 750 | 39,422 | 40,000 | 0.80 |
+| `servers-540.webp` | 540 × 473 | 18,938 | 20,000 | 0.80 |
+| `servers-1080.webp` | 1080 × 946 | 47,588 | 48,000 | 0.65 |
+
+  All six files together: **196,450 B** (cap 250,000). Deviation: footprint's note said to encode `servers-1080` at q0.6 (46,886 B); the step-down loop (0.8, 0.75, ... down to the 0.5 floor, first fit) chose 0.65, which fits the cap with better quality. Nothing is below the 0.5 floor.
+- **A3.** `src/data/wireframes.json`, gate 13, gate 5 for `dist/wireframes/`, gate 11 (Home ceiling 300 KB, per-file caps with the `servers-1080` override, 250 KB total, Home only, eager/lazy by attributes, the summary line and the 3,000 px note), fixtures for every case named in R4-10, and CODEOWNERS.
+  - One interpretation: R4-10 says wireframes "count as lazy". Gate 11 counts them by their attributes, like screenshots, so an eager wireframe counts as a second eager image and fails; gate 13 also fails it.
+- **A4.** `crash-points` row (Table A, after `zero-downtime`): `match_label` "The kill -9 suite ×3", `match_value` "20", source plan 0004 l.1158 (unique in the file), anchor `revision-16-step-10-implementation-notes`, `commit` and `date` null. `leadingInteger()`, `BAND_SOURCE_PHRASES` and `bandSources()` in `src/lib/benchmarks.ts`, with unit tests.
+- **A5. Home image total.** Projected from the built files: `deploy-live` hero 89.7 KB (eager, heavier theme) + `services` 800 w only (about 29 KB) + 53.6 + 39.4 + 47.6 = about 259 KB, under the 290 KB line of F-B. The real built total is recorded after the Home markup lands (see "R4-B record").
 
 **Plan status (2026-11-29):** Revision 4 is APPROVED by reviewer (after the `crash-points` `match_value` fix), accessibility and footprint (with conditions F-A to F-D, folded in). Implementation starts with PR R4-A.

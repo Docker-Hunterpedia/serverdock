@@ -1,4 +1,4 @@
-// Build gates 1-7 of plan 0014 section 3.5. Only node: built-ins are imported, so
+// Build gates 1-7, 10, 12 and 13 of plan 0014 section 3.5 and Revision 4. Only node: built-ins are imported, so
 // this runs with no node_modules (the deploy job runs it before the token step).
 //
 //   node scripts/gates.mjs [--dist-only] <dist>
@@ -8,6 +8,7 @@
 // files and gates only, never file contents.
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, posix, relative, resolve, sep } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DAY = 86400000;
@@ -501,18 +502,23 @@ export function gateScreens(siteDir, dist) {
 	return errs;
 }
 
-/** Screenshot files in a built site (also run on the deploy artifact): only valid WebP files and manifest.json. */
+/**
+ * Image files in a built site (also run on the deploy artifact): in screens/ and wireframes/ only valid WebP
+ * files and manifest.json (gate 5 for wireframes, plan 0014 R4-10).
+ */
 export function gateScreenFiles(dist) {
-	const base = join(dist, 'screens');
-	if (!existsSync(base)) return [];
 	const errs = [];
-	for (const f of walk(base)) {
-		const name = rel(dist, f);
-		if (name === 'screens/manifest.json') continue;
-		if (!/^screens\/[^/]+\.webp$/.test(name)) errs.push(`${name}: only .webp files and manifest.json belong in screens/`);
-		else {
-			const p = webpProblem(readFileSync(f));
-			if (p) errs.push(`${name}: ${p}`);
+	for (const dir of ['screens', 'wireframes']) {
+		const base = join(dist, dir);
+		if (!existsSync(base)) continue;
+		for (const f of walk(base)) {
+			const name = rel(dist, f);
+			if (name === `${dir}/manifest.json`) continue;
+			if (!new RegExp(`^${dir}/[^/]+\\.webp$`).test(name)) errs.push(`${name}: only .webp files and manifest.json belong in ${dir}/`);
+			else {
+				const p = webpProblem(readFileSync(f));
+				if (p) errs.push(`${name}: ${p}`);
+			}
 		}
 	}
 	return errs;
@@ -656,6 +662,200 @@ export function gateBenchmarks(siteDir) {
 	return errs;
 }
 
+// ---- Gate 13: the wireframes (plan 0014, Revision 4, R4-10) ---------------------------------------------
+
+/** The code-owned allowlist of wireframe sources: id -> path. Nothing else under docs/wireframes/ is ever shown. */
+export const WIREFRAME_SOURCES = {
+	overview: 'docs/wireframes/Main.png',
+	'deploy-failed': 'docs/wireframes/DeployFailed.png',
+	servers: 'docs/wireframes/Servers.png',
+};
+/** Allowed wireframe file widths and their raw-byte caps (1 KB = 1000 bytes, like gate 11). */
+export const WIREFRAME_CAPS = { 1440: 55000, 1080: 40000, 720: 30000, 540: 20000 };
+/** Per-file overrides (footprint, 2026-11-29): servers is 1440 x 1261, the tallest source, and does not fit 40 KB at quality 0.5. */
+export const WIREFRAME_CAP_OVERRIDES = { 'servers-1080': 48000 };
+export const WIREFRAME_TOTAL = 250000;
+export const wireframeCap = (id, width) => WIREFRAME_CAP_OVERRIDES[`${id}-${width}`] ?? WIREFRAME_CAPS[width];
+export const WIREFRAME_BADGE = 'Design preview · the target product, not built yet';
+const WF_ENTRY_KEYS = ['id', 'source', 'source_blob', 'files'];
+const WF_DATA_KEYS = ['title', 'text', 'alt', 'phase_label', 'phase_refs'];
+const WF_BANNED = /\b(available|works|today|now)\b/i;
+const WF_TICKS = /[✓✔☑]/;
+/** The only built pages that may show a wireframe (the styleguide exists in test builds only). */
+const WF_PAGES = ['index.html', 'styleguide/index.html'];
+
+/** The git blob id of some bytes: sha1("blob <len>\0" + bytes). It needs no git binary. */
+export const blobHash = (buf) => createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
+
+/** Problems with one phase reference: a milestone id must be in status.json and not done; "Phase N" must start a roadmap heading. */
+export function phaseRefProblem(ref, milestones, roadmap) {
+	if (typeof ref !== 'string') return 'is not a string';
+	if (/^M\d+[a-z]?$/.test(ref)) {
+		const m = milestones.find((x) => x.id === ref);
+		if (!m) return 'is not a milestone in status.json';
+		return m.state === 'done' ? 'is a milestone that is already done' : null;
+	}
+	const p = /^Phase (\d+)$/.exec(ref);
+	if (!p) return 'is neither a milestone id nor "Phase N"';
+	return new RegExp(`^## Phase ${p[1]}\\b`, 'm').test(roadmap) ? null : 'does not start a "## Phase N" heading in docs/roadmap.md';
+}
+
+const plainText = (html) =>
+	html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#(?:39|x27);/g, "'").replace(/\s+/g, ' ').trim();
+
+/**
+ * Gate 13. `siteDir` is the site/ directory (public/wireframes, src/data, status.json); the sources and
+ * docs/roadmap.md are read from the repository above it. `dist` is checked too when given.
+ */
+export function gateWireframes(siteDir, dist) {
+	const errs = [];
+	const dir = join(siteDir, 'public', 'wireframes');
+	const repoRoot = resolve(siteDir, '..');
+	const present = existsSync(dir) ? readdirSync(dir) : [];
+	if (!present.includes('manifest.json')) return ['public/wireframes/manifest.json is missing'];
+	const m = readJson(join(dir, 'manifest.json'), errs, 'wireframes manifest.json');
+	if (!m) return errs;
+	if (!exactKeys(m, ['entries']) || !Array.isArray(m.entries)) return [...errs, 'wireframes manifest.json: the only key must be entries, a list'];
+	const ids = new Set();
+	const listed = new Set();
+	let total = 0;
+	for (const e of m.entries) {
+		if (!exactKeys(e, WF_ENTRY_KEYS)) {
+			errs.push(`wireframes manifest.json: an entry has keys other than ${WF_ENTRY_KEYS.join(', ')}`);
+			continue;
+		}
+		if (typeof e.id !== 'string' || !/^[a-z0-9-]+$/.test(e.id)) {
+			errs.push(`wireframes manifest.json: bad id ${JSON.stringify(e.id)}`);
+			continue;
+		}
+		ids.add(e.id);
+		if (!Object.values(WIREFRAME_SOURCES).includes(e.source)) errs.push(`wireframes manifest.json: source "${e.source}" is not in the allowlist`);
+		else {
+			const src = join(repoRoot, e.source);
+			if (!existsSync(src) || !statSync(src).isFile()) errs.push(`wireframes ${e.id}: ${e.source} does not exist`);
+			else if (typeof e.source_blob !== 'string' || blobHash(readFileSync(src)) !== e.source_blob) errs.push(`wireframes ${e.id}: wireframes are stale: run npm run wireframes (${e.source} changed)`);
+		}
+		if (typeof e.source_blob !== 'string' || !/^[0-9a-f]{40}$/.test(e.source_blob)) errs.push(`wireframes ${e.id}: source_blob must be 40 hex characters`);
+		if (!Array.isArray(e.files) || e.files.length === 0) errs.push(`wireframes ${e.id}: no files`);
+		for (const f of Array.isArray(e.files) ? e.files : []) {
+			if (!exactKeys(f, FILE_KEYS)) {
+				errs.push(`wireframes manifest.json: a file of ${e.id} has keys other than ${FILE_KEYS.join(', ')}`);
+				continue;
+			}
+			if (typeof f.name !== 'string' || !new RegExp(`^${e.id}-\\d+\\.webp$`).test(f.name) || f.name !== `${e.id}-${f.width}.webp`) errs.push(`wireframes manifest.json: file name "${f.name}" does not match ${e.id} and its width`);
+			if (!(f.width in WIREFRAME_CAPS)) errs.push(`wireframes ${f.name}: width ${f.width} is not one of ${Object.keys(WIREFRAME_CAPS).join(', ')}`);
+			listed.add(f.name);
+			const file = join(dir, String(f.name));
+			if (!existsSync(file)) {
+				errs.push(`wireframes manifest.json: ${f.name} is listed but missing`);
+				continue;
+			}
+			const buf = readFileSync(file);
+			total += buf.length;
+			if (buf.length !== f.bytes) errs.push(`${f.name}: ${buf.length} bytes on disk, manifest says ${f.bytes}`);
+			if (f.width in WIREFRAME_CAPS && buf.length > wireframeCap(e.id, f.width)) errs.push(`${f.name}: ${buf.length} bytes, over the ${wireframeCap(e.id, f.width)} cap for ${f.width} w`);
+			const p = webpProblem(buf);
+			if (p) errs.push(`${f.name}: ${p}`);
+			else {
+				const size = webpSize(buf);
+				if (!size) errs.push(`${f.name}: cannot read the image size from its header`);
+				else if (size[0] !== f.width || size[1] !== f.height) errs.push(`${f.name}: the file is ${size[0]}x${size[1]}, the manifest says ${f.width}x${f.height}`);
+			}
+		}
+	}
+	for (const n of present) if (n !== 'manifest.json' && !listed.has(n)) errs.push(`public/wireframes/${n} is not listed in the manifest`);
+	if (total > WIREFRAME_TOTAL) errs.push(`wireframe files total ${total} bytes, over ${WIREFRAME_TOTAL}`);
+
+	// the text data: alt, caption pieces, phase label and references
+	const dataPath = join(siteDir, 'src', 'data', 'wireframes.json');
+	let data = null;
+	if (!existsSync(dataPath)) errs.push('src/data/wireframes.json is missing');
+	else data = readJson(dataPath, errs, 'wireframes.json');
+	if (data !== null && (typeof data !== 'object' || Array.isArray(data))) {
+		errs.push('wireframes.json must be a JSON object');
+		data = null;
+	}
+	if (data) {
+		for (const id of ids) if (!(id in data)) errs.push(`wireframes.json has no entry for manifest id ${id}`);
+		for (const id of Object.keys(data)) if (!ids.has(id)) errs.push(`wireframes.json has ${id}, which is not in the manifest`);
+		let milestones = [];
+		let roadmap = '';
+		try {
+			milestones = JSON.parse(read(join(siteDir, 'src', 'data', 'status.json'))).milestones ?? [];
+			roadmap = read(join(repoRoot, 'docs', 'roadmap.md'));
+		} catch (e) {
+			errs.push(`wireframes.json: cannot read status.json or docs/roadmap.md: ${e.message}`);
+		}
+		const alts = Object.entries(data).map(([id, v]) => [id, v?.alt]);
+		for (const [id, v] of Object.entries(data)) {
+			if (!exactKeys(v, WF_DATA_KEYS)) {
+				errs.push(`wireframes.json: ${id} must have exactly ${WF_DATA_KEYS.join(', ')}`);
+				continue;
+			}
+			const who = `wireframes.json: ${id}`;
+			for (const k of ['title', 'text', 'alt', 'phase_label']) if (typeof v[k] !== 'string' || v[k].trim() === '') errs.push(`${who}: ${k} must be a non-empty string`);
+			if (!Array.isArray(v.phase_refs) || v.phase_refs.length === 0) errs.push(`${who}: phase_refs must be a non-empty list`);
+			if (typeof v.alt === 'string') {
+				if (!v.alt.startsWith('Not built yet. Design preview of')) errs.push(`${who}: alt must start with "Not built yet. Design preview of"`);
+				if (!/\bplaceholder\b/i.test(v.alt)) errs.push(`${who}: alt must say the data shown is placeholder data`);
+				for (const e of altProblems(v.alt, v.text, alts.filter(([i]) => i !== id).map(([, a]) => a))) errs.push(`${who}: ${e}`);
+			}
+			if (typeof v.phase_label === 'string' && !v.phase_label.startsWith('Not built yet · ')) errs.push(`${who}: phase_label must start with "Not built yet · "`);
+			for (const r of Array.isArray(v.phase_refs) ? v.phase_refs : []) {
+				const p = phaseRefProblem(r, milestones, roadmap);
+				if (p) errs.push(`${who}: phase_refs "${r}" ${p}`);
+			}
+			for (const [k, val] of Object.entries(v)) {
+				for (const t of [].concat(val).filter((x) => typeof x === 'string')) {
+					if (WF_BANNED.test(t)) errs.push(`${who}: ${k} says "${WF_BANNED.exec(t)[0]}"; a design must not read as built`);
+					if (WF_TICKS.test(t)) errs.push(`${who}: ${k} has a tick character`);
+				}
+			}
+		}
+	}
+
+	// the built pages
+	if (dist) {
+		for (const f of walk(dist).filter((p) => p.endsWith('.html'))) {
+			const html = read(f);
+			const name = rel(dist, f);
+			const naming = (attrs) => `${attrOf(attrs, 'src') ?? ''} ${attrOf(attrs, 'srcset') ?? ''}`.includes('/wireframes/');
+			const figs = [...html.matchAll(/<figure\b([^>]*)>([\s\S]*?)<\/figure>/gi)].filter((x) => (attrOf(x[1], 'class') ?? '').split(/\s+/).includes('wireframe'));
+			let outside = html;
+			for (const x of figs) outside = outside.replace(x[0], '');
+			for (const t of outside.matchAll(TAG)) {
+				if (['img', 'source'].includes(t[1].toLowerCase()) && naming(t[2])) errs.push(`${name}: a wireframe image is outside figure.wireframe`);
+			}
+			if (figs.length > 0 && !WF_PAGES.includes(name)) errs.push(`${name}: wireframes belong on Home only`);
+			for (const x of figs) {
+				const inner = x[2];
+				const imgs = [...inner.matchAll(TAG)].filter((t) => ['img', 'source'].includes(t[1].toLowerCase()));
+				if (!imgs.some((t) => naming(t[2]))) errs.push(`${name}: a figure.wireframe holds no wireframe image`);
+				if (imgs.some((t) => `${attrOf(t[2], 'src') ?? ''} ${attrOf(t[2], 'srcset') ?? ''}`.includes('/screens/'))) errs.push(`${name}: a figure.wireframe holds a screenshot`);
+				const cap = /<figcaption[^>]*>([\s\S]*?)<\/figcaption>/.exec(inner);
+				const text = cap ? plainText(cap[1]) : '';
+				if (!cap) errs.push(`${name}: a figure.wireframe has no figcaption`);
+				if (!/Not built yet/.test(text)) errs.push(`${name}: a wireframe caption must say "Not built yet"`);
+				if (/Demo data/i.test(text)) errs.push(`${name}: a wireframe caption must not say "Demo data"`);
+				if (WF_BANNED.test(text) || WF_TICKS.test(text)) errs.push(`${name}: a wireframe caption says "${WF_BANNED.exec(text)?.[0] ?? 'a tick'}"`);
+				for (const t of imgs.filter((y) => y[1].toLowerCase() === 'img')) {
+					if (!(attrOf(t[2], 'alt') ?? '').startsWith('Not built yet.')) errs.push(`${name}: a wireframe <img> alt must start with "Not built yet."`);
+					if ((attrOf(t[2], 'loading') ?? '').toLowerCase() !== 'lazy') errs.push(`${name}: a wireframe <img> must have loading="lazy"`);
+					const id = /\/wireframes\/([a-z0-9-]+)-\d+\.webp/.exec(attrOf(t[2], 'src') ?? '')?.[1];
+					const label = data?.[id]?.phase_label;
+					if (!id || !label) errs.push(`${name}: a wireframe <img> names a file with no wireframes.json entry`);
+					else if (!text.includes(label)) errs.push(`${name}: the caption of ${id} lacks its phase label "${label}"`);
+				}
+				const before = html.slice(0, x.index);
+				const at = before.lastIndexOf('<section');
+				const seg = at < 0 ? '' : before.slice(at);
+				if (at < 0 || seg.includes('</section>') || !plainText(seg).includes(WIREFRAME_BADGE)) errs.push(`${name}: a wireframe must follow the badge "${WIREFRAME_BADGE}" in the same section`);
+			}
+		}
+	}
+	return errs;
+}
+
 /** Run gates; returns { name, errs }[] . `expectedDocs` is the allowlist of doc slugs. */
 export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], expectedRoots = [], allowErrs = [], siteDir } = {}) {
 	const out = [
@@ -673,6 +873,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 			out.push(['10 screens', gateScreens(siteDir, dist)]);
 			out.push(['10 stages', gateStages(siteDir)]);
 			out.push(['12 benchmarks', gateBenchmarks(siteDir)]);
+			out.push(['13 wireframes', gateWireframes(siteDir, dist)]);
 		}
 	}
 	return out.map(([name, errs]) => ({ name, errs }));

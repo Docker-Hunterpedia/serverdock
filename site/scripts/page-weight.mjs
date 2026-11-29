@@ -23,12 +23,17 @@ export const LIMITS = {
 	distBytes: 5 * 1000 * KB,
 	distFiles: 500,
 	// Screenshots (gate 11, Revision 3): raw bytes, worst case per <picture>
-	homeImageBytes: 190 * KB,
+	// Home: 190 KB until Revision 4; 300 KB with the three wireframes (footprint approved, conditions F-A to F-D).
+	homeImageBytes: 300 * KB,
 	featuresImageBytes: 700 * KB,
 	eagerBytes: 120 * KB,
 	eagerCount: 1,
 	screenTotal: 2000 * KB,
 	screenFileCaps: { 800: 50 * KB, 1600: 120 * KB, 300: 25 * KB, 600: 60 * KB },
+	// Wireframes (R4-10): per-file caps by width, and all wireframe files together.
+	wireframeFileCaps: { 1440: 55 * KB, 1080: 40 * KB, 720: 30 * KB, 540: 20 * KB },
+	wireframeCapOverrides: { 'servers-1080': 48 * KB }, // footprint, 2026-11-29
+	wireframeTotal: 250 * KB,
 };
 
 const gz = (buf) => gzipSync(buf, { level: constants.Z_BEST_COMPRESSION }).length;
@@ -81,11 +86,18 @@ function pageRefs(html) {
 }
 
 const SCREENS = '/screens/';
+const WIREFRAMES = '/wireframes/';
+const IMAGE_DIRS = [SCREENS, WIREFRAMES];
 const srcsetUrls = (v) => (v ?? '').split(',').map((c) => c.trim().split(/\s+/)[0]).filter(Boolean);
 
 /**
- * The screenshot images of a page: one entry per <picture> (or lone <img>) that names /screens/ files.
- * `eager` is an image without loading="lazy"; its candidates are every file the browser could pick.
+ * The screenshot and wireframe images of a page: one entry per <picture> (or lone <img>) that names /screens/ or
+ * /wireframes/ files. `eager` is an image without loading="lazy"; its candidates are every file the browser could
+ * pick. `wireframe` is true when every candidate is a wireframe.
+ *
+ * The budget is defined by these attributes, not by what a browser happens to fetch: Chromium starts loading a
+ * lazy image within a distance of the viewport (the styleguide test measured 3,000 px), so on a short screen a
+ * lazy image farther down may load with the first view anyway.
  */
 export function screenPictures(html) {
 	const out = [];
@@ -101,8 +113,8 @@ export function screenPictures(html) {
 				urls.push(attr(m[2], 'src'), ...srcsetUrls(attr(m[2], 'srcset')));
 			} else if (name === 'source') urls.push(attr(m[2], 'src'), ...srcsetUrls(attr(m[2], 'srcset')));
 		}
-		const cands = [...new Set(urls.filter((u) => u && u.startsWith(SCREENS)).map((u) => u.split('#')[0].split('?')[0]))];
-		if (cands.length > 0) out.push({ eager, cands });
+		const cands = [...new Set(urls.filter((u) => u && IMAGE_DIRS.some((d) => u.startsWith(d))).map((u) => u.split('#')[0].split('?')[0]))];
+		if (cands.length > 0) out.push({ eager, cands, wireframe: cands.every((u) => u.startsWith(WIREFRAMES)) });
 	}
 	return out;
 }
@@ -146,6 +158,19 @@ export function measure(dist, exceptions = [], limits = LIMITS) {
 	}
 	if (shotTotal > limits.screenTotal) errs.push(`screenshot files total ${shotTotal} bytes, over ${limits.screenTotal}`);
 
+	// every wireframe file, referenced or not: per-file caps by width, and the total
+	const wires = all.filter((f) => relative(root, f).split(sep).join('/').startsWith('wireframes/') && f.endsWith('.webp'));
+	let wireTotal = 0;
+	for (const f of wires) {
+		const size = statSync(f).size;
+		wireTotal += size;
+		const w = Number(/-(\d+)\.webp$/.exec(f)?.[1]);
+		const cap = limits.wireframeCapOverrides[/([^/]+)\.webp$/.exec(f)?.[1]] ?? limits.wireframeFileCaps[w];
+		if (!cap) errs.push(`wireframes/${relative(join(root, 'wireframes'), f)}: width ${w} has no cap (540, 720, 1080 or 1440)`);
+		else if (size > cap) errs.push(`wireframes/${relative(join(root, 'wireframes'), f)}: ${size} bytes, over the ${cap} cap for ${w} w`);
+	}
+	if (wireTotal > limits.wireframeTotal) errs.push(`wireframe files total ${wireTotal} bytes, over ${limits.wireframeTotal}`);
+
 	const rows = [];
 	for (const file of all.filter((f) => f.endsWith('.html')).sort()) {
 		const rf = relative(root, file).split(sep).join('/');
@@ -155,7 +180,7 @@ export function measure(dist, exceptions = [], limits = LIMITS) {
 		const urls = new Map(); // site path -> kind
 		const bad = [];
 		const addUrl = (u, base, kind) => {
-			if (!sameSite(u) || u.startsWith(SCREENS)) return;
+			if (!sameSite(u) || IMAGE_DIRS.some((d) => u.startsWith(d))) return;
 			const clean = u.split('#')[0].split('?')[0];
 			const path = clean.startsWith('/') ? clean : posix.resolve(posix.dirname(base), clean);
 			if (!urls.has(path)) urls.set(path, kind);
@@ -173,7 +198,7 @@ export function measure(dist, exceptions = [], limits = LIMITS) {
 			if (!existsSync(f)) continue;
 			for (const m of readFileSync(f, 'utf8').matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi)) {
 				const u = m[1] ?? m[2] ?? m[3];
-				if (u.includes(SCREENS)) cssScreens = true;
+				if (IMAGE_DIRS.some((d) => u.includes(d))) cssScreens = true;
 				addUrl(u, path, 'cssurl');
 			}
 		}
@@ -197,7 +222,8 @@ export function measure(dist, exceptions = [], limits = LIMITS) {
 				eagerWorst += worst;
 			}
 		}
-		if (pics.length > 0 && route !== '/' && route !== '/features/') imgFail.push('screenshots are allowed on Home and Features only');
+		if (pics.some((p) => !p.wireframe) && route !== '/' && route !== '/features/') imgFail.push('screenshots are allowed on Home and Features only');
+		if (pics.some((p) => p.wireframe) && route !== '/' && route !== '/styleguide/') imgFail.push('wireframes are allowed on Home only');
 		if (eagerCount > limits.eagerCount) imgFail.push(`${eagerCount} eager images, at most ${limits.eagerCount}`);
 		if (eagerWorst > limits.eagerBytes) imgFail.push(`the eager image is ${eagerWorst} bytes, over ${limits.eagerBytes}`);
 		const imageCeiling = route === '/' ? limits.homeImageBytes : route === '/features/' ? limits.featuresImageBytes : 0;
@@ -245,9 +271,10 @@ export function measure(dist, exceptions = [], limits = LIMITS) {
 
 export function table(res) {
 	const kb = (n) => (n / KB).toFixed(1);
-	const lines = ['| Page | HTML (gzip KB) | CSS (gzip KB) | Total (gzip KB) | Screenshots (raw KB, worst case) | First-view requests | Result |', '|---|---|---|---|---|---|---|'];
+	const lines = ['| Page | HTML (gzip KB) | CSS (gzip KB) | Total (gzip KB) | Screenshots and wireframes (raw KB, worst case) | First-view requests | Result |', '|---|---|---|---|---|---|---|'];
 	for (const r of res.rows) lines.push(`| ${r.route} | ${kb(r.html)} | ${kb(r.css)} | ${kb(r.total)} | ${kb(r.images)} | ${r.requests} | ${r.ok ? 'ok' : 'FAIL'} |`);
 	lines.push('', `dist: ${res.dist.files} files, ${kb(res.dist.bytes)} KB raw`);
+	lines.push('', 'Image budgets are defined by attributes (loading="lazy" or not, and the largest file a picture can pick), not by what a browser fetches: Chromium may start a lazy image within about 3,000 px of the viewport.');
 	return lines.join('\n');
 }
 

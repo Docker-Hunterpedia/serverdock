@@ -12,6 +12,7 @@
     "weight": "node scripts/page-weight.mjs dist",
     "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
     "build:test": "SITE_STYLEGUIDE=1 ASTRO_TELEMETRY_DISABLED=1 astro build --outDir dist-test",
+    "wireframes": "node scripts/wireframes.mjs",
     "e2e": "playwright test"
   },
   "dependencies": {
