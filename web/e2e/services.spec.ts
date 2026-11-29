@@ -86,7 +86,8 @@ test.describe('Services list screen states', () => {
 		await expectNoAxeViolations(page, 'Services, 3 seeded services');
 	});
 
-	test('a 63-character service name at 900 px does not scroll the page sideways, and headers keep whole words', async ({ page, server, admin }) => {
+	test('a 63-character service name at 900 px does not scroll the page sideways, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await page.setViewportSize({ width: 900, height: 900 });
 		const name = 'a'.repeat(63);
 		await mockServices(page, [serviceFixture({ project: 'shop', name, state: 'running', public_port: 8081, active_deploy: 1 })]);
@@ -106,6 +107,42 @@ test.describe('Services list screen states', () => {
 			}).map((th) => th.textContent),
 		);
 		expect(split).toEqual([]);
+	});
+
+	test('a 63-character service name at 320 px does not scroll the page sideways and its link is 44 px', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['phone-390', 'phone-320'].includes(testInfo.project.name), 'phone layouts only');
+		await page.setViewportSize({ width: 320, height: 800 });
+		const name = 'a'.repeat(63);
+		await mockServices(page, [serviceFixture({ project: 'shop', name, state: 'running', public_port: 8081, active_deploy: 1 })]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		const row = page.locator(`[data-row="shop/${name}"]:visible`);
+		await expect(row).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+		const box = await row.getByRole('link', { name }).first().boundingBox();
+		expect(box!.height).toBeGreaterThanOrEqual(43.5);
+	});
+
+	test('short service names stay on one line at the 1040 px capture width', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await page.setViewportSize({ width: 1040, height: 900 });
+		await mockServices(page, [
+			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
+			serviceFixture({ project: 'shop', name: 'api', state: 'running', public_port: 8081, active_deploy: 1 }),
+			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' })
+		]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		for (const name of ['web', 'api', 'worker']) {
+			const link = page.locator(`table:visible [data-row="shop/${name}"] th a`);
+			await expect(link).toBeVisible();
+			const lines = await link.evaluate((a) => {
+				const r = document.createRange();
+				r.selectNodeContents(a);
+				return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+			});
+			expect(lines, name).toBe(1);
+		}
 	});
 
 	test('running, exited, missing and unknown show a symbol plus a word, no axe violations', async ({ page, server, admin }) => {

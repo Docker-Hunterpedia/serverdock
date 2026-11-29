@@ -74,6 +74,10 @@
 	th[scope='row'] :global(a) {
 		overflow-wrap: anywhere;
 	}
+	/* "anywhere" lets the auto table layout squeeze this column; keep ordinary names (up to about 12 characters) whole. */
+	th[scope='row'] {
+		min-inline-size: 12ch;
+	}
 	thead th {
 		background: var(--surface);
 	}

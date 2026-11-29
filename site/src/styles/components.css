@@ -70,6 +70,7 @@
 .evidence .ext { margin-inline-start: 0.25rem; }
 .evidence .ext::before { content: "\2060"; } /* word joiner: the arrow never wraps alone */
 .evidence .ext::after { margin-inline-start: 0; }
+/* The 44 px target is the padding (2 x 0.625rem) plus one line (1.5 x 1rem = 24 px) at 16 px; min-block-size is the floor. */
 .evidence { display: inline-block; box-sizing: border-box; padding-block: 0.625rem; line-height: 1.5; min-block-size: 2.75rem; min-inline-size: 2.75rem; color: var(--accent-ink); margin-block-start: auto; }
 
 /* ---- Split: text and one screenshot ---- */

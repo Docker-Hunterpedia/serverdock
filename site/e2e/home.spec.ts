@@ -104,6 +104,10 @@ test.describe('Home', () => {
 				return { gap: e.left - last.right, midOffset: Math.abs((e.top + e.bottom) / 2 - (last.top + last.bottom) / 2), lastBottom: last.bottom, extBottom: e.bottom, height: link.height, lines: lines.length };
 			}),
 		);
+		for (const a of await page.locator('ul.features a.evidence:has(.ext)').all()) {
+			await expect(a).toHaveAccessibleName(/^Evidence for .+ \(on GitHub\)$/);
+			expect(await a.evaluate((el) => el.textContent)).not.toContain('\u2060');
+		}
 		const ext = res.filter((r) => r !== null);
 		expect(ext.length).toBeGreaterThan(0);
 		for (const r of ext) {

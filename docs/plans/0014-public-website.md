@@ -2087,5 +2087,9 @@ PR #28, review round 1: footprint APPROVE; reviewer and accessibility REVISE. Th
 Three items approved on PR #28 by the reviewer and accessibility:
 
 1. **Evidence link arrow:** `.evidence` is now `display: inline-block` (44 px from `padding-block` plus `line-height`, with `min-block-size`). The arrow stays inline right after the last word, joined to it with a word joiner so it never wraps alone, and only the label span is underlined. New e2e check: the arrow is within 24 px of the end of the last text line and on that line.
-2. **Long service names in panel tables:** `th[scope="row"] a` in `web/src/lib/ResponsiveTable.svelte` uses `overflow-wrap: anywhere` (as `td code` does). New web e2e: a 63-character service name at 768 px gives no sideways page scroll and no header word is split.
-3. **Plan wording:** R4-8 rule 4, gate 13 items 4 and 5, the fixture list and the Home test text now say the wireframe alt starts "Design preview of".
+2. **Long service names in panel tables:** `th[scope="row"] a` in `web/src/lib/ResponsiveTable.svelte` uses `overflow-wrap: anywhere` (as `td code` does). New web e2e: a 63-character service name at 900 px gives no sideways page scroll and no header word is split.
+3. **Plan wording:** R4-8 rule 4, gate 13 items 4 and 5, deviation 6 (Revision 4 list, "Not built yet ·" and alt texts), the fixture list and the Home test text now say the wireframe alt starts "Design preview of".
+
+Review fixes (PR #29): `th[scope='row']` has `min-inline-size: 12ch`, because `anywhere` on the link let the auto table layout squeeze the Name column and split short names ("work / er") in the 1040 px capture; new web e2e at 1040 px checks "web", "api" and "worker" are one line each. Also added a 320 px case for the long name, the Evidence accessible-name and no-U+2060 checks, and a CSS comment on the 44 px.
+
+**Open follow-up (tracked in `docs/roadmap.md`, Phase 1 accessibility items):** the panel tables overflow the page by up to about 34 px between 768 and about 830 px wide (34 px at 768, 33 at 769, 2 at 800, 0 at 834; short names too). Likely cause: the table's minimum width right at the 768 px switch from cards to table. Exit check: move or extend the long-name e2e to 768 px once it is fixed.
