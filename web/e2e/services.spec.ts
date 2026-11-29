@@ -123,6 +123,19 @@ test.describe('Services list screen states', () => {
 		expect(box!.height).toBeGreaterThanOrEqual(43.5);
 	});
 
+	test('short service names do not push the page sideways at 820 px', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await page.setViewportSize({ width: 820, height: 900 });
+		await mockServices(page, [
+			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
+			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' })
+		]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.locator('table:visible [data-row="shop/worker"]')).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+	});
+
 	test('short service names stay on one line at the 1040 px capture width', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await page.setViewportSize({ width: 1040, height: 900 });

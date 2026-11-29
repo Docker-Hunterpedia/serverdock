@@ -118,7 +118,7 @@
 			>
 				{#snippet cell(r: Service, key: string)}
 					{#if key === 'name'}
-						<a href={servicePath(r)}>{r.name}</a>
+						<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
 					{:else if key === 'state'}
 						<StateBadge state={r.state} />
 					{:else if key === 'image'}

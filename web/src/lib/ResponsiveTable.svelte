@@ -69,14 +69,11 @@
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
 	}
-	/* A long image reference or service name has no spaces, so it may break anywhere. */
+	/* A long image reference has no spaces, so it may break anywhere; so may a really long name (the page sets
+	   class "long-name" above about 16 characters). Short names keep "break-word" so they are never split. */
 	td :global(code),
-	th[scope='row'] :global(a) {
+	th[scope='row'] :global(a.long-name) {
 		overflow-wrap: anywhere;
-	}
-	/* "anywhere" lets the auto table layout squeeze this column; keep ordinary names (up to about 12 characters) whole. */
-	th[scope='row'] {
-		min-inline-size: 12ch;
 	}
 	thead th {
 		background: var(--surface);
