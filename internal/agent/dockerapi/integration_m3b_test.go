@@ -276,21 +276,24 @@ func TestIntegrationInternalNetworkAndTwoNetworkCreate(t *testing.T) {
 	if a := docker(t, "inspect", "-f", "{{range (index .NetworkSettings.Networks \""+proj.Name+"\").Aliases}}{{.}} {{end}}", cid); !strings.Contains(a, "peer") {
 		t.Errorf("aliases on the project network: %q", a)
 	}
-	lookup := docker(t, "run", "--rm", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "nslookup", "peer")
+	// --dns-search . : on an internal network Docker's resolver has no upstream, so a
+	// search-qualified name (peer.<host search domain>) is SERVFAIL, and busybox
+	// nslookup gives up on it. See TestIntegrationRecordInternalNetworkDNSSearchDomain.
+	lookup := docker(t, "run", "--rm", "--dns-search", ".", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "nslookup", "peer")
 	if !strings.Contains(lookup, peerIP) {
 		t.Fatalf("a container on the project network does not resolve the alias to %s:\n%s", peerIP, lookup)
 	}
-	if body := docker(t, "run", "--rm", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "wget", "-qO-", "-T", "5", "http://peer:8080/"); body != "ok" {
+	if body := docker(t, "run", "--rm", "--dns-search", ".", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "wget", "-qO-", "-T", "5", "http://peer:8080/"); body != "ok" {
 		t.Errorf("GET http://peer:8080/ gave %q", body)
 	}
 	// A container on the app network only does not see the alias.
-	if out, err := dockerTry("run", "--rm", "--network", r.net, "--label", "serverdock.instance="+r.inst, "busybox:1", "nslookup", "peer"); err == nil && strings.Contains(out, peerIP) {
+	if out, err := dockerTry("run", "--rm", "--dns-search", ".", "--network", r.net, "--label", "serverdock.instance="+r.inst, "busybox:1", "nslookup", "peer"); err == nil && strings.Contains(out, peerIP) {
 		t.Errorf("the alias leaked to the app network: %s", out)
 	}
 
 	// Removal: a network with an endpoint is not removed (not forced); free, it is.
-	if err := c.NetworkRemove(ctx, proj.Name); err == nil {
-		t.Fatal("removed a network that has a running container on it")
+	if err := c.NetworkRemove(ctx, proj.Name); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a network with a running container on it: want ErrConflict, got %v", err)
 	} else {
 		t.Logf("remove of a network in use: %v", err)
 	}
@@ -326,14 +329,14 @@ func TestIntegrationNetworkEnsureRefusesNatUnprotected(t *testing.T) {
 		"-o", "com.docker.network.bridge.enable_icc=false", "-o", "com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected",
 		"--label", "serverdock.instance="+r.inst, r.net)
 	_, err = r.c.NetworkEnsure(ctx, r.spec)
-	if !errors.Is(err, ErrNetworkSettings) || !strings.Contains(err.Error(), "nat-unprotected") || !strings.Contains(err.Error(), "app downtime") {
+	if !errors.Is(err, ErrGatewayMode) || !errors.Is(err, ErrNetworkSettings) || !strings.Contains(err.Error(), "nat-unprotected") || !strings.HasSuffix(err.Error(), GatewayModeDocs) {
 		t.Fatalf("%v", err)
 	}
 	// And the project variant.
 	psub := pickSubnet25(t)
 	pn := r.net + "-p9"
 	docker(t, "network", "create", "--internal", "--subnet", psub, "-o", "com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected", "--label", "serverdock.instance="+r.inst, pn)
-	if _, err := r.c.ProjectNetworkEnsure(ctx, ProjectNetworkSpec{Name: pn, Subnet: psub, Labels: map[string]string{"serverdock.instance": r.inst}}); !errors.Is(err, ErrNetworkSettings) {
+	if _, err := r.c.ProjectNetworkEnsure(ctx, ProjectNetworkSpec{Name: pn, Subnet: psub, Labels: map[string]string{"serverdock.instance": r.inst}}); !errors.Is(err, ErrGatewayMode) {
 		t.Fatalf("project network: %v", err)
 	}
 }
@@ -528,8 +531,22 @@ func TestIntegrationRecordInternalGatewayAndHost(t *testing.T) {
 		t.Errorf("an internal network reached an outside address")
 	}
 	// The plan's isolation claim rests on this answer, so it is asserted as observed:
-	// the value logged below is what this Docker does today.
+	// a Docker version that changes it fails here.
 	t.Logf("RECORDED: internal-network container reaches the host via the gateway: %v", reached)
+	if !reached {
+		t.Errorf("an internal-network container no longer reaches the host through the gateway: ADR 0012 addendum A and plan 0005 must be revised")
+	}
+	// Control: the outside is unreachable because there is no default route, and a
+	// non-internal network does have one.
+	routes, _ := run("ip", "route")
+	t.Logf("RECORDED: routes on the internal network: %q", routes)
+	if strings.Contains(routes, "default") || routes == "" {
+		t.Errorf("routes on the internal network: %q (want a route for the subnet and no default)", routes)
+	}
+	ext, err := dockerTry("run", "--rm", "--network", "bridge", "--label", "serverdock.instance="+r.inst, "busybox:1", "ip", "route")
+	if err != nil || !strings.Contains(ext, "default") {
+		t.Errorf("control: routes on a non-internal network: %q %v", ext, err)
+	}
 }
 
 // Record: whether a stopped container keeps its endpoints (and so its address
@@ -577,7 +594,7 @@ func TestIntegrationRecordStoppedContainerKeepsItsEndpoints(t *testing.T) {
 	if err != nil || again.Networks[r.net].IPAddress != r.hostIP(2) || again.Networks[proj.Name].IPAddress == "" {
 		t.Fatalf("%+v %v", again, err)
 	}
-	if out := docker(t, "run", "--rm", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "nslookup", "svc"); !strings.Contains(out, again.Networks[proj.Name].IPAddress) {
+	if out := docker(t, "run", "--rm", "--dns-search", ".", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "nslookup", "svc"); !strings.Contains(out, again.Networks[proj.Name].IPAddress) {
 		t.Errorf("the alias does not resolve after a restart:\n%s", out)
 	}
 }
@@ -593,5 +610,166 @@ func TestIntegrationRecordDockerHubServerAddress(t *testing.T) {
 	t.Logf("RECORDED: the daemon's IndexServerAddress (Docker Hub serveraddress) is %q (not tested with Hub credentials)", out)
 	if out != "https://index.docker.io/v1/" {
 		t.Errorf("IndexServerAddress is %q, not the https://index.docker.io/v1/ the plan records", out)
+	}
+}
+
+// Record: what a search domain in the host's resolv.conf does to a bare name on
+// an internal network. Docker's embedded DNS has no upstream there, so a name the
+// resolver qualifies with a search domain gets SERVFAIL, and busybox nslookup stops.
+// The outcome depends on the host, so this logs and asserts only the control
+// (--dns-search . resolves), which the other tests rely on. This feeds the step 9
+// decision on how a service reaches its peers by bare name.
+func TestIntegrationRecordInternalNetworkDNSSearchDomain(t *testing.T) {
+	r := newRigWith(t, busyboxRef(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	proj, _ := r.projectNet(t, ctx, "7")
+	peer := docker(t, "run", "-d", "--network", proj.Name, "--network-alias", "peer", "--label", "serverdock.instance="+r.inst, "busybox:1", "sleep", "300")
+	peerIP := docker(t, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+proj.Name+"\").IPAddress}}", peer)
+	look := func(extra ...string) (string, bool) {
+		args := append([]string{"run", "--rm", "--network", proj.Name, "--label", "serverdock.instance=" + r.inst}, extra...)
+		out, _ := dockerTry(append(args, "busybox:1", "nslookup", "peer")...)
+		return strings.ReplaceAll(out, "\n", " | "), strings.Contains(out, peerIP)
+	}
+	conf, _ := dockerTry("run", "--rm", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "cat", "/etc/resolv.conf")
+	t.Logf("RECORDED: resolv.conf inside the container (daemon default DNS config): %q", strings.ReplaceAll(conf, "\n", " | "))
+	out, ok := look()
+	t.Logf("RECORDED: bare name, daemon default DNS config: resolves=%v out=%q", ok, out)
+	out, ok = look("--dns-search", "example.invalid")
+	t.Logf("RECORDED: bare name, search domain example.invalid: resolves=%v out=%q", ok, out)
+	out, ok = look("--dns-search", "example.invalid", "--dns-option", "ndots:0")
+	t.Logf("RECORDED: bare name, search domain example.invalid and ndots:0: resolves=%v out=%q", ok, out)
+	if out, ok = look("--dns-search", "."); !ok {
+		t.Errorf("control: with --dns-search . the bare name does not resolve: %q", out)
+	}
+	t.Logf("RECORDED: bare name, --dns-search . : resolves=%v", ok)
+}
+
+// Record: projects are isolated from each other. Project A's container cannot
+// reach project B's container at its app-network address or its project-network
+// address; a container on B's network can (the positive control).
+func TestIntegrationRecordCrossProjectIsolation(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	c := r.c
+	if err := c.ImagePull(ctx, r.img, nil); err != nil {
+		t.Fatal(err)
+	}
+	img, err := c.ImageInspect(ctx, r.img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projA, _ := r.projectNet(t, ctx, "1")
+	projB, _ := r.projectNet(t, ctx, "2")
+	mk := func(name, ip string, p ProjectNetworkSpec, alias, svc string) (string, ContainerInfo) {
+		cid, err := c.ContainerCreate(ctx, name+"-"+r.inst[:6], r.twoNetSpec(img.ID, ip, p, alias, svc), okVerify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.ContainerStart(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		ci, err := c.ContainerInspect(ctx, cid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cid, ci
+	}
+	aID, _ := mk("sd-it-a", r.hostIP(2), projA, "a", "1")
+	_, bInfo := mk("sd-it-b", r.hostIP(3), projB, "b", "2")
+	bApp, bProj := bInfo.Networks[r.net].IPAddress, bInfo.Networks[projB.Name].IPAddress
+	if bApp == "" || bProj == "" {
+		t.Fatalf("%+v", bInfo.Networks)
+	}
+	get := func(from func(url string) (string, error), addr string) bool {
+		out, err := from("http://" + addr + ":8080/")
+		return err == nil && strings.TrimSpace(out) == "ok"
+	}
+	fromA := func(url string) (string, error) { return dockerTry("exec", aID, "wget", "-qO-", "-T", "3", url) }
+	fromB := func(url string) (string, error) {
+		return dockerTry("run", "--rm", "--network", projB.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "wget", "-qO-", "-T", "3", url)
+	}
+	control := get(fromB, bProj)
+	viaApp := get(fromA, bApp)
+	viaProj := get(fromA, bProj)
+	t.Logf("RECORDED: control (a peer on project B's network reaches B at %s): %v", bProj, control)
+	t.Logf("RECORDED: project A's container reaches B at its app-network address %s: %v", bApp, viaApp)
+	t.Logf("RECORDED: project A's container reaches B at its project-network address %s: %v", bProj, viaProj)
+	if !control {
+		t.Fatal("the positive control failed: B does not answer on its own network")
+	}
+	if viaApp || viaProj {
+		t.Errorf("cross-project traffic got through (app address %v, project address %v)", viaApp, viaProj)
+	}
+}
+
+// Record: what happens to a stopped container when its network is removed and
+// created again under the same name, and the container is then started. (The
+// removal is never forced; it succeeds when only stopped containers reference
+// the network.) Logged, not asserted: step 9 decides what to do from it.
+func TestIntegrationRecordStartAfterTheNetworkWasRecreated(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	c := r.c
+	if err := c.ImagePull(ctx, r.img, nil); err != nil {
+		t.Fatal(err)
+	}
+	img, err := c.ImageInspect(ctx, r.img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, first := r.projectNet(t, ctx, "8")
+	cid, err := c.ContainerCreate(ctx, "sd-it-re-"+r.inst[:6], r.twoNetSpec(img.ID, r.hostIP(2), proj, "svc", "9"), okVerify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ContainerStart(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(ctx, cid, 1); err != nil {
+		t.Fatal(err)
+	}
+	rmErr := c.NetworkRemove(ctx, proj.Name)
+	t.Logf("RECORDED: removing the network while only a stopped container references it: err=%v", rmErr)
+	if rmErr != nil {
+		return
+	}
+	second, err := c.ProjectNetworkEnsure(ctx, proj)
+	if err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	t.Logf("RECORDED: recreated under the same name: old id %.12s, new id %.12s", first.ID, second.ID)
+	startErr := c.ContainerStart(ctx, cid)
+	t.Logf("RECORDED: starting the container after the network was recreated: err=%v", startErr)
+	if startErr == nil {
+		ci, err := c.ContainerInspect(ctx, cid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("RECORDED: after that start: running=%v project endpoint address %q", ci.State.Running, ci.Networks[proj.Name].IPAddress)
+	}
+}
+
+// A network ServerDock creates asks for the nat gateway mode itself (API 1.48 and
+// later), and the daemon reports it back, so a daemon-wide default-network-opts
+// cannot give a fresh network another mode.
+func TestIntegrationNewNetworksCarryTheNatMode(t *testing.T) {
+	r := newRigWith(t, "busybox:1")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	proj, info := r.projectNet(t, ctx, "4")
+	if v := r.c.NegotiatedAPI(); apiLess(v, "1.48") {
+		t.Skipf("API %s predates the gateway mode option", v)
+	}
+	for _, name := range []string{r.net, proj.Name} {
+		got := docker(t, "network", "inspect", "-f", `{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}|{{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}}`, name)
+		if got != "nat|nat" {
+			t.Errorf("%s: modes %q", name, got)
+		}
+	}
+	if info.GatewayModeIPv4 != "nat" {
+		t.Errorf("%+v", info)
 	}
 }

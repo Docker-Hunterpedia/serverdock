@@ -114,6 +114,19 @@ The browser reads state through `services.*` and `deploys.*` actions (polled eve
 - **Nothing is published on the host.** Caddy dials the container's address; the only entry points are the public ports Caddy listens on. ServerDock must run on the host or with host networking to reach the app network (QM3a-7). On Docker before 28, hosts on the same LAN may be able to reach these addresses (accepted risk N13, [security.md](security.md#accepted-risks-phase-1)).
 - At most 100 services per install and about 105 addresses in use at once.
 
+### Gateway mode recovery
+
+ServerDock refuses a network (the app network, or a project's network) whose `com.docker.network.bridge.gateway_mode_ipv4` (or `_ipv6`, when the network has IPv6 on) is anything other than unset or `nat`. `nat-unprotected` lets hosts on the LAN reach a container's unpublished ports directly. New deploys are refused and the Overview shows the reason with a link here. **Fixing it means app downtime**: the network cannot be changed in place, so its containers are removed and it is created again. Named volumes are kept by `docker rm -f` (only anonymous volumes and `docker rm -v` remove data), but each service is down until it is redeployed.
+
+1. If the Docker daemon sets a default for new networks, remove the gateway-mode entry from `default-network-opts` in `/etc/docker/daemon.json` and restart Docker. Otherwise the network is created wrong again. (On Docker 28 and later ServerDock sets `nat` itself when it creates a network, but not on a network that already exists.)
+2. Stop ServerDock.
+3. Remove the install's containers: `docker rm -f $(docker ps -aq --filter "label=serverdock.instance=<instance id>")`. Quote the id as shown; it is the value of the `serverdock.instance` label (`docker inspect` any ServerDock container to read it).
+4. Remove the network: `docker network rm "<network name>"`. The name is in the Overview reason: `serverdock-<first 8 characters of the instance id>` for the app network, with `-p<project id>` added for a project network. For a project network only the project's containers (label `serverdock.project`) need to go.
+5. Start ServerDock. It creates the network again with the recorded subnet.
+6. Redeploy each service.
+
+Until step 3, running apps keep serving, and they stay exposed as long as the network is in this state.
+
 ## Deploy strategies
 
 - **Blue-green** (default for stateless): start beside, health gate, switch, drain connections, graceful stop timeout.
