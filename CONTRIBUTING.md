@@ -30,6 +30,19 @@ Lasting decisions are recorded as ADRs in [docs/decisions/](docs/decisions/).
 - Run the suite on Linux as root and as a non-root user: some tests need root (running as another uid) and some fail only for a non-root user (privileged ports). The tests never bind `:80` or `:443`.
 - `SERVERDOCK_TEST_PROXY_LOG_LEVEL=DEBUG` makes the embedded Caddy log at DEBUG. It exists for `TestSecretsNeverLeak`, which scans Caddy's and the server's logs for secrets. It is read by the server only for that purpose: there is no flag and it is not in `--help`. The server logs a WARN at start when it is set to anything but WARN or ERROR. The proxy's log encoder (`redactedHeaders()` in `internal/agent/proxy/redact.go`) hides the `X-SD-CSRF` header from Caddy's logs: **extend that list for any new secret-bearing header**, and add the secret to the sentinel suite.
 
+## What CI runs
+
+CI runs only the jobs your change needs (`.github/scripts/ci-scope.sh` and `bench-needed.sh` decide; the table is at the top of `.github/workflows/ci.yml`):
+
+| You changed | CI runs |
+|---|---|
+| Docs, Markdown or `site/` only | Nothing heavy; the required checks pass without building |
+| `web/` (not `web/dist/`) | The web app, its end-to-end tests and the bench |
+| The committed screenshots (`site/public/screens/`) | The web app, its end-to-end tests and the screenshot check |
+| Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/api/` or `web/dist/` | Everything |
+
+The public website has its own workflow, `site.yml`, which runs only for `site/` and published docs. To run everything on a PR anyway, add the label `ci:full`, then push or re-run the workflow. Pushes to `main` use the same scope; the nightly run checks everything.
+
 ## Sign your commits (DCO)
 
 We use the [Developer Certificate of Origin](https://developercertificate.org/), not a CLA. Add a sign-off to every commit:
