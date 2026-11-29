@@ -1854,3 +1854,9 @@ Two PRs, because R4-A is invisible and reviewable on its own (encoder, gates, bu
 1. **Light mode.** Drop it (the site is dark only, and print stays light)? This reverses Q7. *Recommendation: yes* (R4-3).
 2. **The header "Pre-release" link on every page**, which is not in the mockup. Keep it? *Recommendation: yes;* section 3.1 requires the status on every page (R4-6).
 3. **P-R4.** Please export the mockup's 1440 px and 390 px renders, so they can be committed under `docs/design/` as the durable reference for the visual review.
+
+### Revision 4: maintainer answers (2026-11-29)
+
+1. **Light mode: dropped.** The site is dark only; print stays light (R4-3). This replaces answer Q7.
+2. **Pre-release link in the header on every page: yes**, a small amber item linking to the roadmap status.
+3. **Fonts: system fonts** (R4-2). No `@font-face`, CSP unchanged, no security review.
