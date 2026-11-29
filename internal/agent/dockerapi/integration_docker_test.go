@@ -83,7 +83,14 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	img := appImage(t)
+	return newRigWith(t, appImage(t))
+}
+
+// newRigWith is newRig for a test that names its own image. Its cleanup removes,
+// even when the test failed, every container, network and volume that carries the
+// rig's instance label, in that order, and then the app network.
+func newRigWith(t *testing.T, img string) *rig {
+	t.Helper()
 	c := New(testSock())
 	t.Cleanup(c.Close)
 	inst := randHex(8)
@@ -94,6 +101,16 @@ func newRig(t *testing.T) *rig {
 		if ids, err := exec.Command("docker", "ps", "-aq", "--filter", "label=serverdock.instance="+inst).Output(); err == nil {
 			for _, id := range strings.Fields(string(ids)) {
 				_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
+			}
+		}
+		if ids, err := exec.Command("docker", "network", "ls", "-q", "--filter", "label=serverdock.instance="+inst).Output(); err == nil {
+			for _, id := range strings.Fields(string(ids)) {
+				_ = exec.Command("docker", "network", "rm", id).Run()
+			}
+		}
+		if names, err := exec.Command("docker", "volume", "ls", "-q", "--filter", "label=serverdock.instance="+inst).Output(); err == nil {
+			for _, n := range strings.Fields(string(names)) {
+				_ = exec.Command("docker", "volume", "rm", "-f", n).Run()
 			}
 		}
 		_ = exec.Command("docker", "network", "rm", r.net).Run()
