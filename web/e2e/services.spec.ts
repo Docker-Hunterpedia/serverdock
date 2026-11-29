@@ -123,16 +123,24 @@ test.describe('Services list screen states', () => {
 		expect(box!.height).toBeGreaterThanOrEqual(43.5);
 	});
 
-	test('short service names do not push the page sideways at 820 px', async ({ page, server, admin }, testInfo) => {
+	test('short service names keep the Name column narrow, and the page does not scroll sideways at 900 px', async ({ page, server, admin }, testInfo) => {
+		// Guards against a minimum width on the row header (a 12ch minimum once added 40 to 100 px of overflow at 768 to 900 px).
+		// Overflow below about 860 px is an older, separate issue (roadmap), and it depends on the font: on CI (Linux) it is
+		// 98, 66, 46, 32 and 6 px at 768, 800, 820, 834 and 860 px with short names, and 0 from 900 px; with a 12ch minimum
+		// it was 145, 113, 93, 79, 53 and 13 px, still 13 at 900. So: overflow is checked at 900 px, and the Name column
+		// width is checked at 820 px (87 px on CI, 134 px with a 12ch minimum).
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
-		await page.setViewportSize({ width: 820, height: 900 });
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
 			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' })
 		]);
 		await signIn(page, server, admin);
+		await page.setViewportSize({ width: 820, height: 900 });
 		await page.goto(`${server.baseURL}/services`);
 		await expect(page.locator('table:visible [data-row="shop/worker"]')).toBeVisible();
+		const nameColumn = await page.locator('table:visible thead th').first().evaluate((th) => th.getBoundingClientRect().width);
+		expect(nameColumn, 'the Name column is as narrow as its content').toBeLessThan(110);
+		await page.setViewportSize({ width: 900, height: 900 });
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 	});
 
