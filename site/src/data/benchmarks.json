@@ -1,0 +1,167 @@
+{
+	"asOf": "2026-11-29",
+	"tableA": [
+		{
+			"id": "idle-ram",
+			"label": "Idle RAM, S2 live watcher",
+			"value": "54.0 MB",
+			"match_label": "S2 live watcher (CI, the release gate)",
+			"match_value": "54.0",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "footprint",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/46147556661",
+			"environment": "CI runner, container with 1 GB and 1 CPU, median of 3 runs (VmRSS)",
+			"commit": "5eded76",
+			"date": "2026-11-28"
+		},
+		{
+			"id": "idle-ram-s4",
+			"label": "Idle RAM, S4 remote node (agent and proxy)",
+			"value": "46.5 MB",
+			"match_label": "S4 (CI)",
+			"match_value": "46.5",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "footprint",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/46147556661",
+			"environment": "CI runner, container with 1 GB and 1 CPU, median of 3 runs (VmRSS)",
+			"commit": "5eded76",
+			"date": "2026-11-28"
+		},
+		{
+			"id": "idle-cpu",
+			"label": "Idle CPU, S2 live watcher",
+			"value": "0.00%",
+			"match_label": "S2 live watcher (CI, the release gate)",
+			"match_value": "0.00%",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "footprint",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/46147556661",
+			"environment": "CI runner, container with 1 GB and 1 CPU, idle window",
+			"commit": "5eded76",
+			"date": "2026-11-28"
+		},
+		{
+			"id": "binary-size",
+			"label": "Binary size, gzip -9 (amd64)",
+			"value": "20.0 MB",
+			"match_label": "Binary, gzip -9 (amd64)",
+			"match_value": "20.0 MB",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "size",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#size",
+			"environment": "Local cloud container, amd64. Not the CI gate",
+			"commit": null,
+			"date": "2026-11-27"
+		},
+		{
+			"id": "spa-js",
+			"label": "Panel first-load JavaScript (gzip)",
+			"value": "41.5 KB",
+			"match_label": "SPA first-load JS (gzip)",
+			"match_value": "41.5 KB",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "size",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#size",
+			"environment": "Local cloud container. Not the CI gate",
+			"commit": null,
+			"date": "2026-11-27"
+		},
+		{
+			"id": "zero-downtime",
+			"label": "Deploy under load: non-2xx",
+			"value": "0, in 3 of 3 runs",
+			"match_label": "Blue-green, healthy candidate",
+			"match_value": "3 of 3",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "zero-downtime-recording-plan-0004-exit-evidence",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#zero-downtime-recording-plan-0004-exit-evidence",
+			"environment": "Blue-green, healthy new version. Integration test rig (-race), not the built binary; real proxy and app container; over 5,000 keep-alive and over 3,200 new-connection requests per run",
+			"commit": "d5f0327",
+			"date": "2026-11-27"
+		},
+		{
+			"id": "restart-outage",
+			"label": "Restart outage (blue-green)",
+			"value": "59 to 99 ms",
+			"match_label": "blue-green 59 to 99 ms at every stage",
+			"match_value": "59 to 99",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "restart-outage-qm3a-9",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#restart-outage-qm3a-9",
+			"environment": "From a kill -9 of ServerDock to the app's first 2xx. Cloud container, 4 vCPUs, 3 runs. Stop-first: 58 to 118 ms, or about 2.4 s at the four stages that stop a candidate first (2 s test grace; up to the 10 s cap on a real service)",
+			"commit": "e76aa77",
+			"date": null
+		}
+	],
+	"tableB": [
+		{
+			"id": "coolify-minimum",
+			"label": "Coolify: official minimum",
+			"value": "2 CPU / 2 GB",
+			"match_label": "Official minimum",
+			"match_value": "2 CPU / 2 GB",
+			"source_path": "docs/research/01-coolify-dokploy.md",
+			"source_anchor": "coolify-coollabsiocoolify",
+			"primary_url": "https://coolify.io/docs/get-started/installation",
+			"environment": "Official minimum, from the project's installation docs",
+			"commit": null,
+			"date": "2026-11-20"
+		},
+		{
+			"id": "dokploy-minimum",
+			"label": "Dokploy: official minimum",
+			"value": "2 GB",
+			"match_label": "**Footprint.** 2 GB minimum",
+			"match_value": "2 GB",
+			"source_path": "docs/research/01-coolify-dokploy.md",
+			"source_anchor": "dokploy-dokploydokploy",
+			"primary_url": "https://docs.dokploy.com/docs/core/installation",
+			"environment": "Official minimum, from the project's installation docs",
+			"commit": null,
+			"date": "2026-11-20"
+		},
+		{
+			"id": "dokploy-app",
+			"label": "Dokploy: app container (issue #3909)",
+			"value": "800 to 850 MiB",
+			"match_label": "#3909",
+			"match_value": "800–850 MiB",
+			"source_path": "docs/research/01-coolify-dokploy.md",
+			"source_anchor": "dokploy-dokploydokploy",
+			"primary_url": "https://github.com/Dokploy/dokploy/issues/3909",
+			"environment": "Reported in a public issue, which also reports about 1 GB on a fresh install. Not our measurement",
+			"commit": null,
+			"date": "2026-11-20"
+		},
+		{
+			"id": "research-conclusion",
+			"label": "Both panels: idle cost (research)",
+			"value": "about 0.7 to 1.2 GB",
+			"match_label": "Real idle cost of both",
+			"match_value": "0.7–1.2 GB",
+			"source_path": "docs/research/01-coolify-dokploy.md",
+			"source_anchor": "takeaways-for-serverdock",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/01-coolify-dokploy.md#takeaways-for-serverdock",
+			"environment": "Research conclusion, not a measurement",
+			"commit": null,
+			"date": "2026-11-20"
+		}
+	],
+	"notMeasured": [
+		{
+			"id": "vps",
+			"label": "Idle RAM on a real 1 GB VPS",
+			"why": "No 1 GB VPS is available yet. The CI numbers above come from a container capped at 1 GB and 1 CPU on a real Linux kernel."
+		},
+		{
+			"id": "arm64",
+			"label": "arm64 numbers for this release",
+			"why": "CI reports arm64 but does not gate it; no arm64 number is recorded for this release."
+		},
+		{
+			"id": "pull-buffers",
+			"label": "Memory used by image pull buffers",
+			"why": "Not measured for this release."
+		}
+	]
+}

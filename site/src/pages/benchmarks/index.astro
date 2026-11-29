@@ -1,0 +1,90 @@
+---
+import Base from '../../layouts/Base.astro';
+import Callout from '../../components/Callout.astro';
+import TableRegion from '../../components/TableRegion.astro';
+import { AS_OF, NOT_MEASURED, TABLE_A, TABLE_B } from '../../lib/benchmarks';
+import { REPO } from '../../config';
+
+const NOT_YET = 'Not measured yet';
+---
+
+<Base title="Benchmarks" description="Measured idle memory, CPU, size, zero-downtime and restart numbers for ServerDock, each with its environment, commit, date and source. Research on other panels is labelled as research." path="/benchmarks/">
+	<h1>Benchmarks</h1>
+	<p class="lead">One figure in each row's headline value is checked against a line of our research notes, and the site's CI fails if the two stop matching. The Environment column (run sizes, stage times, ranges) is not checked automatically. What we have not measured says "Not measured yet".</p>
+
+	<section aria-labelledby="method">
+		<h2 id="method">Method</h2>
+		<ul>
+			<li><b>VmRSS</b> is the memory a process holds in RAM, read from <code>/proc/&lt;pid&gt;/status</code> on the host while the process runs in its container. It includes pages of the program file that the system can drop under pressure.</li>
+			<li><b>S2</b> is one machine running the server, a local agent and the proxy, with the Docker watcher on. <b>S4</b> is a remote node: an agent with its own proxy.</li>
+			<li>Idle RAM and CPU figures are the median of the per-run medians of 3 runs, and CPU is read over an idle window. The other rows are single recordings or ranges over 3 runs, as their Environment column says.</li>
+			<li><b>CI runner</b> rows run in a container capped at 1 GB and 1 CPU on a real Linux kernel. <b>Local container</b> rows run in a cloud container and are not the CI gate. <b>A real 1 GB VPS</b> has not been measured yet, so no number here is a VPS number.</li>
+		</ul>
+	</section>
+
+	<section aria-labelledby="table-a">
+		<h2 id="table-a">Table A: ServerDock</h2>
+		<p>Measured by us, and checked against the sources on <time datetime={AS_OF}>{AS_OF}</time>. Each row names where it was measured and which commit.</p>
+		<TableRegion captionId="cap-a">
+			<table class="bench">
+				<caption id="cap-a" class="sr-only">Table A: ServerDock measurements, with environment, commit, date and source</caption>
+				<thead>
+					<tr><th scope="col">Measurement</th><th scope="col">Value</th><th scope="col">Environment</th><th scope="col">Commit</th><th scope="col">Date</th><th scope="col">Source</th></tr>
+				</thead>
+				<tbody>
+					{TABLE_A.map((r) => (
+						<tr>
+							<th scope="row">{r.label}</th>
+							<td><b>{r.value}</b></td>
+							<td>{r.environment}</td>
+							<td class="nowrap">{r.commit ? <a href={`${REPO}/commit/${r.commit}`}><code>{r.commit}</code><span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a> : 'Not recorded in the source'}</td>
+							<td class="nowrap">{r.date ? <time datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
+							<td><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></td>
+						</tr>
+					))}
+					{NOT_MEASURED.map((r) => (
+						<tr>
+							<th scope="row">{r.label}</th>
+							<td>{NOT_YET}</td>
+							<td>{r.why}</td>
+							<td>{NOT_YET}</td>
+							<td>{NOT_YET}</td>
+							<td>None yet</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</TableRegion>
+		<Callout title="Not measured yet">
+			<ul>
+				{NOT_MEASURED.map((r) => <li>{r.label}</li>)}
+			</ul>
+			<p>The first of these is the check that matters most for a 1 GB server. It is planned for the end of Phase 1, on a fresh 1 GB VPS, and its numbers will be published here.</p>
+		</Callout>
+	</section>
+
+	<section aria-labelledby="table-b">
+		<h2 id="table-b">Table B: other panels</h2>
+		<p>Idle memory and official minimums only. These are <b>not our measurements</b>: they come from the projects' own documentation, a public issue, and our research summary, which was written on <time datetime="2026-11-20">2026-11-20</time>.</p>
+		<TableRegion captionId="cap-b">
+			<table class="bench">
+				<caption id="cap-b" class="sr-only">Table B: figures for other panels, with what each figure is, its date and source</caption>
+				<thead>
+					<tr><th scope="col">Row</th><th scope="col">Figure</th><th scope="col">What it is</th><th scope="col">Date</th><th scope="col">Source</th></tr>
+				</thead>
+				<tbody>
+					{TABLE_B.map((r) => (
+						<tr>
+							<th scope="row">{r.label}</th>
+							<td><b>{r.value}</b></td>
+							<td>{r.environment}</td>
+							<td class="nowrap">{r.date ? <time datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
+							<td><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} ({new URL(r.primary_url).hostname === 'github.com' ? 'on GitHub' : 'external site'})</span><span class="ext" aria-hidden="true"></span></a></td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</TableRegion>
+		<p>No primary source gives a total idle figure for Coolify, so this table has none. The last row is the conclusion of our research summary, not a measurement. It is the same text the Home page quotes.</p>
+	</section>
+</Base>

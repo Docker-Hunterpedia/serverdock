@@ -1,0 +1,21 @@
+---
+// One published doc: its heading, the source and edit links, the last-changed date, "On this
+// page", and the body. The doc's own first heading is the page's single h1.
+import Toc from './Toc.astro';
+import type { LoadedDoc } from '../lib/load-doc';
+interface Props { doc: LoadedDoc; /** Skip the doc's heading, the page supplies its own h1. */ noHeading?: boolean; }
+const { doc, noHeading = false } = Astro.props;
+const toc = doc.headings.filter((h) => h.depth === 2 || h.depth === 3).map((h) => ({ href: `#${h.slug}`, label: h.text }));
+const date = doc.changed
+	? new Date(`${doc.changed}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+	: null;
+---
+
+{!noHeading && <Fragment set:html={doc.h1Html} />}
+<ul class="doc-meta">
+	<li>Source: <a class="source" href={doc.sourceUrl}>{doc.repoPath}<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
+	{doc.changed && <li>Last changed <time datetime={doc.changed}>{date}</time></li>}
+	<li><a class="edit" href={doc.editUrl}>Edit {doc.title} on GitHub</a></li>
+</ul>
+{toc.length > 0 && <Toc items={toc} />}
+<div class="doc"><Fragment set:html={doc.bodyHtml} /></div>

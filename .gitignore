@@ -16,6 +16,13 @@ node_modules/
 web/build/
 web/.svelte-kit/
 
+# Website (site/)
+/site/dist/
+/site/.astro/
+/site/node_modules/
+/site/dist-test/
+/site/e2e/.results/
+
 # Local env and secrets
 .env
 .env.*

@@ -1,0 +1,259 @@
+{
+	"inputs_hash": "ba74055472b30fa0ce624215561cb07edbd1eab9",
+	"captured_at": "2026-11-29T11:38:43Z",
+	"run_id": "46258130947",
+	"runner_image": "ubuntu26-20261122.9.1",
+	"chromium": "Google Chrome for Testing 159.0.8154.6",
+	"growth": [
+		{
+			"captured_at": "2026-11-28T16:42:28Z",
+			"bytes_added": 1193278
+		},
+		{
+			"captured_at": "2026-11-29T11:38:43Z",
+			"bytes_added": 0
+		}
+	],
+	"entries": [
+		{
+			"id": "deploy-live",
+			"route": "(shell)/services/[project]/[name]/deploys/[number]",
+			"viewport": "desktop",
+			"theme": "dark",
+			"files": [
+				{
+					"name": "deploy-live-dark-800.webp",
+					"width": 800,
+					"height": 820,
+					"bytes": 35628
+				},
+				{
+					"name": "deploy-live-dark-1600.webp",
+					"width": 1600,
+					"height": 1640,
+					"bytes": 86140
+				}
+			]
+		},
+		{
+			"id": "deploy-live",
+			"route": "(shell)/services/[project]/[name]/deploys/[number]",
+			"viewport": "desktop",
+			"theme": "light",
+			"files": [
+				{
+					"name": "deploy-live-light-800.webp",
+					"width": 800,
+					"height": 820,
+					"bytes": 36494
+				},
+				{
+					"name": "deploy-live-light-1600.webp",
+					"width": 1600,
+					"height": 1640,
+					"bytes": 89682
+				}
+			]
+		},
+		{
+			"id": "services",
+			"route": "(shell)/services",
+			"viewport": "desktop",
+			"theme": "dark",
+			"files": [
+				{
+					"name": "services-dark-800.webp",
+					"width": 800,
+					"height": 600,
+					"bytes": 27440
+				},
+				{
+					"name": "services-dark-1600.webp",
+					"width": 1600,
+					"height": 1200,
+					"bytes": 66440
+				}
+			]
+		},
+		{
+			"id": "services",
+			"route": "(shell)/services",
+			"viewport": "desktop",
+			"theme": "light",
+			"files": [
+				{
+					"name": "services-light-800.webp",
+					"width": 800,
+					"height": 600,
+					"bytes": 28652
+				},
+				{
+					"name": "services-light-1600.webp",
+					"width": 1600,
+					"height": 1200,
+					"bytes": 70778
+				}
+			]
+		},
+		{
+			"id": "service-detail",
+			"route": "(shell)/services/[project]/[name]/(service)",
+			"viewport": "desktop",
+			"theme": "dark",
+			"files": [
+				{
+					"name": "service-detail-dark-800.webp",
+					"width": 800,
+					"height": 620,
+					"bytes": 28922
+				},
+				{
+					"name": "service-detail-dark-1600.webp",
+					"width": 1600,
+					"height": 1240,
+					"bytes": 69084
+				}
+			]
+		},
+		{
+			"id": "service-detail",
+			"route": "(shell)/services/[project]/[name]/(service)",
+			"viewport": "desktop",
+			"theme": "light",
+			"files": [
+				{
+					"name": "service-detail-light-800.webp",
+					"width": 800,
+					"height": 620,
+					"bytes": 30292
+				},
+				{
+					"name": "service-detail-light-1600.webp",
+					"width": 1600,
+					"height": 1240,
+					"bytes": 73268
+				}
+			]
+		},
+		{
+			"id": "rollback-dialog",
+			"route": "(shell)/services/[project]/[name]/(service)",
+			"viewport": "desktop",
+			"theme": "dark",
+			"files": [
+				{
+					"name": "rollback-dialog-dark-800.webp",
+					"width": 800,
+					"height": 760,
+					"bytes": 41424
+				},
+				{
+					"name": "rollback-dialog-dark-1600.webp",
+					"width": 1600,
+					"height": 1520,
+					"bytes": 91654
+				}
+			]
+		},
+		{
+			"id": "rollback-dialog",
+			"route": "(shell)/services/[project]/[name]/(service)",
+			"viewport": "desktop",
+			"theme": "light",
+			"files": [
+				{
+					"name": "rollback-dialog-light-800.webp",
+					"width": 800,
+					"height": 760,
+					"bytes": 43270
+				},
+				{
+					"name": "rollback-dialog-light-1600.webp",
+					"width": 1600,
+					"height": 1520,
+					"bytes": 96076
+				}
+			]
+		},
+		{
+			"id": "new-service",
+			"route": "(shell)/services/new",
+			"viewport": "desktop",
+			"theme": "dark",
+			"files": [
+				{
+					"name": "new-service-dark-800.webp",
+					"width": 800,
+					"height": 560,
+					"bytes": 26644
+				},
+				{
+					"name": "new-service-dark-1600.webp",
+					"width": 1600,
+					"height": 1120,
+					"bytes": 65542
+				}
+			]
+		},
+		{
+			"id": "new-service",
+			"route": "(shell)/services/new",
+			"viewport": "desktop",
+			"theme": "light",
+			"files": [
+				{
+					"name": "new-service-light-800.webp",
+					"width": 800,
+					"height": 560,
+					"bytes": 28346
+				},
+				{
+					"name": "new-service-light-1600.webp",
+					"width": 1600,
+					"height": 1120,
+					"bytes": 67780
+				}
+			]
+		},
+		{
+			"id": "phone-deploy",
+			"route": "(shell)/services/[project]/[name]/deploys/[number]",
+			"viewport": "phone",
+			"theme": "dark",
+			"files": [
+				{
+					"name": "phone-deploy-dark-300.webp",
+					"width": 300,
+					"height": 431,
+					"bytes": 12410
+				},
+				{
+					"name": "phone-deploy-dark-600.webp",
+					"width": 600,
+					"height": 862,
+					"bytes": 31816
+				}
+			]
+		},
+		{
+			"id": "phone-deploy",
+			"route": "(shell)/services/[project]/[name]/deploys/[number]",
+			"viewport": "phone",
+			"theme": "light",
+			"files": [
+				{
+					"name": "phone-deploy-light-300.webp",
+					"width": 300,
+					"height": 431,
+					"bytes": 12694
+				},
+				{
+					"name": "phone-deploy-light-600.webp",
+					"width": 600,
+					"height": 862,
+					"bytes": 32802
+				}
+			]
+		}
+	]
+}

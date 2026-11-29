@@ -20,8 +20,22 @@ concurrency:
 env:
   GOVULNCHECK_VERSION: v1.10.0
 
+# Scope: each job runs only for the work it checks (the `changes` job decides, with
+# .github/scripts/ci-scope.sh and bench-needed.sh):
+#   go    Go, module, workflow, CI-script or bench files, or a repo file a Go test
+#         reads (docs/security.md, docs/api/): lint-test, build, integration.
+#   web   web/ or docs/api/, or anything that sets go: web, e2e-ui, e2e-docker.
+#   bench bench-needed.sh: bench, and integration together with go.
+# Docs, Markdown and site/-only changes run none of them; the required checks pass
+# as skipped (lint-test) or as a no-op (build, bench-gate), never by being absent.
+# Pushes to main use the same scope (the diff from the previous main). The nightly
+# schedule and workflow_dispatch run everything. On a PR, the label `ci:full` runs
+# everything: add it, then push or re-run the workflow.
+
 jobs:
   lint-test:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,8 +45,10 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
-      - name: bench trigger script tests
-        run: .github/scripts/bench-needed_test.sh
+      - name: bench trigger and CI scope script tests
+        run: |
+          .github/scripts/bench-needed_test.sh
+          .github/scripts/ci-scope_test.sh
       - run: go test -race ./...
       - name: test hooks and the lock-order checker (the tag build that only internal/testbin and this step use)
         # The whole package, so the checker sees every runner, resync, watcher and
@@ -43,6 +59,8 @@ jobs:
   # The single-page app (Node is needed here and in `make web` only). Its output,
   # web/build, is uploaded once; the build and bench jobs embed it with -tags spa.
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -57,6 +75,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: svelte-check
         run: npm run check
+      - name: type-check the screenshot capture (mocked API answers against api-types.ts)
+        run: npm run check:e2e
       - name: build, gzip and check the 250 KB JavaScript budget
         run: npm run build
       - name: generated API types match docs/api/openapi.json
@@ -210,23 +230,38 @@ jobs:
         run: docker logs sd-registry || true
 
   # Reads every shard's report once, so "more than 3 flaky tests" counts the whole run.
+  # When the scope has no web work, e2e-ui and e2e-docker are skipped and this job passes.
   e2e:
-    needs: [e2e-ui, e2e-docker]
+    needs: [changes, e2e-ui, e2e-docker]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: the scope decision exists
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          WEB: ${{ needs.changes.outputs.web }}
+        run: |
+          [ "$CHANGES_RESULT" = success ] || { echo "changes job did not succeed"; exit 1; }
+          case "$WEB" in
+            true) ;;
+            false) echo "no web or Go changes: e2e not needed" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "changes job gave no web decision"; exit 1 ;;
+          esac
+      - if: needs.changes.outputs.web == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.web == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: web/.nvmrc
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.web == 'true'
         with:
           pattern: e2e-report-*
           merge-multiple: true
           path: web/e2e/.reports
       - name: a job that did not finish fails the run
-        if: needs.e2e-ui.result != 'success' || needs.e2e-docker.result != 'success'
+        if: needs.changes.outputs.web == 'true' && (needs.e2e-ui.result != 'success' || needs.e2e-docker.result != 'success')
         env:
           UI_RESULT: ${{ needs.e2e-ui.result }}
           DOCKER_RESULT: ${{ needs.e2e-docker.result }}
@@ -234,58 +269,245 @@ jobs:
           echo "e2e-ui: $UI_RESULT, e2e-docker: $DOCKER_RESULT"
           exit 1
       - name: flaky tests (fails above 3)
-        if: always()
+        if: always() && needs.changes.outputs.web == 'true'
         run: node e2e/flaky-report.mjs
         working-directory: web
 
+  # Screenshots of the real dashboard for the public website (plan 0014, Revision 3). Two jobs, so the
+  # fast path never waits for the `web` job. `screens-hash` compares the hash of the inputs with the
+  # committed manifest in seconds. `screens-capture` runs only when the set is stale, or on a push to
+  # main that may have changed a view (bench-relevant, screenshots or openapi.json), or nightly: it
+  # captures into a scratch folder, compares bytes with the committed files and uploads the refresh
+  # artifact `site-screens` (changed files plus the manifest). Nothing is ever pushed from CI; the
+  # refresh procedure is in CONTRIBUTING.md. WARNING WEEK: continue-on-error, not a required check.
+  # Once main shows the same bytes for an unchanged hash for a clean week, remove continue-on-error
+  # from BOTH `screens-capture` and `screens` (the aggregator below), and the maintainer makes the job
+  # `screens` required. Require `screens`, not `screens-capture`: a required job that is skipped counts
+  # as passing, and screens-capture is skipped on the fast path and whenever `web` or `screens-hash`
+  # fails. `screens` always runs and fails in those cases.
+  screens-hash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      stale: ${{ steps.state.outputs.stale }}
+      paths: ${{ steps.paths.outputs.paths }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: site/.nvmrc
+      - id: state
+        run: node site/scripts/screens.mjs state
+      - id: paths
+        # On a push: did the committed screenshots or the API description change? (verify them on main)
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          paths=false
+          if [ "$EVENT" = push ]; then
+            if [ "${BEFORE#0000000}" = "$BEFORE" ] && git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null; then
+              git diff --name-only "$BEFORE" HEAD | grep -Eq '^(site/public/screens/|docs/api/openapi\.json$)' && paths=true
+            else
+              paths=true
+            fi
+          fi
+          echo "paths=$paths" >> "$GITHUB_OUTPUT"
+
+  screens-capture:
+    needs: [changes, screens-hash, web]
+    if: >-
+      needs.screens-hash.outputs.stale == 'true' ||
+      needs.screens-hash.outputs.paths == 'true' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.bench == 'true')
+    runs-on: ubuntu-latest
+    continue-on-error: true # warning week (plan 0014, Revision 3)
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ON_MAIN: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ !(github.event_name == 'push' || github.event_name == 'schedule') && 1 || 0 }} # main verifies the growth entry from history (0 = full; `cond && 0 || 1` is always 1, since 0 is falsy)
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-build
+          path: web/build
+      - name: build the binary with the app embedded
+        run: |
+          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: install Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: capture the six views (dark and light) into a scratch folder
+        env:
+          SCREENS_OUT: ${{ runner.temp }}/screens-raw
+        run: npm run screens
+        working-directory: web
+      - name: compare with the committed set and write the refresh artifact
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RAW: ${{ runner.temp }}/screens-raw
+          OUT: ${{ runner.temp }}/screens-out
+        run: |
+          set -eu
+          RUNNER_IMAGE="$(printf '%s-%s' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" | tr -c 'A-Za-z0-9._ -' '_' | cut -c1-64)"
+          chromium_bin="$(cd web && node -e "import('@playwright/test').then((m) => console.log(m.chromium.executablePath()))")"
+          CHROMIUM="$("$chromium_bin" --version | tr -c 'A-Za-z0-9._ -' '_' | sed 's/[ _]*$//' | cut -c1-64)"
+          export RUNNER_IMAGE CHROMIUM
+          flags=""
+          [ "$ON_MAIN" = true ] && flags="--main"
+          status=0
+          node site/scripts/screens.mjs finish --raw "$RAW" --committed site/public/screens --out "$OUT" $flags || status=$?
+          if [ "$ON_MAIN" = true ]; then node site/scripts/screens.mjs verify-growth || status=$?; fi
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: site-screens
+          path: ${{ runner.temp }}/screens-out
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The one job to require: always runs, and fails when the hash job did not succeed, or the set is
+  # stale (or main needs verifying) and the capture did not succeed.
+  screens:
+    needs: [changes, screens-hash, screens-capture]
+    if: always()
+    runs-on: ubuntu-latest
+    continue-on-error: true # warning week, like screens-capture
+    timeout-minutes: 5
+    steps:
+      - name: the screenshots are fresh, or were captured and match
+        env:
+          HASH_RESULT: ${{ needs.screens-hash.result }}
+          CAPTURE_RESULT: ${{ needs.screens-capture.result }}
+          STALE: ${{ needs.screens-hash.outputs.stale }}
+          WEB: ${{ needs.changes.outputs.web }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+        run: |
+          [ "$CHANGES_RESULT" = success ] || { echo "changes job did not succeed"; exit 1; }
+          echo "screens-hash: $HASH_RESULT (stale: $STALE), screens-capture: $CAPTURE_RESULT"
+          [ "$HASH_RESULT" = success ] || { echo "the hash job did not succeed"; exit 1; }
+          case "$CAPTURE_RESULT" in
+            success) ;;
+            skipped)
+              if [ "$STALE" = true ] && [ "$WEB" = true ]; then
+                echo "the screenshots are stale and the capture did not run (did the web job fail?)"; exit 1
+              elif [ "$STALE" = true ]; then
+                # Stale on the base already: this change touches no screenshot input.
+                echo "::warning::the screenshots on the base branch are stale; refresh them (CONTRIBUTING.md). Not caused by this change."
+              fi ;;
+            *) echo "the capture job did not succeed"; exit 1 ;;
+          esac
+
+  # Required as "build (amd64)" and "build (arm64)". A skipped matrix job reports one
+  # unexpanded "build" check, so the job always runs when its inputs are ready and its
+  # steps are a no-op without Go changes. It fails closed without a scope decision or
+  # when web failed. The `if:` means "run whenever this job can report; the first step
+  # decides". Do not simplify it into a skipped job.
   build:
-    needs: [lint-test, web]
+    needs: [changes, lint-test, web]
+    if: >-
+      !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go != 'true' ||
+      (needs.lint-test.result == 'success' && needs.web.result == 'success'))
     runs-on: ubuntu-latest
     strategy:
       matrix:
         goarch: [amd64, arm64]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: the scope decision exists
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          GO: ${{ needs.changes.outputs.go }}
+          WEB_RESULT: ${{ needs.web.result }}
+        run: |
+          [ "$CHANGES_RESULT" = success ] || { echo "changes job did not succeed"; exit 1; }
+          case "$GO" in
+            true) ;;
+            false) echo "no Go changes: build not needed" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "changes job gave no go decision"; exit 1 ;;
+          esac
+          # web is not a required check: without Go changes this job stands in for it.
+          case "$WEB_RESULT" in
+            success|skipped) ;;
+            *) echo "web job: $WEB_RESULT"; exit 1 ;;
+          esac
+      - if: needs.changes.outputs.go == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.go == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: needs.changes.outputs.go == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-build
           path: web/build
-      - name: build
+      - if: needs.changes.outputs.go == 'true'
+        name: build
         env:
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
         run: go build -tags spa -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" -o serverdock-linux-${{ matrix.goarch }} ./cmd/serverdock
-      - name: assert the app is embedded (ui=spa)
+      - if: needs.changes.outputs.go == 'true'
+        name: assert the app is embedded (ui=spa)
         run: |
           f=serverdock-linux-${{ matrix.goarch }}
           go version -m "$f" | grep -q -- '-tags=spa' || { echo "built without -tags spa"; exit 1; }
           if [ "${{ matrix.goarch }}" = amd64 ]; then ./"$f" version | tee /dev/stderr | grep -q ' ui=spa$'; fi
-      - name: report sizes
+      - if: needs.changes.outputs.go == 'true'
+        name: report sizes
         run: |
           f=serverdock-linux-${{ matrix.goarch }}
           raw=$(stat -c %s "$f"); gz=$(gzip -9 -c "$f" | wc -c)
           echo "$f raw=$raw gzip9=$gz"
           echo "| $f | $raw | $gz |" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: needs.changes.outputs.go == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: serverdock-linux-${{ matrix.goarch }}
           path: serverdock-linux-${{ matrix.goarch }}
 
-  # Decide whether the (slow) bench needs to run (.github/scripts/bench-needed.sh):
+  # Decides the scope for the whole workflow: go and web (.github/scripts/ci-scope.sh,
+  # see the top of this file), and whether the (slow) bench needs to run
+  # (.github/scripts/bench-needed.sh):
   # only when Go code, module files, bench/web files, workflows or CI scripts
-  # changed. A docs-only increment reuses a passing bench-gate of this workflow.
+  # changed. Docs-only and site/-only (the public website) changes skip it. A
+  # docs-only increment reuses a passing bench-gate of this workflow. The same
+  # decision gates the integration job. .github/workflows/site.yml still counts.
   changes:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read # gh run list / view
+      pull-requests: read # the ci:full label
     outputs:
       bench: ${{ steps.diff.outputs.bench }}
       reason: ${{ steps.diff.outputs.reason }}
+      go: ${{ steps.diff.outputs.go }}
+      web: ${{ steps.diff.outputs.web }}
+      scope: ${{ steps.diff.outputs.scope }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -299,22 +521,36 @@ jobs:
           AFTER: ${{ github.event.after }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           SHA: ${{ github.sha }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
+          full=
           if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
-            echo "bench=true" >> "$GITHUB_OUTPUT"
-            echo "reason=scheduled or manual full bench" >> "$GITHUB_OUTPUT"
+            full="scheduled or manual full run"
+          elif [ "$EVENT" = pull_request ]; then
+            # Read the labels now (not from the event), so a re-run sees a label added later.
+            # If the lookup fails, run everything.
+            if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels?per_page=100" --jq '.[].name'); then
+              printf '%s\n' "$labels" | grep -qx 'ci:full' && full="label ci:full"
+            else
+              full="could not read the PR labels: running everything"
+            fi
+          fi
+          if [ -n "$full" ]; then
+            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\n' "$full" "$full" >> "$GITHUB_OUTPUT"
           else
             .github/scripts/bench-needed.sh
+            .github/scripts/ci-scope.sh
           fi
+          grep -E '^(bench|go|web|reason|scope)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
   # Docker integration tests (-tags integration): the real Docker on the runner
   # and a local registry:2 on loopback, with the test app image built from
   # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`
-  # says code changed (the same decision as the bench), so a docs-only PR skips
-  # it; a skipped job is not a failure. Not needed by the bench jobs.
+  # says code changed (the bench decision, and go), so a docs-only, web-only or
+  # site/-only PR skips it; a skipped job is not a failure. Not needed by the bench jobs.
   integration:
     needs: [changes]
-    if: needs.changes.outputs.bench == 'true'
+    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -366,8 +602,12 @@ jobs:
   # push after that, on every push to main, and nightly.
   bench:
     needs: [lint-test, changes, web]
+    # lint-test is skipped for a web-only change, which still benches (the app is embedded).
     if: >-
+      !cancelled() &&
       needs.changes.outputs.bench == 'true' &&
+      needs.web.result == 'success' &&
+      (needs.lint-test.result == 'success' || needs.lint-test.result == 'skipped') &&
       !(github.event_name == 'pull_request' && github.event.pull_request.draft)
     strategy:
       fail-fast: false

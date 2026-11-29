@@ -1,0 +1,315 @@
+/* Components (plan 0014 section 3.4). Text sits on solid surfaces only. */
+
+/* Chip */
+.chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	min-height: 2.75rem;
+	padding: 0 1rem;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--card);
+	color: var(--text);
+	text-decoration: none;
+}
+.chip b { color: var(--accent-text); }
+.chips { display: flex; flex-wrap: wrap; gap: 0.75rem; padding: 0; margin: 1rem 0; list-style: none; }
+
+/* Card */
+.card {
+	border: 1px solid var(--border);
+	border-radius: 1rem;
+	background: var(--card);
+	padding: 1.25rem;
+	overflow-wrap: anywhere;
+}
+.card > :first-child { margin-block-start: 0; }
+.card > :last-child { margin-block-end: 0; }
+.cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+
+/* Evidence / Edit / Source links */
+.evidence {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+	min-width: 2.75rem;
+	color: var(--accent2-text);
+}
+
+/* Status pill is styled in global.css (.pill). */
+
+/* Callout (info / warn): a real border and a text label, so colour is never the only cue */
+.callout {
+	border: 1px solid var(--border);
+	border-inline-start-width: 0.35rem;
+	border-radius: 0.5rem;
+	background: var(--bg2);
+	padding: 0.75rem 1rem;
+	margin-block: 1rem;
+}
+.callout > :first-child { margin-block-start: 0; }
+.callout > :last-child { margin-block-end: 0; }
+.callout-title { font-weight: 800; }
+.callout--info { border-inline-start-color: var(--accent2-text); }
+.callout--info .callout-title { color: var(--accent2-text); }
+.callout--warn { border-inline-start-color: var(--warn-text); }
+.callout--warn .callout-title { color: var(--warn-text); }
+
+/* Deploy stages: an <ol> in a <figure> */
+.stages-figure { margin: 1rem 0; }
+.stages-figure figcaption { color: var(--muted); font-size: 0.9rem; margin-block-start: 0.5rem; }
+.stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.stages li { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: 0.2rem 0.75rem; align-items: center; }
+.stages .dot {
+	display: grid;
+	place-items: center;
+	width: 1.4rem;
+	height: 1.4rem;
+	border-radius: 50%;
+	background: var(--accent-text);
+	color: var(--bg);
+	font-size: 0.8rem;
+	font-weight: 800;
+}
+.stages .note { grid-column: 2; color: var(--muted); font-size: 0.9rem; font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
+.stages-result {
+	margin-block-start: 1rem;
+	padding: 0.6rem 0.9rem;
+	border: 1px solid var(--accent-text);
+	border-radius: 0.5rem;
+	color: var(--accent-text);
+	font-weight: 700;
+}
+
+/* The tick is generated content: axe cannot measure a symbol glyph (nonBmp), and the colours are covered by contrast.test.mjs. */
+.stages .dot::before { content: "\2713"; content: "\2713" / ""; }
+
+/* Meter: a fixed figure. The visible text carries the meaning; the SVG is decorative. */
+.meter { margin: 1rem 0; }
+.meter-text { margin: 0 0 0.4rem; font-weight: 700; }
+.meter svg { display: block; width: 100%; height: 0.75rem; }
+.meter .track { fill: var(--meter-track); stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.meter .fill { fill: var(--meter-fill); }
+
+/* Table region: scrolls sideways when it must, with a sticky first column */
+.scroll-cue { display: none; margin: 0 0 0.25rem; color: var(--muted); font-size: 0.9rem; }
+.table-region {
+	position: relative; /* contains the absolutely placed .sr-only text inside cells */
+	container-type: inline-size;
+	overflow: auto;
+	border: 1px solid var(--border);
+	border-radius: 0.5rem;
+	background: var(--card);
+	margin-block: 0.5rem 1.5rem;
+	padding: 2px;
+}
+.table-region table { border-collapse: separate; border-spacing: 0; min-width: 100%; }
+.table-region caption { text-align: start; font-weight: 700; padding: 0.6rem 0.75rem; }
+.table-region th, .table-region td {
+	padding: 0.6rem 0.75rem;
+	text-align: start;
+	vertical-align: top;
+	border-block-start: 1px solid var(--border);
+	overflow-wrap: anywhere;
+}
+.table-region thead th { background: var(--bg2); }
+@media (max-width: 37.49rem) {
+	.scroll-cue { display: block; }
+	/* The sticky first column has a real width, so its labels wrap at words and keep rows short. */
+	.table-region { --first-col: 7rem; scroll-padding-inline-start: var(--first-col); }
+	.table-region td, .table-region th { min-width: 8rem; }
+	.table-region th:first-child, .table-region td:first-child {
+		position: sticky;
+		inset-inline-start: 0;
+		box-sizing: border-box;
+		width: var(--first-col);
+		min-width: var(--first-col);
+		max-width: var(--first-col);
+		overflow-wrap: break-word;
+		background: var(--card);
+		border-inline-end: 1px solid var(--border);
+	}
+	.table-region thead th:first-child { background: var(--bg2); }
+	.bench td { min-width: 20rem; }
+}
+/* Benchmarks tables: scroll rather than crush the columns, and keep dates and SHAs on one line. */
+.bench { min-width: 40rem; }
+.bench .nowrap { white-space: nowrap; }
+
+/* Code (Prism token classes; colours are tokens in tokens.css) */
+pre {
+	background: var(--code-bg);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 0.5rem;
+	padding: 0.75rem 1rem;
+	overflow: auto;
+}
+pre code { overflow-wrap: normal; }
+:not(pre) > code { background: var(--code-bg); padding: 0.1em 0.3em; border-radius: 0.25rem; }
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--prism-comment); }
+.token.punctuation { color: var(--prism-punctuation); }
+.token.property { color: var(--prism-property); }
+.token.tag { color: var(--prism-tag); }
+.token.boolean { color: var(--prism-boolean); }
+.token.number { color: var(--prism-number); }
+.token.constant { color: var(--prism-constant); }
+.token.symbol { color: var(--prism-symbol); }
+.token.deleted { color: var(--prism-deleted); }
+.token.selector { color: var(--prism-selector); }
+.token.attr-name { color: var(--prism-attr-name); }
+.token.string, .token.inter-arrow-label { color: var(--prism-string); } /* inter-arrow-label: Prism's mermaid grammar */
+.token.char { color: var(--prism-char); }
+.token.builtin { color: var(--prism-builtin); }
+.token.inserted { color: var(--prism-inserted); }
+.token.operator { color: var(--prism-operator); }
+.token.entity { color: var(--prism-entity); }
+.token.url { color: var(--prism-url); }
+.token.atrule { color: var(--prism-atrule); }
+.token.attr-value { color: var(--prism-attr-value); }
+.token.keyword { color: var(--prism-keyword); }
+.token.function { color: var(--prism-function); }
+.token.class-name { color: var(--prism-class-name); }
+.token.regex { color: var(--prism-regex); }
+.token.important, .token.bold { color: var(--prism-important); font-weight: 700; }
+.token.variable { color: var(--prism-variable); }
+.token.italic { font-style: italic; }
+
+/* Forced colours: system colours, real borders, no colour-only meaning */
+@media (forced-colors: active) {
+	.stages .dot { background: Highlight; color: HighlightText; border: 1px solid CanvasText; }
+	.meter .fill { fill: Highlight; }
+	.meter .track { fill: Canvas; stroke: CanvasText; }
+	.pill, .chip, .callout, .card, .table-region, summary, .toc, pre, .stages-result { border: 1px solid CanvasText; }
+	.callout { border-inline-start-width: 0.35rem; }
+	:focus-visible { outline-color: Highlight; }
+}
+
+/* A <details> opening may ease in, but only when motion is welcome. */
+@media (prefers-reduced-motion: no-preference) {
+	details > nav { animation: nav-in 0.15s ease-out; }
+	@keyframes nav-in { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* Screenshot figure (Revision 3): a real dashboard image with a "Demo data" badge outside the crop */
+.screen { margin: 1rem 0; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--card); overflow: hidden; }
+.screen--phone { max-width: 300px; }
+.screen-head { display: flex; justify-content: flex-end; padding: 0.4rem 0.6rem; background: var(--bg2); border-block-end: 1px solid var(--border); }
+.badge { border: 1px solid var(--border); border-radius: 999px; padding: 0.1rem 0.6rem; background: var(--card); color: var(--text); font-size: 0.8rem; font-weight: 700; }
+.screen picture { display: block; }
+.screen img { display: block; width: 100%; max-width: 100%; height: auto; }
+.screen figcaption { padding: 0.6rem 0.75rem; color: var(--text); background: var(--card); font-size: 0.9rem; border-block-start: 1px solid var(--border); }
+.screen-full { margin: 0; padding: 0 0.75rem 0.5rem; background: var(--card); }
+.screen-full a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.screen-full .only-light { display: none; }
+@media print, (prefers-color-scheme: light) {
+	.screen-full .only-dark { display: none; }
+	.screen-full .only-light { display: inline-flex; }
+}
+@media (forced-colors: active) {
+	.screen, .screen-head, .badge { border: 1px solid CanvasText; }
+}
+@media print {
+	.screen-full { display: none; }
+	.screen { break-inside: avoid; }
+}
+
+/* Print: backgrounds are dropped unless asked for, so the tick and the meter keep a border and exact colour */
+.stages .dot, .meter .fill { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+@media print {
+	.stages .dot { border: 1px solid CanvasText; }
+	.meter .fill { stroke: CanvasText; stroke-width: 1; }
+}
+
+/* Docs pages (plan 0014 step 3): the rendered Markdown, its meta line, and the docs index */
+.doc-meta { list-style: none; margin: 0 0 1rem; padding: 0; color: var(--muted); font-size: 0.9rem; }
+.doc-meta li { margin: 0; }
+.doc-meta a.source, .doc-meta a.edit {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+	padding-inline: 0.25rem;
+	overflow-wrap: anywhere;
+}
+.doc { min-width: 0; overflow-wrap: break-word; }
+.doc > :first-child { margin-block-start: 0; }
+.doc h2 { margin-block-start: 2rem; }
+.doc h3, .doc h4 { margin-block-start: 1.5rem; }
+.doc blockquote { margin-inline: 0; padding: 0.1rem 1rem; border-inline-start: 0.25rem solid var(--border); background: var(--bg2); }
+.doc hr { border: 0; border-block-start: 1px solid var(--border); margin-block: 2rem; }
+.doc img { height: auto; }
+.doc li > p { margin-block: 0.25rem; }
+.doc li { margin-block: 0.15rem; }
+.doc li:has(> .task-mark), .doc li:has(> .sr-only + .task-mark) { list-style: none; margin-inline-start: -1.25rem; }
+.doc pre { max-width: 100%; }
+.doc table { font-size: 0.95rem; }
+.doc .table-region { margin-block-start: 0.25rem; }
+.doc-list { list-style: none; padding: 0; margin-block: 0.5rem 1.5rem; }
+.doc-list li { margin-block: 0.25rem; }
+.doc-list li > a { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 700; }
+.doc-list p { margin: 0 0 0.5rem; color: var(--muted); max-width: 60ch; }
+
+/* A task-list mark: a hidden word for screen readers (in the HTML) plus a drawn tick or circle */
+.task-mark {
+	display: inline-grid;
+	place-items: center;
+	inline-size: 1.15em;
+	block-size: 1.15em;
+	margin-inline-end: 0.5em;
+	border: 1px solid var(--border);
+	border-radius: 50%;
+	font-size: 0.8em;
+	line-height: 1;
+	vertical-align: 0.05em;
+}
+.task-done { background: var(--accent-text); border-color: var(--accent-text); color: var(--bg); }
+.task-done::before { content: "\2713"; content: "\2713" / ""; font-weight: 800; }
+@media (forced-colors: active) {
+	.task-done { background: Highlight; color: HighlightText; border-color: CanvasText; }
+}
+@media print {
+	.task-mark { print-color-adjust: exact; -webkit-print-color-adjust: exact; border-color: CanvasText; }
+}
+
+/* The roadmap chart: a drawing on its own solid light panel in both themes */
+.chart { margin: 1rem 0; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--card); overflow: hidden; }
+.chart img { display: block; width: 100%; height: auto; background: #ffffff; }
+.chart figcaption, .chart p { margin: 0; padding: 0.5rem 0.75rem; }
+.chart figcaption { color: var(--text); font-size: 0.9rem; border-block-start: 1px solid var(--border); }
+.chart p { font-size: 0.9rem; overflow-wrap: anywhere; }
+@media (forced-colors: active) { .chart { border: 1px solid CanvasText; } }
+
+/* The status block on the roadmap */
+.status-list { display: grid; gap: 0.5rem; margin: 1rem 0; }
+.status-list > div { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 0.25rem 1rem; }
+.status-list dt { font-weight: 700; }
+.status-list dd { margin: 0; }
+@media (max-width: 37.49rem) { .status-list > div { grid-template-columns: minmax(0, 1fr); } }
+.milestones { padding-inline-start: 0; list-style: none; display: grid; gap: 0.25rem; }
+.milestones b { display: inline-block; min-width: 3rem; color: var(--accent-text); }
+.note { color: var(--muted); }
+
+/* Links that leave the site for GitHub: a visible arrow (generated, so it is not read; the hidden words say "on GitHub") */
+.ext::after { content: "\2197"; content: "\2197" / ""; margin-inline-start: 0.15em; font-size: 0.85em; }
+.doc ul[role="list"]:has(> li > .task-mark) { list-style: none; padding-inline-start: 1.25rem; }
+.table-region caption.sr-only { padding: 0; }
+
+/* Home and Features (plan 0014 step 4) */
+.hero { display: grid; gap: 1.5rem; align-items: start; margin-block-end: 1rem; }
+@media (min-width: 60rem) { .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); } }
+.hero-title { font-size: clamp(1.75rem, 6vw, 2.75rem); margin-block: 0 0.75rem; color: var(--accent-text); }
+.eyebrow { margin: 0 0 0.25rem; font-weight: 700; color: var(--muted); }
+.block-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.hero-shot .screen { margin: 0; }
+.lead { font-size: 1.1rem; max-width: 40rem; }
+section > h2 { margin-block-start: 2rem; }
+.pipeline { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; margin-block: 1rem; list-style: none; counter-reset: step; }
+.pipeline li { counter-increment: step; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); }
+.pipeline li::before { content: counter(step) "."; content: counter(step) "." / ""; color: var(--accent-text); font-weight: 800; }
+.today, .planned { padding-inline-start: 0; list-style: none; display: grid; gap: 0.5rem; }
+.tag { display: inline-block; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 999px; color: var(--warn-text); font-size: 0.8rem; font-weight: 700; }
+.card .screen { margin-block: 0.75rem; }
+.closing { margin-block-start: 2.5rem; }
+@media (forced-colors: active) { .pipeline li, .tag { border: 1px solid CanvasText; } }
+.hero-text h2 { margin-block-start: 1.5rem; }

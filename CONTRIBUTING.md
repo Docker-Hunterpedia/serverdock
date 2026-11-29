@@ -1,6 +1,6 @@
 # Contributing to ServerDock
 
-Thanks for your interest. ServerDock is in **Phase 0 (foundations)**: there is no code yet, only the plan. See the [roadmap](docs/roadmap.md).
+Thanks for your interest. ServerDock is **pre-release, in Phase 1**: deploying from an image is built and tested, and there is no install script yet. See the [roadmap](docs/roadmap.md).
 
 ## Before you start
 
@@ -30,6 +30,19 @@ Lasting decisions are recorded as ADRs in [docs/decisions/](docs/decisions/).
 - Run the suite on Linux as root and as a non-root user: some tests need root (running as another uid) and some fail only for a non-root user (privileged ports). The tests never bind `:80` or `:443`.
 - `SERVERDOCK_TEST_PROXY_LOG_LEVEL=DEBUG` makes the embedded Caddy log at DEBUG. It exists for `TestSecretsNeverLeak`, which scans Caddy's and the server's logs for secrets. It is read by the server only for that purpose: there is no flag and it is not in `--help`. The server logs a WARN at start when it is set to anything but WARN or ERROR. The proxy's log encoder (`redactedHeaders()` in `internal/agent/proxy/redact.go`) hides the `X-SD-CSRF` header from Caddy's logs: **extend that list for any new secret-bearing header**, and add the secret to the sentinel suite.
 
+## What CI runs
+
+CI runs only the jobs your change needs (`.github/scripts/ci-scope.sh` and `bench-needed.sh` decide; the table is at the top of `.github/workflows/ci.yml`):
+
+| You changed | CI runs |
+|---|---|
+| Docs, Markdown or `site/` only | Nothing heavy; the required checks pass without building |
+| `web/` (not `web/dist/`) | The web app, its end-to-end tests and the bench |
+| The committed screenshots (`site/public/screens/`) | The web app, its end-to-end tests and the screenshot check |
+| Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/api/` or `web/dist/` | Everything |
+
+The public website has its own workflow, `site.yml`, which runs only for `site/` and published docs. To run everything on a PR anyway, add the label `ci:full`, then push or re-run the workflow. Pushes to `main` use the same scope; the nightly run checks everything.
+
 ## Sign your commits (DCO)
 
 We use the [Developer Certificate of Origin](https://developercertificate.org/), not a CLA. Add a sign-off to every commit:
@@ -49,6 +62,23 @@ Do not open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).
 ## Code of conduct
 
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
+
+## Refresh screenshots
+
+The public website shows real screenshots of the web UI with demo data (six views, dark and light, in `site/public/screens/`). They are made by `web/e2e/screens.capture.ts` in CI, never by hand. A change to the UI (`web/src/`), the capture, the lockfile or `docs/api/openapi.json` makes them stale, and the `screens` check in CI says so. A Dependabot `web` PR flags it too: a new lockfile usually means a new Chromium.
+
+**Only the CI artifact may be committed.** Local captures differ in fonts and rendering. `make screens` is for previewing only; it writes to a scratch folder, never to `site/public/screens/`.
+
+To refresh:
+
+1. Open the failed or warning `screens-capture` job of the PR's latest run. On a stale `main`, use the latest push run on `main`.
+2. Check that `gh --version` is **2.63.0 or later** (earlier versions have a path traversal in `gh run download`, CVE-2024-54132). Then run `gh run download <run-id> -n site-screens -D site/public/screens`.
+3. Run `git status`. It must show changes **only under `site/public/screens/`**. Stop and report anything else. Commit with the message "Refresh screenshots (run <run-id>)" and push. On a stale `main`, open a PR named "Refresh screenshots" with only that commit.
+4. The re-run of `screens-hash` then takes the fast path, and `screens-capture` is skipped.
+
+Once the `screens` check is required, also turn on "Require branches to be up to date before merging" for `main`: the check hashes the merge result, so a second UI PR must rebase and refresh before it merges.
+
+If the job reports that committed files are no longer produced, remove them with `git rm`. Review every changed image in the PR: GitHub shows image diffs, and the pictures must show only demo data.
 
 ## The web app
 

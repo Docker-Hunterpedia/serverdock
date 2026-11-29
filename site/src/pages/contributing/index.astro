@@ -1,0 +1,11 @@
+---
+import Base from '../../layouts/Base.astro';
+import DocBody from '../../components/DocBody.astro';
+import { loadDoc } from '../../lib/load-doc';
+
+const doc = await loadDoc('CONTRIBUTING');
+---
+
+<Base title={doc.title} description={doc.description} path="/contributing/">
+	<DocBody doc={doc} />
+</Base>
