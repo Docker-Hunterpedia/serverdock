@@ -1,7 +1,7 @@
 {
-	"inputs_hash": "7b3e7fe526bf3b0d47bdbdc0fda62f881864c216",
-	"captured_at": "2026-11-29T18:07:37Z",
-	"run_id": "46293246373",
+	"inputs_hash": "8f75d13519ea9d5c696eabc3459de0fef9d781d4",
+	"captured_at": "2026-11-29T20:22:47Z",
+	"run_id": "46305924316",
 	"runner_image": "ubuntu26-20261122.9.1",
 	"chromium": "Google Chrome for Testing 159.0.8154.6",
 	"growth": [
@@ -16,6 +16,10 @@
 		{
 			"captured_at": "2026-11-29T18:07:37Z",
 			"bytes_added": 372132
+		},
+		{
+			"captured_at": "2026-11-29T20:22:47Z",
+			"bytes_added": 192134
 		}
 	],
 	"entries": [
@@ -69,13 +73,13 @@
 					"name": "services-dark-800.webp",
 					"width": 800,
 					"height": 600,
-					"bytes": 26980
+					"bytes": 27264
 				},
 				{
 					"name": "services-dark-1600.webp",
 					"width": 1600,
 					"height": 1200,
-					"bytes": 65972
+					"bytes": 66036
 				}
 			]
 		},
@@ -89,13 +93,13 @@
 					"name": "services-light-800.webp",
 					"width": 800,
 					"height": 600,
-					"bytes": 28494
+					"bytes": 28610
 				},
 				{
 					"name": "services-light-1600.webp",
 					"width": 1600,
 					"height": 1200,
-					"bytes": 70398
+					"bytes": 70224
 				}
 			]
 		},
