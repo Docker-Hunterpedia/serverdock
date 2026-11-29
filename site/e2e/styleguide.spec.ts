@@ -133,7 +133,8 @@ test.describe('screenshot figures (Screen)', () => {
 		expect(await imgs.nth(0).getAttribute('fetchpriority')).toBe('high');
 		expect(await imgs.nth(1).getAttribute('loading')).toBe('lazy');
 		const below = await imgs.nth(1).evaluate((el) => el.getBoundingClientRect().top - window.innerHeight);
-		expect(below, 'the lazy figure is more than two screens below the first view').toBeGreaterThan(1136);
+		// Chromium loads a lazy image within 3,000 px of the viewport when it does not know the connection type.
+		expect(below, 'the lazy figure is beyond the browser lazy-load distance').toBeGreaterThan(3000);
 		expect(seen, 'screenshot requests before any scrolling').toHaveLength(1);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 	});

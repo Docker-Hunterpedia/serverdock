@@ -95,6 +95,7 @@
 /* Table region: scrolls sideways when it must, with a sticky first column */
 .scroll-cue { display: none; margin: 0 0 0.25rem; color: var(--muted); font-size: 0.9rem; }
 .table-region {
+	position: relative; /* contains the absolutely placed .sr-only text inside cells */
 	container-type: inline-size;
 	overflow: auto;
 	border: 1px solid var(--border);
@@ -115,18 +116,26 @@
 .table-region thead th { background: var(--bg2); }
 @media (max-width: 37.49rem) {
 	.scroll-cue { display: block; }
+	/* The sticky first column has a real width, so its labels wrap at words and keep rows short. */
+	.table-region { --first-col: 7rem; scroll-padding-inline-start: var(--first-col); }
 	.table-region td, .table-region th { min-width: 8rem; }
 	.table-region th:first-child, .table-region td:first-child {
 		position: sticky;
 		inset-inline-start: 0;
-		max-width: 40cqi;
-		min-width: 0;
+		box-sizing: border-box;
+		width: var(--first-col);
+		min-width: var(--first-col);
+		max-width: var(--first-col);
+		overflow-wrap: break-word;
 		background: var(--card);
 		border-inline-end: 1px solid var(--border);
 	}
 	.table-region thead th:first-child { background: var(--bg2); }
-	.table-region td:first-child { min-width: 0; }
+	.bench td { min-width: 20rem; }
 }
+/* Benchmarks tables: scroll rather than crush the columns, and keep dates and SHAs on one line. */
+.bench { min-width: 40rem; }
+.bench .nowrap { white-space: nowrap; }
 
 /* Code (Prism token classes; colours are tokens in tokens.css) */
 pre {

@@ -298,7 +298,7 @@ https://:version.:project.pages.dev/*
 10. *(Revision 3, in `gates.mjs`)* the screenshot checks, described in Revision 3 under "Checks";
 11. *(Revision 3, in `page-weight.mjs`)* the per-image and per-page image ceilings (section 4).
 
-The benchmark source check and the link rewriter fail inside `astro build` itself.
+The benchmark source check and the link rewriter fail inside `astro build` itself. *(Step 5 deviation: the benchmark source check is gate 12 in `gates.mjs`, which CI runs after the build; the build itself does not run it. The link rewriter is as described.)*
 
 **Local server for tests.** `site/scripts/serve.mjs` (`node:http`, about 60 lines, no dependency) serves `dist` with the `/*` rules from `_headers`, so Playwright runs **under the real CSP**. Any CSP violation in the console, or any request to another host, fails the test.
 
@@ -1321,3 +1321,77 @@ AI-written; the maintainer has not confirmed it. Fixes for review round 1 on PR 
 **Nits**: M, the check stage note is "the image and settings are checked before the new version starts". N, the order test now checks the chips and the stage list against the image. O, the dropped-requests link goes to research 05 `#zero-downtime-recording-plan-0004-exit-evidence`. P, `playwright.config.ts` has `retries: 0`; unchanged.
 
 **Local results**: `npm run check` 0 errors; `npm test` 141 passed; build, gates and `page-weight.mjs` pass (Home images 122.5 KB, 4 requests; Features 430.4 KB); full Playwright, 11 projects including WebKit: 1,939 passed, 1,537 skipped by design, 0 failed.
+
+## Step 5 record (implementer, 2026-11-29)
+
+AI-written; the maintainer has not confirmed it. Benchmarks, built on Astro 7.4.13 and Node 24.18. Reviews below are still needed.
+
+**What was built**
+- `site/src/data/benchmarks.json`: Table A (7 rows), Table B (4 rows), `notMeasured` (3 items). Each row has the plan's fields plus an `id`. `source_path` points into the repository; `primary_url` is only displayed.
+- **Gate 12** (`gateBenchmarks` in `site/scripts/gates.mjs`, `node:` built-ins, run in the build gates when `siteDir` is known): `source_path` exists inside the repo; `match_label` and `match_value` are on one line, `match_value` on token boundaries (no digit, `.` or `,` directly before or after: `hasValue`); `source_anchor` is a heading of that file (`headingSlug` and `headingAnchors`, GitHub rules: links reduced to their text, punctuation dropped, a repeated heading gets `-1`, code fences skipped); the keys are exact, ids unique, `primary_url` https, dates `YYYY-MM-DD`.
+- **Page** (`site/src/pages/benchmarks/index.astro`): Method; Table A (`#table-a`); a "Not measured yet" callout; Table B (`#table-b`). Both tables use `TableRegion` (caption, `scope`, labelled focusable region, sticky first column below 37.5rem, scroll cue). A "Not measured yet" row for each unmeasured item sits at the end of Table A so no cell is blank. Commit and date cells with no value in the source read "Not recorded in the source".
+- **Home figures**: `config.ts` now derives `IDLE_RAM_MB` (54) and `IDLE_CPU` (0.00%) from the `idle-ram` and `idle-cpu` rows, through `site/src/lib/benchmarks.ts`, so gate 11 guards them. The JSON import uses `with { type: 'json' }` because Playwright loads `config.ts` as plain ESM.
+- **Links**: the Light card's Evidence link goes to `/benchmarks/#table-b` (it quotes the research conclusion); the two chips (our CI numbers) go to `/benchmarks/#table-a`.
+- **CSS**: `.table-region { position: relative }`. The sr-only text inside cells is absolutely placed and, without a positioned region, spilled past the page edge (the structure spec caught it at 320 px). This also applies to the docs tables, which have no such text.
+- **Research 05**: the stale sentence ("They do not replace the PENDING cells above") was still there; it now reads "They are not release numbers: the release numbers are in the tables above." The one remaining PENDING (the manual VPS check) is true.
+
+**Every number on the page, with its source** (`docs/research/05-phase0-measurements.md` is "r05", `docs/research/01-coolify-dokploy.md` is "r01"; lines as of this commit)
+- Table A, idle RAM S2 live watcher **54.0 MB**: r05 l.109 (table "Footprint"), CI run 46147556661, commit `5eded76`, 2026-11-28, median of 3 (54.0, 54.8, 53.8).
+- Idle CPU **0.00%**: the same r05 line, same run.
+- Idle RAM S4 **46.5 MB**: r05 l.110, same run and commit, 2026-11-28.
+- Binary gzip -9 amd64 **20.0 MB**: r05 "Size" table; local cloud container; date 2026-11-27 (section header); the commit is not stated for it, so the cell says "Not recorded in the source".
+- SPA first-load JS **41.5 KB**: r05 "Size" table; same remarks.
+- Blue-green under load **0 non-2xx, 3 of 3 runs**: r05 "Zero-downtime recording" table (l.171), commit `d5f0327`, 2026-11-27; load 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests (same line).
+- Restart outage **59 to 99 ms** (blue-green stages), stop-first gap stages about 2.4 s, 4 vCPUs, 3 runs: r05 l.134 and the outage section; commit `e76aa77`; the source gives no measurement date, so the cell says "Not recorded in the source".
+- Table B (all dated 2026-11-20): Coolify minimum **2 CPU / 2 GB** (r01 l.11); Dokploy minimum **2 GB** (r01 l.42); Dokploy app **800 to 850 MiB, about 1 GB on a fresh install** from issue #3909 (r01 l.46); research conclusion **about 0.7 to 1.2 GB** (r01 l.66), labelled "Research conclusion, not a measurement".
+- Not measured yet: a real 1 GB VPS; the arm64 build of this release; image pull buffers.
+
+**Tests**
+- `site/test/benchmarks-gate.test.mjs` (14 tests after the review fixes): a good row; a missing file, a path leaving the repo and a missing doc; the value on a different line from the label; a label not in the file; a missing anchor and the `-1` anchor of a repeated heading; `54.0` against `154.0`, `54.05` and `1,54.0`; `hasValue` boundaries; `headingSlug` and fences; bad shapes; and the real `benchmarks.json` against the real research files.
+- `site/e2e/benchmarks.spec.ts` (5 tests, desktop, phone and phone-320 only): table regions, captions, scopes, native table display; all rows shown and unmeasured cells say so; Home figures match Table A and Home links to `#table-a` and `#table-b`; scroll cue, sticky first column at most 41% wide and every row label still inside the region after scrolling to the far end (phone widths); no `[style]`, unique source-link names.
+- axe, structure and text-spacing specs already cover `/benchmarks/` in every project; no change.
+- Local results (macOS, Apple silicon): `npm run check` 0 errors; `npm test` 152 passed; build, gates (all ok, including 12) and page weight pass (`/benchmarks/`: HTML 3.4 KB gzip, CSS 4.2 KB, 0 images, 3 requests); `npx playwright test` with WebKit off and `CI=1` (2 workers): **1,761 passed, 1,449 skipped by design, 0 failed**, 3.3 min for the whole run; WebKit on the Benchmarks specs: 5 passed. In `mcr.microsoft.com/playwright:v1.65.1-noble` (Linux fonts): Benchmarks specs, structure and axe on desktop, phone, phone-320 and zoom-400, 46 passed, 0 failed.
+- **CI time**: not measured here. Locally the whole suite is 3.3 min on 2 workers, so a 2-way shard is about half of that plus setup, far below the 7.5-minute line; no third shard is needed on this evidence. The first CI run of the PR must confirm it.
+
+**Deviations**
+- Rows have an extra `id` field (the plan lists no id); the Home values are looked up by it.
+- The restart-outage date and the binary and SPA commits are not in the source, so they show "Not recorded in the source" rather than a guess.
+- The chips link to `#table-a`, not Table B: they quote our own numbers. Only the Light card links to `#table-b`.
+- Table A also holds the three "Not measured yet" rows besides the callout, so no cell is blank.
+- The "S2 live watcher" scenario is described as "one machine running the server, a local agent and the proxy, with the Docker watcher on" (research 05 gives the scenario and the label, not a one-line definition).
+
+**Reviews needed**: reviewer (honesty: each number against its line; the Method wording); accessibility (required: UI change, two tables, sticky column, scroll cue); footprint (CI time of both shards on the first run; no dependency, no timeout or retry change); security not required (no new input path; gate 11 reads repository files only and confines `source_path` to the repo).
+
+### Step 5 review fixes (implementer, 2026-11-29)
+
+AI-written; the maintainer has not confirmed it. Review round 1 on PR #24 (reviewer and accessibility both asked for changes). The gate is now **gate 12**, because the plan already numbers the page-weight image ceilings 11. In the record above, "gate 11" and the test count 11 read as gate 12 and 10 tests (the first record's number was wrong).
+
+**Accessibility**
+- **A1.** The sticky first column had collapsed to about 16 px, and labels wrapped one character per line. Cause: `min-width: 0; max-width: 40cqi` with `overflow-wrap: anywhere` on every cell. Now `.table-region` sets `--first-col: 7rem` below 37.5rem, and the first column has that width as `width`, `min-width` and `max-width`, with `overflow-wrap: break-word` (7rem is 39% of the region at 320 px, so the plan's 40% cap holds). The Benchmarks tables carry `class="bench"`: cells have `min-width: 20rem` on phones and the table `min-width: 40rem`. **This CSS is shared, so it also applies to the docs tables** (same `TableRegion` and rehype wrapper): the same collapse existed there and is fixed there too. The docs specs (regions, text spacing, zoom-400, 320 px) pass with it. The e2e check now fails the old bug: first column at least 96 px, every row under 250 px, every row label under 200 px (it was 7,940 px for Table A).
+- **A2.** `scroll-padding-inline-start: var(--first-col)` on the region, and a test that focuses a row's last link and checks it does not sit under the sticky `th`.
+- **A3.** Every Table A and Table B link has the visible `ext` arrow, with hidden text "(on GitHub)" or "(external site)" (chosen from the host: coolify.io and docs.dokploy.com are external). A test checks it.
+- **A4.** Date and commit cells are `nowrap`; the Benchmarks table has `min-width: 40rem`, so at 600 to 800 px it scrolls instead of crushing. The cue and sticky breakpoint stay at 37.5rem as the plan says.
+- **A5 (optional) not done:** the cue text is fixed by the plan and repeated in the docs rewriter and tests; change it with the maintainer if wanted.
+
+**Reviewer**
+- **R1.** The Dokploy minimum label is `**Footprint.** 2 GB minimum`, unique to l.42. The gate now **rejects ambiguity**: if `match_label` is on more than one line of the source, the row fails, so a label cannot be satisfied by a different line. Unit tests: a label on two lines fails even if both carry the value; a unique label passes when another line has the same value. All current labels were already unique.
+- **R2.** The gate requires the displayed `value` to contain `match_value` (a dash and " to " count as the same). The lead now says only what is checked: "Each row's headline value is checked against a line of our research notes, and the site's CI fails if the two stop matching. The Environment column (run sizes, stage times, ranges) is not checked automatically." The zero-downtime "0" is covered only by "3 of 3"; the Dokploy "about 1 GB on a fresh install" moved from the value into the environment text. Neither is gated, and the lead says so.
+- **R3.** Method: "Idle RAM and CPU figures are the median of the per-run medians of 3 runs", and the other rows are described as single recordings or ranges over 3 runs.
+- **R4.** The restart-outage environment now follows r05 l.83-91 and l.134: stop-first 58 to 118 ms, except the four stages where a candidate is stopped first, about 2.4 s with the test's 2 s grace (up to the 10 s cap plus the old version's start on a real service).
+- **R5.** Zero-downtime environment starts "Integration test rig (-race), not the built binary".
+- **R6.** Deviation recorded in the section 3.5 text (the check is gate 12 in `gates.mjs`, run by CI after the build, not inside `astro build`). The `site.yml` step "build gates 1-7" is now "build gates (gates.mjs)"; sharding is untouched.
+- **R7.** Fail closed: a `benchmarks.json` that is `null`, a list or a string is an error (not `[]`). `source_path` goes through `realpathSync` before the repo check, so an in-repo symlink that leaves the repo is rejected. Unit tests for both.
+- **R8.** `headingSlug` keeps underscores (it strips only `*` and backticks, and the punctuation filter keeps `_`). Test added.
+- **R9.** The restart-outage `match_label` is `blue-green 59 to 99 ms at every stage`, so swapped ranges fail.
+- **R10.** The arm64 item reads "arm64 numbers for this release": "CI reports arm64 but does not gate it; no arm64 number is recorded for this release."
+- **R11.** "Measured by us, and checked against the sources on 2026-11-29"; Dokploy "Reported in a public issue"; the test count is corrected above; the circular Home test now asserts the chip text on `/` shows `IDLE_RAM_MB` MB and `IDLE_CPU`. Row labels were shortened (the longest Table B label made a row 243 px tall).
+
+**Side effect, and its fix.** With the first column fixed at 7rem, the styleguide's example table is shorter at 320 px, so its lazy screenshot came within Chromium's 3,000 px lazy-load distance and the "only the eager image loads" test failed. The test now asserts the lazy figure is more than 3,000 px below the first view (it was checked against 1,136 px), and the styleguide table has three more example rows. No product page changed for this.
+
+**Local results (round 1 fixes):** `npm run check` 0 errors; `npm test` 156 passed; build, gates (12 ok) and page weight pass; Playwright with `CI=1`, WebKit off: 1,769 passed, 1,471 skipped, 0 failed, 3.0 min. In `mcr.microsoft.com/playwright:v1.65.1-noble`: Benchmarks, structure, axe, docs and styleguide specs on desktop, phone, phone-320 and zoom-400: 753 passed, 0 failed.
+
+**Re-review follow-ups (2026-11-29).** The displayed-value check now uses the same token-boundary rule as the source line (`hasValue`), so "154.0 MB" no longer passes against 54.0 (unit test added). The lead says "one figure in each row's headline value is checked"; the zero-downtime row says that only "3 of 3" is checked and the 0 is read from the same table row. The restart-outage environment says it is measured from a kill -9 (SIGKILL) to the first 2xx after the restart (research 05, QM3a-9). Not done, recorded for later: a `min(7rem, 45cqi)` first column for 200% text-only zoom at 320 px (accessibility note A), and the arrow-keys hint in the scroll cue (optional).
+
+**CI fix (run 46271669518, Linux fonts).** The "no row label wraps into a tall strip" check measured the `th` box, which stretches to the row's height; two rows are about 219 px tall on Linux because of their Environment text, so the check failed although the labels are short. It now measures the label's text (a DOM Range), 70 to 119 px on Linux at 320 px; the old one-character collapse gave about 450 px or more, so it still fails that bug. The row-height check (< 250 px) is unchanged. Two labels were also shortened ("Restart outage (blue-green)", "Deploy under load: non-2xx"); the zero-downtime environment now starts "Blue-green deploy with a healthy new version". Verified in `mcr.microsoft.com/playwright:v1.65.1-noble`: benchmarks, home, structure and axe specs on phone, phone-320, desktop and zoom-400, 776 passed, 0 failed.
+
+**Second CI fix (run 46272579639).** On the GitHub runner the restart and zero-downtime rows were 268 px (limit 250, unchanged) because of the longer Environment text added in review. Both Environment texts are trimmed to under 230 characters and keep the facts the review asked for (integration rig, not the binary; kill -9 to first 2xx; the four stop-first stages at about 2.4 s with the 2 s grace and the 10 s cap). Request counts are now "over 5,000" and "over 3,200" (source: 5,043 to 5,184 and 3,214 to 3,354). Tallest row on Linux fonts at 320 px: 169 px.

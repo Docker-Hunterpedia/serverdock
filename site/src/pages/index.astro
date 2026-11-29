@@ -37,7 +37,7 @@ const details = [
 	{
 		heading: 'Light', subject: 'light footprint: benchmarks',
 		text: `The panel, agent and proxy idle at about ${IDLE_RAM_MB} MB RAM and ${IDLE_CPU} CPU in our CI benchmark. Our research summary concludes that popular panels idle at 0.7–1.2 GB. That is a conclusion from published sources, not our measurement.`,
-		href: '/benchmarks/',
+		href: '/benchmarks/#table-b',
 		external: false,
 	},
 	{
@@ -103,8 +103,8 @@ const today = [
 			<h1 class="hero-title">We sweat the details.</h1>
 			<p class="lead">ServerDock is a self-hosted server manager and PaaS, built to run on a 1 GB VPS beside your apps. Open source, AGPL-3.0.</p>
 			<ul class="chips">
-				<li><Chip href="/benchmarks/"><b>{IDLE_RAM_MB} MB</b> idle RAM: see benchmarks</Chip></li>
-				<li><Chip href="/benchmarks/"><b>{IDLE_CPU}</b> idle CPU: see benchmarks</Chip></li>
+				<li><Chip href="/benchmarks/#table-a"><b>{IDLE_RAM_MB} MB</b> idle RAM: see benchmarks</Chip></li>
+				<li><Chip href="/benchmarks/#table-a"><b>{IDLE_CPU}</b> idle CPU: see benchmarks</Chip></li>
 				<li><Chip href="/roadmap/#status">Pre-release, Phase 1: see project status</Chip></li>
 			</ul>
 			<Meter text={`Idle RAM: ${IDLE_RAM_MB} MB of 1 GB`} value={IDLE_RAM_MB} max={1024} />
