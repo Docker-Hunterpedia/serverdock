@@ -75,7 +75,7 @@
 			"source_path": "docs/research/05-phase0-measurements.md",
 			"source_anchor": "zero-downtime-recording-plan-0004-exit-evidence",
 			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#zero-downtime-recording-plan-0004-exit-evidence",
-			"environment": "Integration test rig (-race), not the built binary. Cloud container, real embedded proxy and a real app container, 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests per run",
+			"environment": "Integration test rig (-race), not the built binary. Only \"3 of 3\" is checked automatically; the 0 is read from the same table row. Cloud container, real embedded proxy and a real app container, 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests per run",
 			"commit": "d5f0327",
 			"date": "2026-11-27"
 		},
@@ -88,7 +88,7 @@
 			"source_path": "docs/research/05-phase0-measurements.md",
 			"source_anchor": "restart-outage-qm3a-9",
 			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#restart-outage-qm3a-9",
-			"environment": "Cloud container, 4 vCPUs, 3 runs, 1 or 2 services. Stop-first: 58 to 118 ms, except the four stages where a candidate is stopped first, about 2.4 s with the test's 2 s grace (up to the 10 s cap plus the old version's start on a real service)",
+			"environment": "From a kill -9 (SIGKILL) of ServerDock to the first 2xx from the app after the restart. Cloud container, 4 vCPUs, 3 runs, 1 or 2 services. Stop-first: 58 to 118 ms, except the four stages where a candidate is stopped first, about 2.4 s with the test's 2 s grace (up to the 10 s cap plus the old version's start on a real service)",
 			"commit": "e76aa77",
 			"date": null
 		}

@@ -77,6 +77,8 @@ test('a label that is on two lines is ambiguous and fails, even when both lines 
 
 test('the displayed value must contain match_value (a dash and " to " are the same)', () => {
 	assert.match(run([row({ value: '55.0 MB' })]).join(), /displayed value does not contain match_value/);
+	// token boundaries apply to the displayed value too
+	assert.match(run([row({ value: '154.0 MB' })]).join(), /displayed value does not contain match_value/);
 	const doc = '## H\n| S2 (CI) | 800–850 MiB |\n';
 	assert.deepEqual(run([row({ match_value: '800–850 MiB', value: '800 to 850 MiB', source_anchor: 'h' })], { doc }), []);
 	assert.deepEqual(run([row({ match_value: '800 to 850 MiB', value: '800–850 MiB', source_anchor: 'h' })], { doc: '## H\n| S2 (CI) | 800 to 850 MiB |\n' }), []);

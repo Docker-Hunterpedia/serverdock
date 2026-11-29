@@ -646,7 +646,7 @@ export function gateBenchmarks(siteDir) {
 			if (lines.length === 0) errs.push(`${who}: match_label is not in ${row.source_path}`);
 			else if (lines.length > 1) errs.push(`${who}: match_label is on ${lines.length} lines of ${row.source_path}; it must name exactly one`);
 			else if (!hasValue(lines[0], row.match_value)) errs.push(`${who}: match_value is not on the line with match_label in ${row.source_path}`);
-			if (str(row.value) && !norm(row.value).includes(norm(row.match_value))) errs.push(`${who}: the displayed value does not contain match_value`);
+			if (str(row.value) && !hasValue(norm(row.value), norm(row.match_value))) errs.push(`${who}: the displayed value does not contain match_value`);
 			if (!headingAnchors(text).has(row.source_anchor)) errs.push(`${who}: no heading in ${row.source_path} gives the anchor #${row.source_anchor}`);
 		}
 	}
