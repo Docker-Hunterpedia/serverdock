@@ -366,7 +366,7 @@ CREATE UNIQUE INDEX projects_subnet ON projects(subnet) WHERE subnet IS NOT NULL
 General rules:
 - All new ops are `LocalOnly` and v1, decoded strictly, with capped results.
 - Neither the hub nor the agent logs op arguments.
-- The `auth` field and `Env` values never appear in any agent error, log line or result. Create errors name only keys and positions.
+- The `auth` field and `Env` values never appear in any agent error, log line or result. Create errors name only keys and positions. *(Revision 3: the client scrubs Env values of 4 bytes or more, in every encoded form, before cleaning and truncation; secrets are at least 8 bytes by input rule, so a non-secret value under 4 bytes may still appear.)*
 
 | Op | Args | Result | Rules |
 |---|---|---|---|
@@ -383,7 +383,7 @@ General rules:
 - network labels in the network list (`NetworkSubnets` returns only id, name and subnets today; `reconciler.remove_network` needs the instance and `serverdock.project` labels);
 - a project-network create;
 - the auth header on `ImagePull`;
-- `Info` extended with `MemTotal`, `NCPU`, `DockerRootDir` and the version string.
+- host facts: `MemTotal`, `NCPU`, `DockerRootDir` and the version string. *(Revision 3: step 2 added `Facts(ctx)` next to the unchanged `Info`; step 7 switches to `Facts` and makes `Info` and `DataRoot` thin wrappers over it or removes them. `HostFacts.DaemonAPIVersion` is the daemon's maximum API, not the negotiated one.)*
 
 **`CreateSpec` gains** typed `Env`, `Mounts`, `Memory`, `MemorySwap`, `NanoCpus`, `SecurityOpt` and a second `EndpointsConfig` entry with `Aliases`. API 1.44 and later accept several endpoints at create.
 
@@ -615,7 +615,7 @@ Still refused: `Binds`, `VolumesFrom`, `Tmpfs`, `OomKillDisable`, `OomScoreAdj`,
   - A new service in the same project keeps the row, so the network stays.
   - A network with foreign endpoints is left in place and logged.
   - **Resync rule**, part of the full resync on each events (re)connect: a network with our instance label and a `serverdock.project` that has no row is removed without force, through **`reconciler.remove_network`**. Only when the name is exactly `serverdock-<id8>-p<N>`, it carries the `managed` and instance labels, and `serverdock.project` is a canonical decimal equal to N. The networks are listed *before* the project rows are read, so a project created during the resync is never an orphan; if the project query fails, the rule is skipped. It is listed under "Unattended destructive actions" in step 9.
-  - **Accepted:** someone can `docker network rm` the network of a project whose containers are all stopped. The next deploy recreates it. This is documented.
+  - **Accepted:** someone can `docker network rm` the network of a project whose containers are all stopped (Docker refuses only while endpoints are active). *(Revision 3, step 2 record: the stopped containers then cannot start, even after the network is recreated under the same name: "network <old id> not found".)* A stop-first `restoreOld` then ends `previous_version_down`, and only a redeploy fixes it. This is documented. ServerDock itself never removes a project network while any container labelled `serverdock.project=N` exists, in any state (steps 3 and 9).
 - **Upgrade from M3a:** a service gets its project endpoint at its next deploy. The release notes say so.
 
 ### Resource limits and OOM reporting
@@ -624,7 +624,7 @@ Still refused: `Binds`, `VolumesFrom`, `Tmpfs`, `OomKillDisable`, `OomScoreAdj`,
 - **Defaults:** no limits (QM3b-3). The form shows the host's totals and a warning about the kernel killing ServerDock.
 - **no-new-privileges** is off by default.
 - **OOM, reported in three places, with no timer:**
-  1. A candidate killed during its health gate fails `oom`, and the reason names the limit.
+  1. A candidate killed during its health gate fails `oom`, and the reason names the limit. *(Revision 3: with `unless-stopped`, Docker restarts an OOM-killed candidate within about 100 ms and clears `OOMKilled`, so inspect alone cannot see it. Step 10 records `RestartCount` when the gate starts and fails the gate when it grows; the reason is `oom` only if the events goroutine saw an `oom` event for that container id during the gate, otherwise "exited / keeps crashing". The inspect checks stay as a backstop.)*
   2. An `oom` event writes **`services.last_oom_at`**.
      - At most one write per service per minute, decided by an in-memory timestamp.
      - The write runs in the existing events goroutine (no new goroutine); the timestamp map entry is pruned when the service is deleted (unit test `TestOOMCoalesceMapPrunedOnServiceDelete`).
@@ -635,7 +635,7 @@ Still refused: `Binds`, `VolumesFrom`, `Tmpfs`, `OomKillDisable`, `OomScoreAdj`,
 
 ### Docker engine version and host facts
 
-- **One source:** the control plane's direct `dockerapi.Client.Info` and `/version` calls, read on every successful events (re)connect.
+- **One source:** the control plane's direct `dockerapi.Client.Facts` call (Revision 3; it reads `/info` and `/version`), read on every successful events (re)connect. Not `Info` plus `Facts`: both read `/version`.
   - Facts kept **in memory**: engine and API version, `MemTotal`, `NCPU`, `DockerRootDir`.
   - A failed `Info` is logged and never fails the resync.
 - **Lenient parse:** major and minor are read from the start of the string. An unknown format makes no pre-28 claim ("Docker version not recognised").
