@@ -48,8 +48,7 @@ test.describe('Benchmarks', () => {
 		await expect(page.locator('.table-region[aria-labelledby="cap-a"] tbody tr').first()).toContainText(ram.value);
 		await expect(page.locator('.table-region[aria-labelledby="cap-a"]')).toContainText(IDLE_CPU);
 		await page.goto('/');
-		await expect(page.locator('.chips a[href="/benchmarks/#table-a"]')).toHaveCount(2);
-		await expect(page.locator('.card a.evidence[href="/benchmarks/#table-b"]')).toHaveCount(1);
+		await expect(page.locator('.band-source a[href="/benchmarks/#table-a"]')).toHaveCount(1);
 	});
 
 	test('the scroll cue shows below 37.5rem, and the sticky first column keeps row labels visible while scrolling', async ({ page, viewport }) => {
@@ -106,10 +105,15 @@ test.describe('Benchmarks', () => {
 		expect(m.right).toBeLessThanOrEqual(m.regionRight + 1);
 	});
 
-	test('the Home chips show the figures from the data', async ({ page }) => {
+	test('the Home band shows the idle figures from the data, and Table A has the crash-points row', async ({ page }) => {
 		await page.goto('/');
-		await expect(page.locator('.chips a[href="/benchmarks/#table-a"]').first()).toContainText(`${IDLE_RAM_MB} MB`);
-		await expect(page.locator('.chips a[href="/benchmarks/#table-a"]').nth(1)).toContainText(IDLE_CPU);
+		await expect(page.locator('.band li').nth(0)).toContainText(`${IDLE_RAM_MB}\u00a0MB`);
+		await expect(page.locator('.band li').nth(1)).toContainText(IDLE_CPU);
+		await page.goto('/benchmarks/');
+		const row = page.locator('.table-region[aria-labelledby="cap-a"] tbody tr', { has: page.locator('th', { hasText: 'Crash recovery: kill -9 test stages' }) });
+		await expect(row).toHaveCount(1);
+		await expect(row).toContainText('20 stages, 3 runs');
+		expect(await row.evaluate((tr) => tr.getBoundingClientRect().height)).toBeLessThan(250);
 	});
 
 	test('external source links carry the visible cue and a hidden destination', async ({ page }) => {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { LIMITS, measure, validateExceptions } from '../scripts/page-weight.mjs';
+import { LIMITS, measure, table, validateExceptions } from '../scripts/page-weight.mjs';
 import { cleanup, fixture, page } from './helpers.mjs';
 
 const script = fileURLToPath(new URL('../scripts/page-weight.mjs', import.meta.url));
@@ -176,12 +176,57 @@ test('gate 11: the heavier theme decides the worst case of a picture', () => {
 	assert.equal(r.rows[0].images, 45000);
 });
 
-test('gate 11: Home images over 190 KB (worst case) fail', () => {
-	const r = run({
-		'index.html': page(pic('a', { eager: true, dark: 1600, light: 1600 }) + pic('b', { dark: 1600, light: 1600 }), css),
-		...files(shot('a-dark-1600', 119000), shot('a-light-1600', 100000), shot('b-dark-1600', 119000), shot('b-light-1600', 100000)),
+test('gate 11: Home images over 300 KB (worst case) fail; 300 KB passes', () => {
+	const three = (c) => ({
+		'index.html': page(pic('a', { eager: true, dark: 1600, light: 1600 }) + pic('b', { dark: 1600, light: 1600 }) + pic('c', { dark: 1600, light: 1600 }), css),
+		...files(shot('a-dark-1600', 100000), shot('a-light-1600', 100000), shot('b-dark-1600', 100000), shot('b-light-1600', 100000), shot('c-dark-1600', c), shot('c-light-1600', c)),
 	});
-	assert.ok(r.errs.some((e) => /^\/: screenshots \d+ bytes \(worst case\), over 190000/.test(e)), r.errs.join());
+	const r = run(three(100001));
+	assert.ok(r.errs.some((e) => /^\/: screenshots \d+ bytes \(worst case\), over 300000/.test(e)), r.errs.join());
+	assert.deepEqual(run(three(100000)).errs, []);
+});
+
+// ---- gate 11: wireframes (Revision 4, R4-10) ----
+const wire = (id, w, { lazy = true } = {}) => `<picture><img src="/wireframes/${id}-${w}.webp" srcset="/wireframes/${id}-${w}.webp ${w}w" width="${w}" height="700" alt="a" decoding="async"${lazy ? ' loading="lazy"' : ''}></picture>`;
+const wf = (id, w, size) => [`wireframes/${id}-${w}.webp`, randomBytes(size)];
+
+test('gate 11: wireframes count in the Home image worst case, as lazy images', () => {
+	const r = run({
+		'index.html': page(pic('a', { eager: true }) + wire('overview', 1440) + wire('servers', 1080), css),
+		...files(shot('a-dark-800', 40000), shot('a-light-800', 40000), wf('overview', 1440, 55000), wf('servers', 1080, 40000)),
+	});
+	assert.deepEqual(r.errs, []);
+	assert.equal(r.rows[0].images, 135000);
+	assert.equal(r.rows[0].requests, 3, 'html + css + the eager screenshot; lazy wireframes are not first-view requests');
+});
+
+test('gate 11: an eager wireframe counts as eager (the budget is by attributes)', () => {
+	const r = run({ 'index.html': page(pic('a', { eager: true }) + wire('overview', 1440, { lazy: false }), css), ...files(shot('a-dark-800', 40000), shot('a-light-800', 40000), wf('overview', 1440, 50000)) });
+	assert.ok(r.errs.some((e) => /2 eager images, at most 1/.test(e)), r.errs.join());
+});
+
+test('gate 11: a wireframe file over its cap fails, by width, and so does a total over 250 KB', () => {
+	for (const [id, w, size] of [['a', 1440, 55001], ['a', 1080, 40001], ['a', 720, 30001], ['a', 540, 20001]]) {
+		const r = run({ 'index.html': page('', css), ...files(wf(id, w, size)) });
+		assert.ok(r.errs.some((e) => /over the \d+ cap/.test(e)), String(w));
+	}
+	assert.deepEqual(run({ 'index.html': page('', css), ...files(wf('a', 1440, 55000), wf('a', 1080, 40000), wf('a', 720, 30000), wf('a', 540, 20000)) }).errs, []);
+	assert.ok(run({ 'index.html': page('', css), ...files(wf('a', 999, 100)) }).errs.some((e) => /has no cap/.test(e)));
+	const many = Object.fromEntries(Array.from({ length: 5 }, (_, i) => wf(`w${i}`, 1440, 55000)));
+	assert.ok(run({ 'index.html': page('', css), ...many }).errs.some((e) => /wireframe files total/.test(e)));
+});
+
+test('gate 11: a wireframe on any page but Home fails, and one in CSS url() fails', () => {
+	const f = files(wf('overview', 1440, 10000));
+	assert.ok(run({ 'features/index.html': page(wire('overview', 1440), css), ...f }).errs.some((e) => /wireframes are allowed on Home only/.test(e)));
+	assert.ok(run({ 'about/index.html': page(wire('overview', 1440), css), ...f }).errs.some((e) => /Home only/.test(e)));
+	assert.deepEqual(run({ 'index.html': page(wire('overview', 1440), css), ...f }).errs, []);
+	const r = run({ 'index.html': page('', css), '_astro/a.css': 'a{background:url(/wireframes/overview-1440.webp)}', ...f });
+	assert.ok(r.errs.some((e) => /named in CSS url\(\)/.test(e)), r.errs.join());
+});
+
+test('gate 11: the summary says the budgets are by attributes', () => {
+	assert.match(table(run({ 'index.html': page('', css) })), /defined by attributes/);
 });
 
 test('gate 11: a second eager image fails, and the eager image is capped at 120 KB', () => {

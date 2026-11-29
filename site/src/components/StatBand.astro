@@ -1,0 +1,23 @@
+---
+// The number band (plan 0014 R4-7 rule 6): four figures, each derived from a Table A row by id, never typed by hand.
+import { IDLE_RAM_MB } from '../config';
+import { bandSources, leadingInteger, rowA } from '../lib/benchmarks';
+
+const nbsp = ' ';
+const items = [
+	{ id: 'idle-ram', figure: `${IDLE_RAM_MB}${nbsp}MB`, label: 'idle RAM: panel, agent and proxy' },
+	{ id: 'idle-cpu', figure: rowA('idle-cpu').value, label: 'idle CPU' },
+	{ id: 'zero-downtime', figure: String(leadingInteger(rowA('zero-downtime').value)), label: 'failed requests in blue-green deploys under load, 3 of 3 runs' },
+	{ id: 'crash-points', figure: String(leadingInteger(rowA('crash-points').value)), label: 'crash points tested across blue-green and stop-first deploys; each recovers' },
+];
+const sources = bandSources(items.map((i) => i.id));
+const when = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+---
+
+<ul class="band" role="list">
+	{items.map((i) => <li><p><strong class="stat">{i.figure}</strong> <span>{i.label}</span></p></li>)}
+</ul>
+<p class="band-source">
+	{sources.map((s) => <span>{s.phrase}{s.date && <>, <time datetime={s.date}>{when(s.date)}</time></>}.</span>)}
+	<a class="link-strong" href="/benchmarks/#table-a">Sources and method: Benchmarks</a>
+</p>

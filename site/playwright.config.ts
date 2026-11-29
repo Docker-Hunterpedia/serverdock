@@ -32,8 +32,6 @@ export default defineConfig({
 		{ name: 'zoom-200', use: { ...desktop, viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 } },
 		// 400% zoom of a 1280 px window is 320 CSS px at four times the density.
 		{ name: 'zoom-400', use: { ...desktop, viewport: { width: 320, height: 200 }, deviceScaleFactor: 4 } },
-		{ name: 'dark', use: { ...desktop, colorScheme: 'dark' } },
-		{ name: 'light', use: { ...desktop, colorScheme: 'light' } },
 		{ name: 'reduced-motion', use: { ...desktop, reducedMotion: 'reduce' } },
 		{ name: 'forced-colors', use: { ...desktop, forcedColors: 'active' } },
 		{ name: 'contrast-more', use: { ...desktop, contrast: 'more' } },

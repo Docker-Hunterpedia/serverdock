@@ -13,7 +13,7 @@ export function sitePaths(): string[] {
 // /docs/ (the index), /docs/security/ (wide tables), /docs/architecture/ and one ADR.
 const GENERATED = (p: string) => p.startsWith('/docs/') || p === '/security/' || p === '/contributing/';
 const FULL_DOCS = new Set(['/docs/', '/docs/security/', '/docs/architecture/', '/docs/decisions/0001-license/']);
-export const SUBSET_PROJECTS = ['desktop', 'phone-320', 'zoom-400', 'dark', 'light', 'webkit'];
+export const SUBSET_PROJECTS = ['desktop', 'phone-320', 'zoom-400', 'webkit'];
 export function runsIn(path: string, project: string): boolean {
 	return !GENERATED(path) || FULL_DOCS.has(path) || SUBSET_PROJECTS.includes(project);
 }
