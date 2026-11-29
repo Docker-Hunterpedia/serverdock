@@ -86,6 +86,28 @@ test.describe('Services list screen states', () => {
 		await expectNoAxeViolations(page, 'Services, 3 seeded services');
 	});
 
+	test('a 63-character service name at 900 px does not scroll the page sideways, and headers keep whole words', async ({ page, server, admin }) => {
+		await page.setViewportSize({ width: 900, height: 900 });
+		const name = 'a'.repeat(63);
+		await mockServices(page, [serviceFixture({ project: 'shop', name, state: 'running', public_port: 8081, active_deploy: 1 })]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.locator(`[data-row="shop/${name}"]:visible`)).toBeVisible();
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		// a header word is never split: each th is at least as wide as its longest word
+		const split = await page.locator('table:visible thead th').evaluateAll((ths) =>
+			ths.filter((th) => {
+				const r = document.createRange();
+				r.selectNodeContents(th);
+				const lineHeight = parseFloat(getComputedStyle(th).lineHeight) || 20;
+				const words = (th.textContent ?? '').trim().split(/\s+/).length;
+				return r.getBoundingClientRect().height > lineHeight * (words + 0.5);
+			}).map((th) => th.textContent),
+		);
+		expect(split).toEqual([]);
+	});
+
 	test('running, exited, missing and unknown show a symbol plus a word, no axe violations', async ({ page, server, admin }) => {
 		await mockServices(page, MOCK_FOUR());
 		await signIn(page, server, admin);

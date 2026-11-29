@@ -69,8 +69,9 @@
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
 	}
-	/* A long image reference has no spaces, so it may break anywhere. */
-	td :global(code) {
+	/* A long image reference or service name has no spaces, so it may break anywhere. */
+	td :global(code),
+	th[scope='row'] :global(a) {
 		overflow-wrap: anywhere;
 	}
 	thead th {

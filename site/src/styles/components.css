@@ -65,9 +65,12 @@
 .feature h3 { margin: 1.125rem 0 var(--space-2); }
 .feature p { margin: 0 0 var(--space-3); color: var(--muted); line-height: 1.6; }
 .evidence, .link-strong { font-weight: 600; text-decoration: underline; }
-.evidence .ext { flex: none; margin-inline-start: 0.25rem; text-decoration: none; }
+.evidence { text-decoration: none; } /* only the label is underlined, not the arrow */
+.evidence > span:first-child { text-decoration: underline; }
+.evidence .ext { margin-inline-start: 0.25rem; }
+.evidence .ext::before { content: "\2060"; } /* word joiner: the arrow never wraps alone */
 .evidence .ext::after { margin-inline-start: 0; }
-.evidence { display: inline-flex; align-items: center; min-block-size: 2.75rem; min-inline-size: 2.75rem; color: var(--accent-ink); margin-block-start: auto; }
+.evidence { display: inline-block; box-sizing: border-box; padding-block: 0.625rem; line-height: 1.5; min-block-size: 2.75rem; min-inline-size: 2.75rem; color: var(--accent-ink); margin-block-start: auto; }
 
 /* ---- Split: text and one screenshot ---- */
 .split { display: grid; gap: var(--space-7); align-items: center; }
