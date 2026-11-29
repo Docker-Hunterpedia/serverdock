@@ -1,4 +1,5 @@
-# The public website (plan 0014). Build only: no secrets, and not a required check
+# The public website (plan 0014). The build and e2e jobs have no secrets. The deploy job runs
+# only on main and holds the one Cloudflare token, in one step. Not a required check
 # (a path-filtered required check that is skipped would block merges). A broken site
 # on main only stops the deploy, and the last good version stays live.
 name: site
@@ -88,7 +89,7 @@ jobs:
 
   # Playwright + axe under the real CSP, in two shards (plan 0014, step 4 record). Each shard
   # takes the test build from the build job, so nothing is built twice. The runs on main and
-  # manual runs include WebKit; the deploy job (step 6) must list both `build` and `e2e` in `needs`.
+  # manual runs include WebKit; the deploy job (below) lists both `build` and `e2e` in `needs`.
   e2e:
     needs: build
     name: e2e (shard ${{ matrix.shard }}/2)
@@ -141,3 +142,55 @@ jobs:
           path: site/e2e/.results
           retention-days: 7
           if-no-files-found: ignore
+
+  # Deploy to Cloudflare Pages (plan 0014, section 3.5). Main only. It runs no repo code except
+  # gates.mjs (node: built-ins only, before the token step) and the lockfile-pinned wrangler.
+  # Only the wrangler step sees the token. Deploys queue in one group and never overlap.
+  deploy:
+    needs: [build, e2e]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions: {}
+    concurrency:
+      group: site-deploy-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /site/deploy/
+            /site/scripts/gates.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.18.0" # keep equal to site/.nvmrc (not in the sparse checkout)
+      - name: install wrangler (lockfile only, no install scripts, no token)
+        working-directory: site/deploy
+        run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-dist
+          path: ${{ runner.temp }}/dist
+      - name: re-check the artifact (gates 1-5), before the token is used
+        run: node site/scripts/gates.mjs --dist-only "$RUNNER_TEMP/dist"
+      # Wrangler reads its working folder (functions/, wrangler.toml, .npmrc), so it runs from a new
+      # empty folder, by the full path of the lockfile-pinned binary.
+      - name: empty working folder for wrangler
+        run: mkdir "$RUNNER_TEMP/wrangler-cwd"
+      - name: wrangler pages deploy
+        working-directory: ${{ runner.temp }}/wrangler-cwd
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          "$GITHUB_WORKSPACE/site/deploy/node_modules/.bin/wrangler" pages deploy "$RUNNER_TEMP/dist" --project-name=serverdock --branch=main --commit-hash="$GITHUB_SHA"
+      - name: summary (deployed)
+        if: success()
+        run: echo "deployed https://serverdock.pages.dev and https://serverdock.oday-bakkour.com at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: summary (failed)
+        if: failure() || cancelled()
+        run: echo "deploy failed or was cancelled at $GITHUB_SHA; check the Cloudflare dashboard for what is live" >> "$GITHUB_STEP_SUMMARY"
