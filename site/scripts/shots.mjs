@@ -26,7 +26,19 @@ async function open(ctx, path) {
 	await page.goto(base + path);
 	await page.evaluate(() => document.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; })); // full-page shots show every image
 	await page.waitForLoadState('load');
+	// Scroll to the bottom and back so every image is requested, then decode them all before the shot.
+	await page.evaluate(async () => {
+		const step = Math.max(200, window.innerHeight / 2);
+		for (let y = 0; y < document.documentElement.scrollHeight; y += step) {
+			window.scrollTo(0, y);
+			await new Promise((r) => setTimeout(r, 60));
+		}
+		window.scrollTo(0, document.documentElement.scrollHeight);
+		await new Promise((r) => setTimeout(r, 200));
+		window.scrollTo(0, 0);
+	});
 	await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 15000 });
+	await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode().catch(() => {}))));
 	await page.waitForTimeout(300);
 	return page;
 }

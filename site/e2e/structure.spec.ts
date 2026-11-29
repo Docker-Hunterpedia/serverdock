@@ -109,8 +109,8 @@ for (const path of sitePaths()) {
 				await page.$$eval('details', (ds) => ds.forEach((d) => d.setAttribute('open', '')));
 				const clipped = await page.$$eval('body *', (els) =>
 					els.filter((e) => {
-						// aria-hidden decoration (the window frame's path, truncated with an ellipsis by design, R4-7) carries no information.
-						if (e.closest('.sr-only') || e.classList.contains('sr-only') || e.closest('svg') || e.closest('[aria-hidden="true"]')) return false;
+						// The window frame's path is aria-hidden decoration, truncated with an ellipsis by design (R4-7).
+						if (e.closest('.sr-only') || e.classList.contains('sr-only') || e.closest('svg') || e.classList.contains('frame-path')) return false;
 						const s = getComputedStyle(e);
 						const clips = ['hidden', 'clip'].includes(s.overflowX) || ['hidden', 'clip'].includes(s.overflowY);
 						return clips && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1);
@@ -201,4 +201,26 @@ test('no transition or animation runs under reduced motion on Home', async ({ pa
 	await page.goto('/');
 	const n = await page.evaluate(() => [...document.querySelectorAll('*')].filter((e) => { const s = getComputedStyle(e); return s.animationName !== 'none' || parseFloat(s.transitionDuration) > 0; }).length);
 	expect(n).toBe(0);
+});
+
+test('the current page is shown without colour: bold, a 2px underline, and a marker on the docs sidebar', async ({ page }, info) => {
+	test.skip(!['desktop', 'forced-colors', 'contrast-more'].includes(info.project.name), 'desktop, forced colours and more contrast');
+	await page.goto('/docs/architecture/');
+	const cur = page.locator('.nav-wide a[aria-current="page"]');
+	await expect(cur).toHaveText('Docs');
+	const m = await cur.evaluate((el) => { const s = getComputedStyle(el); return { weight: Number(s.fontWeight), line: s.textDecorationLine, thick: parseFloat(s.textDecorationThickness) }; });
+	expect(m.weight).toBeGreaterThanOrEqual(700);
+	expect(m.line).toContain('underline');
+	expect(m.thick).toBeGreaterThanOrEqual(2);
+	const other = await page.locator('.nav-wide a:not([aria-current]):not(.btn-github)').first().evaluate((el) => { const s = getComputedStyle(el); return { weight: Number(s.fontWeight), line: s.textDecorationLine }; });
+	expect(other.weight).toBeLessThan(700);
+	expect(other.line).toBe('none');
+	const side = await page.$$eval('.docs-nav-wide a', (as) => as.map((a) => { const s = getComputedStyle(a); return { cur: a.getAttribute('aria-current'), style: s.borderInlineStartStyle, width: parseFloat(s.borderInlineStartWidth), weight: Number(s.fontWeight) }; }));
+	expect(side.filter((x) => x.cur === 'page')).toHaveLength(1);
+	for (const x of side) {
+		if (x.cur === 'page') {
+			expect(x.weight).toBe(700);
+			expect(x.width).toBeGreaterThanOrEqual(2);
+		} else expect(x.style === 'none' || x.width === 0, 'a non-current docs link has no border').toBe(true);
+	}
 });

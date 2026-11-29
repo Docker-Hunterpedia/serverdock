@@ -223,7 +223,7 @@ export function measure(dist, exceptions = [], limits = LIMITS) {
 			}
 		}
 		if (pics.some((p) => !p.wireframe) && route !== '/' && route !== '/features/') imgFail.push('screenshots are allowed on Home and Features only');
-		if (pics.some((p) => p.wireframe) && route !== '/' && route !== '/styleguide/') imgFail.push('wireframes are allowed on Home only');
+		if (pics.some((p) => p.wireframe) && route !== '/') imgFail.push('wireframes are allowed on Home only');
 		if (eagerCount > limits.eagerCount) imgFail.push(`${eagerCount} eager images, at most ${limits.eagerCount}`);
 		if (eagerWorst > limits.eagerBytes) imgFail.push(`the eager image is ${eagerWorst} bytes, over ${limits.eagerBytes}`);
 		const imageCeiling = route === '/' ? limits.homeImageBytes : route === '/features/' ? limits.featuresImageBytes : 0;

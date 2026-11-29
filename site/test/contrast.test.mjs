@@ -140,6 +140,14 @@ test('no transition or animation outside @media (prefers-reduced-motion: no-pref
 	assert.ok(readdirSync(new URL('../src/styles/', import.meta.url)).length >= 3);
 });
 
+test('no stylesheet overrides forced colours (text fill colour, forced-color-adjust)', () => {
+	for (const f of ['global.css', 'components.css', 'tokens.css']) {
+		const css = read(`../src/styles/${f}`);
+		assert.ok(!/-webkit-text-fill-color/.test(css), `${f} sets -webkit-text-fill-color`);
+		assert.ok(!/forced-color-adjust/.test(css), `${f} sets forced-color-adjust`);
+	}
+});
+
 test('the focus ring is an outline, never a box-shadow', () => {
 	const g = read('../src/styles/global.css');
 	assert.match(g, /:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\)[^}]*outline-offset:\s*2px/);

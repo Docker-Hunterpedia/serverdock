@@ -153,7 +153,8 @@ main { --section-gap: var(--space-9); }
 	font-weight: 500;
 }
 .nav-wide a:hover, .nav-narrow nav a:hover { color: var(--text); text-decoration: underline; }
-.site-header a[aria-current="page"] { color: var(--text); }
+/* The current page is shown by weight and a thick underline, not by colour, so it survives forced colours and more contrast. */
+.site-header a[aria-current="page"] { color: var(--text); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.35em; }
 .nav-wide a.btn-github, .nav-narrow nav a.btn-github {
 	gap: var(--space-2);
 	padding: 0 var(--space-4);
@@ -209,9 +210,10 @@ details[open] > summary::after { content: "\2212"; content: "\2212" / ""; }
 	.docs-nav { padding-inline: 0; }
 }
 .docs-nav-narrow nav { padding-block: 0.25rem; }
-.docs-nav a { border-inline-start: 2px solid transparent; padding-inline-start: var(--space-3); inline-size: 100%; }
-.docs-nav a[aria-current="page"] { color: var(--text); border-inline-start-color: var(--accent); }
-.toc { border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--space-2) var(--space-4); background: var(--surface); }
+.docs-nav a { padding-inline-start: calc(var(--space-3) + 2px); inline-size: 100%; }
+/* Only the current link has a border (a transparent one would show in forced colours); it is also bold. */
+.docs-nav a[aria-current="page"] { color: var(--text); font-weight: 700; border-inline-start: 2px solid var(--accent); padding-inline-start: var(--space-3); }
+.toc { border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--space-2) var(--space-4); background: var(--surface); margin-block-end: var(--space-5); }
 .toc h2 { font-size: 1rem; margin: 0.25rem 0; letter-spacing: 0; }
 
 .site-footer { border-block-start: 1px solid var(--line); color: var(--faint); font-size: var(--fs-small); }

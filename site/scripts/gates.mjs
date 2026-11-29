@@ -681,8 +681,8 @@ const WF_ENTRY_KEYS = ['id', 'source', 'source_blob', 'files'];
 const WF_DATA_KEYS = ['title', 'text', 'alt', 'phase_label', 'phase_refs'];
 const WF_BANNED = /\b(available|works|today|now)\b/i;
 const WF_TICKS = /[✓✔☑]/;
-/** The only built pages that may show a wireframe (the styleguide exists in test builds only). */
-const WF_PAGES = ['index.html', 'styleguide/index.html'];
+/** The only built page that may show a wireframe. (The styleguide shows them in test builds, which this gate does not read.) */
+const WF_PAGES = ['index.html'];
 
 /** The git blob id of some bytes: sha1("blob <len>\0" + bytes). It needs no git binary. */
 export const blobHash = (buf) => createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
@@ -796,7 +796,7 @@ export function gateWireframes(siteDir, dist) {
 			for (const k of ['title', 'text', 'alt', 'phase_label']) if (typeof v[k] !== 'string' || v[k].trim() === '') errs.push(`${who}: ${k} must be a non-empty string`);
 			if (!Array.isArray(v.phase_refs) || v.phase_refs.length === 0) errs.push(`${who}: phase_refs must be a non-empty list`);
 			if (typeof v.alt === 'string') {
-				if (!v.alt.startsWith('Not built yet. Design preview of')) errs.push(`${who}: alt must start with "Not built yet. Design preview of"`);
+				if (!v.alt.startsWith('Design preview of')) errs.push(`${who}: alt must start with "Design preview of" (the caption and the badge say "Not built yet")`);
 				if (!/\bplaceholder\b/i.test(v.alt)) errs.push(`${who}: alt must say the data shown is placeholder data`);
 				for (const e of altProblems(v.alt, v.text, alts.filter(([i]) => i !== id).map(([, a]) => a))) errs.push(`${who}: ${e}`);
 			}
@@ -839,7 +839,7 @@ export function gateWireframes(siteDir, dist) {
 				if (/Demo data/i.test(text)) errs.push(`${name}: a wireframe caption must not say "Demo data"`);
 				if (WF_BANNED.test(text) || WF_TICKS.test(text)) errs.push(`${name}: a wireframe caption says "${WF_BANNED.exec(text)?.[0] ?? 'a tick'}"`);
 				for (const t of imgs.filter((y) => y[1].toLowerCase() === 'img')) {
-					if (!(attrOf(t[2], 'alt') ?? '').startsWith('Not built yet.')) errs.push(`${name}: a wireframe <img> alt must start with "Not built yet."`);
+					if (!(attrOf(t[2], 'alt') ?? '').startsWith('Design preview of')) errs.push(`${name}: a wireframe <img> alt must start with "Design preview of"`);
 					if ((attrOf(t[2], 'loading') ?? '').toLowerCase() !== 'lazy') errs.push(`${name}: a wireframe <img> must have loading="lazy"`);
 					const id = /\/wireframes\/([a-z0-9-]+)-\d+\.webp/.exec(attrOf(t[2], 'src') ?? '')?.[1];
 					const label = data?.[id]?.phase_label;

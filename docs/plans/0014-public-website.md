@@ -1,6 +1,6 @@
 # Plan 0014: Public website (serverdock.oday-bakkour.com)
 
-**Status:** steps 1–6 merged; the site is live. **Revision 4 (visual redesign) is a draft waiting for review**; see [Revision 4](#revision-4-visual-redesign-maintainer-decision-2026-11-29). Earlier: revision 3 approved 2026-11-28 by reviewer, security, accessibility and footprint (`94a0493`). Their approval NITs are folded in; see "Revision 3, approval NITs". The maintainer accepted the recommended answers (Q1–Q4, Q6–Q8); Q5 (Bot Fight Mode) is decided at step 6. · **Author:** planner (AI). The maintainer has not confirmed this plan, except where the [maintainer answers](#10-maintainer-answers-2026-11-28) are recorded. · **Date:** 2026-11-28
+**Status:** steps 1–6 merged; the site is live. **Revision 4 (visual redesign) is APPROVED (reviewer, accessibility, footprint; 2026-11-29) and implemented in PR #28, now in review round 1**; see [Revision 4](#revision-4-visual-redesign-maintainer-decision-2026-11-29). Earlier: revision 3 approved 2026-11-28 by reviewer, security, accessibility and footprint (`94a0493`). Their approval NITs are folded in; see "Revision 3, approval NITs". The maintainer accepted the recommended answers (Q1–Q4, Q6–Q8); Q5 (Bot Fight Mode) is decided at step 6. · **Author:** planner (AI). The maintainer has not confirmed this plan, except where the [maintainer answers](#10-maintainer-answers-2026-11-28) are recorded. · **Date:** 2026-11-28
 
 **Roadmap:** this is not a product milestone. It serves the README's "Open" and "Honest" promises and gives the project reach before the early usable version. It changes nothing in the binary, the agent or the web UI.
 
@@ -1444,7 +1444,7 @@ AI-written; the maintainer has not confirmed it. Round 1: security and reviewer 
 
 ## Revision 4 (visual redesign, maintainer decision 2026-11-29)
 
-**Author:** planner (AI). The maintainer approved the visual direction "A · Quiet dark (product-first)" and asked for this revision. The rest of the text below has not been confirmed by the maintainer, except for the answers recorded in R4-2, R4-3 and P-R4. **Status: review round 1 fixes folded in (see "Revision 4 review fixes"); waiting for re-review.**
+**Author:** planner (AI). The maintainer approved the visual direction "A · Quiet dark (product-first)" and asked for this revision. The rest of the text below has not been confirmed by the maintainer, except for the answers recorded in R4-2, R4-3 and P-R4. **Status: APPROVED on 2026-11-29 (see the plan status line at the end of this file); implemented in PR #28.**
 
 **Why.** The maintainer looked at the live site and said the layout, UX and UI are very ugly, and they are right. Revisions 1 to 3 defined content, honesty, accessibility and weight. None of them defined visual quality, and no review checked how the site looks. This revision adds a visual system, maps every page onto it, and adds a design review that can block a merge.
 
@@ -2059,5 +2059,25 @@ One PR with R4-A (maintainer decision). Commits: `c61980a` (R4-A), then the R4-B
   5. The styleguide fixtures use plain file names (`dark-800.webp`); the full-size link test matches that.
   6. The `design-shots` branch name is `design-shots/public-site-redesign` until a PR number exists; rename it to `design-shots/pr-<N>` when the PR is opened.
 - **Tests (local):** `npm test` 193 passed; Playwright on all 9 projects (Chromium, forced colours, contrast, WebKit) 1585 passed, 0 failed; Playwright noble image (Linux fonts), desktop, phone-320 and zoom-400: 905 passed; gates 1-13 ok; page weight ok.
+
+### Review fixes (round 1) (implementer, 2026-11-29)
+
+PR #28, review round 1: footprint APPROVE; reviewer and accessibility REVISE. The fixes:
+
+1. **Forced colours (accessibility wins the tie).** The `-webkit-text-fill-color: CanvasText` rule is deleted (it overrode the user's link colours). `axe.spec.ts` disables only the `color-contrast` rule in the `forced-colors` project, with a comment: axe reads the author colour and does not model forced colours; token contrast is covered by `contrast.test.mjs`. **Deviation:** the requested assertion "a nav link's `webkitTextFillColor` equals its `color`" cannot hold in Chromium: under forced colours `color` is the system link colour (`rgb(0, 0, 159)`), while the computed `-webkit-text-fill-color` keeps the author value (`rgb(166, 176, 188)`), yet the page paints the forced colour (checked by screenshot). Replaced by two checks: the forced-colours test asserts the nav link's computed `color` is not the author's `--muted`, and `contrast.test.mjs` fails if any stylesheet sets `-webkit-text-fill-color` or `forced-color-adjust`.
+2. **Current page without colour.** `a[aria-current="page"]` in the main nav is bold with a 2px underline (hover stays a thin underline). In the docs sidebar only the current link has a border (2px, plus bold); non-current links have none, so forced colours show no stray borders. A new test runs in `desktop`, `forced-colors` and `contrast-more`.
+3. **`shots.mjs`** scrolls the page top to bottom and back and decodes every image before the full-page shot. Both sets were re-shot and opened.
+4. **Benchmarks Source column:** `nowrap` is on the `<time>` and the commit link only; the Source cell is `white-space: nowrap`. "Not recorded in the source" can wrap.
+5. **Number band:** the `<ul>` has a full border (closed corners); each item draws its own start and top border, pulled over the list border by -1px under `overflow: hidden`.
+6. **"Not measured yet" callout** is `kind="warn"` (amber).
+7. **Services screenshot:** the real cause is in the web UI. `web/src/lib/ResponsiveTable.svelte` set `overflow-wrap: anywhere` on every th/td, which broke headings mid-word ("Nam e"). It is now `break-word`, with `anywhere` kept only for `<code>` in a cell (long image references). This makes the committed screenshots stale; they are refreshed from the CI artifact (below).
+8. **Stage ring** shows the step number, matching the hidden "step N" word. The tick is gone.
+9. **Wireframe caption and alt (accessibility reviewer decision, supersedes A2 and R4-8 rule 4):** the caption title ends with a period; the alt text starts "Design preview of" and says the data is placeholder data; "Not built yet" is carried by the badge and by the caption's phase label (gate 13's caption check, unchanged). Gate 13 and its fixtures now require "Design preview of" in the alt and "Not built yet" in the caption.
+10. **Wireframe full-size link:** each figure has an "Open the full-size image file" link (44 px) to its largest file.
+11. **`.toc`** has `margin-block-end: var(--space-5)`.
+12. **Evidence link:** the label is one span and the `ext` arrow is a separate flex item.
+13. **Cleanups:** the forced-colours test also asserts the focus ring has `box-shadow: none`; the dead styleguide allowance in gate 13 and gate 11 is dropped (the styleguide exists only in test builds, which these gates do not read); the text-spacing skip is narrowed to `.frame-path`; the stale status lines at the top of the plan and of Revision 4 are updated.
+
+**Tests after the fixes:** `npm test` 194 passed; Playwright on all 9 projects 1587 passed and 1 failed (the nav fill assertion above, replaced); noble image (Linux fonts), desktop, phone-320, zoom-400 and forced-colors: 992 passed.
 
 **Plan status (2026-11-29):** Revision 4 is APPROVED by reviewer (after the `crash-points` `match_value` fix), accessibility and footprint (with conditions F-A to F-D, folded in). Implementation starts with PR R4-A.

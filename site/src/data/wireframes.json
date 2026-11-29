@@ -2,21 +2,21 @@
 	"overview": {
 		"title": "Overview",
 		"text": "Every server and service on one screen, with what needs attention first.",
-		"alt": "Not built yet. Design preview of the overview page: a needs-attention banner for a failed deploy, three server cards, a services table and recent activity, all with placeholder data.",
+		"alt": "Design preview of the overview page: a needs-attention banner for a failed deploy, three server cards, a services table and recent activity, all with placeholder data.",
 		"phase_label": "Not built yet · Phase 1 to 2 · multi-server is Phase 2",
 		"phase_refs": ["Phase 1", "Phase 2"]
 	},
 	"deploy-failed": {
 		"title": "A failed deploy explains itself",
 		"text": "The log, the likely cause and the fix, next to proof that your app kept serving.",
-		"alt": "Not built yet. Design preview of a failed deploy page: what happened, the deploy's steps, the container log and a likely cause with a suggested fix, all with placeholder data.",
+		"alt": "Design preview of a failed deploy page: what happened, the deploy's steps, the container log and a likely cause with a suggested fix, all with placeholder data.",
 		"phase_label": "Not built yet · Git builds: Phase 1 (M5) · AI help: Phase 3",
 		"phase_refs": ["M5", "Phase 3"]
 	},
 	"servers": {
 		"title": "Add more servers",
 		"text": "A small agent dials out from each server, so nothing new is exposed to the internet.",
-		"alt": "Not built yet. Design preview of the servers page: a table of servers, Docker resources, security checks and an add-server dialog with three steps, all with placeholder data.",
+		"alt": "Design preview of the servers page: a table of servers, Docker resources, security checks and an add-server dialog with three steps, all with placeholder data.",
 		"phase_label": "Not built yet · Phase 2",
 		"phase_refs": ["Phase 2"]
 	}

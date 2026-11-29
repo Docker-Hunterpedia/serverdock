@@ -16,5 +16,6 @@ const sizes = wide ? '(min-width: 75rem) 70rem, 100vw' : '(min-width: 64rem) 34r
 
 <figure class={`wireframe${wide ? ' wireframe--wide' : ''}`}>
 	<img src={`/wireframes/${last.name}`} srcset={srcset} sizes={sizes} width={last.width} height={last.height} alt={w.alt} loading="lazy" decoding="async" />
-	<figcaption><strong>{w.title}</strong> <span>{w.text}</span> <span class="phase">{w.phaseLabel}</span></figcaption>
+	<figcaption><strong>{w.title}.</strong> <span>{w.text}</span> <span class="phase">{w.phaseLabel}</span></figcaption>
+	<p class="screen-full"><a class="link-strong" href={`/wireframes/${last.name}`}>Open the full-size image file<span class="sr-only">: {w.title}, design preview (WebP)</span></a></p>
 </figure>

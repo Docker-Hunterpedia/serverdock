@@ -23,9 +23,9 @@ const PNG = { 'docs/wireframes/Main.png': 'main', 'docs/wireframes/DeployFailed.
 const ROADMAP = '# Roadmap\n\n## Phase 0 — Foundations\n\n## Phase 1 — MVP\n\nPhase 2 is mentioned in body text.\n\n## Phase 2 — Multi\n\n## Phase 3 — AI\n';
 const STATUS = { milestones: [{ id: 'M1', state: 'done' }, { id: 'M5', state: 'next' }] };
 const DATA = {
-	overview: { title: 'Overview', text: 'Every server on one screen.', alt: 'Not built yet. Design preview of the overview page, with placeholder data.', phase_label: 'Not built yet · Phase 1 to 2', phase_refs: ['Phase 1', 'Phase 2'] },
-	'deploy-failed': { title: 'A failed deploy', text: 'The log and the cause.', alt: 'Not built yet. Design preview of a failed deploy, with placeholder data.', phase_label: 'Not built yet · Phase 1 (M5)', phase_refs: ['M5', 'Phase 3'] },
-	servers: { title: 'Add servers', text: 'A small agent dials out.', alt: 'Not built yet. Design preview of the servers page, with placeholder data.', phase_label: 'Not built yet · Phase 2', phase_refs: ['Phase 2'] },
+	overview: { title: 'Overview', text: 'Every server on one screen.', alt: 'Design preview of the overview page, with placeholder data.', phase_label: 'Not built yet · Phase 1 to 2', phase_refs: ['Phase 1', 'Phase 2'] },
+	'deploy-failed': { title: 'A failed deploy', text: 'The log and the cause.', alt: 'Design preview of a failed deploy, with placeholder data.', phase_label: 'Not built yet · Phase 1 (M5)', phase_refs: ['M5', 'Phase 3'] },
+	servers: { title: 'Add servers', text: 'A small agent dials out.', alt: 'Design preview of the servers page, with placeholder data.', phase_label: 'Not built yet · Phase 2', phase_refs: ['Phase 2'] },
 };
 const WIDTHS = { overview: [720, 1440], 'deploy-failed': [540, 1080], servers: [540, 1080] };
 
@@ -96,10 +96,10 @@ test('gate 13: wireframes.json ids, keys and alt rules', () => {
 	fails({ data: { overview: DATA.overview } }, /no entry for manifest id servers/);
 	fails({ data: { ...DATA, extra: DATA.servers } }, /extra, which is not in the manifest/);
 	fails({ data: { ...DATA, servers: { ...DATA.servers, extra: 1 } } }, /must have exactly/);
-	fails({ data: { ...DATA, servers: { ...DATA.servers, alt: 'The servers page, with placeholder data.' } } }, /alt must start with "Not built yet\. Design preview of"/);
-	fails({ data: { ...DATA, servers: { ...DATA.servers, alt: 'Not built yet. Design preview of the servers page.' } } }, /placeholder data/);
+	fails({ data: { ...DATA, servers: { ...DATA.servers, alt: 'The servers page, with placeholder data.' } } }, /alt must start with "Design preview of"/);
+	fails({ data: { ...DATA, servers: { ...DATA.servers, alt: 'Design preview of the servers page.' } } }, /placeholder data/);
 	fails({ data: { ...DATA, servers: { ...DATA.servers, alt: DATA.overview.alt } } }, /same as another figure/);
-	fails({ data: { ...DATA, servers: { ...DATA.servers, alt: 'Not built yet. Design preview of a screenshot, with placeholder data.' } } }, /screenshot/);
+	fails({ data: { ...DATA, servers: { ...DATA.servers, alt: 'Design preview of a screenshot, with placeholder data.' } } }, /screenshot/);
 });
 
 test('gate 13: phase label and references', () => {
@@ -148,16 +148,17 @@ const distFails = (pages, re) => {
 test('gate 13: built pages, good and bad', () => {
 	const good = section(fig('overview', 720) + fig('servers', 540));
 	assert.deepEqual(distCheck({ 'index.html': good }), []);
-	assert.deepEqual(distCheck({ 'index.html': good, 'styleguide/index.html': good, 'about/index.html': '<p>no wireframes</p>' }), []);
+	assert.deepEqual(distCheck({ 'index.html': good, 'about/index.html': '<p>no wireframes</p>' }), []);
+	distFails({ 'index.html': good, 'styleguide/index.html': good }, /styleguide\/index\.html: wireframes belong on Home only/);
 	distFails({ 'index.html': section(fig('overview', 720, { cap: 'Overview. Planned.' })) }, /must say "Not built yet"/);
 	distFails({ 'index.html': section(fig('overview', 720, { cap: 'Not built yet. Overview.' })) }, /lacks its phase label/);
 	distFails({ 'index.html': section(fig('overview', 720, { cap: `Not built yet · Phase 1 to 2 · ${DATA.overview.phase_label} works` })) }, /says "works"/);
 	distFails({ 'index.html': section(fig('overview', 720, { cap: `${DATA.overview.phase_label} ✓` })) }, /a tick/);
 	distFails({ 'index.html': section(fig('overview', 720, { cap: `${DATA.overview.phase_label} Demo data: seeded.` })) }, /Demo data/);
-	distFails({ 'index.html': section(fig('overview', 720, { alt: 'The overview page.' })) }, /alt must start with "Not built yet\."/);
+	distFails({ 'index.html': section(fig('overview', 720, { alt: 'Not built yet. The overview page.' })) }, /alt must start with "Design preview of"/);
 	distFails({ 'index.html': section(fig('overview', 720, { lazy: false })) }, /loading="lazy"/);
 	distFails({ 'index.html': section(fig('overview', 720, { cls: 'screen' })) }, /outside figure\.wireframe/);
-	distFails({ 'index.html': section('<img src="/wireframes/overview-720.webp" width="1" height="1" alt="Not built yet. x">') }, /outside figure\.wireframe/);
+	distFails({ 'index.html': section('<img src="/wireframes/overview-720.webp" width="1" height="1" alt="Design preview of x">') }, /outside figure\.wireframe/);
 	distFails({ 'index.html': good, 'features/index.html': good }, /features\/index\.html: wireframes belong on Home only/);
 	distFails({ 'index.html': section(fig('overview', 720, { src: '/screens/services-dark-800.webp' })) }, /holds no wireframe image|holds a screenshot/);
 	distFails({ 'index.html': section(fig('overview', 720).replace('</figure>', '<img src="/screens/a-dark-800.webp" alt="a"></figure>')) }, /holds a screenshot/);

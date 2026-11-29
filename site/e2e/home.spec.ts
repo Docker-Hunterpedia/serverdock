@@ -88,7 +88,7 @@ test.describe('Home', () => {
 		await expect(page.locator('.section-lead').first()).toHaveText('Everything in this section works today. Planned work is marked as planned.');
 	});
 
-	test('three wireframes: Not built yet, a phase label, lazy, honest alt, no Demo data, at least 14 px labels', async ({ page }) => {
+	test('three wireframes: Not built yet in the caption, a phase label, lazy, honest alt, a full-size link, no Demo data, at least 14 px labels', async ({ page }) => {
 		await page.goto('/');
 		const figs = page.locator('figure.wireframe');
 		await expect(figs).toHaveCount(3);
@@ -100,7 +100,13 @@ test.describe('Home', () => {
 			await expect(f.locator('figcaption')).not.toContainText('Demo data');
 			await expect(f.locator('img')).toHaveAttribute('loading', 'lazy');
 			expect(alts).toContain(await f.locator('img').getAttribute('alt'));
-			expect(await f.locator('img').getAttribute('alt')).toMatch(/^Not built yet\. Design preview of/);
+			expect(await f.locator('img').getAttribute('alt')).toMatch(/^Design preview of/);
+			expect(await f.locator('img').getAttribute('alt')).toMatch(/placeholder data/);
+			await expect(f.locator('figcaption strong')).toHaveText(/\.$/);
+			const full = f.locator('.screen-full a');
+			await expect(full).toHaveCount(1);
+			expect(await full.getAttribute('href')).toMatch(/^\/wireframes\/[a-z-]+-(1080|1440)\.webp$/);
+			expect((await full.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 			expect(await f.locator('.phase').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
 		}
 		await page.$$eval('main img', (is) => is.forEach((i) => ((i as HTMLImageElement).loading = 'eager')));
@@ -263,4 +269,11 @@ test('forced colours on Home: frames, band items, cards and buttons keep borders
 	const f = await page.locator('.btn-primary').evaluate((el) => { const s = getComputedStyle(el); return { style: s.outlineStyle, width: parseFloat(s.outlineWidth), shadow: s.boxShadow }; });
 	expect(f.style).not.toBe('none');
 	expect(f.width).toBeGreaterThanOrEqual(2);
+	expect(f.shadow, 'the focus ring is an outline, never a box-shadow').toBe('none');
+	// Forced colours must not be overridden: the link colour is a system colour, not the author's --muted (#A6B0BC).
+	// Chromium keeps the author value in the computed -webkit-text-fill-color while it paints the forced colour (checked by
+	// screenshot), so that property cannot be compared with `color`; contrast.test.mjs checks that no stylesheet sets it.
+	const nav = await page.locator('.nav-wide a').first().evaluate((el) => getComputedStyle(el).color);
+	expect(nav).not.toBe('rgb(166, 176, 188)');
+	expect(await page.locator('.nav-wide a[aria-current="page"]').count()).toBe(0);
 });

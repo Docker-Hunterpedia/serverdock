@@ -39,9 +39,9 @@ const NOT_YET = 'Not measured yet';
 							<th scope="row">{r.label}</th>
 							<td><b>{r.value}</b></td>
 							<td>{r.environment}</td>
-							<td class="nowrap">{r.commit ? <a href={`${REPO}/commit/${r.commit}`}><code>{r.commit}</code><span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a> : 'Not recorded in the source'}</td>
-							<td class="nowrap">{r.date ? <time datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
-							<td><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></td>
+							<td>{r.commit ? <a class="nowrap" href={`${REPO}/commit/${r.commit}`}><code>{r.commit}</code><span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a> : 'Not recorded in the source'}</td>
+							<td>{r.date ? <time class="nowrap" datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
+							<td class="nowrap"><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></td>
 						</tr>
 					))}
 					{NOT_MEASURED.map((r) => (
@@ -57,7 +57,7 @@ const NOT_YET = 'Not measured yet';
 				</tbody>
 			</table>
 		</TableRegion>
-		<Callout title="Not measured yet">
+		<Callout kind="warn" title="Not measured yet">
 			<ul>
 				{NOT_MEASURED.map((r) => <li>{r.label}</li>)}
 			</ul>
@@ -80,7 +80,7 @@ const NOT_YET = 'Not measured yet';
 							<th scope="row">{r.label}</th>
 							<td><b>{r.value}</b></td>
 							<td>{r.environment}</td>
-							<td class="nowrap">{r.date ? <time datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
+							<td>{r.date ? <time class="nowrap" datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
 							<td><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} ({new URL(r.primary_url).hostname === 'github.com' ? 'on GitHub' : 'external site'})</span><span class="ext" aria-hidden="true"></span></a></td>
 						</tr>
 					))}

@@ -8,9 +8,9 @@ const { stages, result, caption, captionId } = Astro.props;
 
 <figure class="stages-figure" aria-labelledby={captionId}>
 	<ol class="stages" role="list">
-		{stages.map((s) => (
+		{stages.map((s, i) => (
 			<li>
-				<span class="dot" aria-hidden="true"></span>
+				<span class="dot" aria-hidden="true">{i + 1}</span>
 				<span><span class="sr-only">{s.state ?? 'done'}: </span>{s.name}</span>
 				<span class="note">{s.note}</span>
 			</li>
