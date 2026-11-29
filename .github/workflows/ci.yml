@@ -336,7 +336,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 0 || 1 }} # main verifies the growth entry from history
+          fetch-depth: ${{ !(github.event_name == 'push' || github.event_name == 'schedule') && 1 || 0 }} # main verifies the growth entry from history (0 = full; `cond && 0 || 1` is always 1, since 0 is falsy)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

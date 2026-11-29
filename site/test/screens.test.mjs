@@ -152,6 +152,23 @@ test('verifyGrowth recomputes the last entry from git history', () => {
 	} finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+test('verifyGrowth: a shallow clone fails with a clear message instead of counting every file', () => {
+	const d = repo();
+	const c = mkdtempSync(join(tmpdir(), 'screens-shallow-'));
+	try {
+		put(d, 'site/public/screens/a-dark-800.webp', 'x'.repeat(10));
+		put(d, 'site/public/screens/manifest.json', JSON.stringify({ growth: [{ captured_at: '2026-11-28T00:00:00Z', bytes_added: 10 }] }));
+		commit(d, 'first set');
+		put(d, 'site/public/screens/manifest.json', JSON.stringify({ growth: [{ captured_at: '2026-11-28T00:00:00Z', bytes_added: 10 }, { captured_at: '2026-11-29T00:00:00Z', bytes_added: 0 }] }));
+		commit(d, 'manifest only');
+		execFileSync('git', ['clone', '-q', '--depth', '1', 'file://' + d, c]);
+		const r = verifyGrowth(c);
+		assert.equal(r.ok, false);
+		assert.match(r.message, /shallow clone/);
+		assert.equal(verifyGrowth(d).ok, true);
+	} finally { rmSync(d, { recursive: true, force: true }); rmSync(c, { recursive: true, force: true }); }
+});
+
 const DIR = 'site/public/screens/';
 const growthOf = (...bytes) => JSON.stringify({ growth: bytes.map((b, i) => ({ captured_at: `2026-11-${10 + i}T00:00:00Z`, bytes_added: b })) });
 

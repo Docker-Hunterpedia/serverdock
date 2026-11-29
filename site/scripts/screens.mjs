@@ -140,6 +140,8 @@ function addedBytes(repo, from, commit, dir) {
 export function verifyGrowth(repo = '.', manifestPath = 'site/public/screens/manifest.json') {
 	const m = readManifest(resolve(repo, manifestPath));
 	if (!m || m.growth.length === 0) return { ok: true, message: 'no growth entries to verify' };
+	// A shallow clone shows its oldest commit with no parents, so every file would count as new.
+	if (git(['rev-parse', '--is-shallow-repository'], repo).trim() === 'true') return { ok: false, message: 'cannot verify the growth entry in a shallow clone (check out with fetch-depth: 0)' };
 	const commit = git(['log', '-1', '--first-parent', '--format=%H', '--', manifestPath], repo).trim();
 	if (!commit) return { ok: false, message: 'the manifest is not in git history' };
 	const dir = manifestPath.replace(/manifest\.json$/, '');
