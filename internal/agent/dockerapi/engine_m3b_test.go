@@ -1,0 +1,636 @@
+package dockerapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// The M3a create body, byte for byte: the M3b fields are omitempty, so a spec
+// that does not use them marshals exactly as before.
+const m3aCreateGolden = `{"Image":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","Labels":{"serverdock.managed":"1"},"ExposedPorts":{"8080/tcp":{}},"HostConfig":{"RestartPolicy":{"Name":"unless-stopped"},"LogConfig":{"Type":"local","Config":{"max-file":"3","max-size":"10m"}},"NetworkMode":"serverdock-aabbccdd","PidsLimit":4096},"NetworkingConfig":{"EndpointsConfig":{"serverdock-aabbccdd":{"IPAMConfig":{"IPv4Address":"10.250.0.2"}}}}}`
+
+func TestM3aCreateBodyIsByteIdentical(t *testing.T) {
+	b, err := goodSpec().Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != m3aCreateGolden {
+		t.Fatalf("the M3a create body changed:\n got %s\nwant %s", b, m3aCreateGolden)
+	}
+}
+
+func fullSpec() CreateSpec {
+	s := goodSpec()
+	s.Env = []string{"A=1", "SD_ENV=production"}
+	s.HostConfig.Mounts = []Mount{
+		{Type: "volume", Source: "sd-aabbccdd-s7-data", Target: "/data"},
+		{Type: "bind", Source: "/srv/b", Target: "/b", ReadOnly: true, BindOptions: &BindOptions{Propagation: "rprivate"}},
+	}
+	s.HostConfig.Memory = 256 << 20
+	s.HostConfig.MemorySwap = 256 << 20
+	s.HostConfig.NanoCpus = 500_000_000
+	s.HostConfig.SecurityOpt = []string{"no-new-privileges:true"}
+	s.NetworkingConfig.EndpointsConfig["serverdock-aabbccdd-p3"] = EndpointConfig{Aliases: []string{"api"}}
+	return s
+}
+
+func TestCreateBodyWithEveryM3bField(t *testing.T) {
+	b, err := fullSpec().Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree map[string]any
+	if err := json.Unmarshal(b, &tree); err != nil {
+		t.Fatal(err)
+	}
+	hc := tree["HostConfig"].(map[string]any)
+	for _, k := range []string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt"} {
+		if _, ok := hc[k]; !ok {
+			t.Errorf("HostConfig.%s is missing", k)
+		}
+	}
+	if _, ok := tree["Env"]; !ok {
+		t.Error("Env is missing")
+	}
+	eps := tree["NetworkingConfig"].(map[string]any)["EndpointsConfig"].(map[string]any)
+	if len(eps) != 2 {
+		t.Fatalf("endpoints: %v", eps)
+	}
+	proj := eps["serverdock-aabbccdd-p3"].(map[string]any)
+	if len(proj) != 1 || len(proj["Aliases"].([]any)) != 1 || proj["Aliases"].([]any)[0] != "api" {
+		t.Errorf("the project endpoint must carry Aliases only: %v", proj)
+	}
+	app := eps[otherN].(map[string]any)
+	if len(app) != 1 || app["IPAMConfig"] == nil {
+		t.Errorf("the app endpoint must carry IPAMConfig only: %v", app)
+	}
+	// A bind mount holds exactly these keys; a volume mount has no BindOptions.
+	mounts := hc["Mounts"].([]any)
+	if m := mounts[0].(map[string]any); len(m) != 3 {
+		t.Errorf("volume mount keys: %v", m)
+	}
+	if m := mounts[1].(map[string]any); len(m) != 5 || m["BindOptions"].(map[string]any)["Propagation"] != "rprivate" {
+		t.Errorf("bind mount keys: %v", m)
+	}
+	// And it decodes back, as the agent does with the hub's args.
+	var back CreateSpec
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if b2, _ := back.Marshal(); !bytes.Equal(b, b2) {
+		t.Errorf("round trip changed the body:\n%s\n%s", b, b2)
+	}
+}
+
+func TestCreateErrorsNeverEchoEnvValues(t *testing.T) {
+	ctx := context.Background()
+	spec := fullSpec()
+	spec.Env = []string{"DB_PASSWORD=hunter2-hunter2", "PLAIN=ab"}
+	// The daemon echoes the value in its error.
+	c, _ := startEngine(t, reply(400, `{"message":"invalid env DB_PASSWORD=hunter2-hunter2 and hunter2-hunter2"}`))
+	_, err := c.ContainerCreate(ctx, "n", spec, okVerify)
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("daemon error: %v", err)
+	}
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 400 {
+		t.Errorf("the error lost its type: %v", err)
+	}
+	// A check that quotes the body.
+	_, err = c.ContainerCreate(ctx, "n", spec, func(b []byte) error { return errors.New("bad body " + string(b)) })
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("verify error: %v", err)
+	}
+}
+
+func TestVolumeMethods(t *testing.T) {
+	ctx := context.Background()
+	t.Run("create sends the local driver, the labels and no options", func(t *testing.T) {
+		c, e := startEngine(t, reply(201, `{"Name":"sd-a-s1-data","Driver":"local","Labels":{"serverdock.managed":"1","other":"x"}}`))
+		v, err := c.VolumeCreate(ctx, "sd-a-s1-data", map[string]string{"serverdock.managed": "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := e.last()
+		if r.Method != "POST" || r.Path != "/volumes/create" {
+			t.Fatalf("%s %s", r.Method, r.Path)
+		}
+		if got := string(r.Body); got != `{"Name":"sd-a-s1-data","Driver":"local","Labels":{"serverdock.managed":"1"}}` {
+			t.Fatalf("body %s", got)
+		}
+		if v.Driver != "local" || v.HasOptions || v.Labels["serverdock.managed"] != "1" || len(v.Labels) != 1 {
+			t.Errorf("%+v", v)
+		}
+	})
+	t.Run("inspect reports a driver, options and dropped labels", func(t *testing.T) {
+		c, e := startEngine(t, reply(200, `{"Name":"v1","Driver":"nfs","Options":{"o":"addr=x"},"Labels":{"serverdock.k":"bad\u001bvalue"}}`))
+		v, err := c.VolumeInspect(ctx, "v1")
+		if err != nil || v.Driver != "nfs" || !v.HasOptions || !v.LabelsDropped {
+			t.Fatalf("%+v %v", v, err)
+		}
+		if r := e.last(); r.Method != "GET" || r.Path != "/volumes/v1" {
+			t.Errorf("%s %s", r.Method, r.Path)
+		}
+	})
+	t.Run("an answer for another volume is refused", func(t *testing.T) {
+		c, _ := startEngine(t, reply(200, `{"Name":"other","Driver":"local"}`))
+		if _, err := c.VolumeInspect(ctx, "v1"); err == nil {
+			t.Fatal("accepted")
+		}
+	})
+	t.Run("remove never forces and maps in use to a conflict", func(t *testing.T) {
+		c, e := startEngine(t, reply(409, `{"message":"volume is in use - [abc]"}`))
+		err := c.VolumeRemove(ctx, "v1")
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("%v", err)
+		}
+		if r := e.last(); r.Method != "DELETE" || r.Path != "/volumes/v1" || r.Query != "force=0" {
+			t.Errorf("%s %s ?%s", r.Method, r.Path, r.Query)
+		}
+	})
+	t.Run("inputs are validated before any request", func(t *testing.T) {
+		c, e := startEngine(t, reply(200, `{}`))
+		for _, bad := range []string{"", "a b", "../x", "a/b", "-x", strings.Repeat("a", 129)} {
+			if _, err := c.VolumeCreate(ctx, bad, map[string]string{"a": "b"}); err == nil {
+				t.Errorf("create accepted %q", bad)
+			}
+			if _, err := c.VolumeInspect(ctx, bad); err == nil {
+				t.Errorf("inspect accepted %q", bad)
+			}
+			if c.VolumeRemove(ctx, bad) == nil {
+				t.Errorf("remove accepted %q", bad)
+			}
+		}
+		if _, err := c.VolumeCreate(ctx, "v1", nil); err == nil {
+			t.Error("create without labels")
+		}
+		if e.count() != 0 {
+			t.Fatal("a request was sent")
+		}
+	})
+}
+
+const netID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
+	ctx := context.Background()
+	t.Run("removes by the full id", func(t *testing.T) {
+		c, e := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "DELETE" {
+				w.WriteHeader(204)
+				return
+			}
+			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
+		})
+		if err := c.NetworkRemove(ctx, otherN); err != nil {
+			t.Fatal(err)
+		}
+		r := e.last()
+		if r.Method != "DELETE" || r.Path != "/networks/"+netID || r.Query != "" {
+			t.Fatalf("%s %s ?%s", r.Method, r.Path, r.Query)
+		}
+	})
+	t.Run("an endpoint still connected is a conflict", func(t *testing.T) {
+		c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "DELETE" {
+				w.WriteHeader(403)
+				io.WriteString(w, `{"message":"error while removing network: network x has active endpoints"}`)
+				return
+			}
+			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
+		})
+		var ae *APIError
+		if err := c.NetworkRemove(ctx, otherN); !errors.As(err, &ae) || ae.Status != 403 {
+			t.Fatalf("%v", err)
+		}
+		c2, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "DELETE" {
+				w.WriteHeader(409)
+				io.WriteString(w, `{"message":"in use"}`)
+				return
+			}
+			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
+		})
+		if err := c2.NetworkRemove(ctx, otherN); !errors.Is(err, ErrConflict) {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("a name that matches only an id prefix removes nothing", func(t *testing.T) {
+		c, e := startEngine(t, reply(200, netInspectJSON("some-other-name", "10.250.0.0/25", nil)))
+		if err := c.NetworkRemove(ctx, otherN); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%v", err)
+		}
+		if e.last().Method != "GET" {
+			t.Fatal("sent a delete")
+		}
+	})
+	t.Run("a missing network is not found; a bad id from the daemon is refused", func(t *testing.T) {
+		c, _ := startEngine(t, reply(404, `{"message":"x"}`))
+		if err := c.NetworkRemove(ctx, otherN); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%v", err)
+		}
+		c2, e2 := startEngine(t, reply(200, netInspectJSON(otherN, "10.250.0.0/25", nil))) // id "nid"
+		if err := c2.NetworkRemove(ctx, otherN); err == nil {
+			t.Fatal("removed by a short id")
+		}
+		if e2.last().Method != "GET" {
+			t.Fatal("sent a delete")
+		}
+	})
+}
+
+func projInspectJSON(name, subnet string, labels map[string]string, internal bool, opts string) string {
+	l, _ := json.Marshal(labels)
+	in := "false"
+	if internal {
+		in = "true"
+	}
+	return `{"Id":"` + netID + `","Name":"` + name + `","Driver":"bridge","Internal":` + in + `,"Options":{` + opts + `},"Labels":` + string(l) + `,"IPAM":{"Config":[{"Subnet":"` + subnet + `","Gateway":"10.250.0.1"}]}}`
+}
+
+func TestProjectNetworkEnsure(t *testing.T) {
+	ctx := context.Background()
+	ours := map[string]string{"serverdock.instance": "abc", "serverdock.project": "3"}
+	spec := ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: ours}
+	t.Run("creates an internal bridge with the subnet and the labels", func(t *testing.T) {
+		created := false
+		c, e := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == "GET" && !created:
+				http.NotFound(w, r)
+			case r.Method == "POST":
+				created = true
+				w.WriteHeader(201)
+				io.WriteString(w, `{"Id":"`+netID+`"}`)
+			default:
+				io.WriteString(w, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, ""))
+			}
+		})
+		info, err := c.ProjectNetworkEnsure(ctx, spec)
+		if err != nil || !info.Internal || info.Subnet != "10.250.0.0/25" {
+			t.Fatalf("%+v %v", info, err)
+		}
+		var post recorded
+		for _, r := range e.reqs {
+			if r.Method == "POST" {
+				post = r
+			}
+		}
+		want := `{"Name":"` + spec.Name + `","Driver":"bridge","IPAM":{"Driver":"default","Config":[{"Subnet":"10.250.0.0/25"}]},"Options":{},"Labels":{"serverdock.instance":"abc","serverdock.project":"3"},"Internal":true}`
+		if post.Path != "/networks/create" || string(post.Body) != want {
+			t.Fatalf("%s\n%s", post.Body, want)
+		}
+	})
+	t.Run("idempotent", func(t *testing.T) {
+		c, e := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, "")))
+		for i := 0; i < 2; i++ {
+			if _, err := c.ProjectNetworkEnsure(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, r := range e.reqs {
+			if r.Method != "GET" {
+				t.Fatalf("unexpected %s", r.Method)
+			}
+		}
+	})
+	refuse := func(name string, body string, want error) {
+		t.Run(name, func(t *testing.T) {
+			c, e := startEngine(t, reply(200, body))
+			if _, err := c.ProjectNetworkEnsure(ctx, spec); !errors.Is(err, want) {
+				t.Fatalf("%v", err)
+			}
+			if e.last().Method != "GET" {
+				t.Fatal("touched the network")
+			}
+		})
+	}
+	refuse("foreign labels", projInspectJSON(spec.Name, "10.250.0.0/25", map[string]string{"x": "y"}, true, ""), ErrForeignNetwork)
+	refuse("another project", projInspectJSON(spec.Name, "10.250.0.0/25", map[string]string{"serverdock.instance": "abc", "serverdock.project": "4"}, true, ""), ErrForeignNetwork)
+	refuse("another subnet", projInspectJSON(spec.Name, "10.250.0.128/25", ours, true, ""), ErrSubnetMismatch)
+	refuse("not internal", projInspectJSON(spec.Name, "10.250.0.0/25", ours, false, ""), ErrNetworkSettings)
+	refuse("nat-unprotected", projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, `"com.docker.network.bridge.gateway_mode_ipv4":"nat-unprotected"`), ErrNetworkSettings)
+	refuse("routed v6", projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, `"com.docker.network.bridge.gateway_mode_ipv6":"routed"`), ErrNetworkSettings)
+	t.Run("nat is accepted and bad specs send nothing", func(t *testing.T) {
+		c, e := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, `"com.docker.network.bridge.gateway_mode_ipv4":"nat"`)))
+		if _, err := c.ProjectNetworkEnsure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		n := e.count()
+		for _, s := range []ProjectNetworkSpec{
+			{Name: "bad name", Subnet: "10.250.0.0/25", Labels: ours},
+			{Name: spec.Name, Subnet: "10.250.0.5/25", Labels: ours},
+			{Name: spec.Name, Subnet: "10.250.0.0/25"},
+		} {
+			if _, err := c.ProjectNetworkEnsure(ctx, s); err == nil {
+				t.Errorf("accepted %+v", s)
+			}
+		}
+		if e.count() != n {
+			t.Fatal("a request was sent")
+		}
+	})
+	t.Run("a create that loses a race re-inspects; an overlap is typed", func(t *testing.T) {
+		var gets int
+		c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" {
+				w.WriteHeader(409)
+				io.WriteString(w, `{"message":"exists"}`)
+				return
+			}
+			if gets++; gets == 1 {
+				http.NotFound(w, r)
+				return
+			}
+			io.WriteString(w, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, ""))
+		})
+		if _, err := c.ProjectNetworkEnsure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		c2, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				http.NotFound(w, r)
+				return
+			}
+			w.WriteHeader(403)
+			io.WriteString(w, `{"message":"Pool overlaps with other one on this address space"}`)
+		})
+		if _, err := c2.ProjectNetworkEnsure(ctx, spec); !errors.Is(err, ErrSubnetOverlap) {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+func TestNetworkSubnetsReturnsOurLabelsOnly(t *testing.T) {
+	c, _ := startEngine(t, reply(200, `[
+		{"Id":"n1","Name":"a","Labels":{"serverdock.instance":"abc","serverdock.project":"3","com.example":"x"},"IPAM":{"Config":[{"Subnet":"10.250.0.0/25"}]}},
+		{"Id":"n2","Name":"b","Labels":null,"IPAM":{"Config":[]}},
+		{"Id":"n3","Name":"c","Labels":{"serverdock.project":"3\u001b"},"IPAM":{"Config":[]}}]`))
+	got, err := c.NetworkSubnets(context.Background())
+	if err != nil || len(got) != 3 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if l := got[0].Labels; len(l) != 2 || l["serverdock.project"] != "3" || l["serverdock.instance"] != "abc" || got[0].LabelsDropped {
+		t.Errorf("%+v", got[0])
+	}
+	if len(got[1].Labels) != 0 || got[1].LabelsDropped {
+		t.Errorf("%+v", got[1])
+	}
+	if !got[2].LabelsDropped || len(got[2].Labels) != 0 {
+		t.Errorf("an unclean serverdock.* label must be reported dropped: %+v", got[2])
+	}
+}
+
+func TestNetworkEnsureRefusesNatUnprotected(t *testing.T) {
+	ctx := context.Background()
+	ours := map[string]string{"serverdock.instance": "abc"}
+	spec := NetworkSpec{Name: otherN, Subnet: "10.250.0.0/24", Labels: ours}
+	base := netInspectJSON(otherN, "10.250.0.0/24", ours)
+	withOpt := func(opt, val string) string {
+		return strings.Replace(base, `"Options":{`, `"Options":{"com.docker.network.bridge.`+opt+`":"`+val+`",`, 1)
+	}
+	for name, body := range map[string]string{
+		"v4 nat-unprotected": withOpt("gateway_mode_ipv4", "nat-unprotected"),
+		"v6 nat-unprotected": withOpt("gateway_mode_ipv6", "nat-unprotected"),
+		"v4 routed":          withOpt("gateway_mode_ipv4", "routed"),
+		"v4 isolated":        withOpt("gateway_mode_ipv4", "isolated"),
+	} {
+		c, e := startEngine(t, reply(200, body))
+		_, err := c.NetworkEnsure(ctx, spec)
+		if !errors.Is(err, ErrNetworkSettings) {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if e.last().Method != "GET" {
+			t.Errorf("%s: touched the network", name)
+		}
+		// The recovery steps, in the plan's order, and the downtime.
+		msg := err.Error()
+		prev := -1
+		for _, step := range []string{"1. stop ServerDock", "2. docker rm -f $(docker ps -aq --filter label=serverdock.instance=abc)", "3. docker network rm " + otherN,
+			"4. start ServerDock, which recreates the network with the recorded subnet", "5. redeploy each service"} {
+			i := strings.Index(msg, step)
+			if i < 0 || i < prev {
+				t.Errorf("%s: step %q missing or out of order in %q", name, step, msg)
+			}
+			prev = i
+		}
+		if !strings.Contains(msg, "app downtime") {
+			t.Errorf("%s: the downtime is not stated: %q", name, msg)
+		}
+	}
+	for _, ok := range []string{"nat", ""} {
+		c, _ := startEngine(t, reply(200, withOpt("gateway_mode_ipv4", ok)))
+		if _, err := c.NetworkEnsure(ctx, spec); err != nil {
+			t.Errorf("mode %q refused: %v", ok, err)
+		}
+	}
+}
+
+func TestPullSendsRegistryAuthOnlyOnThatRequest(t *testing.T) {
+	ctx := context.Background()
+	auth := base64.URLEncoding.EncodeToString([]byte(`{"username":"u","password":"pw-pw-pw-1","serveraddress":"reg.example"}`))
+	var mu sync.Mutex
+	seen := map[string]string{} // method path -> header
+	c, e := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen[r.Method+" "+r.URL.Path] = r.Header.Get("X-Registry-Auth")
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/images/create":
+			io.WriteString(w, `{"status":"Status: Image is up to date for x"}`+"\r\n")
+		default:
+			io.WriteString(w, `{"Id":"sha256:`+id64+`"}`)
+		}
+	})
+	if err := c.ImagePullAuth(ctx, "reg.example/app:1", auth, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen["POST /images/create"]; got != auth {
+		t.Fatalf("the pull sent header %q", got)
+	}
+	// Nothing else carries it: not the next pull, not an inspect, not another call.
+	if err := c.ImagePull(ctx, "reg.example/app:1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen["POST /images/create"]; got != "" {
+		t.Errorf("the next pull kept the header: %q", got)
+	}
+	if _, err := c.ImageInspect(ctx, "reg.example/app:1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen["GET /images/reg.example/app:1/json"]; got != "" {
+		t.Errorf("inspect carried the header: %q", got)
+	}
+	// The auth is not in the URL or the body either.
+	for _, r := range e.reqs {
+		if strings.Contains(r.Query, auth) || bytes.Contains(r.Body, []byte(auth)) {
+			t.Errorf("the auth travelled in %s %s", r.Method, r.Path)
+		}
+	}
+	// A value that is not base64url, or too long, is refused before any request.
+	n := e.count()
+	for _, bad := range []string{"a b", "a\r\nX-Evil: 1", "ü", strings.Repeat("a", MaxRegistryAuth+1), "a.b"} {
+		if err := c.ImagePullAuth(ctx, "reg.example/app:1", bad, nil); err == nil {
+			t.Errorf("accepted auth %q", bad)
+		}
+	}
+	if e.count() != n {
+		t.Error("a request was sent for a bad auth value")
+	}
+}
+
+func TestPullErrorNeverEchoesTheAuthHeader(t *testing.T) {
+	ctx := context.Background()
+	const pw = "pw-pw-pw-1"
+	raw := `{"username":"u","password":"` + pw + `","serveraddress":"reg.example"}`
+	auth := base64.URLEncoding.EncodeToString([]byte(raw))
+	leaks := []string{auth, strings.TrimRight(auth, "="), raw, pw}
+	check := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("no error")
+		}
+		for _, l := range leaks {
+			if strings.Contains(err.Error(), l) {
+				t.Errorf("the error contains %q: %v", l, err)
+			}
+		}
+	}
+	t.Run("an error status that echoes the header", func(t *testing.T) {
+		c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(401)
+			io.WriteString(w, `{"message":"unauthorized: got `+r.Header.Get("X-Registry-Auth")+`"}`)
+		})
+		err := c.ImagePullAuth(ctx, "reg.example/app:1", auth, nil)
+		check(t, err)
+		var ae *APIError
+		if !errors.As(err, &ae) || ae.Status != 401 {
+			t.Errorf("the error lost its type: %v", err)
+		}
+	})
+	t.Run("an error line in the stream that quotes the password or the decoded JSON", func(t *testing.T) {
+		for _, quote := range []string{pw, raw, auth} {
+			c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+				m, _ := json.Marshal(map[string]string{"error": "denied for " + quote})
+				w.Write(append(m, '\r', '\n'))
+			})
+			err := c.ImagePullAuth(ctx, "reg.example/app:1", auth, nil)
+			check(t, err)
+			var pe *PullError
+			if !errors.As(err, &pe) || !strings.Contains(pe.Msg, "denied for") {
+				t.Errorf("the error lost its type or text: %v", err)
+			}
+		}
+	})
+	t.Run("a pull without auth keeps ordinary errors untouched", func(t *testing.T) {
+		c, _ := startEngine(t, reply(500, `{"message":"boom"}`))
+		if err := c.ImagePull(ctx, "reg.example/app:1", nil); err == nil || !strings.Contains(err.Error(), "boom") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("a refused auth value is not echoed", func(t *testing.T) {
+		c, _ := startEngine(t, reply(200, `{}`))
+		bad := "bad value with spaces " + pw
+		if err := c.ImagePullAuth(ctx, "reg.example/app:1", bad, nil); err == nil || strings.Contains(err.Error(), pw) {
+			t.Errorf("%v", err)
+		}
+	})
+}
+
+func TestInfoParsesVersionsLeniently(t *testing.T) {
+	for _, tc := range []struct {
+		in           string
+		major, minor int
+		ok           bool
+		pre, known   bool
+	}{
+		{"29.10.0", 29, 10, true, false, true},
+		{"28.0.0", 28, 0, true, false, true},
+		{"28.0.0-rc.1", 28, 0, true, false, true},
+		{"27.5.1", 27, 5, true, true, true},
+		{"25.0.3+azure", 25, 0, true, true, true},
+		{"27.4", 27, 4, true, true, true},
+		{"27.4.", 27, 4, true, true, true},
+		{"28.0.0 (custom build)", 28, 0, true, false, true},
+		{"20.10.24", 20, 10, true, true, true},
+		{"", 0, 0, false, false, false},
+		{"unknown", 0, 0, false, false, false},
+		{"v28.0.0", 0, 0, false, false, false},
+		{" 28.0.0", 0, 0, false, false, false},
+		{"28", 0, 0, false, false, false},
+		{"28.x", 0, 0, false, false, false},
+		{".5", 0, 0, false, false, false},
+		{"-1.2", 0, 0, false, false, false},
+		{"99999999.1", 0, 0, false, false, false},
+		{"2024.06.1-ee", 2024, 6, true, false, true},
+	} {
+		major, minor, ok := ParseEngineVersion(tc.in)
+		if major != tc.major || minor != tc.minor || ok != tc.ok {
+			t.Errorf("%q: got %d.%d %v, want %d.%d %v", tc.in, major, minor, ok, tc.major, tc.minor, tc.ok)
+		}
+		if pre, known := Pre28(tc.in); pre != tc.pre || known != tc.known {
+			t.Errorf("%q: Pre28 = %v,%v, want %v,%v", tc.in, pre, known, tc.pre, tc.known)
+		}
+	}
+
+	// Facts reads /version and /info and cleans what the daemon says.
+	ctx := context.Background()
+	c, e := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version":
+			io.WriteString(w, `{"Version":"27.5.1\u001b[31m","ApiVersion":"1.47"}`)
+		case "/info":
+			io.WriteString(w, `{"MemTotal":1073741824,"NCPU":2,"DockerRootDir":"/var/lib/docker","ServerVersion":"x"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	f, err := c.Facts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(f.Version, "27.5.1") || strings.Contains(f.Version, "\x1b") ||
+		f.APIVersion != "1.47" || f.MemTotal != 1<<30 || f.NCPU != 2 || f.DockerRootDir != "/var/lib/docker" {
+		t.Errorf("%+v", f)
+	}
+	if pre, known := Pre28(f.Version); !pre || !known {
+		t.Errorf("a 27.5.1 daemon: pre=%v known=%v", pre, known)
+	}
+	if e.count() != 2 {
+		t.Errorf("%d requests", e.count())
+	}
+	// Garbage numbers and an unknown version string are tolerated, with no claim.
+	c2, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/version" {
+			io.WriteString(w, `{"Version":"custom-build","ApiVersion":""}`)
+			return
+		}
+		io.WriteString(w, `{"MemTotal":-5,"NCPU":-1}`)
+	})
+	f2, err := c2.Facts(ctx)
+	if err != nil || f2.MemTotal != 0 || f2.NCPU != 0 {
+		t.Fatalf("%+v %v", f2, err)
+	}
+	if pre, known := Pre28(f2.Version); pre || known {
+		t.Errorf("an unknown version made a claim: pre=%v known=%v", pre, known)
+	}
+	// An error from either call fails Facts (the caller logs it and goes on).
+	c3, _ := startEngine(t, reply(500, `{"message":"x"}`))
+	if _, err := c3.Facts(ctx); err == nil {
+		t.Error("no error")
+	}
+	// The existing Info is unchanged.
+	c4, _ := startEngine(t, reply(200, `{"Version":"28.1.1"}`))
+	if v, _, err := c4.Info(ctx); err != nil || v != "28.1.1" {
+		t.Errorf("Info: %q %v", v, err)
+	}
+}

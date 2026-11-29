@@ -92,3 +92,27 @@ func statusErr(op string, st int, body []byte, ok ...int) error {
 type PullError struct{ Msg string }
 
 func (e *PullError) Error() string { return "dockerapi: pull: " + e.Msg }
+
+// scrubError removes the secrets that scrub knows from err's text. Typed errors
+// keep their type (an *APIError or *PullError is copied with a scrubbed Msg);
+// any other error whose text changes becomes a plain error with the scrubbed
+// text (callers that branch on a sentinel must scrub before wrapping it).
+func scrubError(err error, scrub func(string) string) error {
+	if err == nil {
+		return nil
+	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		cp := *ae
+		cp.Msg = scrub(cp.Msg)
+		return &cp
+	}
+	var pe *PullError
+	if errors.As(err, &pe) {
+		return &PullError{Msg: scrub(pe.Msg)}
+	}
+	if msg := err.Error(); scrub(msg) != msg {
+		return errors.New(scrub(msg))
+	}
+	return err
+}

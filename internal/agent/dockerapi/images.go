@@ -2,6 +2,7 @@ package dockerapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,10 +93,80 @@ type layerState struct {
 // run ImageInspect after a pull, to learn the image id and to prove the image is
 // there before reporting success.
 func (c *Client) ImagePull(ctx context.Context, ref string, onProgress func(PullProgress)) error {
+	return c.ImagePullAuth(ctx, ref, "", onProgress)
+}
+
+// MaxRegistryAuth bounds the X-Registry-Auth value ImagePullAuth accepts.
+const MaxRegistryAuth = 4 << 10
+
+// validRegistryAuth reports whether auth is base64url text (padded or not) of
+// at most MaxRegistryAuth bytes: the only form that is safe in a header.
+func validRegistryAuth(auth string) bool {
+	if auth == "" || len(auth) > MaxRegistryAuth {
+		return false
+	}
+	for i := 0; i < len(auth); i++ {
+		c := auth[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '=':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// authScrubber returns a function that removes everything derived from auth
+// from a text: the header value (with and without padding), its decoded JSON
+// and the password inside it. It never returns the auth itself.
+func authScrubber(auth string) func(string) string {
+	if auth == "" {
+		return func(s string) string { return s }
+	}
+	vals := []string{auth, strings.TrimRight(auth, "=")}
+	if raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(auth, "=")); err == nil {
+		vals = append(vals, string(raw))
+		var cred struct {
+			Password      string `json:"password"`
+			IdentityToken string `json:"identitytoken"`
+			RegistryToken string `json:"registrytoken"`
+			Auth          string `json:"auth"`
+		}
+		if json.Unmarshal(raw, &cred) == nil {
+			vals = append(vals, cred.Password, cred.IdentityToken, cred.RegistryToken, cred.Auth)
+		}
+	}
+	// Longest first, so a value that contains another is replaced whole.
+	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
+	return func(s string) string {
+		for _, v := range vals {
+			if v != "" {
+				s = strings.ReplaceAll(s, v, "[redacted]")
+			}
+		}
+		return s
+	}
+}
+
+// ImagePullAuth is ImagePull with an optional X-Registry-Auth value (base64url
+// of the credential JSON; "" sends no header). The header goes on the one pull
+// request only. It is never echoed: it, its decoded form and the password in it
+// are removed by value from every error text. A pull of an image that needs no
+// credential must pass "".
+func (c *Client) ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(PullProgress)) (err error) {
 	if !validPullRef(ref) {
 		return errors.New("dockerapi: image reference needs a tag or a sha256 digest")
 	}
-	resp, err := c.stream(ctx, http.MethodPost, "/images/create?fromImage="+url.QueryEscape(ref), nil)
+	var hdr map[string]string
+	scrub := authScrubber(auth)
+	if auth != "" {
+		if !validRegistryAuth(auth) {
+			return errors.New("dockerapi: invalid registry auth value")
+		}
+		hdr = map[string]string{"X-Registry-Auth": auth}
+		defer func() { err = scrubError(err, scrub) }()
+	}
+	resp, err := c.streamWith(ctx, http.MethodPost, "/images/create?fromImage="+url.QueryEscape(ref), nil, hdr, scrub)
 	if err != nil {
 		return err
 	}
@@ -136,6 +207,7 @@ func (c *Client) ImagePull(ctx context.Context, ref string, onProgress func(Pull
 			if m.ErrorDetail != nil && m.ErrorDetail.Message != "" {
 				msg = m.ErrorDetail.Message
 			}
+			msg = scrub(msg)
 			if isNoSpace(msg) {
 				return fmt.Errorf("%w: %s", ErrDiskFull, agent.CleanText(msg, maxErrMsg))
 			}

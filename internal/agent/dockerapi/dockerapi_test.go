@@ -432,9 +432,9 @@ func TestExportedMethodsUseTheHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	helpers := map[string]bool{"call": true, "stream": true, "negotiate": true}
+	helpers := map[string]bool{"call": true, "stream": true, "streamWith": true, "negotiate": true}
 	// Exported methods that delegate to another checked method.
-	delegates := map[string]string{"Logs": "LogsFollow", "ContainerPorts": "ContainerList", "Events": "EventsOpen"}
+	delegates := map[string]string{"Logs": "LogsFollow", "ContainerPorts": "ContainerList", "Events": "EventsOpen", "ImagePull": "ImagePullAuth"}
 	var checked []string
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {
@@ -499,7 +499,8 @@ func TestExportedMethodsUseTheHelpers(t *testing.T) {
 	}
 	for _, want := range []string{"EventsOpen", "Info", "Stop", "Logs", "LogsFollow", "DataRoot", "ImagePull", "ImageInspect", "ContainerCreate",
 		"ContainerStart", "ContainerInspect", "ContainerRestart", "ContainerRemove", "ContainerList", "ContainerPorts",
-		"NetworkEnsure", "NetworkInspect", "NetworkSubnets", "Events"} {
+		"NetworkEnsure", "NetworkInspect", "NetworkSubnets", "Events",
+		"ImagePullAuth", "VolumeCreate", "VolumeInspect", "VolumeRemove", "NetworkRemove", "ProjectNetworkEnsure", "Facts"} {
 		found := false
 		for _, c := range checked {
 			found = found || c == want

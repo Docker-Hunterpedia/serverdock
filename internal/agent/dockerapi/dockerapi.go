@@ -206,6 +206,14 @@ func (c *Client) call(ctx context.Context, timeout time.Duration, method, path s
 // never answers does not hold the caller. reqBody, if non-nil, is sent as
 // application/json.
 func (c *Client) stream(ctx context.Context, method, path string, reqBody []byte) (*http.Response, error) {
+	return c.streamWith(ctx, method, path, reqBody, nil, nil)
+}
+
+// streamWith is stream with request headers and an optional scrub for the text
+// of an error response: a registry or the daemon could echo a header value
+// back, so scrub (when set) runs on the raw error body before it is cleaned
+// into an *APIError. The headers go on this request only.
+func (c *Client) streamWith(ctx context.Context, method, path string, reqBody []byte, hdr map[string]string, scrub func(string) string) (*http.Response, error) {
 	prefix, err := c.negotiate(ctx)
 	if err != nil {
 		return nil, err
@@ -222,6 +230,9 @@ func (c *Client) stream(ctx context.Context, method, path string, reqBody []byte
 	}
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
 	}
 	hdrTimer := time.AfterFunc(c.short, cancel)
 	resp, err := c.hc.Do(req)
@@ -252,6 +263,9 @@ func (c *Client) stream(ctx context.Context, method, path string, reqBody []byte
 		bt.Stop()
 		resp.Body.Close()
 		cancel()
+		if scrub != nil {
+			body = []byte(scrub(string(body)))
+		}
 		return nil, newAPIError(path, resp.StatusCode, body)
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
@@ -400,4 +414,92 @@ func (c *Client) DataRoot(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("dockerapi: info: %w", err)
 	}
 	return v.DockerRootDir, nil
+}
+
+// HostFacts is what the control plane keeps about the Docker host (in memory):
+// the engine, its API, memory, CPUs and data root.
+type HostFacts struct {
+	Version       string // the engine's version string, cleaned and capped (never parsed here)
+	APIVersion    string // the daemon's own API version
+	MemTotal      int64  // bytes
+	NCPU          int
+	DockerRootDir string
+}
+
+// Facts reads /version and /info. It does not change what Info returns.
+func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
+	st, body, err := c.call(ctx, c.short, http.MethodGet, "/version", nil)
+	if err != nil {
+		return HostFacts{}, err
+	}
+	if err := statusErr("version", st, body, http.StatusOK); err != nil {
+		return HostFacts{}, err
+	}
+	var v struct {
+		Version    string
+		APIVersion string `json:"ApiVersion"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return HostFacts{}, fmt.Errorf("dockerapi: version: %w", err)
+	}
+	st, body, err = c.call(ctx, c.short, http.MethodGet, "/info", nil)
+	if err != nil {
+		return HostFacts{}, err
+	}
+	if err := statusErr("info", st, body, http.StatusOK); err != nil {
+		return HostFacts{}, err
+	}
+	var i struct {
+		MemTotal      int64
+		NCPU          int
+		DockerRootDir string
+	}
+	if err := json.Unmarshal(body, &i); err != nil {
+		return HostFacts{}, fmt.Errorf("dockerapi: info: %w", err)
+	}
+	return HostFacts{
+		Version:       agent.CleanText(v.Version, 64),
+		APIVersion:    agent.CleanText(v.APIVersion, 16),
+		MemTotal:      max(i.MemTotal, 0),
+		NCPU:          max(i.NCPU, 0),
+		DockerRootDir: agent.CleanText(i.DockerRootDir, 512),
+	}, nil
+}
+
+// ParseEngineVersion reads the major and minor number from the start of an
+// engine version string ("28.0.1", "28.0.0-rc.1", "25.0.3+azure"). It is
+// lenient about what follows and strict about the start: anything that does not
+// begin with digits, a dot and digits is ok=false, and the caller then makes no
+// claim about the version.
+func ParseEngineVersion(s string) (major, minor int, ok bool) {
+	num := func(s string) (n int, rest string, ok bool) {
+		i := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == 0 || i > 6 {
+			return 0, s, false
+		}
+		n, _ = strconv.Atoi(s[:i])
+		return n, s[i:], true
+	}
+	major, rest, ok := num(s)
+	if !ok || !strings.HasPrefix(rest, ".") {
+		return 0, 0, false
+	}
+	minor, _, ok = num(rest[1:])
+	if !ok {
+		return 0, 0, false
+	}
+	return major, minor, true
+}
+
+// Pre28 reports whether the engine version is known and older than 28.0.0.
+// known is false when the string is not recognised: nothing is then claimed.
+func Pre28(version string) (pre, known bool) {
+	major, _, ok := ParseEngineVersion(version)
+	if !ok {
+		return false, false
+	}
+	return major < 28, true
 }
