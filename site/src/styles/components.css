@@ -95,6 +95,7 @@
 /* Table region: scrolls sideways when it must, with a sticky first column */
 .scroll-cue { display: none; margin: 0 0 0.25rem; color: var(--muted); font-size: 0.9rem; }
 .table-region {
+	position: relative; /* contains the absolutely placed .sr-only text inside cells */
 	container-type: inline-size;
 	overflow: auto;
 	border: 1px solid var(--border);

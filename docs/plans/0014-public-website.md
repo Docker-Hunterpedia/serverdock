@@ -1321,3 +1321,43 @@ AI-written; the maintainer has not confirmed it. Fixes for review round 1 on PR 
 **Nits**: M, the check stage note is "the image and settings are checked before the new version starts". N, the order test now checks the chips and the stage list against the image. O, the dropped-requests link goes to research 05 `#zero-downtime-recording-plan-0004-exit-evidence`. P, `playwright.config.ts` has `retries: 0`; unchanged.
 
 **Local results**: `npm run check` 0 errors; `npm test` 141 passed; build, gates and `page-weight.mjs` pass (Home images 122.5 KB, 4 requests; Features 430.4 KB); full Playwright, 11 projects including WebKit: 1,939 passed, 1,537 skipped by design, 0 failed.
+
+## Step 5 record (implementer, 2026-11-29)
+
+AI-written; the maintainer has not confirmed it. Benchmarks, built on Astro 7.4.13 and Node 24.18. Reviews below are still needed.
+
+**What was built**
+- `site/src/data/benchmarks.json`: Table A (7 rows), Table B (4 rows), `notMeasured` (3 items). Each row has the plan's fields plus an `id`. `source_path` points into the repository; `primary_url` is only displayed.
+- **Gate 11** (`gateBenchmarks` in `site/scripts/gates.mjs`, `node:` built-ins, run in the build gates when `siteDir` is known): `source_path` exists inside the repo; `match_label` and `match_value` are on one line, `match_value` on token boundaries (no digit, `.` or `,` directly before or after: `hasValue`); `source_anchor` is a heading of that file (`headingSlug` and `headingAnchors`, GitHub rules: links reduced to their text, punctuation dropped, a repeated heading gets `-1`, code fences skipped); the keys are exact, ids unique, `primary_url` https, dates `YYYY-MM-DD`.
+- **Page** (`site/src/pages/benchmarks/index.astro`): Method; Table A (`#table-a`); a "Not measured yet" callout; Table B (`#table-b`). Both tables use `TableRegion` (caption, `scope`, labelled focusable region, sticky first column below 37.5rem, scroll cue). A "Not measured yet" row for each unmeasured item sits at the end of Table A so no cell is blank. Commit and date cells with no value in the source read "Not recorded in the source".
+- **Home figures**: `config.ts` now derives `IDLE_RAM_MB` (54) and `IDLE_CPU` (0.00%) from the `idle-ram` and `idle-cpu` rows, through `site/src/lib/benchmarks.ts`, so gate 11 guards them. The JSON import uses `with { type: 'json' }` because Playwright loads `config.ts` as plain ESM.
+- **Links**: the Light card's Evidence link goes to `/benchmarks/#table-b` (it quotes the research conclusion); the two chips (our CI numbers) go to `/benchmarks/#table-a`.
+- **CSS**: `.table-region { position: relative }`. The sr-only text inside cells is absolutely placed and, without a positioned region, spilled past the page edge (the structure spec caught it at 320 px). This also applies to the docs tables, which have no such text.
+- **Research 05**: the stale sentence ("They do not replace the PENDING cells above") was still there; it now reads "They are not release numbers: the release numbers are in the tables above." The one remaining PENDING (the manual VPS check) is true.
+
+**Every number on the page, with its source** (`docs/research/05-phase0-measurements.md` is "r05", `docs/research/01-coolify-dokploy.md` is "r01"; lines as of this commit)
+- Table A, idle RAM S2 live watcher **54.0 MB**: r05 l.109 (table "Footprint"), CI run 46147556661, commit `5eded76`, 2026-11-28, median of 3 (54.0, 54.8, 53.8).
+- Idle CPU **0.00%**: the same r05 line, same run.
+- Idle RAM S4 **46.5 MB**: r05 l.110, same run and commit, 2026-11-28.
+- Binary gzip -9 amd64 **20.0 MB**: r05 "Size" table; local cloud container; date 2026-11-27 (section header); the commit is not stated for it, so the cell says "Not recorded in the source".
+- SPA first-load JS **41.5 KB**: r05 "Size" table; same remarks.
+- Blue-green under load **0 non-2xx, 3 of 3 runs**: r05 "Zero-downtime recording" table (l.171), commit `d5f0327`, 2026-11-27; load 5,043 to 5,184 keep-alive and 3,214 to 3,354 new-connection requests (same line).
+- Restart outage **59 to 99 ms** (blue-green stages), stop-first gap stages about 2.4 s, 4 vCPUs, 3 runs: r05 l.134 and the outage section; commit `e76aa77`; the source gives no measurement date, so the cell says "Not recorded in the source".
+- Table B (all dated 2026-11-20): Coolify minimum **2 CPU / 2 GB** (r01 l.11); Dokploy minimum **2 GB** (r01 l.42); Dokploy app **800 to 850 MiB, about 1 GB on a fresh install** from issue #3909 (r01 l.46); research conclusion **about 0.7 to 1.2 GB** (r01 l.66), labelled "Research conclusion, not a measurement".
+- Not measured yet: a real 1 GB VPS; the arm64 build of this release; image pull buffers.
+
+**Tests**
+- `site/test/benchmarks-gate.test.mjs` (11 tests): a good row; a missing file, a path leaving the repo and a missing doc; the value on a different line from the label; a label not in the file; a missing anchor and the `-1` anchor of a repeated heading; `54.0` against `154.0`, `54.05` and `1,54.0`; `hasValue` boundaries; `headingSlug` and fences; bad shapes; and the real `benchmarks.json` against the real research files.
+- `site/e2e/benchmarks.spec.ts` (5 tests, desktop, phone and phone-320 only): table regions, captions, scopes, native table display; all rows shown and unmeasured cells say so; Home figures match Table A and Home links to `#table-a` and `#table-b`; scroll cue, sticky first column at most 41% wide and every row label still inside the region after scrolling to the far end (phone widths); no `[style]`, unique source-link names.
+- axe, structure and text-spacing specs already cover `/benchmarks/` in every project; no change.
+- Local results (macOS, Apple silicon): `npm run check` 0 errors; `npm test` 152 passed; build, gates (all ok, including 11) and page weight pass (`/benchmarks/`: HTML 3.4 KB gzip, CSS 4.2 KB, 0 images, 3 requests); `npx playwright test` with WebKit off and `CI=1` (2 workers): **1,761 passed, 1,449 skipped by design, 0 failed**, 3.3 min for the whole run; WebKit on the Benchmarks specs: 5 passed. In `mcr.microsoft.com/playwright:v1.65.1-noble` (Linux fonts): Benchmarks specs, structure and axe on desktop, phone, phone-320 and zoom-400, 46 passed, 0 failed.
+- **CI time**: not measured here. Locally the whole suite is 3.3 min on 2 workers, so a 2-way shard is about half of that plus setup, far below the 7.5-minute line; no third shard is needed on this evidence. The first CI run of the PR must confirm it.
+
+**Deviations**
+- Rows have an extra `id` field (the plan lists no id); the Home values are looked up by it.
+- The restart-outage date and the binary and SPA commits are not in the source, so they show "Not recorded in the source" rather than a guess.
+- The chips link to `#table-a`, not Table B: they quote our own numbers. Only the Light card links to `#table-b`.
+- Table A also holds the three "Not measured yet" rows besides the callout, so no cell is blank.
+- The "S2 live watcher" scenario is described as "one machine running the server, a local agent and the proxy, with the Docker watcher on" (research 05 gives the scenario and the label, not a one-line definition).
+
+**Reviews needed**: reviewer (honesty: each number against its line; the Method wording); accessibility (required: UI change, two tables, sticky column, scroll cue); footprint (CI time of both shards on the first run; no dependency, no timeout or retry change); security not required (no new input path; gate 11 reads repository files only and confines `source_path` to the repo).

@@ -544,6 +544,104 @@ export function gateStages(siteDir) {
 	return errs;
 }
 
+// ---- Gate 11: the benchmark numbers against their source lines (plan 0014 section 3.2) -----------
+
+/** GitHub's heading slug: links and emphasis reduced to their text, lowercase, punctuation dropped, spaces to "-". */
+export function headingSlug(heading) {
+	return heading
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+		.replace(/[*_`]/g, '')
+		.trim()
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}\p{M}\s-]/gu, '')
+		.replace(/\s/g, '-');
+}
+
+/** The anchors a Markdown file's headings produce (a repeated heading gets -1, -2, ...). Code fences are skipped. */
+export function headingAnchors(text) {
+	const seen = new Map();
+	const out = new Set();
+	let fence = false;
+	for (const line of text.split('\n')) {
+		if (/^\s{0,3}(```|~~~)/.test(line)) fence = !fence;
+		if (fence) continue;
+		const m = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+		if (!m) continue;
+		const base = headingSlug(m[1]);
+		const n = seen.get(base) ?? 0;
+		seen.set(base, n + 1);
+		out.add(n === 0 ? base : `${base}-${n}`);
+	}
+	return out;
+}
+
+/** True when `value` occurs in `line` on token boundaries: no digit, "." or "," directly before or after it. */
+export function hasValue(line, value) {
+	if (value === '') return false;
+	for (let i = line.indexOf(value); i >= 0; i = line.indexOf(value, i + 1)) {
+		const before = line[i - 1] ?? '';
+		const after = line[i + value.length] ?? '';
+		if (!/[0-9.,]/.test(before) && !/[0-9.,]/.test(after)) return true;
+	}
+	return false;
+}
+
+const BENCH_KEYS = ['id', 'label', 'value', 'match_label', 'match_value', 'source_path', 'source_anchor', 'primary_url', 'environment', 'commit', 'date'];
+
+/**
+ * site/src/data/benchmarks.json: every row with a value needs its source file, the label and the value on one
+ * line of it (value on token boundaries), and a heading anchor. `source_path` is read from the repository
+ * only; `primary_url` is displayed, never checked.
+ */
+export function gateBenchmarks(siteDir) {
+	const errs = [];
+	const path = join(siteDir, 'src', 'data', 'benchmarks.json');
+	if (!existsSync(path)) return ['src/data/benchmarks.json is missing'];
+	const data = readJson(path, errs, 'benchmarks.json');
+	if (!data) return errs;
+	const root = resolve(siteDir, '..');
+	const cache = new Map();
+	const ids = new Set();
+	const str = (v) => typeof v === 'string' && v.trim() !== '';
+	for (const t of ['tableA', 'tableB']) {
+		if (!Array.isArray(data[t]) || data[t].length === 0) {
+			errs.push(`benchmarks.json: ${t} must be a non-empty list`);
+			continue;
+		}
+		for (const row of data[t]) {
+			const who = `benchmarks.json ${t} ${row?.id ?? '?'}`;
+			if (!exactKeys(row, BENCH_KEYS)) {
+				errs.push(`${who}: the keys must be exactly ${BENCH_KEYS.join(', ')}`);
+				continue;
+			}
+			if (ids.has(row.id)) errs.push(`${who}: duplicate id`);
+			ids.add(row.id);
+			for (const k of ['id', 'label', 'value', 'match_label', 'match_value', 'source_path', 'source_anchor', 'primary_url', 'environment']) {
+				if (!str(row[k])) errs.push(`${who}: ${k} must be a non-empty string`);
+			}
+			for (const k of ['commit', 'date']) if (row[k] !== null && !str(row[k])) errs.push(`${who}: ${k} must be a string or null`);
+			if (str(row.date) && !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) errs.push(`${who}: date must be YYYY-MM-DD`);
+			if (str(row.primary_url) && !/^https:\/\//.test(row.primary_url)) errs.push(`${who}: primary_url must be https`);
+			if (!str(row.source_path) || !str(row.match_label) || !str(row.match_value) || !str(row.source_anchor)) continue;
+			const file = resolve(root, row.source_path);
+			if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
+				errs.push(`${who}: source_path ${row.source_path} does not exist in the repository`);
+				continue;
+			}
+			if (!cache.has(file)) cache.set(file, read(file));
+			const text = cache.get(file);
+			const lines = text.split('\n').filter((l) => l.includes(row.match_label));
+			if (lines.length === 0) errs.push(`${who}: match_label is not in ${row.source_path}`);
+			else if (!lines.some((l) => hasValue(l, row.match_value))) errs.push(`${who}: match_value is not on a line with match_label in ${row.source_path}`);
+			if (!headingAnchors(text).has(row.source_anchor)) errs.push(`${who}: no heading in ${row.source_path} gives the anchor #${row.source_anchor}`);
+		}
+	}
+	if (!Array.isArray(data.notMeasured) || !data.notMeasured.every((r) => exactKeys(r, ['id', 'label', 'why']) && str(r.label) && str(r.why))) {
+		errs.push('benchmarks.json: notMeasured must be a list of { id, label, why }');
+	}
+	return errs;
+}
+
 /** Run gates; returns { name, errs }[] . `expectedDocs` is the allowlist of doc slugs. */
 export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], expectedRoots = [], allowErrs = [], siteDir } = {}) {
 	const out = [
@@ -560,6 +658,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 		if (siteDir) {
 			out.push(['10 screens', gateScreens(siteDir, dist)]);
 			out.push(['10 stages', gateStages(siteDir)]);
+			out.push(['11 benchmarks', gateBenchmarks(siteDir)]);
 		}
 	}
 	return out.map(([name, errs]) => ({ name, errs }));

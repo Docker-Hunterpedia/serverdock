@@ -179,7 +179,7 @@ Scenarios 5 to 8 (`bench/run.sh`) **run locally and are not part of the CI bench
 
 ### Earlier figures (not release numbers)
 
-For orientation only, from plan 0004 and measured on a cloud container, not on the CI runner or a 1 GB VPS: full S2 live watcher 54.9 MB (step 10, commit `6b79e71`); full S4 46.9 to 47.6 MB, VmHWM 50.3 MB (steps 10 to 14); binary 19.96 MB gzip and first-load JS 41.5 KB (step 14). They do not replace the PENDING cells above.
+For orientation only, from plan 0004 and measured on a cloud container, not on the CI runner or a 1 GB VPS: full S2 live watcher 54.9 MB (step 10, commit `6b79e71`); full S4 46.9 to 47.6 MB, VmHWM 50.3 MB (steps 10 to 14); binary 19.96 MB gzip and first-load JS 41.5 KB (step 14). They are not release numbers: the release numbers are in the tables above.
 
 ### Manual 1 GB VPS check (plan 0004 test plan; informational, Q6 still open)
 
