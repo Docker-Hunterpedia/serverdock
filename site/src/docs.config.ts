@@ -1,0 +1,29 @@
+// The docs allowlist (plan 0014 section 3.3). THIS FILE IS CODE-OWNED. A repo file is
+// published on the site only if a pattern here matches it; everything else stays
+// unpublished and is linked on GitHub instead. A build gate (scripts/gates.mjs, gate 6)
+// checks that the built /docs/<slug>/ routes equal what these patterns expand to.
+//
+// Symlinks are refused by design: a listed file, or a folder on its path, that is a symlink
+// fails the build (here, in gate 6, and again when the doc is loaded), because it could publish
+// a file from outside this list or outside the repo.
+//
+// Patterns are relative to the repo root. A "*" is allowed in the last path segment only.
+// Keep this file plain data (no type annotations, no imports): scripts/gates.mjs reads it
+// with Node directly, and the Astro content collection reads it through Vite.
+export const DOC_PATTERNS = [
+	'docs/vision.md',
+	'docs/features.md',
+	'docs/architecture.md',
+	'docs/roadmap.md',
+	'docs/security.md',
+	'docs/ui.md',
+	'docs/decisions/*.md', // every ADR is public, on purpose
+	'SECURITY.md',
+	'CONTRIBUTING.md',
+];
+
+// The root files are published at their own routes, not under /docs/.
+export const ROOT_ROUTES = {
+	'SECURITY.md': '/security/',
+	'CONTRIBUTING.md': '/contributing/',
+};

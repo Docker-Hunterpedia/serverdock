@@ -1,6 +1,6 @@
 # Contributing to ServerDock
 
-Thanks for your interest. ServerDock is in **Phase 0 (foundations)**: there is no code yet, only the plan. See the [roadmap](docs/roadmap.md).
+Thanks for your interest. ServerDock is **pre-release, in Phase 1**: deploying from an image is built and tested, and there is no install script yet. See the [roadmap](docs/roadmap.md).
 
 ## Before you start
 

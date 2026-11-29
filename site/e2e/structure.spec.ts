@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { sitePaths } from './pages';
+import { runsIn, sitePaths } from './pages';
 
 const TARGETS = [
 	'.site-header a', '.site-header summary', '.pill', '.chip', '.site-footer a', '.docs-nav a', '.docs-nav summary',
@@ -8,6 +8,10 @@ const TARGETS = [
 
 for (const path of sitePaths()) {
 	test.describe(path, () => {
+		test.beforeEach(({}, info) => {
+			test.skip(!runsIn(path, info.project.name), 'reduced matrix for generated doc pages');
+		});
+
 		test('skip link is the first tab stop and moves focus to main', async ({ page, browserName }) => {
 			test.skip(browserName === 'webkit' && process.platform === 'darwin', 'WebKit on macOS does not Tab to links by default (Safari needs Option+Tab)');
 			await page.goto(path);
@@ -57,7 +61,9 @@ for (const path of sitePaths()) {
 			await page.goto(path);
 			const navs = await page.$$eval('nav', (ns) => ns.filter((n) => n.getClientRects().length > 0).map((n) => n.getAttribute('aria-label')));
 			expect(new Set(navs).size, `visible navs ${navs}`).toBe(navs.length);
-			const links = await page.$$eval('a:not(.skip-link)', (as) => as.filter((a) => a.getClientRects().length > 0).map((a) => [a.textContent!.replace(/\s+/g, ' ').trim(), (a as HTMLAnchorElement).getAttribute('href')]));
+			// The rule covers the site's own links. Links inside a rendered doc (.doc) are the doc's prose,
+			// which repeats a file name for different anchors ("security.md"); they follow the in-context rule.
+			const links = await page.$$eval('a:not(.skip-link)', (as) => as.filter((a) => a.getClientRects().length > 0 && !a.closest('.doc')).map((a) => [a.textContent!.replace(/\s+/g, ' ').trim(), (a as HTMLAnchorElement).getAttribute('href')]));
 			const byName = new Map<string, Set<string>>();
 			for (const [name, href] of links) byName.set(name!, (byName.get(name!) ?? new Set()).add(href!));
 			for (const [name, hrefs] of byName) expect(hrefs.size, `link name "${name}" is used for ${[...hrefs]}`).toBe(1);

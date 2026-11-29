@@ -14,10 +14,12 @@ interface Props {
 	noindex?: boolean;
 	/** Use the docs layout: the sidebar slot comes before <main> in the DOM. */
 	docs?: boolean;
+	/** Path of the page this one duplicates; its canonical link points there. */
+	canonicalPath?: string;
 }
-const { title, description, path, noindex = false, docs = false } = Astro.props;
+const { title, description, path, noindex = false, docs = false, canonicalPath = path } = Astro.props;
 const fullTitle = `${title} · ServerDock`;
-const canonical = SITE + path;
+const canonical = SITE + canonicalPath;
 ---
 
 <!doctype html>

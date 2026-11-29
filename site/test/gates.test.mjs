@@ -134,6 +134,35 @@ test('gate 6: docs routes must equal the allowlist, nested and flat included', (
 	withDist({ ...files, 'docs/research.html': page('r') }, (d) => assert.ok(gateDocsRoutes(d, ['vision']).some((e) => /not a directory route/.test(e))));
 });
 
+test('gate 6: a root file in the allowlist must be built at its own route, and a doc page cannot hide behind one', () => {
+	withDist({ 'security/index.html': page('s') }, (d) => {
+		assert.deepEqual(gateDocsRoutes(d, [], ['/security/']), []);
+		assert.deepEqual(gateDocsRoutes(d, [], ['/security/', '/contributing/']), ['/contributing/ is in the allowlist but not built']);
+	});
+	// a surprise route under /docs/ fails even when the allowlisted root routes are all present
+	withDist({ 'docs/index.html': page('i'), 'docs/secret/index.html': page('x'), 'security/index.html': page('s') }, (d) =>
+		assert.deepEqual(gateDocsRoutes(d, [], ['/security/']), ['docs/secret/ is published but not in the allowlist']));
+});
+
+test('gate 6 in runGates: allowlist errors and route errors both fail it, and a good dist passes', () => {
+	withDist({ 'docs/index.html': page('i'), 'docs/vision/index.html': page('v') }, (d) => {
+		const g6 = (o) => runGates(d, { now: NOW, ...o }).find((g) => g.name.startsWith('6'));
+		assert.deepEqual(g6({ expectedDocs: ['vision'] }).errs, []);
+		assert.equal(g6({ expectedDocs: [] }).errs.length, 1);
+		assert.deepEqual(g6({ expectedDocs: ['vision'], allowErrs: ['docs.config.ts: bad'] }).errs, ['docs.config.ts: bad']);
+	});
+});
+
+test('gate 6 in the CLI: fails when src/docs.config.ts and the dist disagree, passes on the real build', () => {
+	const r = spawnSync(process.execPath, [script, '--dist-only', goodDist()], { encoding: 'utf8' });
+	assert.equal(r.status, 0, r.stdout); // --dist-only never reads the allowlist
+	withDist({}, (d) => {
+		const out = spawnSync(process.execPath, [script, d], { encoding: 'utf8' });
+		assert.equal(out.status, 1);
+		assert.match(out.stdout, /FAIL gate 6 docs routes[\s\S]*is in the allowlist but not built/);
+	});
+});
+
 test('gate 7: broken file, broken anchor, anchor on another page, and escapes', () => {
 	withDist({ 'index.html': page('<a href="/nope/">x</a>') }, (d) => assert.equal(gateLinks(d).length, 1));
 	withDist({ 'index.html': page('<a href="#missing">x</a>') }, (d) => assert.equal(gateLinks(d).length, 1));
@@ -155,7 +184,8 @@ test('CLI: exit code 0 on a good dist, 1 on a bad one, 2 on usage errors', () =>
 	const d = goodDist();
 	const bad = goodDist({ '_worker.js': 'x' });
 	try {
-		assert.equal(spawnSync('node', [script, d]).status, 0);
+		// the full run also checks gate 6 against the real allowlist, so a toy dist passes with --dist-only only
+		assert.equal(spawnSync('node', [script, '--dist-only', d]).status, 0);
 		const r = spawnSync('node', [script, bad]);
 		assert.equal(r.status, 1);
 		assert.match(r.stdout.toString(), /FAIL gate 4/);

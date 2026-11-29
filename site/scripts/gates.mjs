@@ -6,9 +6,9 @@
 // --dist-only runs gates 1-5 (what the deploy job re-checks). Without it, gates
 // 6 and 7 also run. Exit 0 when every gate passes, 1 otherwise. Output names
 // files and gates only, never file contents.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DAY = 86400000;
 const MIN_EXPIRY_DAYS = 30;
@@ -174,10 +174,67 @@ export function gateNoStyleguide(dist) {
 	return existsSync(join(dist, 'styleguide')) ? ['styleguide/ must not exist in a production build'] : [];
 }
 
-/** Gate 6: every HTML file under dist/docs is <slug>/index.html, and the slugs equal the allowlist. */
-export function gateDocsRoutes(dist, expected) {
-	const base = join(dist, 'docs');
+/**
+ * Expand docs.config.ts patterns to repo files. This is a second, independent implementation
+ * (the build uses src/lib/docs.mjs), so a bug in one cannot hide a published file from gate 6.
+ * Only an exact path or a "*" in the last segment is allowed; a pattern that matches nothing is an error.
+ */
+export function expandAllowlist(repoRoot, patterns) {
+	const files = new Set();
 	const errs = [];
+	for (const p of patterns) {
+		if (typeof p !== 'string' || p.startsWith('/') || p.split('/').includes('..') || /[?[\]{}!]/.test(p) || p.slice(0, p.lastIndexOf('/') + 1).includes('*')) {
+			errs.push(`docs.config.ts: unsupported pattern ${JSON.stringify(p)}`);
+			continue;
+		}
+		const at = p.lastIndexOf('/');
+		const dir = at < 0 ? '' : p.slice(0, at);
+		const last = p.slice(at + 1);
+		const before = files.size;
+		const errsBefore = errs.length;
+		const abs = join(repoRoot, dir);
+		// Symlinks are refused: neither the file nor any folder above it may be one.
+		const link = (rel) => { try { return lstatSync(join(repoRoot, rel)).isSymbolicLink(); } catch { return false; } };
+		const parts = dir ? dir.split('/') : [];
+		const badDir = parts.map((_, i) => parts.slice(0, i + 1).join('/')).find(link);
+		if (badDir) {
+			errs.push(`docs.config.ts: "${badDir}" is a symlink; symlinks are refused`);
+			continue;
+		}
+		const take = (rel) => {
+			if (link(rel)) errs.push(`docs.config.ts: "${rel}" is a symlink; symlinks are refused`);
+			else if (lstatSync(join(repoRoot, rel)).isFile()) files.add(rel);
+			else errs.push(`docs.config.ts: "${rel}" is not a regular file`);
+		};
+		if (!last.includes('*')) {
+			if (existsSync(join(abs, last)) || link(p)) take(p);
+		} else if (existsSync(abs)) {
+			const re = new RegExp('^' + last.split('*').map((x) => x.replace(/[.+^$()|\\]/g, '\\$&')).join('[^/]*') + '$');
+			for (const e of readdirSync(abs, { withFileTypes: true })) if (re.test(e.name)) take(dir ? `${dir}/${e.name}` : e.name);
+		}
+		if (errs.length > errsBefore) continue;
+		if (files.size === before) errs.push(`docs.config.ts: pattern "${p}" matches no file`);
+	}
+	return { files: [...files].sort(), errs };
+}
+
+/** The /docs/<slug> slugs and the root routes the allowlisted files must produce. */
+export function expectedRoutes(files, rootRoutes) {
+	const slugs = [];
+	const roots = [];
+	const errs = [];
+	for (const f of files) {
+		if (rootRoutes[f]) roots.push(rootRoutes[f]);
+		else if (/^docs\/.+\.md$/.test(f)) slugs.push(f.slice('docs/'.length, -'.md'.length));
+		else errs.push(`${f} is allowlisted but has no route (not docs/*.md and not in ROOT_ROUTES)`);
+	}
+	return { slugs: slugs.sort(), roots: roots.sort(), errs };
+}
+
+/** Gate 6: every HTML file under dist/docs is <slug>/index.html, and the slugs equal the allowlist. */
+export function gateDocsRoutes(dist, expected, roots = []) {
+	const base = join(dist, 'docs');
+	const errs = roots.filter((r) => !existsSync(join(dist, r, 'index.html'))).map((r) => `${r} is in the allowlist but not built`);
 	const got = [];
 	for (const f of walk(base)) {
 		if (!/\.html?$/i.test(f)) continue;
@@ -488,7 +545,7 @@ export function gateStages(siteDir) {
 }
 
 /** Run gates; returns { name, errs }[] . `expectedDocs` is the allowlist of doc slugs. */
-export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], siteDir } = {}) {
+export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], expectedRoots = [], allowErrs = [], siteDir } = {}) {
 	const out = [
 		['1 no inline code', gateNoInlineCode(dist)],
 		['2 _headers', gateHeaders(dist)],
@@ -498,7 +555,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 		['5 screenshot files', gateScreenFiles(dist)],
 	];
 	if (!distOnly) {
-		out.push(['6 docs routes', gateDocsRoutes(dist, expectedDocs)]);
+		out.push(['6 docs routes', [...allowErrs, ...gateDocsRoutes(dist, expectedDocs, expectedRoots)]]);
 		out.push(['7 links', gateLinks(dist)]);
 		if (siteDir) {
 			out.push(['10 screens', gateScreens(siteDir, dist)]);
@@ -521,15 +578,25 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
 		console.error(`gates: ${paths[0]} is not a directory`);
 		process.exit(2);
 	}
-	// Step 3 supplies the real allowlist (site/src/docs.config.ts). Until then it is empty,
-	// and the file's arrival without gate support fails closed.
-	const cfg = fileURLToPath(new URL('../src/docs.config.ts', import.meta.url));
-	if (!distOnly && existsSync(cfg)) {
-		console.error('gates: src/docs.config.ts exists but gate 6 cannot expand it yet; wire the allowlist into gates.mjs');
-		process.exit(1);
+	const siteDir = fileURLToPath(new URL('..', import.meta.url));
+	// Gate 6 reads the allowlist (src/docs.config.ts, plain data) and expands it itself.
+	let expectedDocs = [];
+	let expectedRoots = [];
+	let allowErrs = [];
+	if (!distOnly) {
+		try {
+			const cfg = await import(pathToFileURL(join(siteDir, 'src', 'docs.config.ts')).href);
+			const ex = expandAllowlist(resolve(siteDir, '..'), cfg.DOC_PATTERNS);
+			const r = expectedRoutes(ex.files, cfg.ROOT_ROUTES ?? {});
+			expectedDocs = r.slugs;
+			expectedRoots = r.roots;
+			allowErrs = [...ex.errs, ...r.errs];
+		} catch (e) {
+			allowErrs = [`cannot read src/docs.config.ts: ${e.message}`];
+		}
 	}
 	let failed = 0;
-	for (const g of runGates(dist, { distOnly, siteDir: fileURLToPath(new URL('..', import.meta.url)) })) {
+	for (const g of runGates(dist, { distOnly, siteDir, expectedDocs, expectedRoots, allowErrs })) {
 		if (g.errs.length === 0) console.log(`ok   gate ${g.name}`);
 		else {
 			failed++;

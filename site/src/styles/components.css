@@ -150,7 +150,7 @@ pre code { overflow-wrap: normal; }
 .token.deleted { color: var(--prism-deleted); }
 .token.selector { color: var(--prism-selector); }
 .token.attr-name { color: var(--prism-attr-name); }
-.token.string { color: var(--prism-string); }
+.token.string, .token.inter-arrow-label { color: var(--prism-string); } /* inter-arrow-label: Prism's mermaid grammar */
 .token.char { color: var(--prism-char); }
 .token.builtin { color: var(--prism-builtin); }
 .token.inserted { color: var(--prism-inserted); }
@@ -212,3 +212,76 @@ pre code { overflow-wrap: normal; }
 	.stages .dot { border: 1px solid CanvasText; }
 	.meter .fill { stroke: CanvasText; stroke-width: 1; }
 }
+
+/* Docs pages (plan 0014 step 3): the rendered Markdown, its meta line, and the docs index */
+.doc-meta { list-style: none; margin: 0 0 1rem; padding: 0; color: var(--muted); font-size: 0.9rem; }
+.doc-meta li { margin: 0; }
+.doc-meta a.source, .doc-meta a.edit {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+	padding-inline: 0.25rem;
+	overflow-wrap: anywhere;
+}
+.doc { min-width: 0; overflow-wrap: break-word; }
+.doc > :first-child { margin-block-start: 0; }
+.doc h2 { margin-block-start: 2rem; }
+.doc h3, .doc h4 { margin-block-start: 1.5rem; }
+.doc blockquote { margin-inline: 0; padding: 0.1rem 1rem; border-inline-start: 0.25rem solid var(--border); background: var(--bg2); }
+.doc hr { border: 0; border-block-start: 1px solid var(--border); margin-block: 2rem; }
+.doc img { height: auto; }
+.doc li > p { margin-block: 0.25rem; }
+.doc li { margin-block: 0.15rem; }
+.doc li:has(> .task-mark), .doc li:has(> .sr-only + .task-mark) { list-style: none; margin-inline-start: -1.25rem; }
+.doc pre { max-width: 100%; }
+.doc table { font-size: 0.95rem; }
+.doc .table-region { margin-block-start: 0.25rem; }
+.doc-list { list-style: none; padding: 0; margin-block: 0.5rem 1.5rem; }
+.doc-list li { margin-block: 0.25rem; }
+.doc-list li > a { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 700; }
+.doc-list p { margin: 0 0 0.5rem; color: var(--muted); max-width: 60ch; }
+
+/* A task-list mark: a hidden word for screen readers (in the HTML) plus a drawn tick or circle */
+.task-mark {
+	display: inline-grid;
+	place-items: center;
+	inline-size: 1.15em;
+	block-size: 1.15em;
+	margin-inline-end: 0.5em;
+	border: 1px solid var(--border);
+	border-radius: 50%;
+	font-size: 0.8em;
+	line-height: 1;
+	vertical-align: 0.05em;
+}
+.task-done { background: var(--accent-text); border-color: var(--accent-text); color: var(--bg); }
+.task-done::before { content: "\2713"; content: "\2713" / ""; font-weight: 800; }
+@media (forced-colors: active) {
+	.task-done { background: Highlight; color: HighlightText; border-color: CanvasText; }
+}
+@media print {
+	.task-mark { print-color-adjust: exact; -webkit-print-color-adjust: exact; border-color: CanvasText; }
+}
+
+/* The roadmap chart: a drawing on its own solid light panel in both themes */
+.chart { margin: 1rem 0; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--card); overflow: hidden; }
+.chart img { display: block; width: 100%; height: auto; background: #ffffff; }
+.chart figcaption, .chart p { margin: 0; padding: 0.5rem 0.75rem; }
+.chart figcaption { color: var(--text); font-size: 0.9rem; border-block-start: 1px solid var(--border); }
+.chart p { font-size: 0.9rem; overflow-wrap: anywhere; }
+@media (forced-colors: active) { .chart { border: 1px solid CanvasText; } }
+
+/* The status block on the roadmap */
+.status-list { display: grid; gap: 0.5rem; margin: 1rem 0; }
+.status-list > div { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 0.25rem 1rem; }
+.status-list dt { font-weight: 700; }
+.status-list dd { margin: 0; }
+@media (max-width: 37.49rem) { .status-list > div { grid-template-columns: minmax(0, 1fr); } }
+.milestones { padding-inline-start: 0; list-style: none; display: grid; gap: 0.25rem; }
+.milestones b { display: inline-block; min-width: 3rem; color: var(--accent-text); }
+.note { color: var(--muted); }
+
+/* Links that leave the site for GitHub: a visible arrow (generated, so it is not read; the hidden words say "on GitHub") */
+.ext::after { content: "\2197"; content: "\2197" / ""; margin-inline-start: 0.15em; font-size: 0.85em; }
+.doc ul[role="list"]:has(> li > .task-mark) { list-style: none; padding-inline-start: 1.25rem; }
+.table-region caption.sr-only { padding: 0; }

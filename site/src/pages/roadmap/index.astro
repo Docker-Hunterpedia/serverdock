@@ -1,8 +1,32 @@
 ---
 import Base from '../../layouts/Base.astro';
+import DocBody from '../../components/DocBody.astro';
+import { loadDoc } from '../../lib/load-doc';
+import { DONE, NEXT, STATUS } from '../../lib/status';
+
+const doc = await loadDoc('docs/roadmap');
+const asOf = new Date(`${STATUS.as_of}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 ---
 
-<Base title="Roadmap" description="Roadmap page of the ServerDock site. Its content is added in a later step." path="/roadmap/">
-	<h1 id="status">Roadmap</h1>
-	<p>This page is a placeholder. Its content arrives in a later step of plan 0014.</p>
+<Base title="Roadmap" description={`Project status of ServerDock: ${STATUS.stage}, ${STATUS.phase}. ${DONE.length} milestones are done; there is no install script yet (the early usable version arrives with ${STATUS.early_usable}).`} path="/roadmap/">
+	<h1>Roadmap</h1>
+	<section aria-labelledby="status">
+		<h2 id="status">Project status</h2>
+		<dl class="status-list">
+			<div><dt>Stage</dt><dd>{STATUS.stage}</dd></div>
+			<div><dt>Phase</dt><dd>{STATUS.phase}: {STATUS.phase_title}</dd></div>
+			<div><dt>Install script</dt><dd>{STATUS.install_script[0].toUpperCase() + STATUS.install_script.slice(1)}. The early usable version arrives with {STATUS.early_usable}.</dd></div>
+			<div><dt>As of</dt><dd><time datetime={STATUS.as_of}>{asOf}</time></dd></div>
+		</dl>
+		<h3>Done</h3>
+		<ol class="milestones" role="list">
+			{DONE.map((m) => <li><b>{m.id}</b> {m.title}</li>)}
+		</ol>
+		<h3>Next, in order</h3>
+		<ol class="milestones" role="list">
+			{NEXT.map((m) => <li><b>{m.id}</b> {m.title}{m.id === STATUS.early_usable && <> <span class="note">(the early usable version)</span></>}</li>)}
+		</ol>
+		<p class="note">Milestone states come from <a href="/docs/roadmap/">docs/roadmap.md</a>. Nothing is shown as done before its milestone closes. The full checklist follows.</p>
+	</section>
+	<DocBody doc={doc} noHeading />
 </Base>

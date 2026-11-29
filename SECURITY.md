@@ -15,7 +15,7 @@ Include what you found, how to reproduce it, the affected version, and its impac
 
 ## Supported versions
 
-ServerDock is in the planning stage and has no releases yet. Once releases begin, the latest minor release gets security fixes.
+ServerDock is pre-release (Phase 1) and has no releases yet. Once releases begin, the latest minor release gets security fixes.
 
 ## Scope
 
