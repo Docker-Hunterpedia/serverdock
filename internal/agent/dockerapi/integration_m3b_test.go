@@ -279,6 +279,8 @@ func TestIntegrationInternalNetworkAndTwoNetworkCreate(t *testing.T) {
 	// --dns-search . : on an internal network Docker's resolver has no upstream, so a
 	// search-qualified name (peer.<host search domain>) is SERVFAIL, and busybox
 	// nslookup gives up on it. See TestIntegrationRecordInternalNetworkDNSSearchDomain.
+	// The client here is internal-only. The step 9 real-path test (TestServicesResolveEachOtherByName)
+	// must NOT use --dns-search .: it uses a client on both networks, on a host with a search domain.
 	lookup := docker(t, "run", "--rm", "--dns-search", ".", "--network", proj.Name, "--label", "serverdock.instance="+r.inst, "busybox:1", "nslookup", "peer")
 	if !strings.Contains(lookup, peerIP) {
 		t.Fatalf("a container on the project network does not resolve the alias to %s:\n%s", peerIP, lookup)
