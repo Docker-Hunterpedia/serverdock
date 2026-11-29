@@ -67,10 +67,12 @@ A 1 GB VPS check is not relevant: nothing runs on the user's server.
 | D8 | Email Obfuscation is off for this hostname: no `/cdn-cgi/l/email-protection` rewriting of any address on the page | curl, view source | | | |
 | D9 | Ordering: two quick pushes to `main` that each touch `site/` both build; their deploys run one after the other in `site-deploy-main`; at the end the newer commit is live (the deployment's commit hash matches) | GitHub Actions, Cloudflare dashboard | | | |
 | D10 | Ordering: a site push followed by a non-site push to `main` still deploys the site change | GitHub Actions | | | |
-| D11 | A failing `e2e` shard (or a WebKit failure on `main`) stops the deploy: the `deploy` job is skipped, and the last good version stays live | GitHub Actions (for example a throwaway branch run through `workflow_dispatch` does not deploy; use a deliberate failing commit on a test repository fork) | | | |
+| D11 | A failing `e2e` shard (or a WebKit failure) stops the deploy: on a fork's `main`, push a deliberately failing commit; `deploy` is expected to be skipped and the last good version stays live. (A `workflow_dispatch` on another branch never deploys, so it cannot test this.) | GitHub Actions, fork | | | |
 | D12 | `workflow_dispatch` on a branch other than `main` builds and does not deploy | GitHub Actions | | | |
 | D13 | The deploy job's step summary reads "deployed ..." after a good run, and "deploy failed ..." after a failed one | GitHub Actions | | | |
 | D14 | The README site link opens the live site | Browser | | | |
+
+**Rule:** redeploy only by `workflow_dispatch` on `main`, never by re-running an old run. Re-running an old `main` run within the 7-day artifact retention redeploys that old build and rolls the site back.
 
 ## Results
 

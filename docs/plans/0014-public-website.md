@@ -1148,7 +1148,7 @@ All four reviewers approved Revision 3 (`94a0493`). These NITs from their approv
 ## Step 6 inventory and maintainer decisions (2026-11-28)
 
 - **Inventory (read-only, via the Cloudflare API).** The `oday-bakkour.com` zone is in the account that also serves other live Pages sites (two marketing sites and a set of admin redirects; all Git-connected or Direct Upload, none with storage bindings). `serverdock.oday-bakkour.com` has no DNS record yet. Zone settings: Bot Fight Mode off, JavaScript detections on, Rocket Loader off, Email Obfuscation on.
-- **Account (Q3): the maintainer chose the same account as the zone**, knowing that a Pages:Edit token can deploy to and change those other Pages projects. Recorded as an accepted risk. The required controls from section 5 all apply: the deploy job as specified (isolated wrangler lockfile, step-scoped token, `permissions: {}`), a 90-day token expiry, the `production` environment limited to `main` with no tag rules, and the `main` ruleset assumption verified at step 6. A required reviewer on the environment is recommended.
+- **Account (Q3): the maintainer chose the same account as the zone**, knowing that a Pages:Edit token can deploy to and change those other Pages projects. Recorded as an accepted risk. The required controls from section 5 all apply: the deploy job as specified (isolated wrangler lockfile, step-scoped token, `permissions: {}`), a 90-day token expiry, the `production` environment limited to `main` with no tag rules, and the `main` ruleset assumption verified at step 6. **Decision: no required reviewer (maintainer, 2026-11-29).** The environment has `can_admins_bypass: true`. The `main` ruleset and CODEOWNERS are not controls today (see "Step 6 review fixes").
 - **JavaScript detections (Q5): the maintainer chose to leave it on** for the zone. Its injected script is blocked by the site's CSP; the launch check records the resulting console message as a known, harmless exception rather than failing. Email Obfuscation is turned off for the ServerDock hostname only by the Configuration Rule.
 - **Token handling.** The maintainer creates the API token and stores it as the GitHub secret by hand; the assistant creates the Pages project, the custom domain, DNS and the Configuration Rule through the API, and writes the deploy job.
 
@@ -1417,6 +1417,26 @@ AI-written; the maintainer has not confirmed it. This is the repo side only. Eve
 - Whether `actions/download-artifact` works with no `GITHUB_TOKEN` permissions (it uses the runtime token and should).
 - The first successful `wrangler pages deploy`: that Pages Write alone is enough, the Direct Upload limits, the `_headers` host patterns working on Pages (the `noindex` rules), and a deployment commit hash that matches.
 - Every row D1 to D14, and the manual rows 1 to 23.
-- The `main` ruleset assumption, and a required reviewer on the `production` environment (recommended).
+- The `main` ruleset assumption: it is false in practice (see "Step 6 review fixes"). Required reviewer on the `production` environment: **Decision: no required reviewer (maintainer, 2026-11-29).**
 - The Pages project, custom domain, DNS and Configuration Rule (created by the maintainer's assistant through the API, outside this PR).
 - The AI-written Obsidian note (outside the repo).
+
+### Step 6 review fixes (implementer, 2026-11-29)
+
+AI-written; the maintainer has not confirmed it. Round 1: security and reviewer both said REVISE; the deploy job's YAML was judged sound.
+
+**Tests (`site/test/deploy-workflow.test.mjs`, now 11 tests; `npm test` 167 pass).** Each mutation was applied to `site.yml` and made exactly one test fail (before the fix, the three e2e/`if` mutations passed):
+- T1 the `if` is matched as the whole line and must contain no `always`, `cancelled`, `failure` or `success`. Mutations `&& !cancelled()` and `|| always()`: fail.
+- T2 no `continue-on-error` in `build` or `e2e`, and `SITE_E2E_SKIP_WEBKIT` is exactly `${{ github.event_name == 'pull_request' && '1' || '' }}`. Mutations: `continue-on-error: true` on `e2e`, on `build`, and the skip set to always `1`: all fail.
+- T3 the text before `jobs:` (comments stripped) and every job before `deploy` may not mention `CLOUDFLARE`, `WRANGLER`, `secrets.` or `vars.`. Mutation: `CLOUDFLARE_ACCOUNT_ID` in the workflow `env`: fails.
+- T4 the deploy job's `node-version` equals `site/.nvmrc` trimmed. Mutation `24.17.0`: fails.
+
+**Security**
+- **S1 (option chosen: the empty working folder).** Wrangler now runs from a new folder `$RUNNER_TEMP/wrangler-cwd` by `$GITHUB_WORKSPACE/site/deploy/node_modules/.bin/wrangler`, so it cannot read `functions/`, `wrangler.toml` or `.npmrc` from `site/deploy`. Checked locally from an empty folder with a placeholder token and account id: wrangler 4.162.0 starts and reaches the Cloudflare API. `npm ci` still reads a project `.npmrc` in `site/deploy`; npm has no switch to ignore it. That step has no token and runs with `--ignore-scripts`, and a new test requires that `site/deploy` contain only `package.json` and `package-lock.json`, so such a file fails the build job's `npm test`. CODEOWNERS covers `site/deploy/` but is not a control today (D1 below).
+- S2 `cooldown: { default-days: 14 }` on the `/site` and `/site/deploy` npm entries of `dependabot.yml` (key `cooldown.default-days`, per GitHub's dependabot options reference; it applies to version updates, not to security updates).
+- S3 the "failed" summary runs on `failure() || cancelled()` (tested).
+
+**Docs**
+- D1 **Ruleset reality.** `Docker-Hunterpedia` is the only collaborator and an admin. One account cannot approve its own PR, so every merge to `main` uses the admin bypass; CODEOWNERS and the ruleset block nothing today and are not counted as controls. Known gap: whoever controls that account can change `site.yml` or `site/deploy/` and so reach the token. Recommended fix: an agent-only fine-grained token without admin or Workflows permission. **Pending: a maintainer decision.** Recorded in ADR 0013.
+- D2 Required reviewer: "Decision: no required reviewer (maintainer, 2026-11-29)", replaced in the ADR and in this plan (Step 6 inventory and the PENDING list); the environment has `can_admins_bypass: true`. Controls that hold: the narrow token, a single step, the isolated lockfile, the `main`-only branch policy, the 90-day expiry, the gates before the token.
+- D3 The permission is named "Account → Cloudflare Pages → Edit" (dashboard summary "Pages Write"). D4 the concurrency wording matches section 3.5 (a newer pending run replaces an older pending one). D5 the rollback rule is in the ADR and the checklist: redeploy only by `workflow_dispatch` on `main`, never by re-running an old run (it rolls the site back within the 7-day artifact retention). D6 checklist D11 describes one method: a deliberately failing commit on a fork's `main`, where `deploy` is expected to be skipped; a dispatch on another branch never deploys.
