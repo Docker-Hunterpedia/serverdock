@@ -56,10 +56,7 @@ func docker(t *testing.T, args ...string) string {
 func pickSubnet(t *testing.T) string {
 	t.Helper()
 	used := docker(t, "network", "ls", "-q")
-	var inspected string
-	if used != "" {
-		inspected = docker(t, append([]string{"network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"}, strings.Fields(used)...)...)
-	}
+	inspected := subnetsOfNetworks(strings.Fields(used))
 	for i := 0; i < 50; i++ {
 		b := make([]byte, 1)
 		_, _ = rand.Read(b)
@@ -421,4 +418,20 @@ func TestIntegrationNetworkSubnetsListsOurNetwork(t *testing.T) {
 		}
 	}
 	t.Fatalf("network %s is not in %+v", r.net, nets)
+}
+
+// subnetsOfNetworks inspects each listed network on its own and keeps the subnets of those
+// it could inspect. A network that was removed between the list and the inspect
+// (other tests create and remove networks at the same time) is skipped: its
+// subnet is free again.
+func subnetsOfNetworks(ids []string) string {
+	var out strings.Builder
+	for _, id := range ids {
+		b, err := exec.Command("docker", "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", id).Output()
+		if err == nil {
+			out.Write(b)
+			out.WriteByte(' ')
+		}
+	}
+	return out.String()
 }

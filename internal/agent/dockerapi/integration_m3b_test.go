@@ -56,7 +56,7 @@ func pickSubnet25(t *testing.T) string {
 	t.Helper()
 	var used []netip.Prefix
 	if ids := docker(t, "network", "ls", "-q"); ids != "" {
-		out := docker(t, append([]string{"network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"}, strings.Fields(ids)...)...)
+		out := subnetsOfNetworks(strings.Fields(ids))
 		for _, f := range strings.Fields(out) {
 			if p, err := netip.ParsePrefix(f); err == nil {
 				used = append(used, p)
