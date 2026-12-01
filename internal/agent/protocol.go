@@ -35,6 +35,11 @@ const (
 	OpNetworkInspect   = "network_inspect"
 	OpHealthCheck      = "health_check"
 	OpProxyApply       = "proxy_apply"
+	// Plan 0005 step 3 (ADR 0012 addendum A): volumes and project networks.
+	OpVolumeEnsure         = "volume_ensure"
+	OpVolumeRemove         = "volume_remove"
+	OpProjectNetworkEnsure = "project_network_ensure"
+	OpNetworkRemove        = "network_remove"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -84,6 +89,11 @@ var opSpecs = []OpSpec{
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the
 	// bind-failure retries (a reload does not wait for the old servers' grace).
 	{Name: OpProxyApply, Timeout: ProxyApplyTimeout},
+	// Plan 0005 step 3. Local-only like every state-changing op.
+	{Name: OpVolumeEnsure, Timeout: 3 * shortOpTimeout},         // inspect + create + inspect
+	{Name: OpVolumeRemove, Timeout: 2 * shortOpTimeout},         // inspect + remove
+	{Name: OpProjectNetworkEnsure, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
+	{Name: OpNetworkRemove, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
 }
 
 const (

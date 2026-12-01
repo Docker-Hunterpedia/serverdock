@@ -50,6 +50,11 @@ type Deps struct {
 	// read the record each time (no cache, no timer): the subnet is recorded
 	// lazily, after the agent starts. Nil means none is recorded.
 	AppSubnet func(ctx context.Context) (string, error)
+	// CheckBindSource judges the resolved real path of a bind mount's source (the
+	// bind roots and the denied set, plan 0005 step 4). The agent calls it, after
+	// EvalSymlinks, right before it creates a container. Nil means bind mounts are
+	// off: a create with a bind mount is refused.
+	CheckBindSource func(resolved string) error
 	// Log receives internal errors that are not sent to the control plane.
 	Log *slog.Logger
 
@@ -130,6 +135,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpEvents:           h.events,
 		agent.OpHealthCheck:      h.health,
 		agent.OpProxyApply:       h.proxyApply,
+
+		agent.OpVolumeEnsure:         h.volumeEnsure,
+		agent.OpVolumeRemove:         h.volumeRemove,
+		agent.OpProjectNetworkEnsure: h.projectNetworkEnsure,
+		agent.OpNetworkRemove:        h.networkRemove,
 	}, nil
 }
 
@@ -237,6 +247,10 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 	if err != nil {
 		return nil, opErr(agent.CodePolicy, "registry refused: %v", err)
 	}
+	if a.Auth != "" && !dockerapi.ValidRegistryAuth(a.Auth) {
+		// Never echo the value, not even a prefix.
+		return nil, opErr(agent.CodeInvalid, "auth must be base64url text of at most %d bytes", dockerapi.MaxRegistryAuth)
+	}
 	if a.StallS == 0 {
 		a.StallS = DefaultStallS
 	}
@@ -276,7 +290,7 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 		_ = out.Progress(PullProgress{Layers: p.Layers, LayersDone: p.LayersDone, Bytes: p.Bytes, BytesTotal: p.BytesTotal, Status: p.Status})
 		lastSent, unsent = time.Now(), false
 	}
-	err = h.Docker.ImagePull(pctx, a.Ref, func(p dockerapi.PullProgress) {
+	err = h.Docker.ImagePullAuth(pctx, a.Ref, a.Auth, func(p dockerapi.PullProgress) {
 		if !haveLatest || p != latest {
 			// Anything new (bytes, a status, a layer) restarts the stall clock.
 			timer.Reset(stall)
@@ -440,6 +454,14 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	}
 
 	spec := a.Spec
+	// Bind sources are re-resolved now and the real path is what Docker gets.
+	mounts, err := h.resolveBinds(a.Spec.HostConfig.Mounts)
+	if err != nil {
+		return nil, err
+	}
+	if mounts != nil {
+		spec.HostConfig.Mounts = mounts
+	}
 	spec.Labels = make(map[string]string, len(a.Spec.Labels)+1)
 	for k, v := range a.Spec.Labels {
 		spec.Labels[k] = v
@@ -458,7 +480,9 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	case err == nil:
 		return CreateResult{ID: id}, nil
 	case refused != nil:
-		return nil, opErr(agent.CodePolicy, "create refused: %v", refused)
+		// The client's error carries the check's text with every env value
+		// removed (in every encoded form); never use `refused` itself.
+		return nil, opErr(agent.CodePolicy, "create refused: %s", strings.TrimPrefix(err.Error(), "dockerapi: create refused: "))
 	case !errors.Is(err, dockerapi.ErrConflict):
 		return nil, h.fail(agent.OpContainerCreate, err)
 	}

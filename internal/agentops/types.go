@@ -55,9 +55,15 @@ type CheckCreateFunc func(body []byte, exp CreateExpect) error
 var callerLabels = []string{LabelManaged, LabelProject, LabelService, LabelDeploy, LabelAttempt}
 
 // PullArgs is the image_pull request. StallS 0 means DefaultStallS.
+//
+// Auth is an optional X-Registry-Auth value (base64url of the credential JSON,
+// at most dockerapi.MaxRegistryAuth bytes). It is a secret: the agent sends it
+// on this one pull and never logs it, echoes it or returns it. The control plane
+// builds it per pull and stores it nowhere.
 type PullArgs struct {
 	Ref    string `json:"ref"`
 	StallS int    `json:"stall_s,omitempty"`
+	Auth   string `json:"auth,omitempty"`
 }
 
 // PullProgress is one image_pull progress line.
@@ -297,4 +303,37 @@ type ApplyArgs struct {
 type ApplyResult struct {
 	Applied     bool  `json:"applied"`
 	FailedPorts []int `json:"failed_ports"`
+}
+
+// VolumeArgs is the volume_ensure and volume_remove request. Name is the Docker
+// volume name, sd-<install id[:8]>-s<service id>-<name> (see VolumeName), and
+// Service is the service id it must belong to.
+type VolumeArgs struct {
+	Name    string `json:"name"`
+	Service int64  `json:"service"`
+}
+
+// VolumeResult is the volume_ensure result. Created is false when the volume
+// already existed (and passed the ownership check).
+type VolumeResult struct {
+	Name    string `json:"name"`
+	Created bool   `json:"created"`
+}
+
+// ProjectNetworkArgs is the project_network_ensure request. Name must be
+// ProjectNetworkName(install id, Project) and Subnet a canonical IPv4 /25.
+type ProjectNetworkArgs struct {
+	Name    string `json:"name"`
+	Subnet  string `json:"subnet"`
+	Project int64  `json:"project"`
+}
+
+// ProjectNetworkResult is the project_network_ensure result.
+type ProjectNetworkResult struct {
+	ID string `json:"id"`
+}
+
+// NetworkRemoveArgs is the network_remove request: a project network by name.
+type NetworkRemoveArgs struct {
+	Name string `json:"name"`
 }

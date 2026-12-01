@@ -86,11 +86,22 @@ func okAddr(s string) bool {
 // after the pull). stall 0 means the agent's default. onProgress (may be nil) is
 // called for each forwarded progress line, at most two a second.
 func (c *Client) ImagePull(ctx context.Context, ref string, stall time.Duration, onProgress func(PullProgress)) (PullResult, error) {
+	return c.ImagePullAuth(ctx, ref, "", stall, onProgress)
+}
+
+// ImagePullAuth is ImagePull with an X-Registry-Auth value ("" sends none): the
+// base64url credential JSON, at most dockerapi.MaxRegistryAuth bytes. The agent
+// sends it on this one pull and never returns it; a failed pull's text is cleaned
+// by value before it reaches the caller. The caller must not log auth.
+func (c *Client) ImagePullAuth(ctx context.Context, ref, auth string, stall time.Duration, onProgress func(PullProgress)) (PullResult, error) {
+	if auth != "" && !dockerapi.ValidRegistryAuth(auth) {
+		return PullResult{}, errors.New("agentops: invalid registry auth value")
+	}
 	stallS := 0
 	if stall > 0 {
 		stallS = int((stall + time.Second - 1) / time.Second) // round up: never 0 for a short stall
 	}
-	args := PullArgs{Ref: ref, StallS: stallS}
+	args := PullArgs{Ref: ref, StallS: stallS, Auth: auth}
 	var r PullResult
 	err := c.call(ctx, agent.OpImagePull, args, &r, func(l agent.Line) {
 		if l.T != agent.LineProgress || onProgress == nil {
@@ -379,4 +390,48 @@ func (c *Client) ProxyApply(ctx context.Context, routes []Route, retryFailed boo
 		seen[p] = true
 	}
 	return r, nil
+}
+
+// VolumeEnsure makes sure a service's named volume exists (idempotent). name is
+// VolumeName(install id, service, short name). An existing volume that is not
+// this service's ServerDock volume, or has another driver or any option, is
+// refused (refused_unowned).
+func (c *Client) VolumeEnsure(ctx context.Context, name string, service int64) (VolumeResult, error) {
+	var r VolumeResult
+	if err := c.call(ctx, agent.OpVolumeEnsure, VolumeArgs{Name: name, Service: service}, &r, nil); err != nil {
+		return VolumeResult{}, err
+	}
+	if r.Name != name {
+		return VolumeResult{}, bad(agent.OpVolumeEnsure, "volume name")
+	}
+	return r, nil
+}
+
+// VolumeRemove removes a service's volume without force. A volume in use is a
+// conflict error; a volume that is missing is not_found.
+func (c *Client) VolumeRemove(ctx context.Context, name string, service int64) error {
+	var r Empty
+	return c.call(ctx, agent.OpVolumeRemove, VolumeArgs{Name: name, Service: service}, &r, nil)
+}
+
+// ProjectNetworkEnsure makes sure a project's internal network exists with the
+// given /25 (idempotent). name is ProjectNetworkName(install id, project).
+func (c *Client) ProjectNetworkEnsure(ctx context.Context, name, subnet string, project int64) (ProjectNetworkResult, error) {
+	var r ProjectNetworkResult
+	if err := c.call(ctx, agent.OpProjectNetworkEnsure, ProjectNetworkArgs{Name: name, Subnet: subnet, Project: project}, &r, nil); err != nil {
+		return ProjectNetworkResult{}, err
+	}
+	r.ID = agent.CleanText(r.ID, 80)
+	if r.ID == "" {
+		return ProjectNetworkResult{}, bad(agent.OpProjectNetworkEnsure, "network id")
+	}
+	return r, nil
+}
+
+// NetworkRemove removes a project network without force. It is refused while
+// any container of the project exists, in any state (conflict), or while
+// endpoints are connected (conflict); a missing network is not_found.
+func (c *Client) NetworkRemove(ctx context.Context, name string) error {
+	var r Empty
+	return c.call(ctx, agent.OpNetworkRemove, NetworkRemoveArgs{Name: name}, &r, nil)
 }
