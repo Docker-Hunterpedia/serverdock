@@ -1,9 +1,13 @@
 ---
 import Base from '../../layouts/Base.astro';
 import Screen from '../../components/Screen.astro';
+import Stages from '../../components/Stages.astro';
 import { getScreen } from '../../lib/screens';
-import { DONE } from '../../lib/status';
+import { DONE, NEXT } from '../../lib/status';
+import { REPO } from '../../config';
+import stageList from '../../data/stages.json';
 
+const gh = (path: string) => `${REPO}/blob/main/${path}`;
 const doneRange = `${DONE[0].id} to ${DONE[DONE.length - 1].id}`;
 const s = {
 	form: getScreen('new-service'),
@@ -13,6 +17,29 @@ const s = {
 	dialog: getScreen('rollback-dialog'),
 	phone: getScreen('phone-deploy'),
 };
+
+// What each stage does, in the product's own order. The labels come from stages.json (gate 10b).
+const notes: Record<string, string> = {
+	pull: 'the new image is pulled while the old version keeps serving',
+	check: 'the image and settings are checked before the new version starts',
+	start: 'the new version starts next to the old one',
+	health: 'the new version must pass its health check',
+	switch: 'traffic moves only after the health check passes',
+	commit: 'the switch is recorded, so a crash can be settled correctly',
+	drain: 'requests already running on the old version get time to finish',
+	stop_old: 'the old version is stopped',
+};
+const stages = stageList.map((st, i) => ({ name: st.label, note: notes[st.key], state: `step ${i + 1}` }));
+const pipeline = ['Idea', 'Plan', 'Plan review', 'Build', 'Tests', 'Reviews by specialists', 'The maintainer decides', 'Merge'];
+const sizes = '(min-width: 64rem) 44rem, 100vw';
+const safety = [
+	['First run over HTTPS', 'A setup token, an admin account with TOTP and recovery codes, sessions, and API tokens that must expire.'],
+	['Crash recovery', 'A reconciler settles interrupted deploys and cleans up leftover containers.'],
+	['Public ports', 'Served by the embedded Caddy proxy. A deploy switches traffic without a proxy reload; adding or changing a port does reload it.'],
+	['Deploy logs and live progress', 'Terminal-control characters are removed.'],
+	['Delete', 'Needs fresh 2FA and the service name typed out.'],
+	['REST API', 'With an OpenAPI document and an audit log of every action.'],
+];
 
 // Planned work, by phase, from docs/features.md and docs/roadmap.md. Nothing here is built.
 const planned: { phase: string; id: string; items: string[] }[] = [
@@ -67,53 +94,75 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 ---
 
 <Base title="Features" description="What ServerDock does today (milestones M1 to M3a) and what is planned, by phase. Pre-release: there is no install script yet." path="/features/">
-	<h1>Features</h1>
-	<p>ServerDock is pre-release. This page lists what is built and tested today, then what is planned. Nothing planned is shown as available.</p>
+	<div class="page-head prose">
+		<h1>Features</h1>
+		<p class="lead">ServerDock is pre-release. This page lists what is built and tested today, then what is planned. Nothing planned is shown as available.</p>
+	</div>
 
-	<section>
+	<section class="section">
 		<h2 id="today-title">Works today ({doneRange})</h2>
 
-		<h3>Deploy from a container image</h3>
-		<p>Fill in a project, a name and a public image, and ServerDock deploys it as one container. Only public images work for now.</p>
-		<Screen screen={s.form} eager />
+		<div class="row-split">
+			<div>
+				<h3>Deploy from a container image</h3>
+				<p>Fill in a project, a name and a public image, and ServerDock deploys it as one container. Only public images work for now.</p>
+			</div>
+			<Screen screen={s.form} eager sizes={sizes} />
+		</div>
 
-		<h3>Blue-green deploys</h3>
-		<p>The new version starts next to the old one. Traffic switches only after the new version passes its health check; if it fails, the old version keeps serving and the deploy rolls back. A deploy of one app does not reload the proxy. Stop-first is available per service for apps that cannot run two versions at once.</p>
-		<Screen screen={s.live} />
+		<div class="row-split">
+			<div>
+				<h3>Blue-green deploys</h3>
+				<p>The new version starts next to the old one. Traffic switches only after the new version passes its health check; if it fails, the old version keeps serving and the deploy rolls back. A deploy of one app does not reload the proxy. Stop-first is available per service for apps that cannot run two versions at once.</p>
+				<Stages captionId="stages-caption" stages={stages} result="Result: the new version serves traffic and the old one is retired." caption="Example of a blue-green deploy in ServerDock, not a live deploy" />
+			</div>
+			<Screen screen={s.live} sizes={sizes} />
+		</div>
 
-		<h3>Every service shows its true state, including unknown</h3>
-		<p>The services list says Running when it knows, and Unknown when it does not. It never guesses.</p>
-		<Screen screen={s.services} />
+		<div class="row-split">
+			<div>
+				<h3>Every service shows its true state, including unknown</h3>
+				<p>The services list says Running when it knows, and Unknown when it does not. It never guesses.</p>
+			</div>
+			<Screen screen={s.services} sizes={sizes} />
+		</div>
 
-		<h3>Deploy history with one-click rollback</h3>
-		<p>Each service keeps its deploy history, and the last 10 deploy logs. A replaced deploy has a Roll back button that runs that deploy&#8217;s saved image again.</p>
-		<Screen screen={s.detail} />
+		<div class="row-split">
+			<div>
+				<h3>Deploy history with one-click rollback</h3>
+				<p>Each service keeps its deploy history, and the last 10 deploy logs. A replaced deploy has a Roll back button that runs that deploy&#8217;s saved image again.</p>
+			</div>
+			<Screen screen={s.detail} sizes={sizes} />
+		</div>
 
-		<h3>Rollback asks for confirmation and names the target deploy</h3>
-		<p>Before anything runs, a dialog names the deploy you are rolling back to and says what will happen.</p>
-		<Screen screen={s.dialog} />
+		<div class="row-split">
+			<div>
+				<h3>Rollback asks for confirmation and names the target deploy</h3>
+				<p>Before anything runs, a dialog names the deploy you are rolling back to and says what will happen.</p>
+			</div>
+			<Screen screen={s.dialog} sizes={sizes} />
+		</div>
 
-		<h3>Works on a phone</h3>
-		<p>The web UI is built for desktop and phone, and is checked at 200% zoom, in dark mode, with forced colours and with a keyboard only.</p>
-		<Screen screen={s.phone} />
+		<div class="row-split">
+			<div>
+				<h3>Works on a phone</h3>
+				<p>The web UI is built for desktop and phone, and is checked at 200% zoom, with forced colours and with a keyboard only.</p>
+			</div>
+			<Screen screen={s.phone} />
+		</div>
 
-		<h3>Safety and recovery</h3>
-		<ul>
-			<li><b>First run over HTTPS.</b> A setup token, an admin account with TOTP and recovery codes, sessions, and API tokens that must expire.</li>
-			<li><b>Crash recovery.</b> A reconciler settles interrupted deploys and cleans up leftover containers.</li>
-			<li><b>Public ports.</b> Served by the embedded Caddy proxy. A deploy switches traffic without a proxy reload; adding or changing a port does reload it.</li>
-			<li><b>Deploy logs and live progress.</b> Terminal-control characters are removed.</li>
-			<li><b>Delete.</b> Needs fresh 2FA and the service name typed out.</li>
-			<li><b>REST API.</b> With an OpenAPI document and an audit log of every action.</li>
+		<h3 class="section">Safety and recovery</h3>
+		<ul class="cards" role="list">
+			{safety.map(([name, text]) => <li><h4>{name}</h4><p>{text}</p></li>)}
 		</ul>
 	</section>
 
-	<section>
+	<section class="section">
 		<h2 id="planned-title">Planned</h2>
-		<p>These are not built yet. The order is on the <a href="/roadmap/">Roadmap</a>.</p>
+		<p class="section-lead">These are not built yet. The order is on the <a href="/roadmap/">Roadmap</a>.</p>
 		{
 			planned.map((g) => (
-				<div>
+				<div class="planned-group">
 					<h3 id={`${g.id}-title`}>{g.phase}</h3>
 					<ul class="planned" role="list">
 						{g.items.map((i) => <li><span class="tag">Planned</span> {i}</li>)}
@@ -122,5 +171,34 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 			))
 		}
 		<p>The full list is on <a href="/docs/features/">the feature list</a>.</p>
+	</section>
+
+	<section class="section prose">
+		<h2 id="ai-title">Built with AI, led by a human</h2>
+		<p>AI can build what you ask for, but someone has to lead it and check the work. ServerDock is written by AI agents under one maintainer's direction, and every change follows the same path.</p>
+		<ol class="pipeline" role="list">
+			{pipeline.map((p) => <li>{p}</li>)}
+		</ol>
+		<ul>
+			<li><b>Plans first.</b> Each milestone has a written plan with steps, tests and a memory budget.</li>
+			<li><b>Specialist reviewers.</b> Separate agents review security, distributed-system failure modes, memory footprint and accessibility. A change merges only when the required ones approve.</li>
+			<li><b>Measured, not claimed.</b> Memory and CPU are benchmarked in CI on every change, against published ceilings.</li>
+			<li><b>The maintainer decides.</b> Trade-offs, accepted risks and merges are the maintainer's call, and they are recorded in the plans.</li>
+		</ul>
+		<p class="gh-links">
+			The agents and their roles are in
+			<a href={gh('CLAUDE.md')}>CLAUDE.md<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>
+			and
+			<a href={`${REPO}/tree/main/.claude/agents`}>the agents folder<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>.
+		</p>
+	</section>
+
+	<section class="section prose">
+		<h2 id="next-title">What's next</h2>
+		<p>The next steps lead to the early usable version. After that come self-update, git builds, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint.</p>
+		<ol class="milestones" role="list">
+			{NEXT.map((m) => <li><b>{m.id}</b> {m.title}</li>)}
+		</ol>
+		<p>Order and exit checks are on the <a href="/roadmap/#status">project status</a>.</p>
 	</section>
 </Base>

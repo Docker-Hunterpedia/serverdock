@@ -26,3 +26,10 @@
 # The docs pipeline's path checks: the link rewriter (outside-the-repo and symlink rules) and the image endpoint (plan 0014 step 3)
 /site/src/lib/rewrite-links.mjs @Docker-Hunterpedia
 /site/src/pages/docs-assets/[...path].ts @Docker-Hunterpedia
+
+# Wireframes shown on Home (plan 0014, Revision 4, R4-10): the encoded files with their manifest, their text data,
+# and the encoder with its WebP helper. The gates (13 and 5) are what hold; see Step 6 review fixes, D1.
+/site/public/wireframes/ @Docker-Hunterpedia
+/site/src/data/wireframes.json @Docker-Hunterpedia
+/site/scripts/wireframes.mjs @Docker-Hunterpedia
+/site/scripts/webp.mjs @Docker-Hunterpedia

@@ -13,7 +13,12 @@ for (const path of sitePaths()) {
 		test.skip(!runsIn(path, info.project.name), 'reduced matrix for generated doc pages');
 		const res = await page.goto(path);
 		expect(res?.status()).toBe(path.includes('does-not-exist') ? 404 : 200);
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		// Forced colours replace every colour with the user's system colours. axe reads the author colour (Chromium keeps it
+		// in -webkit-text-fill-color) and does not model forced colours, so it reports light text on white. Token contrast
+		// is covered by test/contrast.test.mjs, and the forced-colours test in home.spec.ts checks borders and outlines.
+		const axe = new AxeBuilder({ page }).withTags(TAGS);
+		if (info.project.name === 'forced-colors') axe.disableRules(['color-contrast']);
+		const r = await axe.analyze();
 		expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
 		const incomplete = r.incomplete.filter((i) => i.id === 'color-contrast' && !INCOMPLETE_CONTRAST_OK.some((o) => o.page === path));
 		expect(incomplete.map((v) => v.nodes.map((n) => n.target.join(' ')).join(', ')), 'color-contrast incomplete').toEqual([]);

@@ -6,7 +6,7 @@ This is AI-written and has not been confirmed by the maintainer.
 
 ## What the automated tests already cover
 
-Playwright with `@axe-core/playwright` runs against `site/scripts/serve.mjs`, which sends the production CSP. It runs every page in the sitemap, the 404 page and (in the test build only) `/styleguide/`, in 11 projects: desktop, phone, 320 px, 200% zoom, 400% zoom, dark, light, reduced motion, forced colours, `prefers-contrast: more` and WebKit.
+Playwright with `@axe-core/playwright` runs against `site/scripts/serve.mjs`, which sends the production CSP. It runs every page in the sitemap, the 404 page and (in the test build only) `/styleguide/`, in 9 projects: desktop, phone, 320 px, 200% zoom, 400% zoom, reduced motion, forced colours, `prefers-contrast: more` and WebKit (the dark and light projects went with the light theme, plan 0014 R4-3).
 
 - zero axe violations (tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, `best-practice`), and no colour-contrast "incomplete" result;
 - no CSP violation in the console, and no request to any other host;
@@ -25,7 +25,7 @@ Playwright with `@axe-core/playwright` runs against `site/scripts/serve.mjs`, wh
 
 | # | Check | Tool and browser | Date | Result | Sign-off |
 |---|---|---|---|---|---|
-| 1 | Read every page type top to bottom: headings, landmarks, the two navs (only one is announced), the status pill name, the Evidence links, the deploy card as a list with "done" words, the meter text, table captions and cells | VoiceOver, Safari on macOS | | | |
+| 1 | Read every page type top to bottom: headings, landmarks, the two navs (only one is announced), the "Pre-release" header link name, the Evidence links, the stage list on Features as a list with "done" words, the number band as a list of four sentences, table captions and cells | VoiceOver, Safari on macOS | | | |
 | 2 | The same on a phone: the Menu summary, the Docs pages summary, table regions reachable and named | VoiceOver, Safari on iOS | | | |
 | 3 | The same walk | NVDA with Firefox, or Narrator with Edge | | | |
 | 4 | The same walk on a phone | TalkBack, Chrome on Android | | | |
@@ -33,7 +33,7 @@ Playwright with `@axe-core/playwright` runs against `site/scripts/serve.mjs`, wh
 | 6 | 200% browser text-only zoom: nothing lost or overlapping | Firefox (text zoom) | | | |
 | 7 | 400% zoom: one column, no horizontal scroll except in table regions and code | Chrome or Firefox | | | |
 | 8 | Text-spacing bookmarklet (WCAG 1.4.12): nothing clipped | Any browser | | | |
-| 9 | Windows high contrast: borders, pill, chips, callouts, cards, table regions, meter track and fill, stage ticks all visible; screenshots attached | Windows, Edge | | | |
+| 9 | Windows high contrast: borders, header link dot, pill, band items, feature cards, wireframe frames, callouts, table regions, stage ticks all visible; screenshots attached | Windows, Edge | | | |
 | 10 | Firefox forced colours with the same screenshots | Firefox | | | |
 | 11 | `prefers-contrast: more` turned on in the OS: muted text and lines become stronger | OS setting | | | |
 | 12 | Reduced motion turned on in the OS: nothing moves, no smooth scrolling | OS setting | | | |
@@ -43,13 +43,41 @@ Playwright with `@axe-core/playwright` runs against `site/scripts/serve.mjs`, wh
 | 16 | One Lighthouse run, recorded for information only | Lighthouse | | | |
 | 17 | Safari on macOS with Option+Tab (or Full Keyboard Access): the skip link comes first and moves focus to `main`; the focus ring is visible on every link and summary, on every page type | Keyboard, Safari on macOS | | | |
 | 18 | Screenshot figures: alt text of every figure read (Home and Features) so it names the on-screen labels and says nothing the page text does not | VoiceOver, Safari; NVDA, Firefox | | | |
-| 19 | The screenshots switch between the dark and light image with the OS theme, with no reload | OS setting, any browser | | | |
+| 19 | The site stays dark when the OS theme is light, and the screenshots stay the dark image (the light image is for print only) | OS setting, any browser | | | |
 | 20 | A forced-colours screenshot of a figure: the frame and the "Demo data" badge keep their borders | Windows high contrast, Edge; screenshot attached | | | |
 | 21 | Home at 400% zoom: the hero image scales to the column, no horizontal scroll, the h1 and sub line come first | Chrome or Firefox | | | |
-| 22 | Print preview of Features: the light images are used, the full-size links are hidden, the stage ticks and meter keep their border | Any browser | | | |
+| 22 | Print preview of Features: the light images are used, the full-size links are hidden, the stage ticks keep their border | Any browser | | | |
 | 23 | The full-size link under a desktop figure: its name says it opens the image file; it opens the bare image in the same tab; the browser's Back returns to the page with focus on the link | Keyboard, Safari and Firefox | | | |
 
+| 24 | Home with VoiceOver: each wireframe figure is read with "Not built yet" first (alt text and caption), and the section badge "Design preview" comes before the heading | VoiceOver, Safari on macOS | | | |
+| 25 | Forced colours on Home: the hero frame, the number band, the feature cards, the dashed wireframe frames, the pre-release band, both buttons and the amber dots keep visible borders; screenshots attached | Windows high contrast, Edge; Firefox | | | |
+| 26 | 200% text-only zoom at 320 px on Benchmarks: the sticky first column keeps labels readable, nothing is lost | Firefox (text zoom) | | | |
+| 27 | Print preview of Home: the light print theme, light screenshots, no navigation, wireframe captions still say "Not built yet" | Any browser | | | |
+
 A 1 GB VPS check is not relevant: nothing runs on the user's server.
+
+## After-deploy checks (step 6; need the live deploy)
+
+**Result: PENDING.** None of these has been run. They can only be checked once the `deploy` job has succeeded on `main` and the custom domain is attached. Record the commit, the date and the tester; never mark a row done without both. This is AI-written and has not been confirmed by the maintainer.
+
+| # | Check | Tool | Date | Result | Sign-off |
+|---|---|---|---|---|---|
+| D1 | `curl -sI https://serverdock.oday-bakkour.com/` shows every header in `site/public/_headers` for `/*`: Content-Security-Policy, Referrer-Policy, X-Content-Type-Options, Permissions-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, X-Frame-Options, Strict-Transport-Security. Repeat for `/docs/security/`, `/404` and a missing path | curl | | | |
+| D2 | The same on `https://serverdock.pages.dev/`, and the same on a preview hostname (`<id>.serverdock.pages.dev`) | curl | | | |
+| D3 | `X-Robots-Tag: noindex` is present on the `*.pages.dev` hostnames and **absent** on the custom domain | curl | | | |
+| D4 | `/_astro/*` has `Cache-Control: public, max-age=31536000, immutable`; HTML does not | curl | | | |
+| D5 | `https://serverdock.oday-bakkour.com/.well-known/security.txt` is served, and `/_worker.js`, `/_routes.json` and `/functions/` are 404 | curl | | | |
+| D6 | The canonical URL of Home, Features, Benchmarks, a doc page and `/docs/roadmap/` (canonical to `/roadmap/`) uses `https://serverdock.oday-bakkour.com`, and `sitemap` and `robots.txt` use the same host | curl, view source | | | |
+| D7 | Zero CSP violations in the console on every page type on the custom domain. **Known exception (Q5):** the zone keeps JavaScript detections on, so Cloudflare injects a script that the CSP blocks. That one console message is recorded as known and harmless; any other violation fails the check | Chrome DevTools | | | |
+| D8 | Email Obfuscation is off for this hostname: no `/cdn-cgi/l/email-protection` rewriting of any address on the page | curl, view source | | | |
+| D9 | Ordering: two quick pushes to `main` that each touch `site/` both build; their deploys run one after the other in `site-deploy-main`; at the end the newer commit is live (the deployment's commit hash matches) | GitHub Actions, Cloudflare dashboard | | | |
+| D10 | Ordering: a site push followed by a non-site push to `main` still deploys the site change | GitHub Actions | | | |
+| D11 | A failing `e2e` shard (or a WebKit failure) stops the deploy: on a fork's `main`, push a deliberately failing commit; `deploy` is expected to be skipped and the last good version stays live. (A `workflow_dispatch` on another branch never deploys, so it cannot test this.) | GitHub Actions, fork | | | |
+| D12 | `workflow_dispatch` on a branch other than `main` builds and does not deploy | GitHub Actions | | | |
+| D13 | The deploy job's step summary reads "deployed ..." after a good run, and "deploy failed ..." after a failed one | GitHub Actions | | | |
+| D14 | The README site link opens the live site | Browser | | | |
+
+**Rule:** redeploy only by `workflow_dispatch` on `main`, never by re-running an old run. Re-running an old `main` run within the 7-day artifact retention redeploys that old build and rolls the site back.
 
 ## Results
 

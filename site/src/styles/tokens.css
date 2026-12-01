@@ -1,26 +1,58 @@
 /*
- * Design tokens (plan 0014 section 3.4). The dark values are og.html's :root; the light
- * values apply under prefers-color-scheme: light. test/contrast.test.mjs parses this file:
- * keep one `--name: #hex;` per line, and put new text tokens in the lists the test reads.
+ * Design tokens (plan 0014, Revision 4, R4-4 and R4-5). The site is dark only (R4-3); the print block is the only
+ * light theme. test/contrast.test.mjs parses this file: keep one `--name: value;` per line, and put new text tokens
+ * in the lists the test reads. Responsive layout values (gutters, section gaps) live in global.css.
  */
 :root {
-	color-scheme: dark light;
-	--bg: #0b0f14;
-	--bg2: #111821;
-	--card: #111821;
-	--code-bg: #0e141b;
-	--text: #e8eef5;
-	--muted: #8b9bb0;
-	--accent: #3ddc97;
-	--accent-text: #3ddc97;
-	--accent2: #5ab0ff;
-	--accent2-text: #5ab0ff;
-	--warn-text: #f5b74a;
-	--line: #1f2a36; /* decorative only */
-	--border: #5b6b80; /* boundaries that matter, at least 3:1 */
-	--meter-track: #1a2430;
-	--meter-fill: var(--accent);
-	--prism-comment: #8b9bb0;
+	color-scheme: dark;
+	--bg: #0A0C0F;
+	--surface: #0D1014;
+	--surface-2: #0F1318;
+	--line: #1A1F26; /* decorative only */
+	--line-frame: #1F252D; /* decorative only */
+	--line-2: #2A313B; /* decorative only */
+	--line-dashed: #3A4350; /* decorative only: the "Not built yet" text carries the meaning */
+	--border: #5B6B80; /* boundaries that matter, at least 3:1 */
+	--text: #E8ECF1;
+	--muted: #A6B0BC;
+	--faint: #7D8896;
+	--accent: #3DDC97;
+	--on-accent: #06110C;
+	--amber: #F5B83D;
+	--focus: #E8ECF1;
+	--accent-ink: var(--accent);
+	--amber-ink: var(--amber);
+	--glow: 0 2.5rem 7.5rem -2.5rem rgb(61 220 151 / 0.25);
+	--font-sans: "Inter", "InterVariable", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--font-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+	--fs-hero: clamp(1.75rem, 0.6rem + 6vw, 4.75rem);
+	--fs-h1: clamp(1.75rem, 1.2rem + 3vw, 3rem);
+	--fs-h2: clamp(1.625rem, 1.1rem + 2.4vw, 2.75rem);
+	--fs-h3: 1.1875rem;
+	--fs-stat: clamp(2rem, 1.5rem + 1.5vw, 2.5rem);
+	--fs-lead: clamp(1.0625rem, 1rem + 0.5vw, 1.25rem);
+	--fs-body: 1rem;
+	--fs-prose: 1.0625rem;
+	--fs-small: 0.875rem;
+	--fs-label: 0.8125rem;
+	--space-1: 0.25rem;
+	--space-2: 0.5rem;
+	--space-3: 0.75rem;
+	--space-4: 1rem;
+	--space-5: 1.5rem;
+	--space-6: 2rem;
+	--space-7: 3rem;
+	--space-8: 4.5rem;
+	--space-9: 6rem;
+	--r-sm: 0.625rem;
+	--r-md: 0.75rem;
+	--r-lg: 1rem;
+	--r-xl: 1.125rem;
+	--r-pill: 999px;
+	--container: 75rem;
+	--gutter: clamp(1rem, 4vw, 2rem);
+	--prose: 44rem;
+	--prism-comment: var(--muted);
 	--prism-punctuation: #b4c0cf;
 	--prism-property: #7cc4ff;
 	--prism-tag: #ff9aa8;
@@ -48,23 +80,21 @@
 	--prism-variable: #ffb48a;
 }
 
-@media print, (prefers-color-scheme: light) {
+/* Print is the only light theme: black on white, with its own tokens (tested on white and on --surface-2). */
+@media print {
 	:root {
+		color-scheme: light;
 		--bg: #ffffff;
-		--bg2: #f4f7fa;
-		--card: #ffffff;
-		--code-bg: #eef2f6;
+		--surface: #ffffff;
+		--surface-2: #f4f6f8;
 		--text: #0b0f14;
-		--muted: #52627a;
-		--accent: #3ddc97; /* fills only */
-		--accent-text: #0a7a50;
-		--accent2: #5ab0ff; /* fills only */
-		--accent2-text: #1f66b8;
-		--warn-text: #8a5a00;
-		--line: #e3e8ee;
+		--muted: #3d4a5c;
+		--faint: #52627a;
+		--accent: #0a6b45;
+		--amber: #7a4f00;
 		--border: #7a8899;
-		--meter-track: #d5dde6;
-		--meter-fill: var(--accent-text);
+		--focus: #0b0f14;
+		--on-accent: #ffffff;
 		--prism-comment: #52627a;
 		--prism-punctuation: #3d4a5c;
 		--prism-property: #1f66b8;
@@ -94,9 +124,18 @@
 	}
 }
 
+/* More contrast: one text colour, a stronger border, no glow. Links stay underlined. */
 @media (prefers-contrast: more) {
 	:root {
 		--muted: var(--text);
+		--faint: var(--text);
+		--accent-ink: var(--text);
+		--amber-ink: var(--text);
+		--border: #8A9BB0;
 		--line: var(--border);
+		--line-frame: var(--border);
+		--line-2: var(--border);
+		--line-dashed: var(--border);
+		--glow: none;
 	}
 }

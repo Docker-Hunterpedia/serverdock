@@ -80,6 +80,19 @@
 			"date": "2026-11-27"
 		},
 		{
+			"id": "crash-points",
+			"label": "Crash recovery: kill -9 test stages",
+			"value": "20 stages, 3 runs",
+			"match_label": "The kill -9 suite ×3",
+			"match_value": "20",
+			"source_path": "docs/plans/0004-m3a-deploy-from-image.md",
+			"source_anchor": "revision-16-step-10-implementation-notes",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/plans/0004-m3a-deploy-from-image.md#revision-16-step-10-implementation-notes",
+			"environment": "kill -9 at every blue-green (9) and stop-first (11) stage; research 05, QM3a-9",
+			"commit": null,
+			"date": null
+		},
+		{
 			"id": "restart-outage",
 			"label": "Restart outage (blue-green)",
 			"value": "59 to 99 ms",

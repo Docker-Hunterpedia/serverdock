@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
-const tokensCss = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8');
-const ogHtml = readFileSync(new URL('../../docs/assets/og.html', import.meta.url), 'utf8');
+const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const tokensCss = read('../src/styles/tokens.css');
 
 // Take the body of the first block that starts with `opener` (brace matching).
 function block(css, opener, from = 0) {
@@ -22,8 +22,9 @@ function vars(body) {
 	return out;
 }
 const dark = vars(block(tokensCss, ':root {'));
-const lightRaw = vars(block(block(tokensCss, '@media print, (prefers-color-scheme: light)'), ':root {'));
-const light = { ...dark, ...lightRaw };
+const printRaw = vars(block(block(tokensCss, '@media print'), ':root {'));
+const print = { ...dark, ...printRaw };
+const more = vars(block(block(tokensCss, '@media (prefers-contrast: more)'), ':root {'));
 
 const resolve = (theme, name) => {
 	let v = theme[name];
@@ -40,53 +41,117 @@ export function ratio(a, b) {
 	return (x + 0.05) / (y + 0.05);
 }
 
-const SURFACES = ['--bg', '--bg2', '--card', '--code-bg'];
-const TEXT = ['--text', '--muted', '--accent-text', '--accent2-text', '--warn-text', ...Object.keys(dark).filter((k) => k.startsWith('--prism-'))];
+const SURFACES = ['--bg', '--surface', '--surface-2'];
+const TEXT = ['--text', '--muted', '--faint', '--accent', '--accent-ink', '--amber', '--amber-ink', ...Object.keys(dark).filter((k) => k.startsWith('--prism-'))];
 
-for (const [themeName, theme] of [['dark', dark], ['light', light]]) {
+test('the site has no light block: the only light theme is print', () => {
+	assert.ok(!/prefers-color-scheme/.test(tokensCss));
+	assert.match(dark['color-scheme'] ?? tokensCss.match(/color-scheme:\s*dark/)?.[0] ?? '', /dark/);
+	assert.equal(printRaw['--bg'], '#ffffff');
+});
+
+for (const [themeName, theme] of [['dark', dark], ['print', print]]) {
 	test(`${themeName}: every text token is at least 4.5:1 on every surface`, () => {
 		for (const t of TEXT) for (const s of SURFACES) {
 			const r = ratio(resolve(theme, t), resolve(theme, s));
 			assert.ok(r >= 4.5, `${t} on ${s}: ${r.toFixed(2)}`);
 		}
 	});
-	test(`${themeName}: the stage dot and tick (--accent-text with --bg) are at least 4.5:1`, () => {
-		for (const s of ['--bg', '--card']) assert.ok(ratio(resolve(theme, '--accent-text'), resolve(theme, s)) >= 4.5, s);
+	test(`${themeName}: --on-accent on --accent is at least 4.5:1`, () => {
+		const r = ratio(resolve(theme, '--on-accent'), resolve(theme, '--accent'));
+		assert.ok(r >= 4.5, r.toFixed(2));
 	});
-	test(`${themeName}: --border and the focus ring are at least 3:1 on every surface`, () => {
-		for (const t of ['--border', '--accent2-text']) for (const s of SURFACES) {
+	test(`${themeName}: --border and --focus are at least 3:1 on every surface`, () => {
+		for (const t of ['--border', '--focus']) for (const s of SURFACES) {
 			const r = ratio(resolve(theme, t), resolve(theme, s));
 			assert.ok(r >= 3, `${t} on ${s}: ${r.toFixed(2)}`);
 		}
 	});
-	test(`${themeName}: the meter fill is at least 3:1 against its track, and the track outline against the surface`, () => {
-		assert.ok(ratio(resolve(theme, '--meter-fill'), resolve(theme, '--meter-track')) >= 3);
-		for (const s of SURFACES) assert.ok(ratio(resolve(theme, '--border'), resolve(theme, s)) >= 3, s);
-	});
 }
 
-test('every Prism token used in components.css has a token in both themes', () => {
-	const used = new Set([...readFileSync(new URL('../src/styles/components.css', import.meta.url), 'utf8').matchAll(/var\((--prism-[a-z-]+)\)/g)].map((m) => m[1]));
+test('prefers-contrast: more uses --text as the only text colour, and a stronger border', () => {
+	for (const k of ['--muted', '--faint', '--accent-ink', '--amber-ink']) assert.equal(more[k], 'var(--text)', k);
+	assert.equal(more['--border'], '#8A9BB0');
+	for (const s of SURFACES) assert.ok(ratio(more['--border'], dark[s]) >= 3, s);
+	for (const k of ['--line', '--line-frame', '--line-2', '--line-dashed']) assert.equal(more[k], 'var(--border)', k);
+	assert.equal(more['--glow'], 'none');
+});
+
+test('the dark tokens are pinned to the R4-4 table', () => {
+	const pin = {
+		'--bg': '#0A0C0F', '--surface': '#0D1014', '--surface-2': '#0F1318', '--line': '#1A1F26', '--line-frame': '#1F252D', '--line-2': '#2A313B',
+		'--line-dashed': '#3A4350', '--border': '#5B6B80', '--text': '#E8ECF1', '--muted': '#A6B0BC', '--faint': '#7D8896', '--accent': '#3DDC97',
+		'--on-accent': '#06110C', '--amber': '#F5B83D', '--focus': '#E8ECF1', '--glow': '0 2.5rem 7.5rem -2.5rem rgb(61 220 151 / 0.25)',
+		'--fs-hero': 'clamp(1.75rem, 0.6rem + 6vw, 4.75rem)', '--fs-h1': 'clamp(1.75rem, 1.2rem + 3vw, 3rem)', '--fs-h2': 'clamp(1.625rem, 1.1rem + 2.4vw, 2.75rem)',
+		'--fs-small': '0.875rem', '--container': '75rem', '--prose': '44rem',
+	};
+	for (const [k, v] of Object.entries(pin)) assert.equal(dark[k], v, k);
+	assert.equal(dark['--prism-comment'], 'var(--muted)');
+});
+
+test('the print block sets the R4-4 print values', () => {
+	const pin = { '--bg': '#ffffff', '--surface': '#ffffff', '--surface-2': '#f4f6f8', '--text': '#0b0f14', '--muted': '#3d4a5c', '--faint': '#52627a', '--accent': '#0a6b45', '--amber': '#7a4f00', '--border': '#7a8899' };
+	for (const [k, v] of Object.entries(pin)) assert.equal(printRaw[k], v, k);
+});
+
+test('the removed tokens are gone from every stylesheet and component', () => {
+	const files = ['../src/styles/tokens.css', '../src/styles/global.css', '../src/styles/components.css'];
+	for (const f of files) for (const old of ['--bg2', '--card', '--code-bg', '--accent-text', '--accent2', '--warn-text', '--meter-track', '--meter-fill']) {
+		assert.ok(!new RegExp(`${old}(?![a-z0-9-])`).test(read(f)), `${old} in ${f}`);
+	}
+});
+
+test('every Prism token used in components.css has a token in dark and print, and none is unused', () => {
+	const used = new Set([...read('../src/styles/components.css').matchAll(/var\((--prism-[a-z-]+)\)/g)].map((m) => m[1]));
 	assert.ok(used.size >= 20);
 	for (const u of used) {
 		assert.ok(dark[u], `${u} missing in dark`);
-		assert.ok(lightRaw[u], `${u} missing in light`);
+		assert.ok(printRaw[u], `${u} missing in print`);
 	}
 	for (const k of Object.keys(dark).filter((k) => k.startsWith('--prism-'))) assert.ok(used.has(k), `${k} is defined but unused`);
 });
 
-test('the light theme sets every text token and surface that differs from dark', () => {
-	for (const k of ['--bg', '--bg2', '--card', '--code-bg', '--text', '--muted', '--accent-text', '--accent2-text', '--warn-text', '--border', '--meter-track', '--meter-fill']) {
-		assert.ok(lightRaw[k], `${k} missing in light`);
+test('the secondary button, summary, table region and the header GitHub button use --border, never a decorative token', () => {
+	const g = read('../src/styles/global.css');
+	const c = read('../src/styles/components.css');
+	const rule = (css, sel) => {
+		const at = css.indexOf(sel + ' {');
+		assert.ok(at >= 0, `${sel} rule not found`);
+		return css.slice(at, css.indexOf('}', at));
+	};
+	for (const [css, sel] of [[g, '.btn-secondary'], [g, 'summary'], [c, '.table-region'], [g, '.nav-wide a.btn-github, .nav-narrow nav a.btn-github']]) {
+		const r = rule(css, sel);
+		assert.match(r, /border[^;]*var\(--border\)/, sel);
+		assert.ok(!/var\(--line/.test(r), `${sel} uses a decorative token`);
 	}
 });
 
-test('the dark tokens match og.html :root', () => {
-	const og = vars(block(ogHtml, ':root {'));
-	const map = { '--bg': '--bg', '--bg2': '--bg2', '--line': '--line', '--text': '--text', '--muted': '--muted', '--accent': '--accent', '--accent2': '--accent2', '--warn': '--warn-text' };
-	for (const [ogName, ours] of Object.entries(map)) {
-		assert.equal(dark[ours].toLowerCase(), og[ogName].toLowerCase(), `${ours} differs from og.html ${ogName}`);
+test('no transition or animation outside @media (prefers-reduced-motion: no-preference)', () => {
+	for (const f of ['global.css', 'components.css']) {
+		let css = read(`../src/styles/${f}`);
+		// cut every no-preference block (brace matching), then look for the properties
+		for (let at = css.indexOf('@media (prefers-reduced-motion: no-preference)'); at >= 0; at = css.indexOf('@media (prefers-reduced-motion: no-preference)')) {
+			const body = block(css, '@media (prefers-reduced-motion: no-preference)');
+			css = css.slice(0, at) + css.slice(css.indexOf(body, at) + body.length + 1);
+		}
+		assert.ok(!/\b(transition|animation)(-[a-z]+)?\s*:/.test(css), `${f} has a transition or animation outside the no-preference query`);
+		assert.ok(!/@keyframes/.test(css), `${f} has @keyframes outside the no-preference query`);
 	}
+	assert.ok(readdirSync(new URL('../src/styles/', import.meta.url)).length >= 3);
+});
+
+test('no stylesheet overrides forced colours (text fill colour, forced-color-adjust)', () => {
+	for (const f of ['global.css', 'components.css', 'tokens.css']) {
+		const css = read(`../src/styles/${f}`);
+		assert.ok(!/-webkit-text-fill-color/.test(css), `${f} sets -webkit-text-fill-color`);
+		assert.ok(!/forced-color-adjust/.test(css), `${f} sets forced-color-adjust`);
+	}
+});
+
+test('the focus ring is an outline, never a box-shadow', () => {
+	const g = read('../src/styles/global.css');
+	assert.match(g, /:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\)[^}]*outline-offset:\s*2px/);
+	assert.ok(!/:focus[^{]*\{[^}]*box-shadow/.test(g + read('../src/styles/components.css')));
 });
 
 test('ratio() matches known values', () => {

@@ -26,7 +26,7 @@ test('/styleguide/ is built only when SITE_STYLEGUIDE=1', () => {
 		assert.equal(existsSync(join(test_, 'styleguide', 'index.html')), true);
 		assert.equal(gateNoStyleguide(test_).length, 1);
 		const html = readFileSync(join(test_, 'styleguide', 'index.html'), 'utf8');
-		for (const marker of ['class="skip-link"', 'class="table-region"', 'class="meter"', 'class="stages"', 'class="callout', 'class="chip"', 'aria-label="On this page"', 'aria-label="Docs"']) {
+		for (const marker of ['class="skip-link"', 'class="table-region"', 'class="band"', 'class="features"', 'class="stages"', 'class="callout', 'class="btn btn-primary"', 'class="preview-badge"', 'class="wireframe', 'aria-label="On this page"', 'aria-label="Docs"']) {
 			assert.ok(html.includes(marker), marker);
 		}
 		// the sidebar comes before <main>, so the skip link jumps past it
