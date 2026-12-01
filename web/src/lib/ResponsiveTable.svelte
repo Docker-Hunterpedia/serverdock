@@ -15,13 +15,43 @@
 		empty: string;
 	};
 	let { caption, columns, rows, rowKey, rowLabel, cell, empty }: Props = $props();
+
+	// One id per instance: the Services page renders a table for every project.
+	const uid = $props.id();
+	const captionId = `${uid}-cap`;
+	const cueId = `${uid}-cue`;
+
+	// The table scrolls inside its own box when it is wider than the content area (the width depends on the system
+	// font). The cue shows only while that is true; it is text, so forced colours cannot remove it.
+	let overflows = $state(false);
+	// An attachment, so the observer lives exactly as long as the box: the box is not rendered while there are no rows
+	// (a fresh install has no tokens), and a mount-time observer would never see it appear or watch a replaced one.
+	function watchOverflow(box: HTMLDivElement) {
+		const measure = () => {
+			overflows = box.scrollWidth > box.clientWidth + 1;
+		};
+		measure();
+		const ro = new ResizeObserver(measure);
+		ro.observe(box);
+		const t = box.querySelector('table');
+		if (t) ro.observe(t);
+		return () => {
+			ro.disconnect();
+			overflows = false;
+		};
+	}
 </script>
 
 {#if rows.length === 0}
 	<p class="empty-note">{empty}</p>
 {:else}
+	<p class="scroll-cue" id={cueId} hidden={!overflows}>Scroll sideways for more columns</p>
+	<!-- A focusable, named group: a keyboard user can scroll it with the arrow keys even when no cell holds a link
+	     (the Settings tables). role="group", not "region", so many tables do not each become a landmark. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows ? cueId : undefined}>
 	<table>
-		<caption>{caption}</caption>
+		<caption id={captionId}>{caption}</caption>
 		<thead>
 			<tr>{#each columns as c, i (c.key)}<th scope="col" class:first={i === 0}>{c.label}</th>{/each}</tr>
 		</thead>
@@ -35,6 +65,7 @@
 			{/each}
 		</tbody>
 	</table>
+	</div>
 	<ul class="cards" role="list" aria-label={caption}>
 		{#each rows as r (rowKey(r))}
 			<li role="listitem" data-row={rowKey(r)}>
@@ -50,6 +81,25 @@
 {/if}
 
 <style>
+	/* The table's minimum content width can be wider than the content area just above the 768 px switch (the side
+	   nav takes 15rem), and that width depends on the system font. The table scrolls inside this box, so the page
+	   never scrolls sideways at any width. The box is focusable (tabindex 0), so the arrow keys scroll it; focusing a
+	   link inside does not scroll it sideways by itself in every browser. */
+	.table-wrap {
+		overflow-x: auto;
+		max-inline-size: 100%;
+	}
+	.table-wrap:focus-visible {
+		outline-offset: -2px;
+	}
+	.scroll-cue {
+		margin: 0 0 0.25rem;
+		color: var(--muted);
+		font-size: 0.875rem;
+	}
+	.scroll-cue[hidden] {
+		display: none;
+	}
 	table {
 		width: 100%;
 		border-collapse: collapse;
@@ -125,7 +175,8 @@
 		color: var(--muted);
 	}
 	@media (max-width: 47.99rem) {
-		table {
+		.table-wrap,
+		.scroll-cue {
 			display: none;
 		}
 		.cards {

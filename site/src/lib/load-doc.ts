@@ -73,11 +73,15 @@ function roadmapChart(html: string, headings: Heading[]): string {
 	if (!m) throw new Error('docs/roadmap.md: the phase chart image (diagrams/roadmap-phases.svg) was not found');
 	const svg = readFileSync(join(REPO_ROOT, 'docs', 'diagrams', 'roadmap-phases.svg'), 'utf8');
 	const drawn = /updated (\d{4}-\d{2}-\d{2})/.exec(svg)?.[1];
+	// The alt text is built from the drawing's own <desc>, so the words in the chart and its alt cannot drift apart.
+	const desc = /<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1]?.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+	if (!desc) throw new Error('docs/diagrams/roadmap-phases.svg has no <desc>');
+	const alt = `Chart of the ServerDock phases 0 to 5${drawn ? `, drawn on ${drawn}` : ''}. ${desc} Details are in the phase checklists below.`;
 	const phases = headings.filter((h) => h.depth === 2 && /^Phase \d/.test(h.text));
 	const links = phases.map((h) => `<a href="#${h.slug}">${esc(h.text)}</a>`).join(', ');
 	const fig = [
 		'<figure class="chart">',
-		`<img src="${m[1]}" alt="Chart of the ServerDock phases 0 to 5${drawn ? `, as drawn on ${drawn}` : ''}. A text version follows the chart." width="${m[2]}" height="${m[3]}" loading="lazy" decoding="async">`,
+		`<img src="${m[1]}" alt="${esc(alt).replace(/"/g, '&quot;')}" width="${m[2]}" height="${m[3]}" loading="lazy" decoding="async">`,
 		`<figcaption>${drawn ? `The chart was drawn on ${drawn}` : 'The chart is a drawing'} and can lag the checklists below, which are the current record. <a href="${m[1]}">Open the chart as an image file</a>, or pinch to zoom.</figcaption>`,
 		`<p>Chart as text: ${links}.</p>`,
 		'</figure>',

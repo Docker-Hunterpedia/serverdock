@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, signIn, tab, expectKeyboardScrollableTable, CUE, test } from './fixtures';
 import { mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
 
 // Plan 0004 step 12: Services list, New service, Overview. The implementer's smoke
@@ -48,8 +48,10 @@ test('Overview lists what needs attention and sends nothing while idle', async (
 
 // ---- plan 0004 step 12, the tester's additions ----------------------------------------
 
+// Widths from the 768 px card-to-table switch up to where the old layout stopped overflowing (the roadmap item).
+const TABLET_WIDTHS = [768, 800, 820, 834, 860, 900];
+const pageOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
-const tab = (page: Page) => page.keyboard.press('Tab');
 const MOCK_FOUR = () => [
 	serviceFixture({ project: 'shop', name: 'api', state: 'running', public_port: 8081, active_deploy: 2 }),
 	serviceFixture({
@@ -86,7 +88,55 @@ test.describe('Services list screen states', () => {
 		await expectNoAxeViolations(page, 'Services, 3 seeded services');
 	});
 
-	test('a 63-character service name at 900 px does not scroll the page sideways, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
+	test('the table box is a named, focusable group: ArrowRight scrolls it at 768 and 800 px, the cue shows only while it overflows', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await mockServices(page, [
+			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
+			serviceFixture({ project: 'blog', name: 'cache', state: 'running', image_ref: 'redis:7' })
+		]);
+		await signIn(page, server, admin);
+		for (const width of [768, 800]) {
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto(`${server.baseURL}/services`);
+			const group = page.getByRole('group', { name: 'Services in shop' });
+			await expect(group).toBeVisible();
+			// ids are per table: two tables, two different names
+			await expect(page.getByRole('group', { name: 'Services in blog' })).toBeVisible();
+			await expectKeyboardScrollableTable(page, group, `Services at ${width} px`);
+			// the left-edge focus ring of a row link is not clipped by the box
+			const link = group.locator('tbody th a').first();
+			await link.focus();
+			// The ArrowRight scroll above is animated, and so can be the scroll that focus() causes: let the box stop moving
+			// (same scrollLeft on 4 reads in a row), then jump to 0 with no animation and wait until it is at 0 and still.
+			// Measuring while it moves read 0 px on Linux CI.
+			await expect
+				.poll(async () => {
+					const seen: number[] = [];
+					for (let i = 0; i < 4; i++) {
+						seen.push(await group.evaluate((w) => w.scrollLeft));
+						await page.waitForTimeout(50);
+					}
+					return new Set(seen).size;
+				})
+				.toBe(1);
+			await group.evaluate(async (w) => {
+				w.style.scrollBehavior = 'auto';
+				w.scrollLeft = 0;
+				await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+			});
+			await expect.poll(() => group.evaluate((w) => w.scrollLeft)).toBe(0);
+			const [box, lb] = await Promise.all([group.boundingBox(), link.boundingBox()]);
+			expect(lb!.x - box!.x, 'room for the focus ring left of the link').toBeGreaterThanOrEqual(6);
+		}
+		// wide enough for the table: no cue
+		await page.setViewportSize({ width: 1280, height: 900 });
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.getByRole('group', { name: 'Services in shop' })).toBeVisible();
+		await expect(page.getByText(CUE).locator('visible=true')).toHaveCount(0);
+		await expect(page.getByRole('group', { name: 'Services in shop' })).not.toHaveAttribute('aria-describedby', /.+/);
+	});
+
+	test('a 63-character service name does not scroll the page sideways from 768 to 900 px, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await page.setViewportSize({ width: 900, height: 900 });
 		const name = 'a'.repeat(63);
@@ -94,8 +144,11 @@ test.describe('Services list screen states', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services`);
 		await expect(page.locator(`[data-row="shop/${name}"]:visible`)).toBeVisible();
-		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-		expect(overflow).toBeLessThanOrEqual(0);
+		for (const width of TABLET_WIDTHS) {
+			await page.setViewportSize({ width, height: 900 });
+			expect(await pageOverflow(page), `page overflow at ${width} px`).toBeLessThanOrEqual(0);
+		}
+		await page.setViewportSize({ width: 900, height: 900 });
 		// a header word is never split: each th is at least as wide as its longest word
 		const split = await page.locator('table:visible thead th').evaluateAll((ths) =>
 			ths.filter((th) => {
@@ -123,12 +176,11 @@ test.describe('Services list screen states', () => {
 		expect(box!.height).toBeGreaterThanOrEqual(43.5);
 	});
 
-	test('short service names keep the Name column narrow, and the page does not scroll sideways at 900 px', async ({ page, server, admin }, testInfo) => {
-		// Guards against a minimum width on the row header (a 12ch minimum once added 40 to 100 px of overflow at 768 to 900 px).
-		// Overflow below about 860 px is an older, separate issue (roadmap), and it depends on the font: on CI (Linux) it is
-		// 98, 66, 46, 32 and 6 px at 768, 800, 820, 834 and 860 px with short names, and 0 from 900 px; with a 12ch minimum
-		// it was 145, 113, 93, 79, 53 and 13 px, still 13 at 900. So: overflow is checked at 900 px, and the Name column
-		// width is checked at 820 px (87 px on CI, 134 px with a 12ch minimum).
+	test('short service names keep the Name column narrow, and the page does not scroll sideways from 768 to 900 px', async ({ page, server, admin }, testInfo) => {
+		// Guards against a minimum width on the row header (a 12ch minimum once added 40 to 100 px to the table's width).
+		// The overflow itself is font-dependent (on CI it was 98, 66, 46, 32 and 6 px at 768, 800, 820, 834 and 860 px, 0 at 900),
+		// so it is removed by design: the table scrolls inside its own box (.table-wrap). The check is that the PAGE
+		// never overflows at any of these widths, whatever the font; the Name column width is checked at 820 px.
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
@@ -140,8 +192,10 @@ test.describe('Services list screen states', () => {
 		await expect(page.locator('table:visible [data-row="shop/worker"]')).toBeVisible();
 		const nameColumn = await page.locator('table:visible thead th').first().evaluate((th) => th.getBoundingClientRect().width);
 		expect(nameColumn, 'the Name column is as narrow as its content').toBeLessThan(110);
-		await page.setViewportSize({ width: 900, height: 900 });
-		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+		for (const width of TABLET_WIDTHS) {
+			await page.setViewportSize({ width, height: 900 });
+			expect(await pageOverflow(page), `page overflow at ${width} px`).toBeLessThanOrEqual(0);
+		}
 	});
 
 	test('short service names stay on one line at the 1040 px capture width', async ({ page, server, admin }, testInfo) => {

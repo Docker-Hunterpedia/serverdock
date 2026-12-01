@@ -4,7 +4,7 @@
 
 ![Roadmap phases](diagrams/roadmap-phases.svg)
 
-Editable source: [diagrams/roadmap-phases.excalidraw](diagrams/roadmap-phases.excalidraw) (open at excalidraw.com). Keep the chart in sync when phases change.
+The chart is a plain hand-written SVG ([diagrams/roadmap-phases.svg](diagrams/roadmap-phases.svg), no scripts or styles, one column so it reads on a phone). Edit it directly and keep it in sync with the phases below, including its "updated" date.
 
 ## Phase 0 — Foundations
 
@@ -28,7 +28,7 @@ Goal: decisions locked and a skeleton that proves the footprint.
 
 Goal: a solo dev can replace Coolify/Dokploy on one 1 GB VPS.
 
-Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1-mvp-solo.md) Revision 1): M1, M2, M3a, M3b, M4a, M7a — the **early usable version**, for apps whose data is disposable or backed up elsewhere until M6 adds app-data backups (confirmed by the maintainer 2026-11-27) — then M7b, M5, M6, M4b, M8, M9. The reorder brings first real use forward; it does not make the Phase 1 exit earlier.
+Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1-mvp-solo.md) Revision 1): M1, M2, M3a, M3b, M4a, M7a — the **early usable version**, for apps whose data is disposable or backed up elsewhere until M6 adds app-data backups (confirmed by the maintainer 2026-11-27) — then M7b, M5, M6, M4b, M8, M9. The reorder brings first real use forward; it does not make the Phase 1 exit earlier. **Status (2026-12-01):** M1, M2 and M3a are done; M3b is in progress (PR #15, not merged); the rest have not started.
 
 - [x] Setup token, admin + TOTP with recovery codes, first-run onboarding UI over HTTPS — built in M2 ([plan 0003](plans/0003-m2-auth-first-run-spa.md) steps 5–12; tests: `TestFirstRunOverHTTP` in `internal/api/authflow_test.go`, Playwright `web/e2e/setup.spec.ts`; [security.md](security.md#m2-close-out-status))
 - [ ] Install script with pre-flight checks (M7a)
@@ -38,6 +38,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] GitHub push-to-deploy + generic webhook, commit status
 - [x] Blue-green handover, health gate, automatic rollback, one-click rollback from deploy snapshots; auto-cancel superseded deploys — built in M3a ([plan 0004](plans/0004-m3a-deploy-from-image.md) steps 4a–10, 13; tests: `TestBlueGreenSwitchWithZeroNon2xx`, `TestUnhealthyCandidateKeepsOldServingWithZeroNon2xx`, `TestRollbackPinsTheImageIdAndRunsThatSnapshot`, `TestSupersedeDuringHealthGateIsUnhealthy`, the kill -9 suite; [security.md](security.md#m3a-close-out-status)). A deploy, rollback or redeploy of one app does not reload the proxy: it drops no request on other apps or on the panel, and none on the deployed app that finishes within `drain_s` (at least 10 s); longer requests and open streams end when the old version is stopped. A restart is an outage by design, and the stop-first gap answers 503 (maintenance page); adding, changing or clearing a public port reloads the proxy and can close a connection being opened at that moment (expected never to have been processed, so safe to retry; to be confirmed by the measurements). The release measurements are still pending
 - [ ] Domains with automatic HTTPS (embedded Caddy) and actionable diagnostics; TLS problems never take a running app down
+- [ ] Bring-your-own certificate per domain (e.g. Cloudflare Origin CA for "Full (strict)"), stored encrypted, with expiry warnings (M4a; pulled forward from Phase 2 by the maintainer 2026-12-01, [plan 0006](plans/0006-m4a-domains-https.md))
 - [ ] Passkeys for the panel once it has a domain (WebAuthn), with TOTP and recovery codes as fallback (M4b, after M6)
 - [ ] Env vars & secrets (encrypted, audited reveal)
 - [ ] Postgres / MySQL / Redis one-click + scheduled S3 backups + restore
@@ -57,7 +58,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] **Read-only MCP endpoint** with scoped `read` tokens and secret redaction (ADR 0006)
 - [x] Accessible, phone-usable UI baseline — built in M2 and checked by axe (zero violations in eight Playwright projects: desktop, 390 px, 320 px, 200% zoom, dark, reduced motion, forced colours, WebKit; `web/e2e/`), covering the shell, setup, sign-in, Overview and Settings › Security. **Ticked 2026-11-22: the maintainer approved the manual screen-reader item for steps 12 and 13** (recorded in plan 0003) (checklists in [plan 0003](plans/0003-m2-auth-first-run-spa.md#step-12-manual-screen-reader-pass-checklist-for-the-maintainer))
 - [ ] Accessible, phone-usable UI for all of the above (each later screen repeats the same bar) — M3a screens: axe green in eight projects, manual screen-reader pass approved by the maintainer 2026-11-28 ([checklist](accessibility/m3a-screen-reader-checklist.md))
-- [ ] Panel tables overflow the page between 768 and about 860 px wide on CI (page overflow in px, short names: CI on Linux 98 at 768, 66 at 800, 46 at 820, 32 at 834, 6 at 860, 0 from 900 up; macOS 43, 11, 0, 0, 0, 0 at 768, 800, 820, 834, 900 and up; the Playwright noble image 12 at 768 and 0 from 800 up; with a 63-character name on macOS 34 at 768, 2 at 800 and 0 from 820); the width depends on the system font; common tablet portrait widths. Likely cause: the table's minimum width right at the 768 px switch from cards to table. Exit check: move or extend the long-name e2e in `web/e2e/services.spec.ts` to 768 px once it is fixed (found in the site-followups PR, [plan 0014](plans/0014-public-website.md))
+- [x] Panel tables overflowed the page between 768 and about 860 px wide (up to 98 px on CI at 768) — fixed 2026-12-01 (leftovers-1, PR #30). Cause: the table's minimum content width, which depends on the system font, is wider than the content area just after the 768 px switch from cards to table. Decision: the table scrolls inside its own box (`.table-wrap` in `ResponsiveTable.svelte`) instead of moving the switch point, because a breakpoint would only be a margin that some font or long value breaks. The box is a focusable, named group (arrow keys scroll it; focusing a row link alone does not, and the Settings tables have no link in column 1), with a "Scroll sideways for more columns" cue shown only while it overflows. Evidence: `web/e2e/services.spec.ts` asserts 0 page overflow at 768, 800, 820, 834, 860 and 900 px and, at 768 and 800 px, Tab then ArrowRight scrolls the box and the cue shows; `web/e2e/security.spec.ts` does the same for the Sessions table; desktop and WebKit ([plan 0014](plans/0014-public-website.md))
 
 **Exit:** full `bench/run.sh` on a fresh 1 GB VPS (deferred from Phase 0); fresh 1 GB VPS → first git app live on HTTPS in < 5 min; idle under the ADR 0011 ceiling (≤ 200 MB; tripwire 80 MB) / < 1% CPU published; security + accessibility reviews passed; dogfooded on our own apps for 2 weeks — the counted window is the last 14 consecutive days before the exit, on builds that include M5, M6 and M8, updated only through self-update (earlier use is a logged pre-dogfood run and doesn't count).
 
@@ -91,7 +92,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Promote staging → prod; clone environment; preview lifecycle (auto-delete, cap, DB seed, fork approval)
 - [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP
 - [ ] Build for target architecture (arm64); templates tested on arm64
-- [ ] Master key re-key; agent cert renewal/revocation; BYO TLS certs; per-project alert routing
+- [ ] Master key re-key; agent cert renewal/revocation; internal CA for private names; per-project alert routing *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
 - [ ] Compose conformance test suite
 
 **Exit:** 3 servers (one behind NAT) managed from one panel; remote node ≤ 100 MB with proxy (tripwire 50 MB, ADR 0011); template CI green.

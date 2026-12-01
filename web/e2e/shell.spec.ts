@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { expect, expectNoAxeViolations, test } from './fixtures';
+import { expect, expectNoAxeViolations, tab, test } from './fixtures';
 import { signInWithRecoveryCode, type TestServer } from './server';
 
 const INFO = '**/api/v1/actions/system.info';
@@ -11,9 +11,6 @@ async function openOverview(page: Page) {
 	await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
 	await expect(page).toHaveTitle('Overview · ServerDock');
 }
-// Safari on macOS skips links when tabbing unless Option is held; Playwright's macOS
-// WebKit follows that. Linux WebKit (CI) and every other browser tab through links.
-const tab = (page: Page) => page.keyboard.press(process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
 const footer = (page: Page) => page.getByRole('contentinfo');
 
 test.describe('shell states', () => {

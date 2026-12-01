@@ -153,7 +153,7 @@ test('links: no relative file link survives, GitHub links carry the hidden text,
 
 test('the roadmap chart is a served image with a figure, and the doc images exist in dist', () => {
 	const html = read(pageOf('docs/roadmap.md'));
-	assert.match(html, /<figure class="chart">\s*<img src="\/docs-assets\/diagrams\/roadmap-phases\.svg" alt="[^"]+" width="1640" height="1230" loading="lazy" decoding="async">/);
+	assert.match(html, /<figure class="chart">\s*<img src="\/docs-assets\/diagrams\/roadmap-phases\.svg" alt="[^"]+" width="640" height="1770" loading="lazy" decoding="async">/);
 	assert.ok(statSync(join(out, 'docs-assets/diagrams/roadmap-phases.svg')).size > 1000);
 	assert.deepEqual(gateNoInlineCode(out), []);
 });

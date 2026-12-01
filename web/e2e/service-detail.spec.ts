@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
 import { deployFixture, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
 
 // Plan 0004 step 13: the service detail page, its Deploys and Settings sub-pages and
@@ -541,7 +541,7 @@ test.describe('Service detail: keyboard only', () => {
 		await page.keyboard.press('Enter');
 		const d = dialog(page, 'Restart shop/api?');
 		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
-		await page.keyboard.press('Tab');
+		await tab(page);
 		await expect(d.getByRole('button', { name: 'Restart now' })).toBeFocused();
 		expect(restarts).toBe(0);
 		await page.keyboard.press('Enter');
@@ -558,7 +558,7 @@ test.describe('Service detail: keyboard only', () => {
 		const d = dialog(page, 'Restart shop/api?');
 		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
 		for (let i = 0; i < 6; i++) {
-			await page.keyboard.press('Tab');
+			await tab(page);
 			// Past the last control the browser may take focus to its own chrome, but never to the inert page.
 			const outside = await page.evaluate(() => {
 				const a = document.activeElement;

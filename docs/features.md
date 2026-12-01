@@ -217,7 +217,8 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Backup targets: local disk, SFTP | P2 | Dokploy #416 |
 | Build for the target server's CPU architecture; templates tested on arm64 | P2 | Hetzner CAX, Oracle free tier |
 | Master key re-key; agent cert renewal/revocation; server decommission | P2 | security |
-| Bring-your-own TLS certs / internal CA | P2 | companies |
+| Bring-your-own TLS certificate per domain (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)") | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)) |
+| Internal CA for private names | P2 | companies |
 | Per-project/service alert routing | P2 | Dokploy #572 |
 | Compose conformance test suite (behave like `docker compose`) | P2 | Coolify #7655, #5921 |
 | Postgres point-in-time recovery (WAL-G) | P3 | Coolify #7423 |
