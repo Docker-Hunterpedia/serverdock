@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -261,6 +261,72 @@ Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`
   - `internal/agent` has a load-time `regexp.MustCompile` (`protocol.go`) and `reflect.TypeOf` (`v1.go`), so it is not yet in the no-package-init test.
   - The test's new `ParenExpr` skip also lets `(f)()` through; narrow it to conversions.
 
+## Revision 4 (step 3 implemented)
+
+**Step 3 is done on PR #15.** The commits are:
+- `d1cbe15`: `dockerapi` `NetworkRemoveIf`, the project-network option check, `ValidRegistryAuth`;
+- `efcced8`: the four agent ops, the pull `auth`, the bind re-resolve, the agent-level env scrub, and their tests;
+- `5fd6ac1`: the integration test against a real daemon.
+
+### What step 3 built
+- **`volume_ensure {name, service}`.**
+  - The Docker name must be exactly `sd-<install id[:8]>-s<service>-<short>`, with `<short>` passing `ValidateVolumeName`. A name of another service, another install, or a prefix lookalike (`s70` for `s7`) is `policy`.
+  - An existing or new volume must be the `local` driver, with no options and exactly the three labels (`managed=1`, our instance, `service=<id>`). A dropped, extra or differing label gives `refused_unowned`. Nothing is changed on a refusal.
+  - Docker's create is idempotent, so the agent inspects first, then creates, then checks the volume it got back. `created` is true only when the inspect said not found.
+- **`volume_remove {name, service}`.** The same name and ownership checks, then `VolumeRemove` (`force=0`). In use is `conflict`; missing is `not_found`.
+- **`project_network_ensure {name, subnet, project}`.**
+  - The name must be `serverdock-<id8>-p<project>` and the subnet a canonical IPv4 /25. Docker is not called otherwise.
+  - A 409 on create leads to inspect and compare inside the client (step 2). The agent maps the refusals (foreign labels, another subnet, not internal, another driver, gateway mode) to `conflict`.
+  - **Default-deny network options (step 2 follow-up):** the client now refuses an existing project network that carries any option outside an allowlist: the two gateway modes, `enable_icc`, and the `enable_ipv4` and `enable_ipv6` that Docker records on every network (read from a real 29.10.0 network). This covers `trusted_host_interfaces`, `host_binding_ipv4`, a masquerade switch and anything a daemon-wide `default-network-opts` adds. It is `ErrNetworkSettings`, so `conflict` on the wire.
+- **`network_remove {name}`.**
+  - Only a name that is exactly `serverdock-<id8>-p<N>` with a canonical N.
+  - **One inspect (step 2 follow-up):** `dockerapi.NetworkRemoveIf` inspects once, runs the agent's check on that inspection, and deletes by the id it inspected. The check requires `managed=1`, our instance and `serverdock.project` equal to N (`refused_unowned` otherwise).
+  - **It lists the project's containers in every state and refuses (`conflict`) when any exist** (the Revision 3 rule that ServerDock never removes a project network while a labelled container exists). It is never forced.
+- **Pull auth.** `image_pull` takes an optional `auth`. It is checked with `ValidRegistryAuth` (base64url, at most 4 KiB) and refused with a fixed message, never echoing the value. It goes to `ImagePullAuth`, which sends it on that one request and scrubs it from every error. `Client.ImagePullAuth` is new; `ImagePull` calls it with `""`, so no caller changed.
+- **Bind re-resolve at create.** For each `bind` mount the agent checks the source shape, runs `EvalSymlinks`, requires an existing directory, checks the shape of the resolved path, calls the new `Deps.CheckBindSource(resolved)` and puts the resolved path in a copy of the mounts. `CheckCreate` and Docker get the same bytes. **With no hook set (the default, and what `cmd/serverdock` wires today), a create with a bind mount is refused**, so bind mounts stay off until step 4 and step 8 give the hook its rules.
+- **Env values out of errors, at the agent.** The `container_create` handler used the policy hook's own error text. It now uses the text the client returns, in which every env value has been removed in every encoded form. (Step 2 had added the client scrub; this closes the last path that bypassed it.)
+- **Error mapping:** the new ops use the existing `fail` mapping unchanged.
+- **Op table:** four new `LocalOnly` v1 ops with timeouts of 3 × 45 s for ensure and network removal and 2 × 45 s for volume removal. `TestRemoteOKAllowlistIsHelloAndLogs` and the table rule test still pass unchanged.
+
+### Departures and choices to confirm
+1. **`service` and `project` are JSON integers** in the new op arguments (the labels they become are decimal strings).
+2. **The name helpers live in `agentops`** (`VolumeName`, `ProjectNetworkName`), next to `NetworkName`. Step 4's `CheckCreateAgent` checks of `s<N>` and the project endpoint need the same parse and may use or copy them.
+3. **The default-deny option check is on the project network only.** The M3a app network is left as it is, so an existing install is not refused for an option its daemon added. `trusted_host_interfaces` on the app network is therefore still not refused (see the open questions).
+4. **No `Info`/`Facts` change.** Step 7 owns that.
+
+### Results (local, macOS arm64, Docker 29.9.3 client)
+- `go build ./...` passes. `go vet ./...` is clean with default, `integration` and `testhooks`.
+- `go test -race -count=1 ./...`: 24 of 24 packages ok.
+- Tests named in step 3, all present and passing: every op; `TestVolumeEnsureRefusesForeignDriverOrOptions`; `TestVolumeRemoveChecksTheServiceID`; `TestProjectNetworkEnsure409InspectsAndCompares`; `TestNetworkRemoveNeverForces`; `TestPullAuthNeverInAgentLogsOrErrors`; `TestCreateErrorsNeverEchoEnvValues`; `TestAgentSendsTheReResolvedBindPath`; `TestRemoteAgentServesNoNewOp`. goleak runs in the package's `TestMain`.
+  - Extra tests: bad names and service ids; the project network's bad arguments and what it refuses to adopt; `NetworkRemove` touches only our project networks and keeps the network while any container of the project exists in each state; one inspect per removal; strict decoding of the four ops; `NetworkRemoveIf`; the option check; `ValidRegistryAuth`.
+  - Three mutations were checked to fail the tests: using the policy hook's raw error, skipping the container check in `network_remove`, and not replacing the bind source.
+- Integration (real Docker 29.10.0): `TestIntegrationVolumeAndProjectNetworkOps` passes, with and without an image for the in-use volume part; the `dockerapi` integration suite passes (`-tags integration -race`). The Docker RC was not run (as in step 2).
+- **QUICK S4** (scenario 4, one run each; the bench ran from clean worktrees with `vendor/` and `web/build` added and no shims, none committed):
+
+  | Commit | S4 VmRSS median |
+  |---|---|
+  | `289cbef` (base) | 48.7, 48.9 MB |
+  | `5fd6ac1` (step 3) | 48.0, 50.6, 48.7 MB |
+
+  - Idle CPU 0.01 % in every run; all gates pass.
+  - The same commit varies by 2.6 MB, so no step 3 delta is visible. Step 3 adds no S4 path: the ops are request-scoped, with no goroutine, timer, cache, regexp or load-time work. Raw binary 50,987,168 bytes for both; **gzip -9 +4,519 bytes** (17,942,389 to 17,946,908).
+
+### Follow-ups
+- **Step 4:** plug `Deps.CheckBindSource` (the bind roots and denied set) into the agent wiring in `cmd/serverdock`, and add the agent's check that a `volume` mount's `s<N>` equals the container's service label and that the project endpoint number equals the project label. Until then `CheckCreateAgent` refuses mounts and a second endpoint, so the hook is not reached in production.
+- **Step 8:** the Storage flows call `volume_ensure` and `volume_remove` with the names from `VolumeName`.
+- **Step 9:** the runner calls `project_network_ensure` and `network_remove`. A create between `network_remove`'s container list and its delete is not blocked by the agent; the control plane must serialise a project's delete with its deploys (the step 9 race test).
+- **Still open from Revision 3, not done here:**
+  - the distinct agent error code for the gateway-mode cause (a protocol change; the boot pass and the `NetworkRemove` 403 match still read message text);
+  - `security.md` B10 and N13 (`allow-direct-routing`), step 15;
+  - `trusted_host_interfaces` on the M3a app network (the default-deny check covers the project network only).
+
+### Open questions
+1. Should the M3a app network also get the option check? It would refuse an install whose daemon adds an option to every network, with the same recovery steps as the gateway mode. The planner's lean: yes, but as part of step 9 with the recovery text, not silently here.
+2. Docker has no volume id: `volume_remove` inspects by name and then deletes by name, so a volume replaced between the two calls (needs Docker access) could be removed. The labels are checked on the volume seen, not on the one deleted. Accepted for now; say if `security` wants a different design.
+
+### Reviews required for step 3
+`reviewer`, `security` (required), `systems`, `footprint`. `accessibility` is not needed (no UI).
+
 ## Entry gate
 
 1. **M3a is merged** (PR #6) with its CI bench numbers recorded.
@@ -486,10 +552,10 @@ General rules:
 |---|---|---|---|
 | `image_pull` (changed) | optional `auth` (≤ 4 KiB, base64url `X-Registry-Auth`) | unchanged | sets the header on this request only; never echoed; redacted by value from agent errors |
 | `container_create` (changed) | spec may carry `Env`, `Mounts`, limits, `SecurityOpt` and a second endpoint | unchanged | re-resolves each bind source (`EvalSymlinks`) right before create, re-checks it, and puts the resolved path in the body; then `CheckCreateAgent` |
-| `volume_ensure` | `name`, `service` | `{name, created}` | `local` driver, no options, our labels (`managed`, `instance`, `service`); idempotent; refuses a volume with another driver, any option, or not our instance and this service id |
+| `volume_ensure` | `name`, `service` (a positive integer id) | `{name, created}` | `local` driver, no options, our labels (`managed`, `instance`, `service`); idempotent; refuses a volume with another driver, any option, or not our instance and this service id |
 | `volume_remove` | `name`, `service` | `{}` | only with our instance label **and `serverdock.service` equal to `service`**; `force=false`; "in use" comes back as `conflict` |
-| `project_network_ensure` | `name`, `subnet`, `project` | `{id}` | internal bridge, explicit subnet, our labels; idempotent; a 409 on create leads to inspect and compare; refuses foreign labels, another subnet, not internal, or a gateway mode other than absent/`nat` |
-| `network_remove` | `name` | `{}` | only our labelled project networks; never forced |
+| `project_network_ensure` | `name`, `subnet` (a canonical /25), `project` (a positive integer id) | `{id}` | internal bridge, explicit subnet, our labels; idempotent; a 409 on create leads to inspect and compare; refuses foreign labels, another subnet, not internal, or a gateway mode other than absent/`nat` |
+| `network_remove` | `name` | `{}` | only our labelled project networks; never forced; one inspect feeds the label check and the delete by id; **kept (`conflict`) while any container labelled with the project exists, in any state** *(Revision 4)* |
 
 **`dockerapi` gains:**
 - `VolumeCreate`, `VolumeInspect`, `VolumeRemove`;
