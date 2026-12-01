@@ -20,6 +20,10 @@ updates:
     directory: /web
     schedule:
       interval: weekly
+    # TypeScript stays on 6.x: SvelteKit's and openapi-typescript's peers (CONTRIBUTING, "The web app").
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       web:
         patterns: ["*"]
@@ -29,6 +33,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    # TypeScript stays on 6.x until @astrojs/check supports 7 (its peer is ^5 || ^6; PR #26 failed with ERESOLVE).
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       site:
         patterns: ["*"]
