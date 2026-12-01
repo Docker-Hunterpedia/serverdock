@@ -35,7 +35,7 @@
 
 ## Addendum B — Domains and certificates without on-demand TLS
 
-**Status:** proposed (plan 0006 step 1, Revision 4). **Not in force until the maintainer accepts it** at the step 1 gate; steps 2 onward do not start before then.
+**Status:** accepted by the maintainer (2026-12-02, at the plan 0006 step 1 gate, conditional on Revision 5, which this commit adds).
 
 **Context.** The Decision above says "on-demand TLS gated by our DB". M4a (plan 0006) adds app domains, a panel domain, automatic HTTPS and uploaded certificates. Step 1 checked the alternatives against Caddy v2.11.9, certmagic v0.25.6 and Pebble v2.10.1 (plan 0006 Revision 4). On-demand TLS puts an issuance decision on every TLS handshake from the public internet; ServerDock already knows every name it should serve, so that decision can be made once, from the database, at config time.
 
@@ -44,11 +44,15 @@
 - **D2. One HTTPS server on `:443` for the panel and every domain.** The per-request answer comes from an in-memory table keyed by `Host`, swapped atomically, like Addendum A's port table. Public-port apps stay in their own plain-HTTP server, because Caddy applies a server's TLS connection policy to every listener of that server (V15). No server sets `trusted_proxies`.
 - **D3. A route-table apply never triggers a `caddy.Load`.** Only exposure changes (public ports, domains, the panel domain, ACME email) and the pause/resume jobs load. A failed load that includes the TLS/domain part is retried once with the last committed TLS/domain part, so working domains keep serving. `caddy.Load` does not wait for issuance, and a failing name never fails it (V5); a load restarts certmagic's attempts for every name that has no certificate (V6, V19).
 - **D12. Uploaded certificates are served by a certificate-manager module** (`tls.get_certificate.serverdock`) that reads one `atomic.Pointer` to an immutable in-memory map, filled through agent ops; the private key never enters the JSON config. A listed name with no entry gets the panel leaf, because a nil answer together with the deny permission fails the handshake (V11). Replacing a certificate is a pointer swap with no load (V11).
-- **Events.** Certificate outcomes reach the control plane through `events.handlers.serverdock_certs`, **subscribed in a module's `Provision`** and not through `apps.events.subscriptions` (Caddy applies those in the events app's `Start`, which can run after the tls app has started and races with certmagic's `Emit`; found in step 1).
+- **Events.** Certificate outcomes (`cert_obtained`, `cert_failed`) reach the control plane through a plain Go handler, not a Caddy module. **The deny permission (`tls.permission.serverdock_deny`) subscribes it with `events.App.On` in its own `Provision`**, once per load, in server mode only. There is no `apps.events` in the config. Subscriptions in the config are applied in the events app's `Start` (`caddyevents/app.go` L146–150). That can run after the tls app has started certmagic goroutines, which read the same map without a lock: a data race found in step 1. Subscribing in the permission module is race-free because of source order. `caddytls.TLS.Provision` provisions the global permission (about `tls.go` L265–275) before the automation policies (L282 onward) create certmagic's configs. Before those configs exist, certmagic emits nothing. A module inside a policy has no such guarantee. Every Caddy upgrade re-checks this order.
 
 **Consequences.**
 - Rule 12 of `docs/security.md` holds by construction: only listed names are ever sent to a CA.
 - A handshake for an uploaded name costs one map read; a managed name costs the certmagic cache lookup.
-- ServerDock owns four small Caddy modules (the app handler from Addendum A, the host table, the manager and the deny permission) plus the event handler; all are re-tested on every Caddy upgrade (the manager and deny tests, a `-race` test of the event subscription, the `-race` reload test).
+- ServerDock owns four small Caddy modules (Addendum A's handler, the host table, the manager, the deny permission); all are re-tested on every Caddy upgrade (the manager and deny tests, a `-race` test of the event subscription, the `-race` reload test).
+- No generated string contains `{` or `}` except generator-owned placeholders (Caddy expands `{file.*}` and `{env.*}` in many fields).
+- `pki` only with `install_trust: false`; `automatic_https` disabled on every server.
+- Events are best effort; no security decision depends on an event arriving.
+- Caddy delivers no event for an attempt a later load cancelled.
 - `pki` and the internal issuer are linked already (no binary growth) but are loaded only with the hidden `--tls-issuer internal`, with `install_trust: false`; otherwise Caddy's local CA tries to install its root into the host trust store with `sudo`.
 - Switching a domain between automatic and uploaded is one load each way (V12).
