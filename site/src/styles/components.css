@@ -219,7 +219,8 @@ pre code { overflow-wrap: normal; font-size: inherit; }
 
 /* The roadmap chart: a drawing on its own solid light panel */
 .chart { margin: var(--space-4) 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
-.chart img { display: block; inline-size: 100%; block-size: auto; background: #ffffff; }
+.chart img { display: block; inline-size: 100%; max-inline-size: 40rem; margin-inline: auto; block-size: auto; background: #ffffff; filter: brightness(0.92); }
+@media print { .chart img { filter: none; } }
 .chart figcaption, .chart p { margin: 0; padding: 0.5rem 0.75rem; }
 .chart figcaption { color: var(--muted); font-size: var(--fs-small); border-block-start: 1px solid var(--line); }
 .chart p { font-size: var(--fs-small); overflow-wrap: anywhere; }
