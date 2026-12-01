@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -271,7 +271,7 @@ Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`
 ### What step 3 built
 - **`volume_ensure {name, service}`.**
   - The Docker name must be exactly `sd-<install id[:8]>-s<service>-<short>`, with `<short>` passing `ValidateVolumeName`. A name of another service, another install, or a prefix lookalike (`s70` for `s7`) is `policy`.
-  - An existing or new volume must be the `local` driver, with no options and exactly the three labels (`managed=1`, our instance, `service=<id>`). A dropped, extra or differing label gives `refused_unowned`. Nothing is changed on a refusal.
+  - An existing or new volume must be the `local` driver, with no options and exactly three `serverdock.*` labels (`managed=1`, our instance, `service=<id>`). A dropped, extra or differing `serverdock.*` label gives `refused_unowned`. Labels outside the `serverdock.` namespace are ignored (the client keeps only ours), so a foreign label beside our three does not make a volume foreign. *(Round 1 item 14: this is the chosen meaning; the first text said "exactly our three labels".)* Nothing is changed on a refusal.
   - Docker's create is idempotent, so the agent inspects first, then creates, then checks the volume it got back. `created` is true only when the inspect said not found.
 - **`volume_remove {name, service}`.** The same name and ownership checks, then `VolumeRemove` (`force=0`). In use is `conflict`; missing is `not_found`.
 - **`project_network_ensure {name, subnet, project}`.**
@@ -291,7 +291,7 @@ Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`
 ### Departures and choices to confirm
 1. **`service` and `project` are JSON integers** in the new op arguments (the labels they become are decimal strings).
 2. **The name helpers live in `agentops`** (`VolumeName`, `ProjectNetworkName`), next to `NetworkName`. Step 4's `CheckCreateAgent` checks of `s<N>` and the project endpoint need the same parse and may use or copy them.
-3. **The default-deny option check is on the project network only.** The M3a app network is left as it is, so an existing install is not refused for an option its daemon added. `trusted_host_interfaces` on the app network is therefore still not refused (see the open questions).
+3. **The default-deny option check covers the app network and project networks** (maintainer decision of 2026-12-01, round 1; see the review fixes below). An MTU of 68 to 65535 is allowed on both, and the refusal points to recovery steps in `architecture.md`. *(The first version of this revision said the project network only. That was wrong: the check was already in `NetworkEnsure`, and no test showed it.)*
 4. **No `Info`/`Facts` change.** Step 7 owns that.
 
 ### Results (local, macOS arm64, Docker 29.9.3 client)
@@ -309,7 +309,7 @@ Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`
   | `5fd6ac1` (step 3) | 48.0, 50.6, 48.7 MB |
 
   - Idle CPU 0.01 % in every run; all gates pass.
-  - The same commit varies by 2.6 MB, so no step 3 delta is visible. Step 3 adds no S4 path: the ops are request-scoped, with no goroutine, timer, cache, regexp or load-time work. Raw binary 50,987,168 bytes for both; **gzip -9 +4,519 bytes** (17,942,389 to 17,946,908).
+  - The same commit varies by 2.6 MB, so no step 3 delta is visible. Step 3 adds no S4 path: the ops are request-scoped, with no goroutine, timer, cache, regexp or load-time work. Raw binary 50,987,168 bytes for both; **gzip -9 +4,519 bytes** in the bench image build (`-tags spa`, vendor). *(Round 1 correction: the cross-built figure for linux/amd64 is in the review fixes below.)*
 
 ### Follow-ups
 - **Step 4:** plug `Deps.CheckBindSource` (the bind roots and denied set) into the agent wiring in `cmd/serverdock`, and add the agent's check that a `volume` mount's `s<N>` equals the container's service label and that the project endpoint number equals the project label. Until then `CheckCreateAgent` refuses mounts and a second endpoint, so the hook is not reached in production.
@@ -321,11 +321,49 @@ Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`
   - `trusted_host_interfaces` on the M3a app network (the default-deny check covers the project network only).
 
 ### Open questions
-1. Should the M3a app network also get the option check? It would refuse an install whose daemon adds an option to every network, with the same recovery steps as the gateway mode. The planner's lean: yes, but as part of step 9 with the recovery text, not silently here.
-2. Docker has no volume id: `volume_remove` inspects by name and then deletes by name, so a volume replaced between the two calls (needs Docker access) could be removed. The labels are checked on the volume seen, not on the one deleted. Accepted for now; say if `security` wants a different design.
+*(Round 1: question 1, the option check on the M3a app network, was decided by the maintainer on 2026-12-01: keep it, allow an MTU, give recovery steps. Question 2 is answered below.)*
+1. **Decided:** the app network is checked like project networks, with an MTU allowed and recovery steps.
+2. **Accepted by `security` (round 1):** `volume_remove` inspects by name and deletes by name. Docker has no volume id, so a volume replaced between the two calls could be removed. It needs access to Docker, is never forced, and no id-based API exists. Step 8 serialises volume operations per service.
 
 ### Reviews required for step 3
 `reviewer`, `security` (required), `systems`, `footprint`. `accessibility` is not needed (no UI).
+
+## Revision 4, review fixes (round 1)
+
+Verdicts on `5fd6ac1`: `footprint` APPROVE; `reviewer`, `security` and `systems` REVISE. Commits: `bdc14b0` (network options, removal, timeout), `a1a93b9` (policy helpers, auth, mount types), and this text.
+
+**Maintainer decision (2026-12-01): keep the option check on the M3a app network, and do it properly.** `security` recommended it; `systems` and `reviewer` preferred removing it until step 9. The check was already in `NetworkEnsure` (no test failed without it, which the reviewer showed).
+
+| # | Item | Done |
+|---|---|---|
+| 1 | MTU | `com.docker.network.driver.mtu` is allowed on both networks when it is a canonical integer from 68 to 65535. Anything else (`67`, `65536`, `big`, `+1500`, `1500 `, empty) is refused. |
+| 2 | Recovery steps | The refusal ends with `docs/architecture.md#network-option-recovery` (new section; `dockerapi.OptionsDocs`), at most 240 bytes with the longest name and option. The boot `NetProblem` reason keeps the pointer and, like the gateway mode, does not say running apps are unaffected (`TestBootNetworkOptionReasonKeepsTheDocsPointer`). |
+| 3 | Tests | `TestAppNetworkRefusesOptionsItDoesNotSet` (ten cases; removing the check fails it) and `TestMTUIsAcceptedOnTheAppNetworkAndOnProjectNetworks`. Real Docker 29.10.0: `TestIntegrationNetworkOptionsDefaultDenyAndMTU`. |
+| 4 | Remove a just-created network | After a successful create, a failing check removes the network by the id Docker answered with (never forced, best effort). A network that already existed, or one found after a 409, is never removed. Fake-daemon test `TestNetworkCreatedByThisCallIsRemovedWhenItsCheckFails` (app network, project network, and the "existed" negative). **Not confirmed on a real daemon:** that a `default-network-opts` entry shows up in `Options`. Changing it needs a daemon restart, and a second engine could not be started here. The integration test pins that `-o` options, including the MTU, are reported in `Options`, and Docker's documentation says `default-network-opts` sets the same options. |
+| 5 | Texts | Departure 3 and the open questions above, the volume-label wording (item 14), ADR 0012 (the "cannot make a fresh install refuse its own network" claim is replaced by the true statement and the removal rule), and `CHANGELOG.md` (an upgrade note). |
+| 6 | `volume_remove` timeout | `VolumeRemove` has its own 5 minute timeout (`dockerapi.VolumeRemoveTimeout`, a client field in tests); the op budget is 6 minutes. **Recorded for step 8: a `timeout` from `volume_remove` means the state is unknown.** Inspect again, treat `not_found` as removed, and never show "kept" for it. |
+| 7 | Helpers in `policy` | `VolumeDockerName`, `CheckVolumeDockerName`, `ProjectNetworkName`, `ParseProjectNetworkName`, `AppNetworkName`, `ValidObjectID`, with tests; `agentops` calls them and no longer has its own (`agentops.NetworkName` stays, as before). |
+| 8 | `Created` | `VolumeResult.Created` is documented as advisory: it never drives cleanup or rollback. |
+| 9 | Unchecked removal | `dockerapi.NetworkRemove` is deleted. `NetworkRemoveIf` needs a check (nil is refused before Docker is called, `TestNetworkRemoveNeedsACheck`). |
+| 10 | Plan text | Step 9 gets the per-project RW lock; step 4 gets the volume ownership check before Docker at create; step 8 gets the service lock for volume operations and the unlabelled-volume recovery text. **For M6 backups:** restoring an older database resets `sqlite_sequence`, so project and service ids can be reused and an old volume of the same name could be adopted by a new service. A restore must list `sd-` volumes and either keep the id sequence ahead of every volume's `serverdock.service` or refuse to adopt. |
+| 11 | Bind wording | The `resolveBinds` comment, the A5 row and the "Accepted" paragraph now say Docker mounts by path at every start, so the window runs from the re-resolve to any later start. Step 4 requires the owner and mode rules on every ancestor from the root (and each source) up to `/`. |
+| 12 | Mount types | `resolveBinds` refuses any type other than `volume` and `bind` (`TestCreateRefusesAnyMountTypeButVolumeAndBind`). For step 4: `Propagation` may only be `rprivate` or unset, and a `volume` mount must name an ensured `sd-<id8>-s<N>-` volume (in the step 4 list). |
+| 13 | Auth tied to the registry | The agent decodes the auth, takes `serveraddress`, normalises it (scheme, path, case; `index.docker.io`, `registry-1.docker.io` and `docker.io` are one) and requires it to equal the reference's host (no host is Docker Hub). A missing `serveraddress` is `invalid`; another registry is `policy`. Neither echoes the value. `TestPullAuthIsTiedToTheImagesRegistry` (eight accepted forms, seven refused, and no refused credential reaches Docker). |
+| 14 | "Exactly three labels" | **Chosen: reword.** The client keeps only `serverdock.*` labels, so the rule counts those. A foreign label beside them is ignored (`TestVolumeOwnershipCountsOnlyServerdockLabels`); an extra `serverdock.*` label refuses. |
+| 15 | Accepted risk | The `volume_remove` inspect-then-delete-by-name window is **ACCEPTED by `security`** (it needs Docker access, is never forced, and Docker has no id-based volume API). Step 8 serialises volume operations per service. |
+| 16 | Test cleanup | The unused `forms[4]` is gone. |
+| 17 | Binary size | Measured with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/serverdock`, go1.27.4, at `289cbef` and at `a1a93b9`: raw 54,567,072 to 54,603,936 bytes (**+36,864**), gzip -9 19,708,959 to 19,723,657 bytes (**+14,698**). The footprint figure for `5fd6ac1` was +32,768 and +14,184; the rest is the option check, the removal of a created network, the auth check and the policy helpers. No dependency, goroutine, timer or load-time work was added. |
+
+### Results (local)
+- `go build ./...` passes. `go vet ./...` is clean with default, `integration` and `testhooks`.
+- `go test -race -count=1 ./...`: all packages ok.
+- Integration on Docker 29.10.0: `TestIntegrationNetworkOptionsDefaultDenyAndMTU`, `TestIntegrationNetworkEnsureRefusesNatUnprotected` and `TestIntegrationVolumeAndProjectNetworkOps` pass.
+
+### Follow-ups added
+- **Step 4:** the items in its list above (volume ownership before Docker at create; ancestors; `Propagation`; wiring `CheckBindSource`).
+- **Step 8:** the service lock, the timeout rule (item 6), the unlabelled-volume recovery text.
+- **Step 9:** the per-project RW lock.
+- **M6:** the `sqlite_sequence` note (item 10).
 
 ## Entry gate
 
@@ -628,8 +666,8 @@ Still refused: `Binds`, `VolumesFrom`, `Tmpfs`, `OomKillDisable`, `OomScoreAdj`,
 - **Bind roots.** Set with `--bind-root DIR`, which can be repeated. There is none by default, so bind mounts are off. The server refuses to start when a root:
   - is not an existing directory after `EvalSymlinks`;
   - **is equal to, an ancestor of, or under any denied path**;
-  - **has any "other" permission bit set**;
-  - **is owned by anyone other than root or ServerDock's user**;
+  - **has any "other" permission bit set**, and so does **every ancestor directory from `/` down to the root** (a writable ancestor lets its owner swap the root itself); the same holds for each bind **source**, checked at save and at the check stage;
+  - **is owned by anyone other than root or ServerDock's user**, as is every ancestor;
   - **is given while ServerDock runs in a container** (`/.dockerenv` or `/run/.containerenv` exists).
 - **A bind source:**
   - is absolute and canonical, ≤ 255 bytes, **printable characters only**, with no `..`;
@@ -640,7 +678,7 @@ Still refused: `Binds`, `VolumesFrom`, `Tmpfs`, `OomKillDisable`, `OomScoreAdj`,
   - `rprivate` propagation, and no mountpoint creation.
   - Docker applies `nosuid` only if the root's filesystem is mounted that way, so the docs advise `nosuid,nodev` for bind roots.
   - On kernels before 5.12, `read_only` is not recursive. The docs say so.
-- **Accepted, in plain words:** between the agent's re-resolve and Docker's mount, the directory could be swapped for a symlink. The actor who could do that is **a container with a writable bind covering that path** (removed by the overlap rule, across services and within one service), or a host user who can write inside the bind root. Both are covered in the new A5 row.
+- **Accepted, in plain words:** Docker mounts a bind source **by path at every start of the container**, so a directory swapped for a symlink after the agent's re-resolve is followed at any later start. The window therefore runs from the re-resolve to the last start of the container (restarts included), not only to the first mount. The actor who could do that is **a container with a writable bind covering that path** (removed by the overlap rule, across services and within one service), or a host user who can write inside the bind root. Both are covered in the new A5 row.
 
 **Limits.**
 - `memory_mb`: 32 up to the host's `MemTotal`.
@@ -1006,7 +1044,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
   - env changes, registries, volumes, resources: `admin`;
   - reveal and storage: `Sensitive`;
   - `write` tokens can roll back only to the current env version.
-- **Bind mounts:** see Policy › Bind mounts. **New A5 row (step 8):** "a local user swaps a directory inside a bind root for a symlink". Mitigated by the owner and "other"-bit rules on roots and by the agent's re-resolve. The remaining window is accepted.
+- **Bind mounts:** see Policy › Bind mounts. **New A5 row (step 8):** "a local user swaps a directory inside a bind root for a symlink". Mitigated by the owner and "other"-bit rules on the root and on every ancestor from `/` down to the source, and by the agent's re-resolve at create. The remaining window (from the re-resolve to any later start of the container) is accepted.
 - **Named volumes:** `local` driver only, no options; bound to their service id at create and at removal.
 - **Registry credentials:** in-process only, sent as one header on one pull. The M3a registry-host deferral is closed, with the leftovers stated.
 - **Redaction:**
@@ -1075,9 +1113,10 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
    - Do:
      - the `CheckCreate` additions;
      - the env cap;
-     - the bind rules;
+     - the bind rules, with the owner and "other"-bit rules on every ancestor from the root (or source) up to `/`;
      - `CheckRegistryAddrs`;
-     - `BuildCreate`.
+     - `BuildCreate`;
+     - **from step 3 (review round 1):** `BindOptions.Propagation` may only be `rprivate` or unset; a `volume` mount must name a volume `sd-<id8>-s<N>-<name>` whose `N` is the container's service label (the helpers are in `policy`: `CheckVolumeDockerName`); **`container_create` in the agent inspects each `volume` mount and runs the ownership check (local driver, no options, our labels) before it calls Docker**, because Docker otherwise auto-creates an unlabelled volume for a missing name; and the agent wiring in `cmd/serverdock` plugs `Deps.CheckBindSource`.
    - Tests:
      - fixtures for each new refusal, including a project endpoint whose number differs from the label, two aliases, and a volume `s<N>` that differs from the service label;
      - **`TestWorstCaseCreateRequestFitsTheRequestLine`**;
@@ -1133,7 +1172,8 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
      - bind roots in the config and the startup log;
      - `volume_ensure` and mounts from the snapshot;
      - delete with `delete_volumes` (order, payload, "kept: in use");
-     - the A5 row.
+     - the A5 row;
+     - **from step 3 (review round 1):** every volume operation (`volume_ensure`, `volume_remove`, the delete flow) runs under the service lock (this also serialises the accepted inspect-then-delete-by-name window); recovery text for an unlabelled volume of the right name (`volume_ensure` refuses it: the operator removes it by hand or renames it); and the `volume_remove` **timeout** rule below.
    - Tests:
      - `TestWritableVolumeForcesStopFirst`; `TestReadOnlyVolumeAllowsBlueGreen`; `TestBindRefusedWithoutABindRoot`; `TestSetVolumesNeedsFreshTwoFactorAndDeniesTokens`;
      - `TestRemovingAVolumeEntryKeepsTheDataAndTheRow`; `TestReaddingTheNameReattaches`;
@@ -1146,6 +1186,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
      - subnet allocation;
      - ensure at the check stage; two endpoints at create, with one ensure-and-retry;
      - removal after the row is deleted;
+     - **a per-project RW lock (review round 1, `systems`):** a deploy takes it **shared** from `project_network_ensure` through `container_create`; the delete flow and `reconciler.remove_network` take it **exclusive**; the resync uses `TryLock` and skips a busy project. Lock order is project, then service, then allocator, then route, written in `locks.go`. A `not_found` from `network_remove` counts as done only while the exclusive lock is held. This is what keeps a create from landing between `network_remove`'s container check and its delete;
      - `reconciler.remove_network` and its security.md entry;
      - the blue-green DNS note in architecture.md.
    - Tests:
