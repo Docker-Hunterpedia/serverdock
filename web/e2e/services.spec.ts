@@ -106,7 +106,25 @@ test.describe('Services list screen states', () => {
 			// the left-edge focus ring of a row link is not clipped by the box
 			const link = group.locator('tbody th a').first();
 			await link.focus();
-			await group.evaluate((w) => (w.scrollLeft = 0));
+			// The ArrowRight scroll above is animated, and so can be the scroll that focus() causes: let the box stop moving
+			// (same scrollLeft on 4 reads in a row), then jump to 0 with no animation and wait until it is at 0 and still.
+			// Measuring while it moves read 0 px on Linux CI.
+			await expect
+				.poll(async () => {
+					const seen: number[] = [];
+					for (let i = 0; i < 4; i++) {
+						seen.push(await group.evaluate((w) => w.scrollLeft));
+						await page.waitForTimeout(50);
+					}
+					return new Set(seen).size;
+				})
+				.toBe(1);
+			await group.evaluate(async (w) => {
+				w.style.scrollBehavior = 'auto';
+				w.scrollLeft = 0;
+				await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+			});
+			await expect.poll(() => group.evaluate((w) => w.scrollLeft)).toBe(0);
 			const [box, lb] = await Promise.all([group.boundingBox(), link.boundingBox()]);
 			expect(lb!.x - box!.x, 'room for the focus ring left of the link').toBeGreaterThanOrEqual(6);
 		}
