@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { expect, expectNoAxeViolations, test } from './fixtures';
+import { expect, expectKeyboardScrollableTable, expectNoAxeViolations, test } from './fixtures';
 import { PASSWORD, signInWithRecoveryCode, totp, type Admin, type TestServer } from './server';
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -47,6 +47,16 @@ async function createToken(page: Page, name: string, scope = 'read', days = '90'
 }
 
 test.describe('Settings > Security: the page', () => {
+	test('the Sessions table has no link in column 1, so its box is a focusable group that ArrowRight scrolls', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await signIn(page, server, admin);
+		for (const width of [768, 800]) {
+			await page.setViewportSize({ width, height: 900 });
+			await openSecurity(page, server);
+			await expectKeyboardScrollableTable(page, page.getByRole('group', { name: 'Signed-in sessions' }), `Sessions at ${width} px`);
+		}
+	});
+
 	test('loads with its facts, sub-nav, tables and no axe violations', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await openSecurity(page, server);

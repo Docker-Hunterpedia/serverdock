@@ -140,3 +140,38 @@ export async function waitForDeploy(server: TestServer, ref: string, number: num
 		)
 		.toBe(status);
 }
+
+/** Tab until the element is the active one (up to 60 presses), with the webkit-on-macOS Alt+Tab workaround. */
+export async function tabToElement(page: Page, target: ReturnType<Page['locator']>, what: string) {
+	for (let i = 0; i < 60; i++) {
+		if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
+		await tab(page);
+	}
+	throw new Error(`Tab never reached ${what}`);
+}
+
+export const CUE = 'Scroll sideways for more columns';
+
+/**
+ * A table box that scrolls: force a width no content area can hold (set through the CSSOM, which the CSP allows), then
+ * check the cue shows and names the group, Tab reaches the group, and ArrowRight scrolls it sideways.
+ */
+export async function expectKeyboardScrollableTable(page: Page, group: ReturnType<Page['locator']>, what: string) {
+	await group.evaluate((w) => {
+		(w.querySelector('table') as HTMLElement).style.minWidth = '1400px';
+	});
+	await expect(group.locator('xpath=preceding-sibling::p[1]'), `${what}: the cue shows while the table overflows`).toBeVisible();
+	await expect(group).toHaveAccessibleDescription(CUE);
+	await tabToElement(page, group, what);
+	// Scrolling is animated, and WebKit drops the first arrow key after a focus change: press until it moves.
+	await expect
+		.poll(
+			async () => {
+				await page.keyboard.press('ArrowRight');
+				return group.evaluate((w) => w.scrollLeft);
+			},
+			{ message: `${what}: ArrowRight scrolls the box`, intervals: [300, 300, 500, 500, 1000] }
+		)
+		.toBeGreaterThan(0);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+}

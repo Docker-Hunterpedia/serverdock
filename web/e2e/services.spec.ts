@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, signIn, tab, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, signIn, tab, expectKeyboardScrollableTable, CUE, test } from './fixtures';
 import { mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
 
 // Plan 0004 step 12: Services list, New service, Overview. The implementer's smoke
@@ -86,6 +86,38 @@ test.describe('Services list screen states', () => {
 		}
 		await expect(page.locator('[data-row="shop/worker"]:visible')).toContainText(/#1.*Failed/s);
 		await expectNoAxeViolations(page, 'Services, 3 seeded services');
+	});
+
+	test('the table box is a named, focusable group: ArrowRight scrolls it at 768 and 800 px, the cue shows only while it overflows', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await mockServices(page, [
+			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
+			serviceFixture({ project: 'blog', name: 'cache', state: 'running', image_ref: 'redis:7' })
+		]);
+		await signIn(page, server, admin);
+		for (const width of [768, 800]) {
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto(`${server.baseURL}/services`);
+			const group = page.getByRole('group', { name: 'Services in shop' });
+			await expect(group).toBeVisible();
+			// ids are per table: two tables, two different names
+			await expect(page.getByRole('group', { name: 'Services in blog' })).toBeVisible();
+			await expectKeyboardScrollableTable(page, group, `Services at ${width} px`);
+			// the left-edge focus ring of a row link is not clipped by the box
+			const link = group.locator('tbody th a').first();
+			await link.focus();
+			const [box, lb] = await Promise.all([group.boundingBox(), link.boundingBox()]);
+			await group.evaluate((w) => (w.scrollLeft = 0));
+			const lb0 = await link.boundingBox();
+			expect(lb0!.x - box!.x, 'room for the focus ring left of the link').toBeGreaterThanOrEqual(6);
+			expect(lb).not.toBeNull();
+		}
+		// wide enough for the table: no cue
+		await page.setViewportSize({ width: 1280, height: 900 });
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.getByRole('group', { name: 'Services in shop' })).toBeVisible();
+		await expect(page.getByText(CUE).locator('visible=true')).toHaveCount(0);
+		await expect(page.getByRole('group', { name: 'Services in shop' })).not.toHaveAttribute('aria-describedby', /.+/);
 	});
 
 	test('a 63-character service name does not scroll the page sideways from 768 to 900 px, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
