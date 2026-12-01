@@ -265,3 +265,99 @@ func TestIntegrationAgentOpsLifecycle(t *testing.T) {
 		t.Fatal("events did not stop")
 	}
 }
+
+// TestIntegrationVolumeAndProjectNetworkOps runs plan 0005 step 3's four ops
+// against a real daemon: no app image is needed, except for the "volume in use"
+// part, which skips without SD_TEST_APP_IMAGE.
+func TestIntegrationVolumeAndProjectNetworkOps(t *testing.T) {
+	sock := os.Getenv("DOCKER_SOCK")
+	if sock == "" {
+		sock = dockerapi.DefaultSocket
+	}
+	docker := dockerapi.New(sock)
+	t.Cleanup(docker.Close)
+	inst := itRandHex(16)
+	const service, project = 71, 41
+	vol := VolumeName(inst, service, "data")
+	foreign := VolumeName(inst, service, "other")
+	pnet := ProjectNetworkName(inst, project)
+	sub := netip.MustParsePrefix(itSubnet(t)).Addr()
+	sub25 := netip.PrefixFrom(sub, 25).String()
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "rm", "-f", "-v", "sd-it-voluse-"+inst[:8]).Run()
+		_ = exec.Command("docker", "volume", "rm", "-f", vol, foreign).Run()
+		_ = exec.Command("docker", "network", "rm", pnet).Run()
+	})
+	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, Log: quiet})
+	cl := NewClient(sess)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	// Volumes: created with our three labels and no options; idempotent; removed.
+	if r, err := cl.VolumeEnsure(ctx, vol, service); err != nil || !r.Created {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, err := cl.VolumeEnsure(ctx, vol, service); err != nil || r.Created {
+		t.Fatalf("second: %+v %v", r, err)
+	}
+	got := itDocker(t, "volume", "inspect", "-f", `{{.Driver}} {{len .Options}} {{index .Labels "serverdock.managed"}} {{index .Labels "serverdock.instance"}} {{index .Labels "serverdock.service"}}`, vol)
+	if got != "local 0 1 "+inst+" 71" {
+		t.Fatalf("volume as Docker has it: %q", got)
+	}
+	// A volume that is not ours, with our name's shape, is refused and left alone.
+	itDocker(t, "volume", "create", foreign)
+	if _, err := cl.VolumeEnsure(ctx, foreign, service); !IsCode(err, agent.CodeRefusedUnowned) {
+		t.Fatalf("foreign volume: %v", err)
+	}
+	if err := cl.VolumeRemove(ctx, foreign, service); !IsCode(err, agent.CodeRefusedUnowned) {
+		t.Fatalf("remove foreign volume: %v", err)
+	}
+	itDocker(t, "volume", "inspect", foreign)
+	if err := cl.VolumeRemove(ctx, vol, service+1); !IsCode(err, agent.CodePolicy) {
+		t.Fatalf("remove with another service id: %v", err)
+	}
+	// In use: refused, kept.
+	if ref := os.Getenv("SD_TEST_APP_IMAGE"); ref != "" {
+		itDocker(t, "create", "--name", "sd-it-voluse-"+inst[:8], "-v", vol+":/data", ref)
+		if err := cl.VolumeRemove(ctx, vol, service); !IsCode(err, agent.CodeConflict) {
+			t.Fatalf("remove in-use volume: %v", err)
+		}
+		itDocker(t, "volume", "inspect", vol)
+		itDocker(t, "rm", "-f", "-v", "sd-it-voluse-"+inst[:8])
+	}
+	if err := cl.VolumeRemove(ctx, vol, service); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.VolumeRemove(ctx, vol, service); !IsCode(err, agent.CodeNotFound) {
+		t.Fatalf("remove again: %v", err)
+	}
+
+	// The project network: internal bridge, our labels, idempotent.
+	a, err := cl.ProjectNetworkEnsure(ctx, pnet, sub25, project)
+	if err != nil || a.ID == "" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if b, err := cl.ProjectNetworkEnsure(ctx, pnet, sub25, project); err != nil || b.ID != a.ID {
+		t.Fatalf("second: %+v %v", b, err)
+	}
+	got = itDocker(t, "network", "inspect", "-f", `{{.Driver}} {{.Internal}} {{index .Labels "serverdock.managed"}} {{index .Labels "serverdock.instance"}} {{index .Labels "serverdock.project"}}`, pnet)
+	if got != "bridge true 1 "+inst+" 41" {
+		t.Fatalf("network as Docker has it: %q", got)
+	}
+	// Another subnet for the same network is a conflict, not a recreate.
+	b4 := sub.As4()
+	b4[3] = 128
+	other := netip.PrefixFrom(netip.AddrFrom4(b4), 25)
+	if _, err := cl.ProjectNetworkEnsure(ctx, pnet, other.String(), project); !IsCode(err, agent.CodeConflict) {
+		t.Fatalf("another subnet: %v", err)
+	}
+	if err := cl.NetworkRemove(ctx, NetworkName(inst)); !IsCode(err, agent.CodePolicy) {
+		t.Fatalf("app network removal: %v", err)
+	}
+	if err := cl.NetworkRemove(ctx, pnet); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.NetworkRemove(ctx, pnet); !IsCode(err, agent.CodeNotFound) {
+		t.Fatalf("remove again: %v", err)
+	}
+}
