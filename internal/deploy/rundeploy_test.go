@@ -57,6 +57,7 @@ type fakeOps struct {
 	extra      []agentops.ListedContainer // containers that exist but have no fcont (a pre-existing fixture)
 	n          int
 	pullN      atomic.Int32
+	pullAuths  []string // the auth value of each pull, in order ("" for none)
 	proxyCalls atomic.Int32
 
 	pullFn       func(ctx context.Context, ref string, on func(agentops.PullProgress)) (agentops.PullResult, error)
@@ -128,9 +129,12 @@ func (f *fakeOps) names() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeOps) ImagePull(ctx context.Context, ref string, _ time.Duration, on func(agentops.PullProgress)) (agentops.PullResult, error) {
+func (f *fakeOps) ImagePullAuth(ctx context.Context, ref, auth string, _ time.Duration, on func(agentops.PullProgress)) (agentops.PullResult, error) {
 	f.rec(ctx, "pull", ref)
 	f.pullN.Add(1)
+	f.mu.Lock()
+	f.pullAuths = append(f.pullAuths, auth)
+	f.mu.Unlock()
 	if err := dead(ctx); err != nil {
 		return agentops.PullResult{}, err
 	}

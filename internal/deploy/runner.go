@@ -14,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -83,6 +84,18 @@ type RunnerConfig struct {
 	// are cut to 512 or 256 bytes; when it fails they fall back to a fixed text
 	// that names the stage. Nil keeps the M3a behaviour; step 7 sets it.
 	Secrets SecretsFunc
+	// Registries, if set, checks each pull's registry addresses and builds its
+	// credential header (*RegistryResolver). Nil keeps the M3a behaviour.
+	Registries PullAuther
+	// Box opens the env versions at the check stage. Nil means a deploy with
+	// variables fails closed ("the variables cannot be read right now").
+	Box *secretbox.Box
+}
+
+// PullAuther is what the runner asks of the registry settings for each pull:
+// *RegistryResolver. The value it returns is a secret.
+type PullAuther interface {
+	ForPull(ctx context.Context, ref string) (auth string, err error)
 }
 
 // Runner runs the jobs of the scheduler (jobs.RunFunc). Every run, and every

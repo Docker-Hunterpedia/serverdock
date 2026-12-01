@@ -96,7 +96,9 @@ func (f *failure) Error() string { return f.msg }
 // RunnerOps is what the runner asks of the agent: *agentops.Client. There is
 // deliberately no proxy_apply here: the runner of step 8a cannot call it.
 type RunnerOps interface {
-	ImagePull(ctx context.Context, ref string, stall time.Duration, onProgress func(agentops.PullProgress)) (agentops.PullResult, error)
+	// ImagePullAuth pulls ref with an X-Registry-Auth value ("" sends none). The
+	// value is a secret: it is sent on this one pull and never logged or kept.
+	ImagePullAuth(ctx context.Context, ref, auth string, stall time.Duration, onProgress func(agentops.PullProgress)) (agentops.PullResult, error)
 	ImageInspect(ctx context.Context, refOrID string, byID bool) (agentops.ImageInfo, error)
 	ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, imageID string) (agentops.CreateResult, error)
 	ContainerStart(ctx context.Context, id string) error
@@ -519,6 +521,14 @@ var transientRe = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)\b(429|5\d\d)\b|too ?many ?requests|time(d)? ?out|connection refused|unavailable|temporar|reset by peer|\beof\b|the docker request failed`)
 })
 
+// authDeniedRe matches a registry saying the credentials are missing or wrong. Such
+// a pull is never retried: Docker reports it as "status 500", which transientRe
+// would take for a registry fault, and three attempts with a wrong password are
+// three failed logins (some registries lock the account).
+var authDeniedRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)unauthorized|access denied|authorization failed|authentication required|no basic auth credentials|incorrect username or password|denied: `)
+})
+
 // transientPull: a pull failure worth another attempt (plan 0004: registry 429 or
 // 5xx, timeout, connection refused, daemon unavailable). A stall, a full disk, a
 // refusal and "manifest unknown" are permanent.
@@ -531,7 +541,7 @@ func transientPull(err error) bool {
 	case agent.CodeTimeout:
 		return true
 	case agent.CodeDocker:
-		return transientRe().MatchString(oe.Msg)
+		return !authDeniedRe().MatchString(oe.Msg) && transientRe().MatchString(oe.Msg)
 	}
 	return false
 }
@@ -624,7 +634,16 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
 		}
 	}
-	res, err := rn.r.cfg.Ops.ImagePull(ctx, pullRef, rn.r.cfg.StallTimeout, func(p agentops.PullProgress) { rn.r.setProgress(rn.deploy, p) })
+	// The registry's addresses are checked and its credential is built for THIS pull,
+	// for the host of the reference being pulled (the tag, or the digest of a
+	// rollback): read now, so a credential changed since the deploy was queued is the
+	// one used. Nothing is kept: the header lives in this call.
+	auth, f := rn.pullAuth(ctx, pullRef)
+	if f != nil {
+		return f
+	}
+	res, err := rn.r.cfg.Ops.ImagePullAuth(ctx, pullRef, auth, rn.r.cfg.StallTimeout, func(p agentops.PullProgress) { rn.r.setProgress(rn.deploy, p) })
+	auth = ""
 	rn.op(ctx, err)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -654,6 +673,30 @@ func (rn *run) pull(ctx context.Context) *failure {
 		detail = fmt.Sprintf("pulled %d layers, %d bytes", p.Layers, p.Bytes)
 	}
 	return rn.recordImage(ctx, detail)
+}
+
+// pullAuth asks the registry resolver (rule 10) to check the registry host's
+// addresses and build the credential header for ref. Nil Registries keeps the M3a
+// behaviour: no check beyond the reference's own, no credential.
+func (rn *run) pullAuth(ctx context.Context, ref string) (string, *failure) {
+	if rn.r.cfg.Registries == nil {
+		return "", nil
+	}
+	auth, err := rn.r.cfg.Registries.ForPull(ctx, ref)
+	if err == nil {
+		return auth, nil
+	}
+	if ctx.Err() != nil {
+		return "", rn.ctxFailure(ctx)
+	}
+	var re *RegistryError
+	if errors.As(err, &re) {
+		if re.Transient {
+			return "", &failure{code: CodePullFailed, msg: "the registry could not be checked: " + re.Msg, retry: rn.canRetry()}
+		}
+		return "", &failure{code: CodePolicy, msg: "the registry is not allowed: " + re.Msg}
+	}
+	return "", &failure{code: CodePullFailed, msg: "the registry credentials could not be prepared"}
 }
 
 func (rn *run) recordImage(ctx context.Context, detail string) *failure {
