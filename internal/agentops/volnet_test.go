@@ -560,6 +560,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 		d.CheckBindSource = func(p string) error { seen = append(seen, p); return nil }
 	})
 	vol := dockerapi.Mount{Type: "volume", Source: volName7, Target: "/vol"}
+	r.fd.volumes[volName7] = ourVol("7")
 	if _, err := r.create(withMounts(mount(link), vol)); err != nil {
 		t.Fatal(err)
 	}
@@ -620,6 +621,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 		t.Error("a bind mount reached Docker with no bind hook")
 	}
 	// A create with no bind mount is unaffected by the missing hook.
+	r3.fd.volumes[volName7] = ourVol("7")
 	if _, err := r3.create(withMounts(vol)); err != nil {
 		t.Fatalf("volume-only create: %v", err)
 	}
@@ -780,5 +782,106 @@ func TestVolumeRemoveOpBudgetCoversTheClientTimeout(t *testing.T) {
 	sp, _ := agent.SpecFor(agent.OpVolumeRemove)
 	if sp.Timeout < dockerapi.VolumeRemoveTimeout+30*time.Second {
 		t.Errorf("op budget %v does not cover inspect + %v", sp.Timeout, dockerapi.VolumeRemoveTimeout)
+	}
+}
+
+// Docker would create an unlabelled volume for a name that does not exist, and
+// would mount one that is not ours. The agent inspects every volume mount and
+// runs the ownership check before it calls Docker (plan 0005 step 4).
+func TestCreateChecksVolumeOwnershipBeforeDocker(t *testing.T) {
+	other7 := policy.VolumeDockerName(testInstance, 7, "other")
+	withVol := func(name string) CreateArgs {
+		a := goodCreate()
+		a.Spec.HostConfig.Mounts = []dockerapi.Mount{{Type: "volume", Source: name, Target: "/vol"}}
+		return a
+	}
+	type tc struct {
+		name  string
+		setup func(r *rig)
+		args  CreateArgs
+		code  string
+	}
+	for _, c := range []tc{
+		{"missing volume", func(r *rig) {}, withVol(volName7), agent.CodeNotFound},
+		{"another driver", func(r *rig) { v := ourVol("7"); v.Driver = "nfs"; r.fd.volumes[volName7] = v }, withVol(volName7), agent.CodeRefusedUnowned},
+		{"driver options", func(r *rig) {
+			v := ourVol("7")
+			v.Options = map[string]string{"type": "tmpfs"}
+			r.fd.volumes[volName7] = v
+		}, withVol(volName7), agent.CodeRefusedUnowned},
+		{"no labels", func(r *rig) { v := ourVol("7"); v.Labels = nil; r.fd.volumes[volName7] = v }, withVol(volName7), agent.CodeRefusedUnowned},
+		{"another service's label", func(r *rig) { r.fd.volumes[volName7] = ourVol("9") }, withVol(volName7), agent.CodeRefusedUnowned},
+		{"another install's label", func(r *rig) {
+			v := ourVol("7")
+			v.Labels[LabelInstance] = strings.Repeat("f", 32)
+			r.fd.volumes[volName7] = v
+		}, withVol(volName7), agent.CodeRefusedUnowned},
+		{"an extra serverdock label", func(r *rig) {
+			v := ourVol("7")
+			v.Labels["serverdock.extra"] = "1"
+			r.fd.volumes[volName7] = v
+		}, withVol(volName7), agent.CodeRefusedUnowned},
+		{"a volume of another service by name", func(r *rig) {
+			n := policy.VolumeDockerName(testInstance, 9, "data")
+			r.fd.volumes[n] = ourVol("9")
+		}, withVol(policy.VolumeDockerName(testInstance, 9, "data")), agent.CodePolicy},
+		{"a foreign name", func(r *rig) { r.fd.volumes["mydata"] = ourVol("7") }, withVol("mydata"), agent.CodePolicy},
+		{"a lookalike service id", func(r *rig) {
+			n := policy.VolumeDockerName(testInstance, 70, "data")
+			r.fd.volumes[n] = ourVol("70")
+		}, withVol(policy.VolumeDockerName(testInstance, 70, "data")), agent.CodePolicy},
+		{"the second of two volumes", func(r *rig) { r.fd.volumes[volName7] = ourVol("7") }, func() CreateArgs {
+			a := withVol(volName7)
+			a.Spec.HostConfig.Mounts = append(a.Spec.HostConfig.Mounts, dockerapi.Mount{Type: "volume", Source: other7, Target: "/two"})
+			return a
+		}(), agent.CodeNotFound},
+	} {
+		r := newRig(t)
+		c.setup(r)
+		_, err := r.create(c.args)
+		wantCode(t, err, c.code)
+		if n := r.fd.called("POST /containers/create"); n != 0 {
+			t.Errorf("%s: Docker was asked to create (%d)", c.name, n)
+		}
+		if n := r.fd.called("POST /volumes/create"); n != 0 {
+			t.Errorf("%s: a volume was created", c.name)
+		}
+	}
+	// Ours, for this service: it goes through, and the volume is left as it was.
+	r := newRig(t)
+	r.fd.volumes[volName7] = ourVol("7")
+	r.fd.volumes[other7] = ourVol("7")
+	a := withVol(volName7)
+	a.Spec.HostConfig.Mounts = append(a.Spec.HostConfig.Mounts, dockerapi.Mount{Type: "volume", Source: other7, Target: "/two", ReadOnly: true})
+	if _, err := r.create(a); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.fd.called("POST /containers/create"); n != 1 {
+		t.Fatalf("create calls: %d", n)
+	}
+	if n := r.fd.called("POST /volumes/create"); n != 0 {
+		t.Error("a volume was created")
+	}
+}
+
+// The create check also refuses what the agent's ownership check would let
+// through: a bind source that is a volume name, a second mount type, and
+// BindOptions that are not rprivate.
+func TestCreateRefusesBindPropagationOtherThanRprivate(t *testing.T) {
+	root := t.TempDir()
+	r := newRig(t, func(d *Deps) { d.CheckBindSource = func(string) error { return nil } })
+	for _, p := range []string{"shared", "rshared", "slave", "rslave", "private", ""} {
+		a := goodCreate()
+		a.Spec.HostConfig.Mounts = []dockerapi.Mount{{Type: "bind", Source: root, Target: "/d", BindOptions: &dockerapi.BindOptions{Propagation: p}}}
+		_, err := r.create(a)
+		wantCode(t, err, agent.CodePolicy)
+	}
+	if n := r.fd.called("POST /containers/create"); n != 0 {
+		t.Errorf("Docker was asked to create %d times", n)
+	}
+	a := goodCreate()
+	a.Spec.HostConfig.Mounts = []dockerapi.Mount{{Type: "bind", Source: root, Target: "/d"}}
+	if _, err := r.create(a); err != nil {
+		t.Errorf("a bind with no BindOptions: %v", err)
 	}
 }

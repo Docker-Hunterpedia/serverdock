@@ -452,7 +452,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err != nil {
 		return err
 	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, log)
+	// Bind mounts stay off until --bind-root exists (plan 0005 step 8): with no
+	// roots the hook refuses every source, and it is already the one the agent runs.
+	checkBind, err := bindSourceCheck(nil, cfg.Data, cfg.DockerSocket, docker)
+	if err != nil {
+		return err
+	}
+	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, checkBind, log)
 	if err != nil {
 		return err
 	}

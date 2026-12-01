@@ -472,6 +472,12 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 		spec.Labels[k] = v
 	}
 	spec.Labels[LabelInstance] = h.Instance
+	// Docker creates an unlabelled volume for a named volume that does not exist,
+	// and would use one that is not ours. Every volume mount is inspected and must
+	// be this service's own ServerDock volume before Docker is asked to create.
+	if err := h.checkVolumeMounts(ctx, spec); err != nil {
+		return nil, err
+	}
 	exp := CreateExpect{Instance: h.Instance, Network: h.network, IP: a.IP, ImageID: a.ImageID,
 		Subnet: n.Subnet, Gateway: n.Gateway, IPRange: n.IPRange}
 

@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"regexp"
 	"time"
 
@@ -53,8 +55,11 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 //
 // appSubnet reads the recorded meta.app_subnet on each proxy_apply that carries
 // an upstream (no cache, no timer; it is recorded lazily after start).
-func localOps(docker *dockerapi.Client, instance string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, Log: log}
+//
+// checkBind is the bind-source hook (policy.BindRules.CheckSource); nil keeps
+// bind mounts off.
+func localOps(docker *dockerapi.Client, instance string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), checkBind func(string) error, log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, CheckBindSource: checkBind, Log: log}
 	if applier != nil { // never a typed nil in the interface
 		d.Proxy = applier
 	}
@@ -147,4 +152,42 @@ func panelAddrs(httpsListen string) func() []netip.Addr {
 		}
 		return out
 	}
+}
+
+// dockerRootTimeout bounds the Docker call that reads the daemon's data root
+// for one bind-source check.
+const dockerRootTimeout = 5 * time.Second
+
+// bindSourceCheck builds the agent's CheckBindSource hook from the bind rules
+// (plan 0005, Policy: Bind mounts). roots are the --bind-root directories; no
+// flag sets them before step 8, so today the list is empty and the hook refuses
+// every bind source ("no bind root is configured"). Docker's data root is read
+// from the daemon on each check (no cache, no timer); while it cannot be read
+// the check refuses.
+func bindSourceCheck(roots []string, dataDir, dockerSocket string, docker *dockerapi.Client) (func(string) error, error) {
+	execDir := ""
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		execDir = filepath.Dir(exe)
+	}
+	rules, err := policy.NewBindRules(policy.BindConfig{
+		Roots: roots, Data: dataDir, DockerSocket: dockerSocket, ExecDir: execDir,
+		InContainer: policy.RunningInContainer(policy.OSBindFS()),
+		UID:         uint32(os.Geteuid()), GID: uint32(os.Getegid()),
+		DockerRootDir: func() string {
+			ctx, cancel := context.WithTimeout(context.Background(), dockerRootTimeout)
+			defer cancel()
+			dir, err := docker.DataRoot(ctx)
+			if err != nil {
+				return ""
+			}
+			return dir
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rules.CheckSource, nil
 }

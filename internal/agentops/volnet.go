@@ -154,6 +154,43 @@ func (h *handlers) networkRemove(ctx context.Context, raw json.RawMessage, _ *ag
 	return Empty{}, nil
 }
 
+// checkVolumeMounts runs, for each volume mount of a create, the same ownership
+// check volume_ensure runs: the Docker name is exactly this install's name for
+// the container's own service (the serverdock.service label), and the volume
+// exists, uses the local driver, has no options and carries our three labels. A
+// missing volume is refused (the control plane ensures it first): Docker would
+// otherwise create it unlabelled. Nothing is changed. Mounts of other types are
+// left to resolveBinds and the create check.
+func (h *handlers) checkVolumeMounts(ctx context.Context, spec dockerapi.CreateSpec) error {
+	var service int64
+	for _, m := range spec.HostConfig.Mounts {
+		if m.Type != policy.MountVolume {
+			continue
+		}
+		if service == 0 {
+			n, err := strconv.ParseInt(spec.Labels[LabelService], 10, 64)
+			if err != nil || !policy.ValidObjectID(n) {
+				return opErr(agent.CodePolicy, "the service label must be a positive id")
+			}
+			service = n
+		}
+		if err := policy.CheckVolumeDockerName(h.Instance, service, m.Source); err != nil {
+			return opErr(agent.CodePolicy, "volume mount refused: %v", err)
+		}
+		v, err := h.Docker.VolumeInspect(ctx, m.Source)
+		if errors.Is(err, dockerapi.ErrNotFound) {
+			return opErr(agent.CodeNotFound, "the volume %q does not exist; it must be ensured before the container is created", agent.CleanText(m.Source, 64))
+		}
+		if err != nil {
+			return h.fail(agent.OpContainerCreate, err)
+		}
+		if err := h.checkOurVolume(v, service); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // resolveBinds re-resolves every bind source right before create: the real path
 // (EvalSymlinks) must be an existing directory, still pass the source shape
 // rules and the CheckBindSource hook (the bind roots and the denied set; with no
