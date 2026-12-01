@@ -290,7 +290,7 @@ Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`
 
 ### Departures and choices to confirm
 1. **`service` and `project` are JSON integers** in the new op arguments (the labels they become are decimal strings).
-2. **The name helpers live in `agentops`** (`VolumeName`, `ProjectNetworkName`), next to `NetworkName`. Step 4's `CheckCreateAgent` checks of `s<N>` and the project endpoint need the same parse and may use or copy them.
+2. *(Superseded by round 1: the helpers now live in `policy`.)* **The name helpers live in `agentops`** (`VolumeName`, `ProjectNetworkName`), next to `NetworkName`. Step 4's `CheckCreateAgent` checks of `s<N>` and the project endpoint need the same parse and may use or copy them.
 3. **The default-deny option check covers the app network and project networks** (maintainer decision of 2026-12-01, round 1; see the review fixes below). An MTU of 68 to 65535 is allowed on both, and the refusal points to recovery steps in `architecture.md`. *(The first version of this revision said the project network only. That was wrong: the check was already in `NetworkEnsure`, and no test showed it.)*
 4. **No `Info`/`Facts` change.** Step 7 owns that.
 
@@ -318,7 +318,7 @@ Before step 2, `origin/main` was merged in (`ccf06fd`: the scoped CI and `site/`
 - **Still open from Revision 3, not done here:**
   - the distinct agent error code for the gateway-mode cause (a protocol change; the boot pass and the `NetworkRemove` 403 match still read message text);
   - `security.md` B10 and N13 (`allow-direct-routing`), step 15;
-  - `trusted_host_interfaces` on the M3a app network (the default-deny check covers the project network only).
+  - `trusted_host_interfaces` on the M3a app network (*superseded by round 1: the check covers the app network too*).
 
 ### Open questions
 *(Round 1: question 1, the option check on the M3a app network, was decided by the maintainer on 2026-12-01: keep it, allow an MTU, give recovery steps. Question 2 is answered below.)*

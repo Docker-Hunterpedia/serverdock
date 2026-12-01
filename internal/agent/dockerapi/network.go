@@ -159,7 +159,10 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		return NetworkInfo{}, err
 	}
 	info, err = check()
-	if err != nil {
+	// Only a real verdict on the network (an option, the gateway mode, the driver,
+	// not internal) removes it: a failed or timed-out inspect says nothing, and the
+	// network may by now be in use by another caller.
+	if errors.Is(err, ErrNetworkSettings) {
 		c.removeCreated(ctx, resp)
 	}
 	return info, err
@@ -433,7 +436,10 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 		return NetworkInfo{}, err
 	}
 	info, err = check()
-	if err != nil {
+	// Only a real verdict on the network (an option, the gateway mode, the driver,
+	// not internal) removes it: a failed or timed-out inspect says nothing, and the
+	// network may by now be in use by another caller.
+	if errors.Is(err, ErrNetworkSettings) {
 		c.removeCreated(ctx, resp)
 	}
 	return info, err

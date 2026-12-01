@@ -1077,3 +1077,44 @@ func TestVolumeRemoveHasItsOwnLongerTimeout(t *testing.T) {
 		t.Errorf("production timeout %v", got.volRemove)
 	}
 }
+
+// A post-create inspect that fails (Docker unwell, a timeout) is no verdict on the
+// network: it must not be removed, since another caller may have adopted it.
+func TestFailedInspectAfterCreateDoesNotRemoveTheNetwork(t *testing.T) {
+	ctx := context.Background()
+	ours := map[string]string{"serverdock.instance": "abc"}
+	pl := map[string]string{"serverdock.instance": "abc", "serverdock.project": "3"}
+	for name, ensure := range map[string]func(*Client) error{
+		"app": func(c *Client) error {
+			_, err := c.NetworkEnsure(ctx, NetworkSpec{Name: otherN, Subnet: "10.250.0.0/24", Labels: ours})
+			return err
+		},
+		"project": func(c *Client) error {
+			_, err := c.ProjectNetworkEnsure(ctx, ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: pl})
+			return err
+		},
+	} {
+		created := false
+		c, e := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == "GET" && !created:
+				http.NotFound(w, r)
+			case r.Method == "POST":
+				created = true
+				w.WriteHeader(201)
+				io.WriteString(w, `{"Id":"`+netID+`"}`)
+			default:
+				w.WriteHeader(500)
+				io.WriteString(w, `{"message":"docker is unwell"}`)
+			}
+		})
+		if err := ensure(c); err == nil || errors.Is(err, ErrNetworkSettings) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, r := range e.reqs {
+			if r.Method == "DELETE" {
+				t.Errorf("%s: a failed inspect removed the network", name)
+			}
+		}
+	}
+}

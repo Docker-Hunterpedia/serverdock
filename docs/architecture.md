@@ -133,7 +133,7 @@ ServerDock checks the driver options of the app network and of each project netw
 
 The usual cause is a `default-network-opts` entry in `/etc/docker/daemon.json`, which Docker adds to every network it creates.
 
-- **A network ServerDock has just created** (a fresh install, or a new project) is removed again by ServerDock when it finds the option. Remove the entry from `default-network-opts` in `/etc/docker/daemon.json`, restart Docker, and deploy again. That is all.
+- **A network ServerDock has just created** (a fresh install, or a new project) is removed again by ServerDock when it finds the option. Remove the entry from `default-network-opts` in `/etc/docker/daemon.json`, restart Docker, and deploy again. That is all. Removal is best effort: if the network is still there, follow the steps for an existing network below.
 - **A network that already existed** is never changed or removed by ServerDock. Fixing it means app downtime, because the option cannot be removed in place:
   1. Remove the entry from `default-network-opts` in `/etc/docker/daemon.json` (or stop creating the network by hand with that option) and restart Docker.
   2. Stop ServerDock.
