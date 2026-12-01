@@ -393,7 +393,7 @@ Verdicts on `5fd6ac1`: `footprint` APPROVE; `reviewer`, `security` and `systems`
 1. **"Any other permission bit" on roots and sources, write bits on ancestors.** The design says a root and every ancestor up to `/` may have no "other" bit. `/` is 0755 on every host, so that cannot hold for ancestors. Implemented: the root or source itself may have **no other bit at all** (`chmod o-rwx`); each ancestor must not be **other-writable** (a sticky bit does not excuse it). Both: owned by root or ServerDock's user, and not group-writable unless the group is root's or ServerDock's own. `reviewer` and `security` to confirm; the leaf rule is the strict reading.
 2. **Context variables are always appended by `BuildCreate`.** So from step 4 every created container gets `SD_DEPLOY_ID`, `SD_ENV=production`, `SD_FQDN=` and `SD_COMMIT=`, before the env UI exists. The agent accepts a body with no `Env` (M3a bodies), but a body with `Env` must carry all four.
 3. **No `--bind-root` flag yet** (step 8). `cmd/serverdock` builds `BindRules` with no roots, so the hook is the policy's and refuses every source with "no bind root is configured".
-4. **Overlap rule is a pure function** (`CheckBindOverlap(candidate, existing)`). Collecting `existing` (other services, queued and running deploys) belongs to the save and check stages in steps 7 and 8.
+4. **Overlap rule is a pure function** (`CheckBindOverlap(candidate, existing)`). Collecting `existing` (other services, queued and running deploys) belongs to the save and check stages, which are **step 8** (see its entry).
 5. **`allow_private` host addresses and `HostInterfaceAddrs`** exist, but nothing resolves a registry yet (step 6).
 6. A missing volume at create is `not_found`, not `policy`.
 
@@ -425,13 +425,39 @@ Base `34ba310` against head `d691d61`, each from a clean worktree with `vendor/`
 - Binary (`-tags spa -trimpath`, bench image): raw 51.0 to 51.1 MB, gzip -9 17.96 to 17.98 MB (about +20 KB).
 
 ### Follow-ups
-- **Step 7:** the runner builds `CreateInput` from the snapshot (env, mounts, limits) and calls `ValidateMemoryAgainstHost` and `ValidateCPUsAgainstHost` with `Facts`.
-- **Step 8:** `--bind-root`, the startup log of the roots, the `existing` list for `CheckBindOverlap`, and the `volume_ensure` before create. Docs: `nosuid,nodev` on bind roots; the `o-rwx` rule on a root or source (departure 1).
+- **Step 7:** the runner builds `CreateInput` from the snapshot (env, mounts; limits stay zero until step 10).
+- **Step 10** (not step 7): `ValidateMemoryAgainstHost` and `ValidateCPUsAgainstHost` are called at `set_resources` and at the check stage, with `Facts`; `TestLimitsRefusedAboveTheHost` covers both.
+- **Step 8:** `--bind-root`, the startup log of the roots, the `existing` list for `CheckBindOverlap`, the `volume_ensure` before create, and the docs and items listed in its entry (`from step 4`).
 - **Step 6:** the resolver calls `CheckRegistryAddrs` with `HostInterfaceAddrs`.
 - The unix-only `bindfs_unix.go` has an `!unix` stub that refuses every bind.
 
 ### Reviews required for step 4
 `reviewer`, `security` (required), `footprint`.
+
+## Revision 5, review fixes (round 1)
+
+Verdicts on `d691d61` and the Revision 5 text: `footprint` APPROVE (conditional on the CI S4 staying within the 46.7 MB baseline, tripwire 50 MB); `reviewer` REVISE (plan text only, the mutations re-ran and the code is correct); `security` REVISE (small code fixes; it **accepts** departure 1 for ancestors).
+
+| # | Item | Done |
+|---|---|---|
+| 1 | **Medium: the container can open its own mount root.** A root container can `chmod o+rx` its mount root and leave a setuid file or an `mknod` device node (`CAP_MKNOD` is a default capability; no `CapDrop` is allowed) for host users. | `CheckSource` now runs the strict leaf rule on the matched root **on every check** (no "other" bits; group bits only for group 0 or ServerDock's group; no POSIX ACL), not only in `NewBindRules`. A source equal to a root is refused, so a directory the container cannot `chmod` always sits between host users and the bind contents. Tests: `TestRootItselfIsRefusedAsASource`, and the owner and mode table (root opened to other users, to a foreign group, or given an ACL after start). The two cases that accepted the root as a source were flipped. Mountinfo `nosuid,nodev` check: step 8 (below). |
+| 2 | **Medium: control and debug socket directories.** `--control-socket` and `--debug-socket` can lie outside DATA; their 0700 ServerDock-owned directory passed every rule, and a container could reach the control plane without Caddy and with a trusted `X-Forwarded-For`. | `BindConfig` has `ControlSocket` and `DebugSocket`; the `path.Dir` of each is denied like the Docker socket's. `cmd/serverdock` passes both from `cfg`. Test: `TestBindRootRefusesTheControlAndDebugSocketDirectories` (a root holding either directory is refused; the directory is never a source). |
+| 3 | **Low: POSIX ACLs.** | `BindStat.HasACL`; every chain check (root, ancestors, source) refuses it. The real filesystem reads `system.posix_acl_access` with `getxattr` on Linux (`bindfs_linux.go`: no attribute or no xattr support means none; any other error means "cannot be checked" and the path is refused). Off Linux the attribute is not read (`bindfs_nolinux.go`; bind mounts are for Linux hosts). Fake-FS tests for the root, an ancestor and a source; `TestOSBindFSReportsOwnerModeAndNoACL`. |
+| 4 | **Low: the group rule trusts ServerDock's effective gid.** | **Chosen: document, not refuse.** Refusing group-write for every non-root group would also refuse the usual non-root layout (own user, own group). `BindConfig.UID/GID` is documented, and step 8's docs say ServerDock's group must be private to it: every member can write wherever the rules accept ServerDock's group. |
+| 5 | **Carry-forward: `existing` and `CheckRegistryAddrs`.** | Step 8's entry now lists what `existing` must include (the same service's running deploy, kept and stopped containers, queued deploys of every service; a rollback re-runs the check stage) and gets `TestOverlapSeesQueuedAndRunningDeploysAndKeptContainers`. Step 6's entry gets the 6to4, Teredo and `fec0::/10` hardening. |
+| 6 | **Reviewer, plan text.** | The step 4 hand-offs are folded into steps 6, 8, 10 and 15 as "**from step 4:**". Departure 4 and the follow-ups now agree: step 8 owns `existing`. `ValidateMemoryAgainstHost` and `ValidateCPUsAgainstHost` go to **step 10** (`set_resources` and the check stage), and the follow-up for step 7 says limits stay zero until then. The bind-root docs (`nosuid,nodev`, `o-rwx`, private group, no ACL) are in step 8's entry; the security.md A5 wording is in step 15. |
+| 7 | **Footprint: binary.** | `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/serverdock`, go1.27.4, no `spa` tag, at base `34ba310` and after these fixes (`8ceefe5`): raw 54,603,936 to 54,669,472 bytes (**+65,536**), gzip -9 19,723,679 to 19,751,022 bytes (**+27,343**). Before the fixes the figures were +57,344 and +24,297. |
+| 8 | **Footprint: one `/info` per bind mount.** | `CheckSource` calls Docker's `/info` once per bind mount, up to 10 per create. Plan text now; the code (read once per create in `resolveBinds`, pass it in) is in step 8. Each call is bounded at 5 s and request-scoped. |
+| 9 | **Footprint: the `nopkginit` guard.** | **Pushback: it exists.** `internal/auth/nopkginit_test.go`, `TestNoPackageLevelWorkInNewPackages`, has run since M2 and lists `secretbox`, `deploy`, `agentops`, `policy`, `agent/dockerapi` and `agent/proxy` (a content search for the word `nopkginit` finds nothing because only the file name has it). It passes with the step 4 code. Nothing was added. |
+
+### Results (local, after the fixes)
+- `go build ./...`; `go vet ./...`, `-tags integration`, `-tags testhooks`; `go test -race -count=1 ./...`; the five fuzzers, 20 s each. All pass locally: build, vet with the three tags (and `GOOS=linux go vet` for the Linux-only file), `go test -race -count=1 ./...` (every package ok), and `FuzzCheckCreate`, `FuzzBindPath`, `FuzzMountTarget`, `FuzzEnvName` and `FuzzEnvValue` for 10 s each with no failure. CI is the reference.
+- Not re-measured: S4 (the fixes add no S4 path; the binary delta is in item 7).
+
+### Follow-ups added
+- **Step 8:** the mountinfo check, `DockerRootDir` once per create, the `existing` list, the docs (items above).
+- **Step 6:** the 6to4, Teredo and `fec0::/10` forms.
+- **Step 10:** the host-limit helpers.
 
 ## Entry gate
 
@@ -1213,6 +1239,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
    - Do:
      - the store and actions;
      - the resolver and the address checks;
+     - **from step 4 (review round 1):** the resolver passes `policy.HostInterfaceAddrs()` to `CheckRegistryAddrs` for each pull, and `CheckRegistryAddrs` is hardened first: it does not yet judge 6to4 (`2002::/16`) or Teredo (`2001::/32`) forms that carry a loopback or private IPv4, nor the deprecated site-local `fec0::/10`; add them with fixtures;
      - the per-pull header.
    - Tests:
      - `TestRegistrySecretNeverReturnedOrLogged`; `TestPrivateAddressNeedsAllowPrivate`; `TestPullRechecksTheAddressAtEachPull`; `TestPullSendsCredentialsOnlyForTheMatchingHost`; `TestRollbackByDigestUsesTheCurrentCredential`;
@@ -1242,10 +1269,16 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
      - `volume_ensure` and mounts from the snapshot;
      - delete with `delete_volumes` (order, payload, "kept: in use");
      - the A5 row;
+     - **from step 4 (review round 1):**
+       - **`existing` for `policy.CheckBindOverlap`**, at save and at the check stage, is every bind source recorded by: every other service's current list; the same service's running deploy (blue-green old against new); containers kept for rollback (stopped ones too); and the queued deploys of every service. A rollback re-runs the check stage. The overlap rule is the only defence against a container-created swap, so none of these may be left out;
+       - read `/proc/self/mountinfo` at start and warn (or refuse) when a root's filesystem is not `nosuid,nodev`: a container with a writable bind can `mknod` a device node or leave a setuid file, and `CAP_MKNOD` is a default capability;
+       - read Docker's `DockerRootDir` **once per create** in `resolveBinds` and pass it to the bind check, instead of one `/info` call per bind mount (up to 10 per create);
+       - **docs** (the bind-root section): bind roots should be on a `nosuid,nodev` mount; a root and every source must be `o-rwx` (`chmod o-rwx`) and may not be a bind root itself; ServerDock's group must be private to it (any member of it can write where the rules accept ServerDock's group); no POSIX ACLs on a root, a source or their ancestors;
      - **from step 3 (review round 1):** every volume operation (`volume_ensure`, `volume_remove`, the delete flow) runs under the service lock (this also serialises the accepted inspect-then-delete-by-name window); recovery text for an unlabelled volume of the right name (`volume_ensure` refuses it: the operator removes it by hand or renames it); and the `volume_remove` **timeout** rule below.
    - Tests:
      - `TestWritableVolumeForcesStopFirst`; `TestReadOnlyVolumeAllowsBlueGreen`; `TestBindRefusedWithoutABindRoot`; `TestSetVolumesNeedsFreshTwoFactorAndDeniesTokens`;
      - `TestRemovingAVolumeEntryKeepsTheDataAndTheRow`; `TestReaddingTheNameReattaches`;
+     - **from step 4:** **`TestOverlapSeesQueuedAndRunningDeploysAndKeptContainers`** (a queued deploy of another service, the same service's running deploy during blue-green, a container kept for rollback, and a rollback's check stage each make an overlapping source refused); `TestBindRootMustBeNosuidNodevOrWarns`;
      - `TestDeleteKeepsVolumesByDefault`; `TestDeleteVolumesIncludesDetachedOnes`; `TestDeleteAgainAsksForDeleteVolumesAgain`; `TestVolumeInUseIsReportedKeptAndTheDeleteFinishes`;
      - integration: `TestDataSurvivesARedeploy`; `TestVolumeTriggersStopFirstUnderLoad` (maintenance 503 only, zero Caddy loads); a bind mount under a temp root; kill -9 in a stop-first gap with a volume.
    - Reviewers: `reviewer`, `security` (required), `systems` (required).
@@ -1274,6 +1307,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
       - `last_oom_at` from events, coalesced;
       - the Overview entry.
     - Tests:
+      - **from step 4:** `policy.ValidateMemoryAgainstHost` and `ValidateCPUsAgainstHost` are called here, at `set_resources` and at the check stage, with `Facts`;
       - `TestLimitsRefusedAboveTheHost`; `TestLimitsFrozenAtEnqueue`; `TestNoNewPrivilegesSwitch`;
       - `TestOOMDuringTheHealthGateNamesTheLimit`; `TestOOMEventWritesAtMostOncePerServicePerMinute`; `TestOOMEntryHiddenAfterADeployOr24h`; **`TestEventsFilterUnchanged`**;
       - integration: `TestOOMIsReported`; the CPU limit shows in the cgroup;
@@ -1365,6 +1399,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
         - the unattended list, adding `reconciler.remove_network`;
         - the plan 0012 hand-off for MCP;
         - the close-out.
+      - **from step 4:** the `docs/security.md` A5 bind row names the container-created swap (a root container can `chmod` its mount root, leave a setuid file or `mknod`), the overlap rule as the defence, the `nosuid,nodev` advice and the private-group requirement;
       - **`docs/architecture.md`:** project networks and the blue-green DNS behaviour, volumes, env versions, the redactor, engine checks; Background work unchanged.
       - The roadmap; plan 0002's M3b status.
       - The measurements: S2, full S4, S5, S6, S7 configured, S10, S11, the `deploys.log` peak.
