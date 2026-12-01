@@ -22,7 +22,10 @@ const (
 )
 
 // Redactor replaces known secret values in free text.
-type Redactor struct{ values []string }
+type Redactor struct {
+	values []string
+	first  *[256]bool // the first bytes of the values (read-only after New)
+}
 
 // New returns a Redactor for the given secret values (empty ones are ignored).
 func New(values ...string) *Redactor {
@@ -34,6 +37,10 @@ func New(values ...string) *Redactor {
 	}
 	// Longest first, so a secret that contains another is replaced whole.
 	sort.Slice(r.values, func(i, j int) bool { return len(r.values[i]) > len(r.values[j]) })
+	r.first = new([256]bool)
+	for _, v := range r.values {
+		r.first[v[0]] = true
+	}
 	return r
 }
 
@@ -41,15 +48,52 @@ func New(values ...string) *Redactor {
 // `sd:"secret"` fields (strings, string slices, and string-valued maps).
 func ForInput(in any) *Redactor { return New(secretValues(reflect.ValueOf(in))...) }
 
-// String replaces every known secret value in s.
+// String replaces every known secret value in s. At each position the longest
+// matching value wins, and what has been replaced is never scanned again.
 func (r *Redactor) String(s string) string {
-	if r == nil {
+	if r == nil || len(r.values) == 0 {
 		return s
 	}
-	for _, v := range r.values {
-		s = strings.ReplaceAll(s, v, Placeholder)
+	out, _ := r.scan(s, len(s))
+	return out
+}
+
+// scan redacts s from its start. It stops at the first position at or after limit
+// that is not inside a match, and returns the redacted text and how many bytes of
+// s it consumed. A match that begins before limit is replaced whole, even when it
+// ends after limit. The bytes from consumed on are untouched, so a streaming
+// caller can keep them and see them again with the next chunk.
+func (r *Redactor) scan(s string, limit int) (string, int) {
+	var b strings.Builder
+	i, last := 0, 0
+	for i < limit {
+		if !r.first[s[i]] {
+			i++
+			continue
+		}
+		matched := ""
+		for _, v := range r.values { // longest first
+			if strings.HasPrefix(s[i:], v) {
+				matched = v
+				break
+			}
+		}
+		if matched == "" {
+			i++
+			continue
+		}
+		b.WriteString(s[last:i])
+		b.WriteString(Placeholder)
+		i += len(matched)
+		last = i
 	}
-	return s
+	if i > limit {
+		i = max(i, last)
+	} else {
+		i = limit
+	}
+	b.WriteString(s[last:i])
+	return b.String(), i
 }
 
 // Err returns err's text with secrets removed ("" for nil).

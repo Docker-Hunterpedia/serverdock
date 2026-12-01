@@ -344,11 +344,7 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		gz.Reset(tmp)
 		cw := &countWriter{w: gz}
 		last := round == maxTailRounds || tail == 1
-		hw := rd.Writer(cw) // the header holds the failure's message and the stage details
-		l.writeHead(ctx, hw, h, stages, container, note)
-		if err := hw.Close(); err != nil {
-			return fmt.Errorf("the log file could not be written: %s", cleanErr(err))
-		}
+		l.writeHead(ctx, cw, rd, h, stages, container, note)
 		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
@@ -358,22 +354,28 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		rw := rd.Writer(lc) // secrets are removed before a byte reaches the file, across chunk boundaries
 		rw.Write((*buf)[:first])
 		n, err := io.CopyBuffer(rw, io.LimitReader(src, room-int64(first)), *buf)
-		if err == nil {
-			err = rw.Close()
-		}
 		n += int64(first)
+		cut := false
+		if err == nil && n >= room {
+			var one [1]byte
+			m, _ := io.ReadAtLeast(src, one[:], 1)
+			cut = m > 0
+		}
+		if err == nil {
+			// The source was cut at the cap: what the writer holds back may be the start
+			// of a secret whose end was cut off, so it is dropped, not flushed.
+			if cut {
+				err = rw.CloseTruncated()
+			} else {
+				err = rw.Close()
+			}
+		}
 		if err != nil {
 			var we *writeError
 			if errors.As(err, &we) {
 				return fmt.Errorf("the log file could not be written: %s", cleanErr(we.err))
 			}
 			return fmt.Errorf("the container's log could not be read: %s", cleanErr(err))
-		}
-		cut := false
-		if n >= room {
-			var one [1]byte
-			m, _ := io.ReadAtLeast(src, one[:], 1)
-			cut = m > 0
 		}
 		if cut && !last {
 			// Ask again for as many lines as fitted, at most half of this round's.
@@ -504,8 +506,10 @@ func (l *DeployLogs) stageLines(ctx context.Context, deploy int64) ([]string, er
 	return out, rows.Err()
 }
 
-func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, h deployHead, stages []string, container, note string) {
-	c := func(s string) string { return agent.CleanText(s, 300) }
+func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redactor, h deployHead, stages []string, container, note string) {
+	// Clean first, then redact, then cut: a secret with a control character inside
+	// would otherwise be rebuilt by the clean, and a cut first could split one.
+	c := func(s string) string { return cleanRedactCut(rd, s, 300) }
 	image := ""
 	if snap, err := ParseSnapshot(h.snapshot); err == nil {
 		image = snap.ImageRef
@@ -523,8 +527,20 @@ func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, h deployHead, sta
 		fmt.Fprintf(w, "this attempt: %s\n", c(note))
 	}
 	for _, s := range stages {
-		fmt.Fprintln(w, s)
+		fmt.Fprintln(w, cleanRedactCut(rd, s, 1<<10))
 	}
+}
+
+// cleanWide is the cap of the first clean in cleanRedactCut: well above any text a
+// reason, a detail or a header line is cut to.
+const cleanWide = 1 << 20
+
+// cleanRedactCut makes text safe to store: it is cleaned (with a wide cap), then the
+// secrets are removed, then it is cut to max. The order is the point: redacting
+// first lets the clean rebuild a secret that had a control or bidirectional
+// character inside it, and cutting first can split a secret.
+func cleanRedactCut(rd *redact.Redactor, s string, max int) string {
+	return agent.CleanText(rd.String(agent.CleanText(s, cleanWide)), max)
 }
 
 // Read returns the log of a deploy as text: the decompressed file read through a
@@ -602,12 +618,12 @@ func (l *DeployLogs) read(service, deploy int64, rd *redact.Redactor) (text stri
 	}
 	b := buf.Bytes()
 	if rd != nil {
-		// Redact first, then cut: the cut must never fall inside a secret.
-		red := []byte(rd.String(string(b)))
-		if len(red) > LogMaxBytes {
-			red, truncated = red[:LogMaxBytes], true
-		}
-		return agent.CleanLogBytes(red, LogMaxBytes), truncated, nil
+		// Clean (wide cap), redact, then cut: the clean must not rebuild a secret and
+		// the cut must never fall inside one. The read hit its limit: more may exist.
+		hit := int64(len(b)) >= room
+		red := rd.String(agent.CleanLogBytes(b, len(b)))
+		truncated = hit || len(red) > LogMaxBytes
+		return agent.CleanLogText(red, LogMaxBytes), truncated, nil
 	}
 	if len(b) > LogMaxBytes {
 		b, truncated = b[:LogMaxBytes], true

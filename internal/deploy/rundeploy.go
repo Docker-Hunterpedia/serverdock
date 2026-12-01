@@ -536,6 +536,10 @@ func transientPull(err error) bool {
 	return false
 }
 
+// secretsBound bounds gathering a deploy's secrets (a database read and a few
+// decryptions).
+const secretsBound = 5 * time.Second
+
 // redactor returns the deploy's secrets, gathered once per run, and false when they
 // cannot be (the caller then withholds the text). With no Secrets hook it returns
 // an empty Redactor: the M3a behaviour.
@@ -545,10 +549,14 @@ func (rn *run) redactor() (*redact.Redactor, bool) {
 	}
 	if !rn.rdLoaded {
 		rn.rdLoaded = true
-		ctx := rn.jobCtx
-		if ctx == nil {
-			ctx = context.Background()
+		// Not the job's own context: a cancelled or timed-out deploy must still say why
+		// it ended, so the secrets are loaded under a short bound of their own.
+		base := rn.jobCtx
+		if base == nil {
+			base = context.Background()
 		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(base), secretsBound)
+		defer cancel()
 		rd, err := rn.r.cfg.Secrets(ctx, rn.deploy)
 		rn.rd, rn.rdFailed = rd, err != nil
 	}
@@ -566,7 +574,7 @@ func (rn *run) opText(err error, fallback string) string {
 		if !ok {
 			return "details withheld: secrets unavailable"
 		}
-		return agent.CleanText(rd.String(oe.Msg), 240)
+		return cleanRedactCut(rd, oe.Msg, 240)
 	}
 	return fallback
 }
@@ -1164,7 +1172,7 @@ func (rn *run) safeMsg(_ context.Context, msg string) string {
 	if !ok {
 		return fmt.Sprintf("the %s stage failed (details withheld: secrets unavailable)", orDefault(rn.stage, "deploy"))
 	}
-	return rd.String(msg)
+	return rd.String(agent.CleanText(msg, cleanWide)) // clean first: see cleanRedactCut
 }
 
 func (rn *run) recordRetry(ctx context.Context, f *failure) {

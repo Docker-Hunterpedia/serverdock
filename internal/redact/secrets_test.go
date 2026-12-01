@@ -114,3 +114,57 @@ func TestRedactorHidesCleanedJSONAndQuotedForms(t *testing.T) {
 		t.Errorf("unescaped JSON form: %q", got)
 	}
 }
+
+func TestWriterOutputEqualsStringAtEverySplit(t *testing.T) {
+	multi := "AAAAAAAAAA\nxyz"
+	pem := "-----BEGIN KEY-----\nMIIEvQIBADANBgkq\nhkiG9w0BAQEFAASC\n-----END KEY-----"
+	quoted := "pa\"ss\\word<&>\ttail-0123"
+	jb, _ := json.Marshal(quoted)
+	cases := map[string]struct {
+		secret string
+		stream string
+	}{
+		"multi-line, short remainder": {multi, "before " + multi + " after"},
+		"pem, last line":              {pem, "x " + pem + "\nnext line"},
+		"pem, one line per write":     {pem, "BEGIN\n" + pem + "\n"},
+		"json form":                   {quoted, "log " + string(jb[1:len(jb)-1]) + " end"},
+		"quoted form":                 {quoted, fmt.Sprintf("log %q end", quoted)},
+		"value":                       {quoted, "a " + quoted + quoted + " b"},
+	}
+	for name, c := range cases {
+		r := ForSecrets(c.secret)
+		want := r.String(c.stream)
+		if strings.Contains(want, "AAAAAAAAAA") && c.secret == multi {
+			t.Fatalf("%s: String does not hide it: %q", name, want)
+		}
+		for i := 0; i <= len(c.stream); i++ {
+			for j := i; j <= len(c.stream); j += 3 {
+				var out bytes.Buffer
+				w := r.Writer(&out)
+				w.Write([]byte(c.stream[:i]))
+				w.Write([]byte(c.stream[i:j]))
+				w.Write([]byte(c.stream[j:]))
+				w.Close()
+				if out.String() != want {
+					t.Fatalf("%s split %d,%d:\n got %q\nwant %q", name, i, j, out.String(), want)
+				}
+			}
+		}
+	}
+}
+
+func TestCloseTruncatedDropsWhatMayBeASecretsStart(t *testing.T) {
+	r := ForSecrets(sentinel)
+	var out bytes.Buffer
+	w := r.Writer(&out)
+	w.Write([]byte("tail of the log " + sentinel[:12])) // the source was cut inside the secret
+	if err := w.CloseTruncated(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "S3NTINEL") {
+		t.Errorf("a prefix of the secret was written: %q", out.String())
+	}
+	if !strings.HasPrefix(out.String(), "tail of") {
+		t.Errorf("the log before the held-back bytes must be written: %q", out.String())
+	}
+}

@@ -88,7 +88,7 @@ func (r *Redactor) maxForm() int {
 // passing it to w. It holds back the last (longest form - 1) bytes between
 // writes, so a secret split across two writes is still found; Close flushes
 // them and does not close w. A nil or empty Redactor passes bytes through.
-func (r *Redactor) Writer(w io.Writer) io.WriteCloser {
+func (r *Redactor) Writer(w io.Writer) Truncator {
 	return &redactWriter{r: r, w: w, hold: max(r.maxForm()-1, 0)}
 }
 
@@ -96,10 +96,15 @@ type redactWriter struct {
 	r      *Redactor
 	w      io.Writer
 	hold   int
-	pend   []byte // bytes held back, already redacted
+	pend   []byte // the last bytes written, RAW: they may be the start of a secret
 	failed error
 }
 
+// Write redacts p together with the bytes held back, writes everything that
+// cannot be part of a secret that is still incomplete, and holds back the rest
+// unredacted. Holding the raw bytes matters: a line piece of a multi-line secret
+// must not be replaced before the rest of the secret has arrived, or the whole
+// value could never match.
 func (rw *redactWriter) Write(p []byte) (int, error) {
 	if rw.failed != nil {
 		return 0, rw.failed
@@ -111,20 +116,23 @@ func (rw *redactWriter) Write(p []byte) (int, error) {
 		}
 		return len(p), nil
 	}
-	buf := append(rw.pend, p...)
-	out := rw.r.String(string(buf))
-	cut := max(len(out)-rw.hold, 0)
-	if cut > 0 {
-		if _, err := io.WriteString(rw.w, out[:cut]); err != nil {
-			rw.failed = err
-			return 0, err
-		}
+	buf := string(append(rw.pend, p...))
+	limit := len(buf) - rw.hold
+	if limit <= 0 {
+		rw.pend = append(rw.pend[:0], buf...)
+		return len(p), nil
 	}
-	rw.pend = append(buf[:0], out[cut:]...)
+	out, used := rw.r.scan(buf, limit)
+	if _, err := io.WriteString(rw.w, out); err != nil {
+		rw.failed = err
+		return 0, err
+	}
+	rw.pend = append(rw.pend[:0], buf[used:]...)
 	return len(p), nil
 }
 
-// Close writes the bytes held back. It never closes the underlying writer.
+// Close redacts and writes the bytes held back. It never closes the underlying
+// writer.
 func (rw *redactWriter) Close() error {
 	if rw.failed != nil {
 		return rw.failed
@@ -138,4 +146,19 @@ func (rw *redactWriter) Close() error {
 		}
 	}
 	return nil
+}
+
+// Truncator is a WriteCloser that can drop what it holds back.
+type Truncator interface {
+	io.WriteCloser
+	// CloseTruncated is Close for a stream whose source was cut: the bytes held
+	// back may be the start of a secret whose end was cut off, so they are
+	// dropped, not written.
+	CloseTruncated() error
+}
+
+// CloseTruncated drops the held-back bytes (at most the longest form - 1).
+func (rw *redactWriter) CloseTruncated() error {
+	rw.pend = nil
+	return rw.failed
 }

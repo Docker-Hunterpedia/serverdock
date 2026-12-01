@@ -180,29 +180,32 @@ func TestEnvSetBaseVersionMismatchIs409(t *testing.T) {
 
 func TestEnvSetKeepRefusedUnlessTheNewEntryIsSecret(t *testing.T) {
 	e := newEnvRig(t)
-	e.mustSet(0, v{Name: "SECRET", Value: secretSentinel, Secret: true}, v{Name: "PLAIN", Value: "visible"})
-	// keep with secret: false would turn a secret into a plain variable that env_get shows.
-	_, err := e.set(1, v{Name: "SECRET", Keep: true}, v{Name: "PLAIN", Value: "visible"})
-	wantKind(t, err, actions.ErrInvalidInput)
-	// keep of a name that is plain in the current version.
-	_, err = e.set(1, v{Name: "PLAIN", Keep: true, Secret: true}, v{Name: "SECRET", Keep: true, Secret: true})
-	wantKind(t, err, actions.ErrInvalidInput)
-	// keep of a name that does not exist.
-	_, err = e.set(1, v{Name: "NOPE", Keep: true, Secret: true})
-	wantKind(t, err, actions.ErrInvalidInput)
-	// keep with a value is ambiguous.
-	_, err = e.set(1, v{Name: "SECRET", Keep: true, Secret: true, Value: "another-secret-value"})
-	wantKind(t, err, actions.ErrInvalidInput)
-	for _, bad := range []error{err} {
-		if strings.Contains(bad.Error(), secretSentinel) || strings.Contains(bad.Error(), "another-secret-value") {
-			t.Errorf("an error echoes a value: %v", bad)
+	const plain = "visible-plain-value" // 8 bytes or more, so only the keep rule can refuse it
+	e.mustSet(0, v{Name: "SECRET", Value: secretSentinel, Secret: true}, v{Name: "PLAIN", Value: plain})
+	refused := func(why string, want string, vars ...v) {
+		t.Helper()
+		_, err := e.set(1, vars...)
+		wantKind(t, err, actions.ErrInvalidInput)
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: the refusal is not the keep rule (%q): %v", why, want, err)
+		}
+		if strings.Contains(err.Error(), secretSentinel) || strings.Contains(err.Error(), plain) {
+			t.Errorf("%s: an error echoes a value: %v", why, err)
 		}
 	}
+	// keep with secret: false would turn a secret into a plain variable that env_get shows.
+	refused("not secret", "keep needs secret: true", v{Name: "SECRET", Keep: true}, v{Name: "PLAIN", Value: plain})
+	// keep of a name that is plain in the current version.
+	refused("plain in the current version", "no secret to keep", v{Name: "PLAIN", Keep: true, Secret: true}, v{Name: "SECRET", Keep: true, Secret: true})
+	// keep of a name that does not exist.
+	refused("missing", "no secret to keep", v{Name: "NOPE", Keep: true, Secret: true})
+	// keep with a value is ambiguous.
+	refused("with a value", "keep takes no value", v{Name: "SECRET", Keep: true, Secret: true, Value: "another-secret-value"})
 	if e.versions() != 1 {
 		t.Fatalf("a refused keep wrote a version (%d)", e.versions())
 	}
 	// The accepted form keeps the value and changes the rest.
-	out := e.mustSet(1, v{Name: "SECRET", Keep: true, Secret: true}, v{Name: "PLAIN", Value: "changed"})
+	out := e.mustSet(1, v{Name: "SECRET", Keep: true, Secret: true}, v{Name: "PLAIN", Value: "changed-plain-value"})
 	if out.Version != 2 {
 		t.Fatalf("%+v", out)
 	}
@@ -562,7 +565,21 @@ func TestEnvSecretsNeverReachTheDatabaseBytesAuditRowsLogsOrReads(t *testing.T) 
 	if !strings.Contains(text, plainSentinel) {
 		t.Errorf("a plain value may appear in a deploy log: %s", text)
 	}
+	// First with the store open (the write-ahead log still holds the rows), then closed.
+	scanDB := func(when string) {
+		all := dbBytes(t, dir)
+		for _, sn := range []string{secretSentinel, regSentinel} {
+			if bytes.Contains(all, []byte(sn)) {
+				t.Errorf("%s: %q is in the database bytes", when, sn)
+			}
+		}
+		if bytes.Contains(all, []byte(plainSentinel)) {
+			t.Errorf("%s: the plain value is in the database bytes", when)
+		}
+	}
+	scanDB("open")
 	st.Close() // checkpoint into the main file
+	scanDB("closed")
 
 	var all []byte
 	files, _ := filepath.Glob(filepath.Join(dir, "serverdock.db*"))
@@ -624,4 +641,23 @@ func addDeployWithSnap(t *testing.T, st *store.Store, svc int64, number int, sta
 	}
 	id, _ := res.LastInsertId()
 	return id
+}
+
+// resolveKeep refuses on its own what Validate refuses first: the two checks are
+// independent, so removing either one must fail a test.
+func TestResolveKeepRefusesANonSecretEntryByItself(t *testing.T) {
+	cur := envDoc{V: 1, Vars: []envDocVar{{Name: "S", Value: secretSentinel, Secret: true}, {Name: "P", Value: "visible-plain-value"}}}
+	for name, in := range map[string]EnvVarIn{
+		"flag off":     {Name: "S", Keep: true},
+		"plain before": {Name: "P", Keep: true, Secret: true},
+		"missing":      {Name: "Z", Keep: true, Secret: true},
+	} {
+		if _, err := resolveKeep([]EnvVarIn{in}, cur); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	out, err := resolveKeep([]EnvVarIn{{Name: "S", Keep: true, Secret: true}}, cur)
+	if err != nil || len(out) != 1 || out[0].Value != secretSentinel || !out[0].Secret {
+		t.Errorf("%v %v", out, err)
+	}
 }

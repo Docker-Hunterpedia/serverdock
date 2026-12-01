@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -219,4 +220,218 @@ func TestDeployLogsRedactAcrossChunksAndBeforeTheReadCut(t *testing.T) {
 	if raw, _, _ := g.dl.Read(g.svc, d2); !strings.HasSuffix(raw, "SECRET-SEN") {
 		t.Errorf("the premise: the plain read ends %q", raw[len(raw)-20:])
 	}
+}
+
+// readFile returns the decompressed deploy log file of a deploy.
+func (l *logRig) fileText(deploy int64) string {
+	l.t.Helper()
+	file := filepath.Join(l.root, strconv.FormatInt(l.svc, 10), strconv.FormatInt(deploy, 10)+".log.gz")
+	b, err := os.ReadFile(file)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(zr)
+	return string(raw)
+}
+
+func TestKeepCutAtTheCapNeverLeavesAPrefixOfASecret(t *testing.T) {
+	const secret = "SECRET-SENTINEL-cut-0123456789"
+	g := newLogRig(t)
+	rd := redact.ForSecrets(secret)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }
+	// How much container output fits: a probe with no secret.
+	d0 := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.set("c1", strings.Repeat("y", 2*LogMaxBytes)+"\n")
+	if err := g.dl.Keep(context.Background(), d0, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	fit := strings.Count(g.dl.rawFor(t, g, d0), "y")
+	if fit < LogMaxBytes-8192 || fit > LogMaxBytes {
+		t.Fatalf("the probe holds %d bytes of output", fit)
+	}
+	// The secret starts at every offset from "fully inside" to "fully outside" the cap.
+	n := 1
+	for k := fit - len(secret) - 3; k <= fit+3; k++ {
+		n++
+		d := addDeploy(t, g.st, g.svc, n, "failed", "10.250.0."+strconv.Itoa(n+1))
+		g.src.set("c1", strings.Repeat("y", k)+secret+strings.Repeat("z", 3000)+"\n")
+		if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+			t.Fatalf("offset %d: %v", k, err)
+		}
+		txt := g.fileText(d)
+		if strings.Contains(txt, "SECRET-S") || strings.Contains(txt, secret[len(secret)-8:]) {
+			i := strings.Index(txt, "SECRET-S")
+			t.Fatalf("offset %d: a part of the secret is in the file: %q", k, txt[max(i, 0):min(len(txt), max(i, 0)+50)])
+		}
+		if !strings.Contains(txt, "output cut at") && k < fit-len(secret) {
+			t.Errorf("offset %d: no cut marker", k)
+		}
+		g.dl.Prune(context.Background(), g.svc)
+	}
+}
+
+// rawFor is the decompressed file (a helper so the test reads clearly).
+func (l *DeployLogs) rawFor(t *testing.T, g *logRig, deploy int64) string { return g.fileText(deploy) }
+
+func TestControlCharactersInASecretDoNotRebuildItAfterRedaction(t *testing.T) {
+	const secret = "SECRETVALUE-abcdef"
+	rd := redact.ForSecrets(secret)
+	variants := []string{"SECRETV\x07ALUE-abcdef", "SECRETV‮ALUE-abcdef", "SECRETV​ALUE-abcdef", "SECRETV\x00ALUE-abcdef"}
+	// A log read.
+	g := newLogRig(t)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	dir := filepath.Join(g.root, strconv.FormatInt(g.svc, 10))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write([]byte("x " + strings.Join(variants, " | ") + " y\n"))
+	w.Close()
+	if err := os.WriteFile(filepath.Join(dir, strconv.FormatInt(d, 10)+".log.gz"), gz.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text, _, err := g.dl.ReadRedacted(context.Background(), g.svc, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "SECRETV") || strings.Contains(text, "abcdef") {
+		t.Errorf("the log read rebuilt the secret: %q", text)
+	}
+	// Reasons and details (opText, the cut and the final write).
+	rn := &run{r: &Runner{cfg: RunnerConfig{Secrets: func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }}}}
+	for _, in := range variants {
+		got := rn.opText(opErr(agent.CodeDocker, "failed: "+in+" end"), "x")
+		if strings.Contains(got, "SECRETV") || strings.Contains(got, "abcdef") {
+			t.Errorf("opText rebuilt the secret from %q: %q", in, got)
+		}
+		if got := rn.safeMsg(context.Background(), "failed: "+in+" end"); strings.Contains(agent.CleanText(got, 512), "abcdef") {
+			t.Errorf("safeMsg rebuilt the secret from %q: %q", in, got)
+		}
+	}
+}
+
+func TestSafeMsgRedactsAndFailsClosed(t *testing.T) {
+	rd := redact.ForSecrets("SECRET-SENTINEL-in-a-msg")
+	rn := &run{r: &Runner{cfg: RunnerConfig{Secrets: func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }}}, stage: StagePull}
+	if got := rn.safeMsg(context.Background(), "boom SECRET-SENTINEL-in-a-msg boom"); got != "boom [redacted] boom" {
+		t.Errorf("safeMsg: %q", got)
+	}
+	// A cancelled job context must not turn the real reason into "withheld".
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rn2 := &run{r: rn.r, stage: StagePull, jobCtx: ctx}
+	if got := rn2.safeMsg(ctx, "boom SECRET-SENTINEL-in-a-msg boom"); got != "boom [redacted] boom" {
+		t.Errorf("after a cancel: %q", got)
+	}
+	bad := &run{r: &Runner{cfg: RunnerConfig{Secrets: func(context.Context, int64) (*redact.Redactor, error) { return nil, ErrSecretsUnavailable }}}, stage: StagePull}
+	if got := bad.safeMsg(context.Background(), "boom"); !strings.Contains(got, "pull stage failed (details withheld") {
+		t.Errorf("fail closed: %q", got)
+	}
+}
+
+func TestKeepHeaderHoldsNoSecretFromTheReasonTheNoteOrAStageDetail(t *testing.T) {
+	const secret = "SECRET-SENTINEL-in-a-header"
+	g := newLogRig(t)
+	rd := redact.ForSecrets(secret)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	mustExec(t, g.st, `UPDATE deploys SET reason_code = 'pull_failed', reason = ? WHERE id = ?`, "the pull said "+secret, d)
+	mustExec(t, g.st, `INSERT INTO deploy_stages(deploy_id, stage, state, started_at, finished_at, detail) VALUES (?, 'pull', 'failed', 't0', 't1', ?)`, d, "detail "+secret)
+	g.src.set("c1", "output\n")
+	if err := g.dl.KeepWithNote(context.Background(), d, "c1", "note "+secret); err != nil {
+		t.Fatal(err)
+	}
+	txt := g.fileText(d)
+	if strings.Contains(txt, "SECRET-SENTINEL") || strings.Count(txt, "[redacted]") != 3 {
+		t.Errorf("the header: %s", txt)
+	}
+}
+
+func TestReadRedactedSaysTruncatedWhenTheReadHitItsLimit(t *testing.T) {
+	const secret = "SECRET-SENTINEL-trunc"
+	g := newLogRig(t)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return redact.ForSecrets(secret), nil }
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	dir := filepath.Join(g.root, strconv.FormatInt(g.svc, 10))
+	os.MkdirAll(dir, 0o700)
+	// Redaction shrinks the text below the cap, but the file held more than the read could take.
+	body := strings.Repeat(secret+"\n", (LogMaxBytes+4096)/(len(secret)+1))
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write([]byte(body))
+	w.Close()
+	os.WriteFile(filepath.Join(dir, strconv.FormatInt(d, 10)+".log.gz"), gz.Bytes(), 0o600)
+	_, truncated, err := g.dl.ReadRedacted(context.Background(), g.svc, d)
+	if err != nil || !truncated {
+		t.Errorf("truncated=%v err=%v", truncated, err)
+	}
+}
+
+// dbBytes reads every database file of dir: with the store open this includes the
+// write-ahead log, which a checkpoint on Close would fold away.
+func dbBytes(t *testing.T, dir string) []byte {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(dir, "serverdock.db*"))
+	var all []byte
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, b...)
+	}
+	if len(all) == 0 {
+		t.Fatal("no database files")
+	}
+	return all
+}
+
+// A real failing deploy (recordFinal, the stage detail, the job's error) with a
+// secret that straddles the 240-byte cut and a copy with a control character
+// inside: no database byte, open (WAL included) or closed, holds any part of it.
+func TestSecretsNeverReachTheDatabaseThroughARealFailingRun(t *testing.T) {
+	const secret = "SECRET-SENTINEL-real-run-1234"
+	var g *rrig
+	box := testBox(t, 7)
+	g = newRRig(t, func(c *RunnerConfig) {
+		c.Secrets = (&Secrets{DB: nil, Box: box}).For // replaced below, once the store exists
+	})
+	s := &Secrets{DB: g.st, Box: box}
+	g.runner.cfg.Secrets = s.For
+	doc, _ := json.Marshal(envDoc{V: 1, Vars: []envDocVar{{Name: "TOKEN", Value: secret, Secret: true}}})
+	ct, err := box.Seal(envAAD(g.svc, 1), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `INSERT INTO service_env_versions(service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (?, 1, ?, '[]', 'user', '1', 'x')`, g.svc, ct)
+	var vid int64
+	g.st.R.QueryRow(`SELECT id FROM service_env_versions WHERE service_id = ?`, g.svc).Scan(&vid)
+	mustExec(t, g.st, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, g.svc)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{}, opErr(agent.CodeDocker, strings.Repeat("a", 220)+secret+" again SECRET-S\x07ENTINEL-real-run-1234 end")
+	}
+	g.start(false)
+	d, job := g.deploy(g.svc, func(sn *Snapshot) { sn.EnvVersion, sn.EnvVersionID = 1, vid })
+	g.wait(job)
+	r := g.row(d)
+	if r.status != "failed" || !strings.Contains(r.reason, "[redacted]") {
+		t.Fatalf("the run did not fail the way the test needs: %+v", r)
+	}
+	scan := func(when string, b []byte) {
+		for _, bad := range []string{"SECRET-SENT", "ENTINEL-real", "real-run-1234", "SECRET-S"} {
+			if bytes.Contains(b, []byte(bad)) {
+				t.Errorf("%s: %q is in the database bytes", when, bad)
+			}
+		}
+	}
+	scan("open", dbBytes(t, g.st.Dir))
+	g.stop()
+	g.st.Close()
+	scan("closed", dbBytes(t, g.st.Dir))
 }

@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented), review fixes in [round 1](#revision-6-review-fixes-round-1)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -510,6 +510,27 @@ All named tests exist and pass: `TestEnvSetEqualToCurrentWritesNothing`, `TestEn
 
 ### Reviews required for step 5
 `reviewer`, `security` (required). Not required: `systems`, `footprint`, `accessibility` (no UI, no background work).
+
+## Revision 6, review fixes (round 1)
+
+Verdicts on `75d0026`: `reviewer` and `security` REVISE. Each reproduced real leaks; none is reachable today because nothing is registered and both hooks are nil.
+
+| # | Item | Done |
+|---|---|---|
+| 1 | **Keep's cap cut leaked a secret prefix.** `LimitReader` cut the raw source, and `Close` then flushed the held-back bytes. | `Writer` returns a `Truncator`: `CloseTruncated()` drops the held-back bytes. Keep probes for a cut first and calls it when the source was cut. The header no longer goes through a writer: `writeHead` takes the Redactor and cleans, redacts, then cuts each field and stage line. `TestKeepCutAtTheCapNeverLeavesAPrefixOfASecret` puts a secret at every offset from fully inside to fully outside the cap. |
+| 2 | **The streaming writer leaked the short pieces of a multi-line secret.** | The held-back bytes stay raw. `Write` scans `pend+p`, writes up to `len-hold` extended to the end of any match that crosses it, and holds the rest unredacted. `String` uses the same scanner (leftmost, longest first, no rescan of replaced text; a first-byte table built in `New`). `TestWriterOutputEqualsStringAtEverySplit` runs every split into three chunks for multi-line, PEM, JSON and `%q` secrets. |
+| 3 | **Cleaning after redaction rebuilt secrets.** | `cleanRedactCut` (clean with a 1 MiB cap, redact, cut) is used by `run.opText`, `writeHead`, and `safeMsg` (clean, redact; the cut comes after). `read()` cleans, redacts, then cuts. `TestControlCharactersInASecretDoNotRebuildItAfterRedaction` covers BEL, U+202E, U+200B and NUL in a log read, `opText` and `safeMsg`. **Limit:** the kept file holds the raw container bytes with the exact secret redacted; a copy with a control character inside is caught on read (clean first) but not on disk. |
+| 4 | **Honest state.** | `run.redactor()` loads under `context.WithTimeout(context.WithoutCancel(jobCtx), 5s)`. `TestSafeMsgRedactsAndFailsClosed` checks a cancelled job context still gives the real reason. |
+| 5 | **Sentinel test.** | The existing test scans the database files with the store open (WAL included), then closed. New `TestSecretsNeverReachTheDatabaseThroughARealFailingRun` runs a real failing deploy (secret straddling the 240-byte cut, plus a copy with a control character) and scans the database open and closed. `jobs.error` is covered by that scan; the full suite stays in step 7 (entry updated). |
+| 6 | **Test passing for the wrong reason.** | The plain value is 19 bytes, each case asserts the keep rule's own message, and `TestResolveKeepRefusesANonSecretEntryByItself` makes `resolveKeep`'s checks independent of `Validate`'s. Removing `!old.Secret`, either `!v.Secret`, or the `Validate` case now fails a test. |
+| 7 | **Untested paths.** | `TestSafeMsgRedactsAndFailsClosed` (fails if `safeMsg` returns the text unredacted) and `TestKeepHeaderHoldsNoSecretFromTheReasonTheNoteOrAStageDetail` (fails with a nil Redactor in the header). |
+| 8 | **Truncation flag.** | `ReadRedacted` sets `truncated` when the read filled its limit, or the redacted text is over the cap (`TestReadRedactedSaysTruncatedWhenTheReadHitItsLimit`). `[redacted]` is 10 bytes, so a kept file can slightly exceed `LogMaxBytes`; the cut marker stays. |
+| 9 | **Plan text.** | The step 6 and step 7 entries carry "**from step 5:**" items (the registry plaintext, AAD and host form, the 8-byte minimum; the remaining `opText` sites, `jobs.error`, the reconciler keep path, `AuditRead` and `ReadRedacted` on `deploys.log`, the two hooks, restricting the raw `Read`). **Threat model note (informational):** an admin token can compare the different `env_set` notices ("No changes." against "Saved") to test a guess of a live secret without the reveal gate; each guess is audited and creates a version. **Decided (`security`):** `Secrets.For` keeps decrypting on every call, with no cache wider than one run. The runner may reuse its run's Redactor for the log keep; `ReadRedacted` stays fresh. |
+| 10 | **Agent cut.** | Recorded in the step 7 entry (above). |
+
+### Results (local)
+- `go build ./...`; `go vet ./...`, `-tags integration`, `-tags testhooks`; `go test -race -count=1 ./...`: all clean and ok (every package) after the fixes.
+- Mutations checked to fail the tests: `Close` in place of `CloseTruncated`; a nil Redactor in the header; `safeMsg` unredacted; redact before clean in `read()`; the truncation flag without the limit hit; redaction removed from `opText` and `safeMsg` (the real-run test).
 
 ## Entry gate
 
@@ -1292,7 +1313,8 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
      - the store and actions;
      - the resolver and the address checks;
      - **from step 4 (review round 1):** the resolver passes `policy.HostInterfaceAddrs()` to `CheckRegistryAddrs` for each pull, and `CheckRegistryAddrs` is hardened first: it does not yet judge 6to4 (`2002::/16`) or Teredo (`2001::/32`) forms that carry a loopback or private IPv4, nor the deprecated site-local `fec0::/10`; add them with fixtures;
-     - the per-pull header.
+     - the per-pull header;
+     - **from step 5 (review round 1):** the registry secret plaintext is the **bare password**, sealed with AAD `registries/<host>/secret`. The `host` column holds exactly the canonical form `policy.ParseRef` produces (lowercase, with the port, for example `reg:5000`); Docker Hub is stored under one of `docker.io`, `index.docker.io` or `registry-1.docker.io` (`Secrets.For` reads those three). `registries.set` enforces the 8-byte minimum on the password, because a 1-byte password would blank every occurrence of that byte and bloat the logs.
    - Tests:
      - `TestRegistrySecretNeverReturnedOrLogged`; `TestPrivateAddressNeedsAllowPrivate`; `TestPullRechecksTheAddressAtEachPull`; `TestPullSendsCredentialsOnlyForTheMatchingHost`; `TestRollbackByDigestUsesTheCurrentCredential`;
      - integration: `TestPrivateRegistryDeployWithAuth`.
@@ -1304,6 +1326,13 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
      - rollback refusals: pruned env, `env_lost`, a `write` token to another env version;
      - `services.create` with `env`;
      - redaction everywhere; `deploys.log` with `AuditRead`;
+     - **from step 5 (review round 1):**
+       - the remaining raw `opText` sites (`delete.go` 249-267, `reconcileactions.go` 122-205, `restart.go` 145-183), `jobs.error`, and the reconciler's keep path use the same order as `run.opText` (clean with a wide cap, redact, then cut);
+       - `deploys.log` uses `AuditRead` and `DeployLogs.ReadRedacted` (503 "the log cannot be shown safely right now" on `ErrSecretsUnavailable`);
+       - set `DeployLogs.Secrets` and `RunnerConfig.Secrets` from `Secrets.For`;
+       - **after that, unexport or restrict the raw `DeployLogs.Read`**, so no caller can skip redaction;
+       - **the agent cuts `OpError.Msg` to 512 bytes with `CleanText` (`internal/agent/session.go`) before the server redacts it.** A secret split by that cut leaves its start in the text. Decide here: either apply clean, redact, cut in the agent too (it has no secret list, so it cannot) or accept it. Recorded as an accepted limit unless step 7's review says otherwise: the agent's own scrub of env values (steps 2 and 3) covers `container_create`; pull and registry errors are covered by the auth scrub;
+       - the sentinel suite drives reasons through real failing runs (`recordFinal`, `recordRetry`, `jobs.error`), as `TestSecretsNeverReachTheDatabaseThroughARealFailingRun` does for the first two;
      - `pending_changes`;
      - registration, OpenAPI and types, route matrix.
    - Tests:
