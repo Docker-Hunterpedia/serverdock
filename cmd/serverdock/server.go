@@ -507,8 +507,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched})
+	// Environment variables and registry credentials (plan 0005 steps 5 to 7): the
+	// actions, the resolver the runner asks for each pull, and the redactor of every
+	// text a deploy records. All of them decrypt per call and cache nothing.
+	secrets := &deploy.Secrets{DB: st, Box: box}
+	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
-		DB: st, Routes: routes, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved,
+		DB: st, Routes: routes, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
 	// The one-time system invoker belongs to the deploy runner: it runs each job as
@@ -518,14 +525,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	inv := reg.SystemInvoker()
 	locks := &deploy.ServiceLocks{}
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
-	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log}
+	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
-		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep, Log: log})
+		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
+		ServiceSecrets: secrets.ForService, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
 		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
 		DeleteSignal: sched.DeleteSignal, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
-		Instance: installID, Policy: cfg.policyOptions()})
+		Instance: installID, Policy: cfg.policyOptions(),
+		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
 	srv := api.New(api.Config{

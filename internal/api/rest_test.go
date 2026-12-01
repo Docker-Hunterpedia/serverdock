@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -156,6 +158,12 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
 		Exposure: stubPorts{}, Now: now})
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
+	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		panic(err)
+	}
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
+	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -253,8 +261,14 @@ func validInput(name string) string {
 	case "tokens.revoke":
 		return `{"id":1}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete":
+	case "services.get", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
 		return `{"service":"p/x"}`
+	case "services.env_set":
+		return `{"service":"p/x","base_version":0,"vars":[]}`
+	case "services.env_reveal":
+		return `{"service":"p/x","name":"A"}`
+	case "registries.set", "registries.delete":
+		return `{"host":"localhost:5000"}`
 	case "services.rollback":
 		return `{"service":"p/x","to":1}`
 	case "deploys.cancel", "deploys.get", "deploys.log":
@@ -279,7 +293,8 @@ func runsForReal(info actions.Info) bool {
 	if strings.HasPrefix(info.Name, "t.") {
 		return true
 	}
-	return info.Risk == actions.RiskRead && info.Name != "audit.verify"
+	// env_reveal is run for real by its own tests, never by a matrix that has no secret to show.
+	return info.Risk == actions.RiskRead && info.Name != "audit.verify" && info.Name != "services.env_reveal"
 }
 
 // expectedStatus is the status the policy table prescribes for an HTTP actor

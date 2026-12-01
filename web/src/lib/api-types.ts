@@ -200,7 +200,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it. */
+        /** The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it. The app's secret values and the registry password are removed first; the read is audited (the intent is recorded before the log is read, and no log is shown if it cannot be). */
         post: operations["deploys.log"];
         delete?: never;
         options?: never;
@@ -219,6 +219,57 @@ export interface paths {
         put?: never;
         /** List the projects and how many services each has. */
         post: operations["projects.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/registries.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the stored credentials and settings of a registry host. Later pulls from it send no credentials. */
+        post: operations["registries.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/registries.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The registries with stored settings: host, username, whether a password is stored (never the password) and allow_private. */
+        post: operations["registries.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/registries.set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store or replace the credentials and the allow_private setting of one registry host. The host is resolved and its addresses checked first. The password is sealed and never returned. */
+        post: operations["registries.set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -270,6 +321,57 @@ export interface paths {
         put?: never;
         /** Queue a deploy of a service, optionally of another tag or digest of its current repository. A newer deploy replaces older queued ones. */
         post: operations["services.deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.env_get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's environment variables: names, whether each is a secret, and the values of plain variables. Secret values and their lengths are never returned. */
+        post: operations["services.env_get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.env_reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show one secret variable of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the value is read. */
+        post: operations["services.env_reveal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.env_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace a service's environment variables (the complete list). The change applies at the next deploy. */
+        post: operations["services.env_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -806,6 +908,24 @@ export interface components {
         DeploysGetOutput: {
             /** @description deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end) */
             cancellable: boolean;
+            /** @description what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none) */
+            config?: {
+                cpus_milli?: number;
+                /** @description the number of the environment variables version this deploy runs with; 0 or absent: none */
+                env_version?: number;
+                memory_mb?: number;
+                mounts?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    read_only?: boolean;
+                    /** @description the volume's short name, or the bind source path as saved */
+                    source: string;
+                    target: string;
+                }[];
+                no_new_privileges?: boolean;
+                /** @description the service's setting was blue_green, but a writable mount made this deploy stop_first */
+                strategy_forced?: boolean;
+            } | null;
             deploy: {
                 /** @description this is the service's live deploy */
                 active: boolean;
@@ -924,12 +1044,72 @@ export interface components {
                 services: number;
             }[];
         };
+        RegistriesDeleteInput: {
+            host: string;
+        };
+        RegistriesDeleteOutput: {
+            host: string;
+        };
+        RegistriesListInput: Record<string, never>;
+        RegistriesListOutput: {
+            registries: {
+                /** @description this registry may resolve to a private or this host's own address */
+                allow_private: boolean;
+                /** @description whether a password is stored (it is never returned) */
+                has_secret: boolean;
+                /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
+                host: string;
+                updated_at: string;
+                username?: string;
+            }[];
+        };
+        RegistriesSetInput: {
+            /** @description let this registry resolve to a private-range or this host's own address; loopback still needs --allow-loopback-registry */
+            allow_private?: boolean;
+            /** @description the registry host as it appears in image references, with its port when it has one (ghcr.io, reg.example.com:5000); docker.io, index.docker.io and registry-1.docker.io are Docker Hub */
+            host: string;
+            /** @description keep the stored password unchanged (the username may be changed); without it, no secret means no credential: the registry is stored anonymous */
+            keep_secret?: boolean;
+            /**
+             * Format: password
+             * @description the password or access token (8 to 2048 bytes); it is sealed with the master key and never returned
+             */
+            secret?: string;
+            /** @description needed with a password */
+            username?: string;
+        };
+        RegistriesSetOutput: {
+            notice?: string;
+            registry: {
+                /** @description this registry may resolve to a private or this host's own address */
+                allow_private: boolean;
+                /** @description whether a password is stored (it is never returned) */
+                has_secret: boolean;
+                /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
+                host: string;
+                updated_at: string;
+                username?: string;
+            };
+        };
         ServicesCreateInput: {
             container_port?: number | null;
             /** @description true queues the service's first deploy right after it is created */
             deploy?: boolean;
             /** @description 10 to 300, default 10 */
             drain_s?: number | null;
+            /** @description the service's environment variables (version 1); the same rules as services.env_set, without keep */
+            env?: {
+                /** @description keep the current secret of this name unchanged (needs secret: true and no value) */
+                keep?: boolean;
+                name: string;
+                /** @description a secret is never returned by env_get; at least 8 bytes */
+                secret: boolean;
+                /**
+                 * Format: password
+                 * @description the value; omit it when keep is true
+                 */
+                value?: string;
+            }[];
             health?: {
                 /** @description http, tcp or running (default: tcp with a container port, running without) */
                 kind?: string;
@@ -971,6 +1151,10 @@ export interface components {
                 container_port?: number | null;
                 created_at: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -995,6 +1179,8 @@ export interface components {
                 } | null;
                 name: string;
                 needs_attention?: string;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1047,6 +1233,63 @@ export interface components {
             status: string;
             superseded?: number;
         };
+        ServicesEnvGetInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesEnvGetOutput: {
+            /** @description the current version is the live one */
+            applied: boolean;
+            /** @description the version the live deploy runs (0: none or not available) */
+            live_version: number;
+            /** @description the variables were lost with the master key; save them again before deploying */
+            lost: boolean;
+            service: string;
+            vars: {
+                name: string;
+                secret: boolean;
+                /** @description plain variables only */
+                value?: string | null;
+            }[];
+            /** @description the current version number (0: none) */
+            version: number;
+        };
+        ServicesEnvRevealInput: {
+            name: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesEnvRevealOutput: {
+            name: string;
+            service: string;
+            value: string;
+            version: number;
+        };
+        ServicesEnvSetInput: {
+            /** @description the version number env_get returned (0 when there is none); a different current version is refused with 409 */
+            base_version: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the complete list of variables: what is not listed is removed */
+            vars: {
+                /** @description keep the current secret of this name unchanged (needs secret: true and no value) */
+                keep?: boolean;
+                name: string;
+                /** @description a secret is never returned by env_get; at least 8 bytes */
+                secret: boolean;
+                /**
+                 * Format: password
+                 * @description the value; omit it when keep is true
+                 */
+                value?: string;
+            }[];
+        };
+        ServicesEnvSetOutput: {
+            applied: boolean;
+            notice?: string;
+            service: string;
+            version: number;
+        };
         ServicesGetInput: {
             /** @description <project>/<service> */
             service: string;
@@ -1058,6 +1301,10 @@ export interface components {
             container_port?: number | null;
             created_at: string;
             drain_s: number;
+            /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+            effective_strategy?: string;
+            /** @description the service's environment variables were lost with the master key; save them again before deploying */
+            env_lost?: boolean;
             health: {
                 kind: string;
                 passes: number;
@@ -1082,6 +1329,8 @@ export interface components {
             } | null;
             name: string;
             needs_attention?: string;
+            /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+            pending_changes?: string[];
             project: string;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
@@ -1113,6 +1362,10 @@ export interface components {
                 container_port?: number | null;
                 created_at: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1137,6 +1390,8 @@ export interface components {
                 } | null;
                 name: string;
                 needs_attention?: string;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1210,6 +1465,10 @@ export interface components {
                 container_port?: number | null;
                 created_at: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1234,6 +1493,8 @@ export interface components {
                 } | null;
                 name: string;
                 needs_attention?: string;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1302,6 +1563,10 @@ export interface components {
                 container_port?: number | null;
                 created_at: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1326,6 +1591,8 @@ export interface components {
                 } | null;
                 name: string;
                 needs_attention?: string;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1376,6 +1643,10 @@ export interface components {
                 container_port?: number | null;
                 created_at: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1400,6 +1671,8 @@ export interface components {
                 } | null;
                 name: string;
                 needs_attention?: string;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1464,6 +1737,10 @@ export interface components {
                 container_port?: number | null;
                 created_at: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1488,6 +1765,8 @@ export interface components {
                 } | null;
                 name: string;
                 needs_attention?: string;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -3122,6 +3401,357 @@ export interface operations {
             };
         };
     };
+    "registries.delete": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "registries.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "registries.set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.create": {
         parameters: {
             query?: never;
@@ -3384,6 +4014,357 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesDeployOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.env_get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesEnvGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesEnvGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.env_reveal": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesEnvRevealInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesEnvRevealOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.env_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesEnvSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesEnvSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

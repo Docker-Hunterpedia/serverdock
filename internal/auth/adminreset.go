@@ -192,11 +192,11 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 			// services.env_lost is its own column and needs_attention is never
 			// touched: it holds safety flags (versions_kept, previous_version_down)
 			// and a hint every enqueue clears.
-			// TODO(step 7): deploy, redeploy and rollback read services.env_lost and
-			// refuse ("environment variables were lost"), again at run time, so a
-			// queued deploy whose snapshot's env_version_id was deleted here fails
-			// closed; a snapshot's env_version_id must also belong to the deploy's
-			// service. A new env version clears the flag.
+			// Deploy, redeploy and rollback read services.env_lost and refuse
+			// ("environment variables were lost", internal/deploy/snapfreeze.go), and the
+			// runner reads it again at the check stage, so a queued deploy whose
+			// snapshot's env_version_id was deleted here fails closed; the version is
+			// read WHERE id = ? AND service_id = ?. A new env version clears the flag.
 			r, err := tx.ExecContext(ctx, `UPDATE services SET env_version_id = NULL, env_lost = 1
 				WHERE env_version_id IS NOT NULL OR id IN (SELECT service_id FROM service_env_versions)`)
 			if err != nil {

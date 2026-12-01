@@ -563,6 +563,16 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		{"deploys.get", `{"service":"p/x","number":1}`, actions.ScopeRead, 200, ""},
 		// Container output can hold credentials: a read token is refused (403), a write token is not.
 		{"deploys.log", `{"service":"p/x","number":1}`, actions.ScopeWrite, 200, ""},
+		// Variables and registries (plan 0005 step 7). env_get never returns a secret and
+		// needs write; saving variables and registry settings needs admin. (env_reveal is
+		// Sensitive: no token or MCP, fresh two-factor; the generic matrix in rest_test.go
+		// covers that rule, and the deploy package tests the action.)
+		{"services.env_get", `{"service":"p/x"}`, actions.ScopeWrite, 200, ""},
+		{"services.env_set", `{"service":"p/nosuch","base_version":0,"vars":[]}`, actions.ScopeAdmin, 404, "not_found"},
+		{"registries.list", `{}`, actions.ScopeWrite, 200, ""},
+		// localhost needs --allow-loopback-registry, which the fixture does not set: refused, and nothing is stored.
+		{"registries.set", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 400, "invalid_input"},
+		{"registries.delete", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 404, "not_found"},
 	}
 	before := dumpServices(t, f)
 	for _, a := range acts {

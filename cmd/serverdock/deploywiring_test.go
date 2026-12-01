@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -472,7 +473,8 @@ func TestServerRegistryHasTheServiceActions(t *testing.T) {
 	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t), DockerSocket: sock})
 	defer stop()
 	for _, n := range []string{"projects.list", "services.list", "services.get", "services.create", "services.update", "services.set_source",
-		"services.set_public_port", "services.retry_port", "system.exposure", "services.delete", "services.restart", "services.redeploy", "services.rollback"} {
+		"services.set_public_port", "services.retry_port", "system.exposure", "services.delete", "services.restart", "services.redeploy", "services.rollback",
+		"services.env_get", "services.env_set", "services.env_reveal", "registries.list", "registries.set", "registries.delete", "deploys.log"} {
 		if _, ok := addrs.reg.Lookup(n); !ok {
 			t.Errorf("%s is not registered", n)
 		}
@@ -669,4 +671,93 @@ func TestBindSourceCheckIsPluggedAndRefusesWithoutRoots(t *testing.T) {
 	if _, err := bindSourceCheck([]string{open}, data, sock, "", "", docker); err == nil {
 		t.Error("a world-writable bind root accepted")
 	}
+}
+
+// The env and registry actions are registered with the plan's permissions, and the
+// redactor is wired: a deploy log kept before a secret was known to the log's writer
+// is still shown without it, a service created with variables has them sealed in one
+// transaction, and a read of the log is audited.
+func TestServerRegistersEnvAndRegistryActionsAndWiresTheRedactor(t *testing.T) {
+	sock, _ := startFakeEngine(t, `[]`)
+	data := newData(t)
+	addrs, stop := startServer(t, serverConfig{Data: data, ControlSocket: shortSock(t), DockerSocket: sock})
+	defer stop()
+	want := map[string]struct {
+		risk      actions.Risk
+		scope     actions.Scope
+		sensitive bool
+		auditRead bool
+	}{
+		"services.env_get":    {actions.RiskRead, actions.ScopeWrite, false, false},
+		"services.env_set":    {actions.RiskMutate, actions.ScopeAdmin, false, false},
+		"services.env_reveal": {actions.RiskRead, actions.ScopeAdmin, true, false},
+		"registries.list":     {actions.RiskRead, actions.ScopeWrite, false, false},
+		"registries.set":      {actions.RiskMutate, actions.ScopeAdmin, false, false},
+		"registries.delete":   {actions.RiskMutate, actions.ScopeAdmin, false, false},
+		"deploys.log":         {actions.RiskRead, actions.ScopeWrite, false, true},
+	}
+	for name, w := range want {
+		info, ok := addrs.reg.Lookup(name)
+		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != w.sensitive || info.AuditRead != w.auditRead {
+			t.Errorf("%s: %+v (registered %v)", name, info, ok)
+		}
+	}
+	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	call := func(a actions.Actor, name string, in any) (actions.Result, error) {
+		raw, _ := json.Marshal(in)
+		return addrs.reg.Invoke(context.Background(), a, name, raw, actions.Options{})
+	}
+	const secret = "WIRING-SECRET-value-4242"
+	if _, err := call(admin, "services.create", map[string]any{"project": "p", "name": "web", "image_ref": "nginx:1",
+		"env": []map[string]any{{"name": "TOKEN", "value": secret, "secret": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := call(actions.TokenActor("1", actions.ScopeWrite), "services.env_get", map[string]any{"service": "p/web"})
+	if err != nil || bytes.Contains(mustJSON(t, res.Out), []byte(secret)) {
+		t.Fatalf("env_get: %v %s", err, mustJSON(t, res.Out))
+	}
+	// A deploy and a kept log that holds the secret in clear (as one written by an older
+	// build would): the read redacts it, so the hook is the server's own.
+	var svc int64
+	if err := addrs.db.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&svc); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := deploy.Snapshot{V: 1, ImageRef: "nginx:1", ContainerPort: 80, Health: deploy.SnapHealth{Kind: "tcp", TimeoutS: 5, Passes: 1}, Strategy: "blue_green", DrainS: 10}.Marshal()
+	var vid int64
+	addrs.db.R.QueryRow(`SELECT env_version_id FROM services WHERE id = ?`, svc).Scan(&vid)
+	if _, err := addrs.db.W.Exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (1, ?, 1, 'deploy', ?, 'failed', 'user', '1', 'x')`, svc, string(snap)); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(data, "deploy-logs", strconv.FormatInt(svc, 10))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte("boot\nTOKEN=" + secret + "\nready\n"))
+	zw.Close()
+	if err := os.WriteFile(filepath.Join(dir, "1.log.gz"), gz.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err = call(actions.TokenActor("1", actions.ScopeWrite), "deploys.log", map[string]any{"service": "p/web", "number": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.Out.(deploy.DeploysLogOut)
+	if !out.Kept || strings.Contains(out.Text, secret) || !strings.Contains(out.Text, "[redacted]") || !strings.Contains(out.Text, "ready") {
+		t.Errorf("deploys.log: %+v", out)
+	}
+	if !res.Audited {
+		t.Error("the log read was not audited")
+	}
+	_ = vid
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

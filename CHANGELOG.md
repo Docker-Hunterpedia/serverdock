@@ -7,6 +7,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Upgrade notes (M3b)
 - ServerDock now refuses an app network or project network that carries a Docker driver option it does not set (other than the gateway modes, `enable_icc`, `enable_ipv4`/`enable_ipv6` and an MTU of 68 to 65535), for example one added by `default-network-opts` in `daemon.json`. On an upgrade, such a network is reported on the Overview and new deploys are refused until it is fixed; running apps keep serving. Steps: [docs/architecture.md, Network option recovery](docs/architecture.md#network-option-recovery).
 
+- Image registries are resolved and every address checked at each pull (plan 0005 rule 10): a registry whose name resolves to a private-range address or to this host's own needs `allow_private` (`registries.set`), a loopback one needs `--allow-loopback-registry`, and link-local and cloud-metadata addresses are always refused. Registries on a private IP address that worked before need their `allow_private` setting once. A pull that a registry refuses for missing or wrong credentials is no longer retried.
+- Environment variables (plain and secret) and registry credentials are stored encrypted under the master key (`DATA/keys/master.key`); keep that file with your backups. A deploy records the variables it was queued with; a change applies at the next deploy.
+
 ### Upgrade notes (M2)
 - `--internal` is removed: the control plane listens on a unix socket (`--control-socket`, default `DATA/run/cp.sock`), not on TCP.
 - `DATA` must be mode 0700 and owned by the user ServerDock runs as; the server refuses to start otherwise (`chmod 700 /var/lib/serverdock`).

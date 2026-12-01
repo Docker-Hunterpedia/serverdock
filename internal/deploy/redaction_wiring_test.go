@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,6 +79,20 @@ func TestAppSecretsNeverLeakThroughDeployReads(t *testing.T) {
 	// Deploy 1: the pull fails with both secrets in the text (one copy with a control
 	// character inside, one straddling the 240-byte cut), twice transient, then final.
 	long := strings.Repeat("x", 215) + secretSentinel + " and " + regSentinel
+	// What recordRetry writes lives for one retry delay (the next attempt starts the
+	// stage list over), so it is caught by polling the table from the test.
+	var caught atomic.Value
+	pollCtx, stopPoll := context.WithCancel(context.Background())
+	defer stopPoll()
+	go func() {
+		for pollCtx.Err() == nil {
+			var d string
+			if l.st.R.QueryRow(`SELECT COALESCE(detail, '') FROM deploy_stages WHERE detail LIKE 'waiting to retry%' LIMIT 1`).Scan(&d) == nil && d != "" {
+				caught.CompareAndSwap(nil, d)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
 	l.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
 		return agentops.PullResult{}, opErr(agent.CodeDocker, "toomanyrequests: 429 for user hubuser password "+regSentinel+" token "+secretSentinel+
 			" again SECRET-S\x07ENTINEL-value-77 "+long)
@@ -87,6 +102,17 @@ func TestAppSecretsNeverLeakThroughDeployReads(t *testing.T) {
 		t.Fatalf("job %s", s)
 	}
 	d1 := l.deployID(out1.Job)
+	stopPoll()
+	retryDetail, _ := caught.Load().(string)
+	if !strings.HasPrefix(retryDetail, "waiting to retry (attempt 2 of 3)") || !strings.Contains(retryDetail, "[redacted]") {
+		t.Fatalf("the retry's detail (recordRetry) is not what the test needs: %q", retryDetail)
+	}
+	secretsIn := []string{secretSentinel, regSentinel, "SECRET-S", "SENTINEL-pass-93", "SENTINEL-value-77"}
+	for _, bad := range secretsIn {
+		if strings.Contains(retryDetail, bad) {
+			t.Errorf("recordRetry wrote %q: %q", bad, retryDetail)
+		}
+	}
 	if r := l.row(d1); r.status != StatusFailed || !strings.Contains(r.reason, "[redacted]") {
 		t.Fatalf("the failing run did not look the way the test needs: %+v", r)
 	}
