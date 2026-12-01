@@ -16,7 +16,7 @@ import (
 
 // BindStat is what the rules need to know about one directory.
 type BindStat struct {
-	IsDir    bool
+	IsDir bool
 	// HasACL is true when the directory has a POSIX access ACL, which can grant
 	// access the mode bits do not show. Such a directory is refused.
 	HasACL   bool
