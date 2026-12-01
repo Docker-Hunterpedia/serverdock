@@ -15,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
@@ -438,3 +439,45 @@ func TestRegistryAuthHeaderFitsTheAgentsLimitAtTheMaximumInputs(t *testing.T) {
 }
 
 var _ = io.Discard
+
+// Whatever registries.set is given, Validate never panics, never puts the password in
+// its error, and accepts only a credential whose header the agent accepts and which
+// decodes to what was given.
+func FuzzRegistrySetIn(f *testing.F) {
+	f.Add("ghcr.io", "bob", regPass, false)
+	f.Add("Reg.Example:5000", "alice", "p<&>ssword-1234", false)
+	f.Add("docker.io", "u", "short", false)
+	f.Add("ghcr.io", "", "", true)
+	f.Add("localhost:5000", "bo:b", regPass, false)
+	f.Add("x.io", "u\x07", regPass+"\n", false)
+	f.Add("", "", "", false)
+	f.Fuzz(func(t *testing.T, host, user, secret string, keep bool) {
+		in := RegistrySetIn{Host: host, Username: user, Secret: secret, KeepSecret: keep}
+		err := in.Validate()
+		if err != nil {
+			if len(secret) >= 8 && strings.Contains(err.Error(), secret) && !strings.Contains(secret, "registry") && !strings.Contains(secret, " ") {
+				t.Fatalf("the error holds the password: %v", err)
+			}
+			return
+		}
+		key, kerr := policy.RegistryKey(host)
+		if kerr != nil {
+			t.Fatalf("Validate accepted a host RegistryKey refuses: %q", host)
+		}
+		if secret == "" {
+			return
+		}
+		if len(secret) < MinRegistrySecret || len(secret) > MaxRegistrySecret || len(user) > MaxRegistryUser || user == "" || strings.Contains(user, ":") {
+			t.Fatalf("accepted a credential outside the limits: %d / %d bytes", len(user), len(secret))
+		}
+		auth, aerr := registryAuth(key, user, secret)
+		if aerr != nil || !dockerapi.ValidRegistryAuth(auth) {
+			t.Fatalf("accepted a credential whose header is not valid: %v", aerr)
+		}
+		b, derr := base64.URLEncoding.DecodeString(auth)
+		var c struct{ Username, Password string }
+		if derr != nil || json.Unmarshal(b, &c) != nil || c.Username != user || c.Password != secret {
+			t.Fatalf("the header does not carry what was given")
+		}
+	})
+}

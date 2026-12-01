@@ -32,17 +32,20 @@ func RegistryKey(host string) (string, error) {
 	if strings.ContainsAny(host, "/@") {
 		return "", errors.New("the registry host is a name and an optional port only (no scheme, no path)")
 	}
-	r, err := ParseRef(host + "/x")
+	// Judged in its lowercase form, which is the key: ParseRef reads an uppercase first
+	// component as a host whatever it looks like ("A/x"), but the key "a" is not one.
+	key := strings.ToLower(host)
+	r, err := ParseRef(key + "/x")
 	if err != nil {
 		return "", err
 	}
-	if r.Host == "" || r.Path != "x" || r.Tag != "" || r.Digest != "" || !strings.EqualFold(r.Host, host) {
+	if r.Host == "" || r.Path != "x" || r.Tag != "" || r.Digest != "" || r.Host != key {
 		return "", errors.New("that is not a registry host: it needs a dot, a port, or to be localhost")
 	}
-	if IsHubHost(r.Host) {
+	if IsHubHost(key) {
 		return HubKey, nil
 	}
-	return strings.ToLower(r.Host), nil
+	return key, nil
 }
 
 // RegistryHostName returns the host part of a registry key or reference host,

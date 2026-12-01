@@ -215,3 +215,45 @@ func TestRegistryAddrJudgesTunnelAndSiteLocalForms(t *testing.T) {
 		t.Error("a 6to4 form of the host's own address was accepted")
 	}
 }
+
+// Whatever the address, with no option a registry address that passes is a public one:
+// not loopback, private, link-local, multicast, unspecified, reserved, a tunnel form of
+// any of them, or an address of this host; and the options only ever open, never close.
+func FuzzCheckRegistryAddrs(f *testing.F) {
+	f.Add([]byte{93, 184, 216, 34}, uint8(0))
+	f.Add([]byte{127, 0, 0, 1}, uint8(1))
+	f.Add([]byte{0x20, 0x02, 10, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, uint8(0))
+	f.Add([]byte{0x20, 0x01, 0, 0, 169, 254, 169, 254, 0x80, 0, 0, 0, 0xf5, 0xff, 0xff, 0xff}, uint8(2))
+	f.Add([]byte{0xfe, 0xc0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, uint8(2))
+	f.Fuzz(func(t *testing.T, raw []byte, opts uint8) {
+		var a netip.Addr
+		switch {
+		case len(raw) >= 16:
+			a = netip.AddrFrom16([16]byte(raw[:16]))
+		case len(raw) >= 4:
+			a = netip.AddrFrom4([4]byte(raw[:4]))
+		default:
+			return
+		}
+		base := RegistryAddrOptions{HostAddrs: addrs("192.0.2.77")}
+		strict := CheckRegistryAddrs("r.example", []netip.Addr{a}, base)
+		open := base
+		open.AllowPrivate, open.AllowLoopback = opts&1 != 0, opts&2 != 0
+		loose := CheckRegistryAddrs("r.example", []netip.Addr{a}, open)
+		if strict == nil && loose != nil {
+			t.Fatalf("%s: refused with options (%v) that it passes without", a, loose)
+		}
+		if strict != nil {
+			return
+		}
+		u := a.Unmap()
+		if u.IsLoopback() || u.IsPrivate() || u.IsLinkLocalUnicast() || u.IsMulticast() || u.IsUnspecified() {
+			t.Fatalf("%s passed with no option", a)
+		}
+		for _, e := range tunnelV4(u) {
+			if e.IsLoopback() || e.IsPrivate() || e.IsLinkLocalUnicast() || e.IsUnspecified() {
+				t.Fatalf("%s passed with no option, carrying %s", a, e)
+			}
+		}
+	})
+}

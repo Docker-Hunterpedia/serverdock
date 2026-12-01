@@ -1,6 +1,9 @@
 package policy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRegistryKeyIsTheHostParseRefProduces(t *testing.T) {
 	good := map[string]string{
@@ -31,7 +34,7 @@ func TestRegistryKeyIsTheHostParseRefProduces(t *testing.T) {
 			}
 		}
 	}
-	bad := []string{"", "myregistry", "https://ghcr.io", "ghcr.io/", "ghcr.io/acme", "ghcr.io:", "ghcr.io:0", "ghcr.io:99999", "a b.io",
+	bad := []string{"", "myregistry", "A", "Myregistry", "HOST", "https://ghcr.io", "ghcr.io/", "ghcr.io/acme", "ghcr.io:", "ghcr.io:0", "ghcr.io:99999", "a b.io",
 		"ghcr.io@sha256:" + hex64, "x.io:5000:1", "-a.io", "a..io", "169.254.43518", "[::1", "ghcr.io\x00", "ghcr.io\n", "名前.io"}
 	for _, in := range bad {
 		if got, err := RegistryKey(in); err == nil {
@@ -76,4 +79,33 @@ func TestRegistryHostName(t *testing.T) {
 			t.Errorf("%q parsed", in)
 		}
 	}
+}
+
+func FuzzRegistryKey(f *testing.F) {
+	for _, s := range []string{"A", "ghcr.io", "Reg.Example:5000", "localhost:5000", "[::1]:5000", "10.0.0.5:5000", "docker.io", "INDEX.docker.io", "a/b", "https://x.io", "x.io:0", "", "名.io", "a..b", "x.io\x00", strings.Repeat("a", 300)} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		key, err := RegistryKey(in)
+		if err != nil {
+			return
+		}
+		// What is accepted is a host exactly as ParseRef reads it, lowercase, and a key is a fixed point.
+		if key != strings.ToLower(key) || len(key) > 261 || strings.ContainsAny(key, "/@ \t\r\n\x00") {
+			t.Fatalf("%q gave the key %q", in, key)
+		}
+		again, err := RegistryKey(key)
+		if err != nil || again != key {
+			t.Fatalf("%q: key %q is not a fixed point (%q, %v)", in, key, again, err)
+		}
+		if key != HubKey {
+			r, err := ParseRef(key + "/app:1")
+			if err != nil || strings.ToLower(r.Host) != key {
+				t.Fatalf("%q: ParseRef reads %q for key %q (%v)", in, r.Host, key, err)
+			}
+		}
+		if _, ok := RegistryHostName(key); !ok {
+			t.Fatalf("%q: key %q has no host name", in, key)
+		}
+	})
 }
