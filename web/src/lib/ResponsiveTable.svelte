@@ -20,6 +20,7 @@
 {#if rows.length === 0}
 	<p class="empty-note">{empty}</p>
 {:else}
+	<div class="table-wrap">
 	<table>
 		<caption>{caption}</caption>
 		<thead>
@@ -35,6 +36,7 @@
 			{/each}
 		</tbody>
 	</table>
+	</div>
 	<ul class="cards" role="list" aria-label={caption}>
 		{#each rows as r (rowKey(r))}
 			<li role="listitem" data-row={rowKey(r)}>
@@ -50,6 +52,13 @@
 {/if}
 
 <style>
+	/* The table's minimum content width can be wider than the content area just above the 768 px switch (the side
+	   nav takes 15rem), and that width depends on the system font. The table scrolls inside this box, so the page
+	   never scrolls sideways at any width. Row links are focusable, so keyboard users reach every column. */
+	.table-wrap {
+		overflow-x: auto;
+		max-inline-size: 100%;
+	}
 	table {
 		width: 100%;
 		border-collapse: collapse;
@@ -125,7 +134,7 @@
 		color: var(--muted);
 	}
 	@media (max-width: 47.99rem) {
-		table {
+		.table-wrap {
 			display: none;
 		}
 		.cards {
