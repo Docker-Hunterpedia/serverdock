@@ -88,6 +88,36 @@ test.describe('Home', () => {
 		await expect(page.locator('.section-lead').first()).toHaveText('Everything in this section works today. Planned work is marked as planned.');
 	});
 
+	test('the Evidence arrow sits right after the last word, wrapped or not, and the link stays 44 px', async ({ page }) => {
+		await page.goto('/');
+		const res = await page.locator('ul.features a.evidence').evaluateAll((as) =>
+			as.map((a) => {
+				const label = a.querySelector('span')!;
+				const ext = a.querySelector('.ext');
+				if (!ext) return null;
+				const range = document.createRange();
+				range.selectNodeContents(label);
+				const lines = [...range.getClientRects()].filter((r) => r.width > 0);
+				const last = lines[lines.length - 1];
+				const e = ext.getBoundingClientRect();
+				const link = a.getBoundingClientRect();
+				return { gap: e.left - last.right, midOffset: Math.abs((e.top + e.bottom) / 2 - (last.top + last.bottom) / 2), lastBottom: last.bottom, extBottom: e.bottom, height: link.height, lines: lines.length };
+			}),
+		);
+		for (const a of await page.locator('ul.features a.evidence:has(.ext)').all()) {
+			await expect(a).toHaveAccessibleName(/^Evidence for .+ \(on GitHub\)$/);
+			expect(await a.evaluate((el) => el.textContent)).not.toContain('\u2060');
+		}
+		const ext = res.filter((r) => r !== null);
+		expect(ext.length).toBeGreaterThan(0);
+		for (const r of ext) {
+			expect(r.gap, 'arrow is next to the last word').toBeGreaterThanOrEqual(-1);
+			expect(r.gap, 'arrow is next to the last word').toBeLessThanOrEqual(24);
+			expect(r.midOffset, 'arrow is on the last line').toBeLessThanOrEqual(12);
+			expect(r.height).toBeGreaterThanOrEqual(43.5);
+		}
+	});
+
 	test('three wireframes: Not built yet in the caption, a phase label, lazy, honest alt, a full-size link, no Demo data, at least 14 px labels', async ({ page }) => {
 		await page.goto('/');
 		const figs = page.locator('figure.wireframe');
