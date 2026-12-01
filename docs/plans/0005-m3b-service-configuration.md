@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -458,6 +458,58 @@ Verdicts on `d691d61` and the Revision 5 text: `footprint` APPROVE (conditional 
 - **Step 8:** the mountinfo check, `DockerRootDir` once per create, the `existing` list, the docs (items above).
 - **Step 6:** the 6to4, Teredo and `fec0::/10` forms.
 - **Step 10:** the host-limit helpers.
+
+## Revision 6 (step 5 implemented)
+
+**Step 5 is done on PR #15** (not marked ready, not merged). The commits are:
+- `583b09b`: plan text only, the step 4 review notes folded into step 8;
+- `aa121e2`: `redact.ForSecrets` and its writer, the `AuditRead` flag;
+- `a732f33`: the env store, the three actions, `secretsFor`, the redaction wiring, and their tests.
+
+### What step 5 built
+- **`redact.ForSecrets(values...)`** (`internal/redact/secrets.go`) expands each value into: itself; each `\n` or `\r` piece of 8 bytes or more; `agent.CleanLogText`; the JSON-escaped form (with and without HTML escaping); the `%q` form. It calls `New`. `(*Redactor).Writer(w)` holds back (longest form - 1) bytes across writes, reports a write failure, and `Close` flushes without closing `w`. `MaxLen()` is new (a reader that cuts text reads that many bytes past its cap).
+- **`AuditRead`** on `actions.Def` (and `Info`). A read with it gets an intent row first and an outcome row after; if the intent cannot be written it does not run and returns nothing; no 2FA; tokens keep their scope. `Register` panics unless `Risk` is `Read`. Nothing uses it yet: `deploys.log` gets it in step 7.
+- **Env store** (`internal/deploy/env.go`): one JSON document per version, `{"v":1,"vars":[{name,value,secret}]}`, sealed with AAD `service_env_versions/<service>/v<version>`; read `WHERE id = ? AND service_id = ?`. `names_json` is written for display and never read.
+- **`services.env_set`** (mutate, admin; `Value` tagged `sd:"secret"`): `base_version` must equal the current number (409 "changed since you opened them; reload"); `keep` needs `secret: true`, no value, and a secret of that name in the current document; the cap and rules run on the resolved values; the pointer rules 1 to 3; the new number is `MAX(version)+1`; `env_lost` is cleared; pruning runs in the same transaction (newest 20, the current version, every version a queued, running or active deploy references).
+- **`services.env_get`** (read, write scope): names, the document's secret flag, plain values only, current and live version numbers, `applied`, `lost`. A secret entry has two fields, name and flag.
+- **`services.env_reveal`** (read, admin, `Sensitive`): the existing Sensitive flow gives fresh 2FA, no tokens or MCP, intent row first. The response is `no-store` through the API layer's existing header.
+- **`RegisterEnvActions`** exists and is tested, and **nothing in `cmd/serverdock` calls it** (no registration, no OpenAPI, no route). Step 7 registers it.
+- **`secretsFor`** is `(*deploy.Secrets).For(ctx, deployID)`: the secret variables of the snapshot's env version and of the service's current version, plus the registry passwords stored for the image's host (no host means the three Docker Hub names `docker.io`, `index.docker.io`, `registry-1.docker.io`). Plain variables are not hidden. Any failure is `ErrSecretsUnavailable` ("secrets unavailable") with no cause.
+- **Redaction wiring** (an optional hook, nil keeps M3a behaviour; step 7 sets it):
+  - `DeployLogs.Secrets`: `Keep` redacts the header and the container output through the streaming writer, and with unavailable secrets writes no file ("log not kept: secrets unavailable"); `ReadRedacted` reads past the cap by the longest form, redacts, then cuts, and refuses with `ErrSecretsUnavailable` (also when no hook is set; it never falls back to the raw text).
+  - `RunnerConfig.Secrets`: `run.opText` (the agent-error text in reasons and details) redacts BEFORE its 240-byte cut, and `recordFinal` and `recordRetry` redact before the 512 and 256 cuts. With unavailable secrets they use a fixed text that names the stage.
+
+### Departures and choices to confirm
+1. **Redaction sites.** The plan says "redaction everywhere" in step 7. Step 5 wires the places its named tests need: the stage and reason text built from agent errors in `rundeploy.go`, `stopfirst.go` and `switch.go`, the end-of-deploy writes, the log keep and the log read. **Not yet wired** (step 7): `opText` in `delete.go`, `reconcileactions.go` and `restart.go` (package-level, no run), the `jobs.error` column, the reconciler's keep path, and the `deploys.log` action itself.
+2. **Registry password format and host key.** `secretsFor` assumes the registry secret plaintext is the password as-is, with AAD `registries/<host>/secret`, and that a Docker Hub credential is stored under one of the three names above. **Step 6 must match this or change `secretsFor`.**
+3. **`env_set` details the plan leaves open.** The set is compared as a set (order does not matter, so a reorder alone writes nothing). A save that empties a service whose live deploy has no variables points at none (`env_version_id` NULL) and writes no version. An empty save on an `env_lost` service writes an empty version, which clears the flag.
+4. **`keep` with a value is refused**, and `keep` of a name that is plain in the current version is refused (it would otherwise demote or invent a secret).
+5. **`AuditRead` rows for a failed outcome write** behave as for Sensitive reads: the result comes back with `audit.ErrAuditOutcome`.
+6. **The `names_json` column** is written but never read by any code; the test that tampers with it drops the immutability trigger for that test only.
+
+### Tests
+All named tests exist and pass: `TestEnvSetEqualToCurrentWritesNothing`, `TestEnvSetEqualToLivePointsBack`, `TestEnvSetBaseVersionMismatchIs409`, `TestEnvSetKeepRefusedUnlessTheNewEntryIsSecret`, `TestSecretFlagComesFromTheDecryptedDocument`, `TestEnvGetNeverReturnsSecretValuesOrLengths`, `TestRevealWritesTheIntentFirstAndRevealsNothingWhenThatFails`, `TestRevealNeedsFreshTwoFactorAndDeniesTokensAndMCP`, `TestRedactorCatchesASecretAcrossAChunkBoundary` (every split point and one byte at a time), `TestRedactorHidesLinePiecesOfMultiLineSecrets`, `TestRedactorHidesCleanedJSONAndQuotedForms`, `TestReasonsRedactedBeforeTruncation` (it first proves that without redaction the 240-byte cut falls inside the secret), `TestSecretsForFailureKeepsNoLogAndRefusesTheRead`, `TestRegisterRefusesAuditReadOnANonRead`, `TestAuditReadIntentFailureReturnsNoLog`.
+- Extra: permissions of the three actions; rules refuse without echoing values; ciphertext sealed for its service and version only, and a wrong key answers generically; `env_lost` cleared and pruning keeps the live and current versions; `secretsFor` coverage (snapshot version, current version, registry by host, Hub aliases, wrong key, no key); log redaction across the copy buffer's edges and before the read cut; the writer's failure and pass-through.
+- **The sentinel test** (`TestEnvSecretsNeverReachTheDatabaseBytesAuditRowsLogsOrReads`): a plain value, a secret value and a registry password are planted. The secret and the registry password are in none of: the database bytes (WAL included), the gzip deploy-log file (decompressed too), the server log, any action output or error (including four refused calls), and the reasons. The plain value is not in the database bytes or the server log, and may be in a deploy log. The wider suite (`jobs.payload_json`, `deploys.get`, OpenAPI) belongs to step 7 as planned.
+- Mutations checked to fail the tests: keep allowed for a plain entry; `names_json` deciding the flag; the read cut before redaction; `opText` without redaction; no pointer-back.
+- The `nopkginit` guard caught one package-level `actions.Unavailable` call in the first version; it is a function now.
+
+### Results (local, macOS arm64, go1.27.4)
+- `go build ./...`; `go vet ./...`, `-tags integration`, `-tags testhooks`: clean.
+- `go test -race -count=1 ./...`: every package ok.
+- Integration tests were not re-run (no Docker path changed).
+
+### Footprint (informational)
+- `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/serverdock`, no `spa` tag, base `0413096` against head `a732f33`: raw 54,669,472 to 54,685,856 bytes (**+16,384**), gzip -9 19,751,028 to 19,751,811 bytes (**+783**). The env and redaction code is linked only where something calls it: the env actions are not registered, so the linker drops them.
+- No new dependency, goroutine, timer, cache or load-time work. Decryption happens per call and nothing is cached. S4 was not re-run (no S4 path changed; the plan names none for step 5).
+
+### Follow-ups
+- **Step 6:** match the registry secret format and host key (departure 2).
+- **Step 7:** register the actions; set `DeployLogs.Secrets` and `RunnerConfig.Secrets` from `Secrets.For`; give `deploys.log` `AuditRead` and `ReadRedacted` (503 "the log cannot be shown safely right now" on `ErrSecretsUnavailable`); redact the remaining `opText` sites and `jobs.error`; the run-time `env_lost` re-check and the cross-service env version refusal (from step 1).
+- **Open question:** `Secrets.For` decrypts every version it needs on each call (a deploy that fails and retries calls it once per run, a log read once). The cost is small; say if a per-run reuse across `Keep` and the runner is wanted.
+
+### Reviews required for step 5
+`reviewer`, `security` (required). Not required: `systems`, `footprint`, `accessibility` (no UI, no background work).
 
 ## Entry gate
 
