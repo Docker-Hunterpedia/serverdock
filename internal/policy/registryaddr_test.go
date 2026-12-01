@@ -128,3 +128,90 @@ func TestLoopbackRegistryNeedsTheFlagNotAllowPrivate(t *testing.T) {
 		t.Errorf("HostInterfaceAddrs: %v", err)
 	}
 }
+
+// teredoAddr builds 2001:0:<server>:<flags>:<port>:<client, every bit flipped>.
+func teredoAddr(server, client [4]byte) netip.Addr {
+	var b [16]byte
+	b[0], b[1] = 0x20, 0x01
+	copy(b[4:8], server[:])
+	b[8], b[9] = 0x80, 0x00 // flags
+	b[10], b[11] = ^byte(0x12), ^byte(0x34)
+	for i, c := range client {
+		b[12+i] = ^c
+	}
+	return netip.AddrFrom16(b)
+}
+
+// sixToFourAddr builds 2002:<v4>::1.
+func sixToFourAddr(v4 [4]byte) netip.Addr {
+	var b [16]byte
+	b[0], b[1] = 0x20, 0x02
+	copy(b[2:6], v4[:])
+	b[15] = 1
+	return netip.AddrFrom16(b)
+}
+
+// 6to4 and Teredo addresses carry an IPv4 address; one that is loopback, private or
+// metadata is judged as such, and so is the deprecated site-local range.
+func TestRegistryAddrJudgesTunnelAndSiteLocalForms(t *testing.T) {
+	pub := [4]byte{93, 184, 216, 34}
+	o := RegistryAddrOptions{}
+	// A tunnel form of a public address is public: it passes.
+	for name, a := range map[string]netip.Addr{"6to4 public": sixToFourAddr(pub), "teredo public": teredoAddr(pub, pub)} {
+		if err := CheckRegistryAddrs("r.example.com", []netip.Addr{a}, o); err != nil {
+			t.Errorf("%s (%s) refused: %v", name, a, err)
+		}
+	}
+	type form struct {
+		name string
+		addr netip.Addr
+	}
+	var blocked []form
+	for _, v4 := range []struct {
+		name string
+		ip   [4]byte
+	}{{"loopback", [4]byte{127, 0, 0, 1}}, {"private 10/8", [4]byte{10, 0, 0, 5}}, {"private 192.168", [4]byte{192, 168, 1, 1}},
+		{"metadata", [4]byte{169, 254, 169, 254}}, {"unspecified", [4]byte{0, 0, 0, 0}}, {"CGNAT", [4]byte{100, 64, 0, 1}}} {
+		blocked = append(blocked,
+			form{"6to4 " + v4.name, sixToFourAddr(v4.ip)},
+			form{"teredo server " + v4.name, teredoAddr(v4.ip, pub)},
+			form{"teredo client " + v4.name, teredoAddr(pub, v4.ip)})
+	}
+	blocked = append(blocked,
+		form{"site-local", netip.MustParseAddr("fec0::1")},
+		form{"site-local top of range", netip.MustParseAddr("feff:ffff::1")})
+	for _, f := range blocked {
+		if err := CheckRegistryAddrs("r.example.com", []netip.Addr{f.addr}, o); err == nil {
+			t.Errorf("%s (%s) accepted", f.name, f.addr)
+		}
+		good := []netip.Addr{netip.MustParseAddr("93.184.216.34"), f.addr}
+		if CheckRegistryAddrs("r.example.com", good, o) == nil {
+			t.Errorf("%s: a mixed list was accepted", f.name)
+		}
+	}
+	// allow_private opens the private and site-local forms; loopback and metadata stay
+	// closed, and loopback opens only with its own flag.
+	p := RegistryAddrOptions{AllowPrivate: true}
+	for _, a := range []netip.Addr{sixToFourAddr([4]byte{10, 0, 0, 5}), teredoAddr(pub, [4]byte{192, 168, 1, 1}), netip.MustParseAddr("fec0::1"), sixToFourAddr([4]byte{100, 64, 0, 1})} {
+		if err := CheckRegistryAddrs("r.example.com", []netip.Addr{a}, p); err != nil {
+			t.Errorf("allow_private: %s refused: %v", a, err)
+		}
+	}
+	for _, a := range []netip.Addr{sixToFourAddr([4]byte{127, 0, 0, 1}), teredoAddr(pub, [4]byte{127, 0, 0, 1}), sixToFourAddr([4]byte{169, 254, 169, 254}), teredoAddr([4]byte{169, 254, 169, 254}, pub)} {
+		if CheckRegistryAddrs("r.example.com", []netip.Addr{a}, p) == nil {
+			t.Errorf("allow_private: %s accepted", a)
+		}
+	}
+	l := RegistryAddrOptions{AllowLoopback: true}
+	if err := CheckRegistryAddrs("localhost", []netip.Addr{sixToFourAddr([4]byte{127, 0, 0, 1})}, l); err != nil {
+		t.Errorf("the loopback flag refused a 6to4 loopback: %v", err)
+	}
+	if CheckRegistryAddrs("localhost", []netip.Addr{sixToFourAddr([4]byte{169, 254, 169, 254})}, l) == nil {
+		t.Error("the loopback flag opened a 6to4 metadata address")
+	}
+	// The host's own addresses are matched through the tunnel form too.
+	h := RegistryAddrOptions{HostAddrs: addrs("192.0.2.77")}
+	if CheckRegistryAddrs("r.example.com", []netip.Addr{sixToFourAddr([4]byte{192, 0, 2, 77})}, h) == nil {
+		t.Error("a 6to4 form of the host's own address was accepted")
+	}
+}

@@ -26,7 +26,32 @@ var (
 	reservedV4 = sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix("240.0.0.0/4") })
 	cgnat      = sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix("100.64.0.0/10") })
 	benchNet   = sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix("198.18.0.0/15") })
+	siteLocal  = sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix("fec0::/10") })
+	sixToFour  = sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix("2002::/16") })
+	teredo     = sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix("2001::/32") })
 )
+
+// tunnelV4 returns the IPv4 addresses a 6to4 (2002::/16, RFC 3056) or Teredo
+// (2001::/32, RFC 4380) address carries: 6to4 the gateway's, Teredo the server's
+// and the client's (stored with every bit flipped). Each is judged as an address of
+// its own, so a tunnel form of a loopback, private or metadata IPv4 address is not
+// a way around the checks.
+func tunnelV4(a netip.Addr) []netip.Addr {
+	if !a.Is6() {
+		return nil
+	}
+	b := a.As16()
+	switch {
+	case sixToFour().Contains(a):
+		return []netip.Addr{netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})}
+	case teredo().Contains(a):
+		return []netip.Addr{
+			netip.AddrFrom4([4]byte{b[4], b[5], b[6], b[7]}),
+			netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]}),
+		}
+	}
+	return nil
+}
 
 // CheckRegistryAddrs judges the addresses a registry host resolved to. It
 // refuses if ANY of them is blocked, so a host with one public and one blocked
@@ -35,10 +60,12 @@ var (
 // Always refused: link-local and cloud-metadata addresses, 0.0.0.0/8,
 // 240.0.0.0/4 (which holds 255.255.255.255), multicast, the unspecified address.
 // IPv4-mapped, IPv4-compatible and NAT64 forms are judged as the IPv4 address
-// they carry.
+// they carry; 6to4 and Teredo addresses are judged as the IPv4 addresses they
+// carry as well (every one of them must pass).
 //
 // Loopback needs AllowLoopback and nothing else. These need AllowPrivate: RFC
-// 1918, CGNAT (100.64.0.0/10), ULA (fc00::/7), 198.18.0.0/15 and every address on
+// 1918, CGNAT (100.64.0.0/10), ULA (fc00::/7), the deprecated site-local
+// fec0::/10, 198.18.0.0/15 and every address on
 // the host's own interfaces.
 //
 // host is for messages only. Errors never echo more than an address.
@@ -63,6 +90,11 @@ func checkRegistryAddr(raw netip.Addr, o RegistryAddrOptions) error {
 		a = v4
 	}
 	s := shown(a.String())
+	for _, e := range tunnelV4(a) {
+		if err := checkRegistryAddr(e, o); err != nil {
+			return fmt.Errorf("address %s carries an IPv4 address that is refused: %w", s, err)
+		}
+	}
 	switch {
 	case a.IsUnspecified():
 		return fmt.Errorf("address %s is the unspecified address", s)
@@ -88,7 +120,7 @@ func checkRegistryAddr(raw netip.Addr, o RegistryAddrOptions) error {
 		return nil
 	}
 	switch {
-	case a.IsPrivate():
+	case a.IsPrivate() || siteLocal().Contains(a):
 		return fmt.Errorf("address %s is private; the registry needs allow_private", s)
 	case a.Is4() && (cgnat().Contains(a) || benchNet().Contains(a)):
 		return fmt.Errorf("address %s is in a shared or benchmarking range; the registry needs allow_private", s)
