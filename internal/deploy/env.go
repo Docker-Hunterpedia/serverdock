@@ -436,28 +436,7 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 			return err
 		}
 		version := int(top.Int64) + 1
-		pt, err := json.Marshal(envDoc{V: envDocVersion, Vars: next})
-		if err != nil {
-			return err
-		}
-		ct, err := e.Box.Seal(envAAD(st.id, version), pt)
-		if err != nil {
-			return errEnvUnreadable()
-		}
-		flags := make([]nameFlag, len(next))
-		for i, v := range next {
-			flags[i] = nameFlag{v.Name, v.Secret}
-		}
-		names, err := json.Marshal(flags)
-		if err != nil {
-			return err
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO service_env_versions (service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, st.id, version, ct, string(names), string(c.Actor.Kind()), c.Actor.ID(), stamp)
-		if err != nil {
-			return err
-		}
-		id, err := res.LastInsertId()
+		id, err := insertEnvVersion(ctx, tx, e.Box, st.id, version, next, c.Actor, stamp)
 		if err != nil {
 			return err
 		}
@@ -478,6 +457,35 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		return EnvSetOut{}, e.fail(err, "env_set")
 	}
 	return out, nil
+}
+
+// insertEnvVersion seals vars as version number `version` of the service (AAD
+// "service_env_versions/<service>/v<version>", known before the insert, so the row
+// is written once and never updated) and inserts it. It returns the row id; the
+// caller points the service at it.
+func insertEnvVersion(ctx context.Context, tx *sql.Tx, box *secretbox.Box, service int64, version int, vars []envDocVar, actor actions.Actor, stamp string) (int64, error) {
+	pt, err := json.Marshal(envDoc{V: envDocVersion, Vars: vars})
+	if err != nil {
+		return 0, err
+	}
+	ct, err := box.Seal(envAAD(service, version), pt)
+	if err != nil {
+		return 0, errEnvUnreadable()
+	}
+	flags := make([]nameFlag, len(vars))
+	for i, v := range vars {
+		flags[i] = nameFlag{v.Name, v.Secret}
+	}
+	names, err := json.Marshal(flags)
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO service_env_versions (service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, service, version, ct, string(names), string(actor.Kind()), actor.ID(), stamp)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 // resolveKeep builds the new list from the request, taking each kept secret from

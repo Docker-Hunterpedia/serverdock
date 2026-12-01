@@ -54,6 +54,10 @@ const (
 	CodeSwitchFailed  = "switch_failed" // the proxy could not switch traffic to the candidate (the old routes were put back)
 	CodeCommitFailed  = "commit_failed" // the commit transaction failed (the old routes were put back)
 	CodeBadSnapshot   = "bad_snapshot"
+	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
+	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
+	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
+	CodeNotSupported  = "not_supported"  // the snapshot asks for something this build cannot run yet
 	CodeInternal      = "internal"
 )
 
@@ -750,6 +754,18 @@ func (rn *run) check(ctx context.Context) *failure {
 	}
 	rn.subnet = subnet.String()
 
+	// The variables of this deploy, read and decrypted now from the version the snapshot
+	// froze: nothing else decides what the container gets.
+	env, f := rn.loadEnv(ctx)
+	if f != nil {
+		return f
+	}
+	if len(rn.snap.Mounts) > 0 {
+		// Volumes and bind mounts are run from the snapshot by a later step; a snapshot
+		// that records some is refused rather than started without them.
+		return &failure{code: CodeNotSupported, msg: "this deploy records storage mounts, which this version of ServerDock cannot run yet"}
+	}
+
 	// The address, under the allocator's lock, from a fresh container_list plus the DB.
 	addr, f := rn.allocate(ctx)
 	if f != nil {
@@ -760,6 +776,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
 		DeployID: rn.deploy, Attempt: rn.attempt, ImageID: rn.imageID, IP: rn.ip, ContainerPort: rn.snap.ContainerPort,
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
+		Env: env, MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 	})
 	if err != nil {
 		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
@@ -770,6 +787,42 @@ func (rn *run) check(ctx context.Context) *failure {
 		detail += "; " + rep.Warnings[0]
 	}
 	return rn.leave(ctx, StageCheck, detail)
+}
+
+// loadEnv decrypts the env version the snapshot froze. It fails closed: a service
+// whose variables were lost (checked again now, so a deploy queued before an
+// `admin reset --forget-app-secrets` does not start with none), a version that is
+// gone or belongs to another service (the row is read WHERE id = ? AND service_id =
+// ?, and its AAD names both), or one that cannot be opened. No error carries a value
+// or a cause.
+func (rn *run) loadEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
+	var lost int
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT env_lost FROM services WHERE id = ?`, rn.svc.id).Scan(&lost); err != nil {
+		if ctx.Err() != nil {
+			return nil, rn.ctxFailure(ctx)
+		}
+		return nil, rn.dbFailure(ctx, err)
+	}
+	if lost == 1 {
+		return nil, &failure{code: CodeEnvLost, msg: EnvLostMessage}
+	}
+	if rn.snap.EnvVersionID == 0 {
+		return nil, nil
+	}
+	_, doc, err := openEnvVersion(ctx, rn.r.cfg.DB.R, rn.r.cfg.Box, rn.svc.id, rn.snap.EnvVersionID)
+	switch {
+	case errors.Is(err, errEnvGone):
+		return nil, &failure{code: CodeEnvGone, msg: "the variables this deploy was queued with no longer exist; save them again or deploy again"}
+	case err != nil && ctx.Err() != nil:
+		return nil, rn.ctxFailure(ctx)
+	case err != nil:
+		return nil, &failure{code: CodeEnvUnreadable, msg: "the variables cannot be read right now (the master key or the stored version)"}
+	}
+	env := make([]policy.EnvVar, len(doc.Vars))
+	for i, v := range doc.Vars {
+		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+	}
+	return env, nil
 }
 
 // networkReady refuses the deploy when the app network has a problem. Whenever the

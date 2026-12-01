@@ -76,6 +76,7 @@ type fakeOps struct {
 	imagesGone   atomic.Bool           // the local image store has no image (inspect by id says not found)
 	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen   []map[string]string
+	specs        []dockerapi.CreateSpec // every create the runner sent
 	// afterNetInspect, if set, runs after a successful network_inspect.
 	afterNetInspect func()
 	// removeHook, if set, runs at the start of every container_remove.
@@ -163,6 +164,7 @@ func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockera
 	}
 	f.mu.Lock()
 	f.labelsSeen = append(f.labelsSeen, spec.Labels)
+	f.specs = append(f.specs, spec)
 	f.mu.Unlock()
 	if f.createFn != nil {
 		if r, err, handled := f.createFn(ctx, name, spec, ip); handled {

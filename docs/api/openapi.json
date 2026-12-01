@@ -756,6 +756,37 @@
               "null"
             ]
           },
+          "env": {
+            "description": "the service's environment variables (version 1); the same rules as services.env_set, without keep",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "keep": {
+                  "description": "keep the current secret of this name unchanged (needs secret: true and no value)",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "description": "a secret is never returned by env_get; at least 8 bytes",
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "the value; omit it when keep is true",
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "name",
+                "secret"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "health": {
             "additionalProperties": false,
             "properties": {
@@ -891,6 +922,14 @@
               "drain_s": {
                 "type": "integer"
               },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
               "health": {
                 "additionalProperties": false,
                 "properties": {
@@ -966,6 +1005,13 @@
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -1179,6 +1225,14 @@
           "drain_s": {
             "type": "integer"
           },
+          "effective_strategy": {
+            "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+            "type": "string"
+          },
+          "env_lost": {
+            "description": "the service's environment variables were lost with the master key; save them again before deploying",
+            "type": "boolean"
+          },
           "health": {
             "additionalProperties": false,
             "properties": {
@@ -1254,6 +1308,13 @@
           },
           "needs_attention": {
             "type": "string"
+          },
+          "pending_changes": {
+            "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "project": {
             "type": "string"
@@ -1365,6 +1426,14 @@
                 "drain_s": {
                   "type": "integer"
                 },
+                "effective_strategy": {
+                  "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                  "type": "string"
+                },
+                "env_lost": {
+                  "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                  "type": "boolean"
+                },
                 "health": {
                   "additionalProperties": false,
                   "properties": {
@@ -1440,6 +1509,13 @@
                 },
                 "needs_attention": {
                   "type": "string"
+                },
+                "pending_changes": {
+                  "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "project": {
                   "type": "string"
@@ -1684,6 +1760,14 @@
               "drain_s": {
                 "type": "integer"
               },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
               "health": {
                 "additionalProperties": false,
                 "properties": {
@@ -1759,6 +1843,13 @@
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -1983,6 +2074,14 @@
               "drain_s": {
                 "type": "integer"
               },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
               "health": {
                 "additionalProperties": false,
                 "properties": {
@@ -2058,6 +2157,13 @@
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -2228,6 +2334,14 @@
               "drain_s": {
                 "type": "integer"
               },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
               "health": {
                 "additionalProperties": false,
                 "properties": {
@@ -2303,6 +2417,13 @@
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -2533,6 +2654,14 @@
               "drain_s": {
                 "type": "integer"
               },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
               "health": {
                 "additionalProperties": false,
                 "properties": {
@@ -2608,6 +2737,13 @@
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"

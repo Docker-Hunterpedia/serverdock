@@ -83,16 +83,36 @@ type CancelOut struct {
 	Status string `json:"status"`
 }
 
-func (d *svcDeps) snapshotOf(r svcRow, image string) Snapshot {
+// snapshotOf is the snapshot of a plain deploy of image: the service's settings now,
+// with the configuration f (env version, mounts, limits) frozen in it.
+func (d *svcDeps) snapshotOf(r svcRow, image string, f frozen) Snapshot {
 	s := Snapshot{
 		V: SnapshotVersion, ImageRef: image,
-		Health:   SnapHealth{Kind: r.healthKind, Path: r.healthPath.String, TimeoutS: r.timeoutS, Passes: r.passes},
-		Strategy: r.strategy, DrainS: r.drainS, StopGraceS: r.graceS,
+		Health: SnapHealth{Kind: r.healthKind, Path: r.healthPath.String, TimeoutS: r.timeoutS, Passes: r.passes},
+		DrainS: r.drainS, StopGraceS: r.graceS,
 	}
 	if r.containerPort.Valid {
 		s.ContainerPort = int(r.containerPort.Int64)
 	}
+	f.apply(&s, r.strategy, false)
 	return s
+}
+
+// checkFrozen runs in an enqueue's transaction: the configuration must still be the
+// one the snapshot was made from (withEnv: including the env version), and the
+// variables must not have been lost meanwhile.
+func checkFrozen(ctx context.Context, tx *sql.Tx, service int64, was frozen, withEnv bool) (frozen, error) {
+	cur, err := loadFrozen(ctx, tx, service)
+	if err != nil {
+		return cur, err
+	}
+	if err := cur.refuseLost(); err != nil {
+		return cur, err
+	}
+	if !was.equal(cur, withEnv) {
+		return cur, actions.Conflict("%s", changedMessage)
+	}
+	return cur, nil
 }
 
 // versionsKeptMessage is why stop-first work and restarts are refused while a
@@ -129,7 +149,14 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	if d.Jobs == nil {
 		return DeployOut{}, actions.Unavailable("deploys are not available on this server")
 	}
-	snap := d.snapshotOf(r, image)
+	f, err := loadFrozen(ctx, d.DB.R, r.id)
+	if err != nil {
+		return DeployOut{}, err
+	}
+	if err := f.refuseLost(); err != nil {
+		return DeployOut{}, err
+	}
+	snap := d.snapshotOf(r, image, f)
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -142,6 +169,9 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	// cannot undo it), and a new tag becomes the service's desired image.
 	setImage := func(ctx context.Context, tx *sql.Tx) error {
 		if err := keptCheck(ctx, tx, r.id, snap.Strategy); err != nil {
+			return err
+		}
+		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
 			return err
 		}
 		var cur string
@@ -261,8 +291,9 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 // queueFrom enqueues a deploy of kind redeploy or rollback with snapshot snap. The
 // service's desired image is NOT changed (a later plain deploy still follows it).
 // check runs in the enqueue's transaction, so a service that changed under the
-// request refuses it.
-func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind string, source int64, snap Snapshot, check func(ctx context.Context, tx *sql.Tx) error) (DeployOut, error) {
+// request refuses it; was is the configuration snap was made from, compared there
+// (withEnv: the env version too; a rollback takes its target's).
+func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind string, source int64, snap Snapshot, was frozen, withEnv bool, check func(ctx context.Context, tx *sql.Tx, cur frozen) error) (DeployOut, error) {
 	if d.Jobs == nil {
 		return DeployOut{}, actions.Unavailable("deploys are not available on this server")
 	}
@@ -276,7 +307,11 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 			if err := keptCheck(ctx, tx, r.id, snap.Strategy); err != nil {
 				return err
 			}
-			return check(ctx, tx)
+			cur, err := checkFrozen(ctx, tx, r.id, was, withEnv)
+			if err != nil {
+				return err
+			}
+			return check(ctx, tx, cur)
 		},
 	})
 	switch {
@@ -295,8 +330,8 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 
 // stillActive is the transaction check of a redeploy: the live version is still the
 // one whose snapshot was copied.
-func stillActive(service, deploy int64) func(ctx context.Context, tx *sql.Tx) error {
-	return func(ctx context.Context, tx *sql.Tx) error {
+func stillActive(service, deploy int64) func(ctx context.Context, tx *sql.Tx, cur frozen) error {
+	return func(ctx context.Context, tx *sql.Tx, _ frozen) error {
 		var cur sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT active_deploy_id FROM services WHERE id = ?`, service).Scan(&cur); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -331,11 +366,20 @@ func (d *svcDeps) redeploy(ctx context.Context, c actions.Call, in ServiceRefIn)
 	if err != nil {
 		return DeployOut{}, err
 	}
-	snap.Strategy = r.strategy
+	// A redeploy is how a variable change is applied: the env version, the mounts and
+	// the limits are the service's now; the image, port and health are the live deploy's.
+	f, err := loadFrozen(ctx, d.DB.R, r.id)
+	if err != nil {
+		return DeployOut{}, err
+	}
+	if err := f.refuseLost(); err != nil {
+		return DeployOut{}, err
+	}
+	f.apply(&snap, r.strategy, false)
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
-	return d.queueFrom(ctx, c, r, "redeploy", src.id, snap, stillActive(r.id, src.id))
+	return d.queueFrom(ctx, c, r, "redeploy", src.id, snap, f, true, stillActive(r.id, src.id))
 }
 
 // rollback runs an earlier version again: a new deploy of kind rollback with the
@@ -363,12 +407,29 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	if err != nil {
 		return DeployOut{}, err
 	}
+	// What the rollback runs with (plan 0005, "What a deploy records"): the TARGET's
+	// env version, and the service's mounts and limits NOW. A rollback never detaches
+	// data and never undoes a limit that was raised to fix an out-of-memory kill. The
+	// strategy setting is the target's; a writable mount of the service now forces
+	// stop-first whatever the target ran with.
+	f, err := loadFrozen(ctx, d.DB.R, r.id)
+	if err != nil {
+		return DeployOut{}, err
+	}
+	if err := f.refuseLost(); err != nil {
+		return DeployOut{}, err
+	}
+	f.apply(&snap, strategySetting(snap), true)
+	if err := snap.Validate(); err != nil {
+		return DeployOut{}, actions.InvalidInput("%v", err)
+	}
 	// The rules services.deploy and services.update enforce for a write token apply
 	// to what a rollback would run: an earlier version may come from a repository an
 	// admin has since retired, or listen on another port than the exposed service's
-	// now. Both are "what runs / where it is exposed" decisions: admin only.
+	// now, or run with other variables (including secrets an admin has replaced since).
+	// All are "what runs / where it is exposed" decisions: admin only.
 	admin := c.Actor.Scope() >= actions.ScopeAdmin
-	tokenRules := func(imageRef string, publicPort, containerPort sql.NullInt64) error {
+	tokenRules := func(imageRef string, publicPort, containerPort sql.NullInt64, currentEnv int64) error {
 		if admin {
 			return nil
 		}
@@ -378,12 +439,30 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if publicPort.Valid && (!containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort)) {
 			return &actions.DeniedError{Reason: "that version listens on another container port than the exposed service's current one: rolling back to it needs an admin token or a signed-in session"}
 		}
+		if snap.EnvVersionID != currentEnv {
+			return &actions.DeniedError{Reason: "that version ran with other environment variables than the service's current ones: rolling back to it needs an admin token or a signed-in session"}
+		}
 		return nil
 	}
-	if err := tokenRules(r.imageRef, r.publicPort, r.containerPort); err != nil {
+	if err := tokenRules(r.imageRef, r.publicPort, r.containerPort, f.envID); err != nil {
 		return DeployOut{}, err
 	}
-	return d.queueFrom(ctx, c, r, "rollback", src.id, snap, func(ctx context.Context, tx *sql.Tx) error {
+	// The variables of the target must still exist (only the newest versions are kept).
+	envKept := func(ctx context.Context, q rowQuerier) error {
+		if snap.EnvVersionID == 0 {
+			return nil
+		}
+		var one int
+		err := q.QueryRowContext(ctx, `SELECT 1 FROM service_env_versions WHERE id = ? AND service_id = ?`, snap.EnvVersionID, r.id).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return actions.Conflict("the variables that deploy #%d ran with were removed (only the newest %d versions are kept), so it cannot be rolled back to; deploy with the current variables instead", in.To, KeepEnvVersions)
+		}
+		return err
+	}
+	if err := envKept(ctx, d.DB.R); err != nil {
+		return DeployOut{}, err
+	}
+	return d.queueFrom(ctx, c, r, "rollback", src.id, snap, f, false, func(ctx context.Context, tx *sql.Tx, cur frozen) error {
 		var committed sql.NullString
 		if err := tx.QueryRowContext(ctx, `SELECT committed_at FROM deploys WHERE id = ? AND service_id = ?`, src.id, r.id).Scan(&committed); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -394,8 +473,11 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if !committed.Valid {
 			return actions.InvalidInput("deploy #%d was never live, so it cannot be rolled back to", in.To)
 		}
+		if err := envKept(ctx, tx); err != nil {
+			return err
+		}
 		// The token rules again, on what the service is NOW: a concurrent admin
-		// set_source or set_public_port is seen here, in the enqueue's transaction.
+		// set_source, set_public_port or env_set is seen here, in the enqueue's transaction.
 		var imageRef string
 		var publicPort, containerPort sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT image_ref, public_port, container_port FROM services WHERE id = ?`, r.id).Scan(&imageRef, &publicPort, &containerPort); err != nil {
@@ -404,7 +486,7 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 			}
 			return err
 		}
-		return tokenRules(imageRef, publicPort, containerPort)
+		return tokenRules(imageRef, publicPort, containerPort, cur.envID)
 	})
 }
 

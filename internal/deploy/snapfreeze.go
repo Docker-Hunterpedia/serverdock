@@ -1,0 +1,143 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// What a deploy records of the service's configuration (plan 0005 step 7): the
+// env version, the mounts, the limits and no-new-privileges are read when the
+// deploy is QUEUED and frozen in its snapshot. The runner reads nothing else, so a
+// later set_volumes, set_resources or env_set never changes a queued deploy.
+
+// EnvLostMessage is why a deploy of a service whose variables were lost with the
+// master key is refused (admin reset --forget-app-secrets).
+const EnvLostMessage = "Its environment variables were lost with the master key; save them again before deploying"
+
+// frozen is the configuration of a service at one moment.
+type frozen struct {
+	envID     int64 // services.env_version_id; 0 = none
+	envNumber int
+	lost      bool
+	mounts    []SnapMount
+	memoryMB  int
+	cpusMilli int
+	nnp       bool
+}
+
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// loadFrozen reads the configuration of one service.
+func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
+	var f frozen
+	var env, mem, cpus, number sql.NullInt64
+	var lost, nnp int
+	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges
+		FROM services s LEFT JOIN service_env_versions v ON v.id = s.env_version_id AND v.service_id = s.id WHERE s.id = ?`, service).
+		Scan(&env, &number, &lost, &mem, &cpus, &nnp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, actions.NotFound("the service no longer exists")
+	}
+	if err != nil {
+		return f, err
+	}
+	f.envID, f.envNumber, f.lost = env.Int64, int(number.Int64), lost == 1
+	f.memoryMB, f.cpusMilli, f.nnp = int(mem.Int64), int(cpus.Int64), nnp == 1
+	rows, err := q.QueryContext(ctx, `SELECT kind, name, host_path, target, read_only FROM service_volumes WHERE service_id = ? AND detached_at IS NULL ORDER BY id`, service)
+	if err != nil {
+		return f, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		m, err := scanMount(rows)
+		if err != nil {
+			return f, err
+		}
+		f.mounts = append(f.mounts, m)
+	}
+	return f, rows.Err()
+}
+
+func scanMount(rows *sql.Rows) (SnapMount, error) {
+	var m SnapMount
+	var name, path sql.NullString
+	var ro int
+	if err := rows.Scan(&m.Kind, &name, &path, &m.Target, &ro); err != nil {
+		return m, err
+	}
+	m.Source, m.ReadOnly = name.String, ro == 1
+	if m.Kind == policy.MountBind {
+		m.Source = path.String
+	}
+	return m, nil
+}
+
+// refuseLost is the refusal of a service whose variables were lost.
+func (f frozen) refuseLost() error {
+	if f.lost {
+		return actions.Conflict("%s", EnvLostMessage)
+	}
+	return nil
+}
+
+// equal reports whether two readings are the same configuration. withEnv leaves the
+// env version out when false (a rollback takes its env version from its target).
+func (f frozen) equal(g frozen, withEnv bool) bool {
+	if f.lost != g.lost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) {
+		return false
+	}
+	if withEnv && f.envID != g.envID {
+		return false
+	}
+	for i := range f.mounts {
+		if f.mounts[i] != g.mounts[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// changedMessage is what a request is told when the configuration changed between
+// the moment it was read and the moment the deploy was queued.
+const changedMessage = "the service's variables, storage or limits were changed while this deploy was being queued; try again"
+
+// effectiveStrategy is the strategy a deploy runs with: a writable mount forces
+// stop-first (two containers must never write to one volume). forced says the
+// service's own setting was blue-green.
+func effectiveStrategy(setting string, mounts []SnapMount) (strategy string, forced bool) {
+	for _, m := range mounts {
+		if !m.ReadOnly {
+			return jobs.StrategyStopFirst, setting != jobs.StrategyStopFirst
+		}
+	}
+	return setting, false
+}
+
+// strategySetting is the service's own strategy setting a snapshot was made from.
+func strategySetting(s Snapshot) string {
+	if s.StrategyForced {
+		return jobs.StrategyBlueGreen
+	}
+	return s.Strategy
+}
+
+// apply records the configuration in s: the env version (unless keepEnv, which a
+// rollback uses for its target's), the mounts, the limits, and the effective
+// strategy computed from the strategy setting and the recorded mounts. The
+// timeout the queue derives from s.Settings follows the effective strategy.
+func (f frozen) apply(s *Snapshot, setting string, keepEnv bool) {
+	if !keepEnv {
+		s.EnvVersion, s.EnvVersionID = f.envNumber, f.envID
+	}
+	s.Mounts = append([]SnapMount(nil), f.mounts...)
+	s.MemoryMB, s.CPUsMilli, s.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	s.Strategy, s.StrategyForced = effectiveStrategy(setting, s.Mounts)
+}
