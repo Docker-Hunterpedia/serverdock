@@ -1,0 +1,681 @@
+=== TestV2V5V8V13 (-race)
+=== RUN   TestV2V5V8V13
+    v2_test.go:24: V5: Load with one good and one failing (SERVFAIL) name returned err=<nil> after 8.00225ms
+    v2_test.go:32: V2 held: good.example.com got a certificate with every server's automatic_https disabled
+    v2_test.go:46: V8 event cert_failed keys=[error renewal identifier issuers] identifier=bad.example.com renewal=false issuer=<nil> issuers=[localhost:24000-dir] errType=*fmt.wrapError ctxErr=<nil>
+    v2_test.go:49: V8 cert_failed error text: [bad.example.com] solving challenge: bad.example.com: [bad.example.com] authorization failed: HTTP 400 urn:ietf:params:acme:error:malformed - Could not resolve URL "bad.example.com" (ca=https://localhost:24000/dir)
+    v2_test.go:46: V8 event cert_obtained keys=[metadata_path csr_pem renewal identifier issuer storage_path private_key_path certificate_path] identifier=good.example.com renewal=false issuer=localhost:24000-dir issuers=<nil> errType=<nil> ctxErr=<nil>
+    v2_test.go:60: handshake for failing name: err=<nil> subjectCN="localhost"
+    v2_test.go:67: V13 drwx------ .
+    v2_test.go:67: V13 drwx------ acme
+    v2_test.go:67: V13 drwx------ acme/localhost-24000-dir
+    v2_test.go:67: V13 drwx------ acme/localhost-24000-dir/challenge_tokens
+    v2_test.go:67: V13 drwx------ acme/localhost-24000-dir/users
+    v2_test.go:67: V13 drwx------ acme/localhost-24000-dir/users/default
+    v2_test.go:67: V13 -rw------- acme/localhost-24000-dir/users/default/default.json
+    v2_test.go:67: V13 -rw------- acme/localhost-24000-dir/users/default/default.key
+    v2_test.go:67: V13 drwx------ certificates
+    v2_test.go:67: V13 drwx------ certificates/localhost-24000-dir
+    v2_test.go:67: V13 drwx------ certificates/localhost-24000-dir/good.example.com
+    v2_test.go:67: V13 -rw------- certificates/localhost-24000-dir/good.example.com/good.example.com.crt
+    v2_test.go:67: V13 -rw------- certificates/localhost-24000-dir/good.example.com/good.example.com.json
+    v2_test.go:67: V13 -rw------- certificates/localhost-24000-dir/good.example.com/good.example.com.key
+    v2_test.go:67: V13 drwx------ locks
+    v2_test.go:67: V13 -rw-r--r-- locks/issue_cert_bad.example.com.lock
+    v2_test.go:70: pebble validations: HTTP=3 TLS-ALPN=0
+    v2_test.go:71: pebble log tail:
+        Pebble 2026/12/02 01:21:40 Root CA certificate available at: https://127.0.0.1:24001/roots/0
+        Pebble 2026/12/02 01:21:40 Listening on: 127.0.0.1:24000
+        Pebble 2026/12/02 01:21:40 ACME directory available at: https://127.0.0.1:24000/dir
+        2026/12/02 01:21:40 http: TLS handshake error from 127.0.0.1:64700: EOF
+        Pebble 2026/12/02 01:21:40 GET /dir -> calling handler()
+        Pebble 2026/12/02 01:21:40 HEAD /nonce-plz -> calling handler()
+        Pebble 2026/12/02 01:21:40 POST /sign-me-up -> calling handler()
+        Pebble 2026/12/02 01:21:40 There are now 1 accounts in memory
+        Pebble 2026/12/02 01:21:40 POST /order-plz -> calling handler()
+        Pebble 2026/12/02 01:21:40 There are now 1 authorizations in the db
+        Pebble 2026/12/02 01:21:40 Added order "GfZRQSMSPa0YsGCPGEGiHIYZFAbizaygwD4OcS_exqU" to the db
+        Pebble 2026/12/02 01:21:40 There are now 1 orders in the db
+        Pebble 2026/12/02 01:21:40 POST /authZ/ -> calling handler()
+        Pebble 2026/12/02 01:21:40 POST /chalZ/ -> calling handler()
+        Pebble 2026/12/02 01:21:40 Pulled a task from the Tasks queue: &va.vaTask{Identifier:acme.Identifier{Type:"dns", Value:"bad.example.com"}, Challenge:(*core.Challenge)(0x1b6faf14aea0), Account:(*core.Account)(0x1b6faf14e1e0), AccountURL:"https://localhost:24000/my-account/66326e77f8fbd678", Wildcard:false}
+        Pebble 2026/12/02 01:21:40 Starting 3 validations.
+        Pebble 2026/12/02 01:21:40 authz 6nlJPlkI8CJx9XA2JSQZGg4R2LdnV8Neu0IYBSU5N7c set INVALID by completed challenge 1pvPh-stJUt_Cxv5Dj5Ec8LWZAB6LD4rxhpL-edIJUc
+        Pebble 2026/12/02 01:21:40 order GfZRQSMSPa0YsGCPGEGiHIYZFAbizaygwD4OcS_exqU set INVALID by invalid authz 6nlJPlkI8CJx9XA2JSQZGg4R2LdnV8Neu0IYBSU5N7c
+        Pebble 2026/12/02 01:21:41 POST /authZ/ -> calling handler()
+        Pebble 2026/12/02 01:21:41 HEAD /nonce-plz -> calling handler()
+        Pebble 2026/12/02 01:21:41 POST /order-plz -> calling handler()
+        Pebble 2026/12/02 01:21:41 There are now 2 authorizations in the db
+        Pebble 2026/12/02 01:21:41 Added order "jfq6jYH6snPL0HEecQVNNWTxwD4hrM6F_nTOIUBYCsc" to the db
+        Pebble 2026/12/02 01:21:41 There are now 2 orders in the db
+        Pebble 2026/12/02 01:21:41 POST /authZ/ -> calling handler()
+        Pebble 2026/12/02 01:21:41 POST /chalZ/ -> calling handler()
+        Pebble 2026/12/02 01:21:41 Pulled a task from the Tasks queue: &va.vaTask{Identifier:acme.Identifier{Type:"dns", Value:"good.example.com"}, Challenge:(*core.Challenge)(0x1b6faf41ca90), Account:(*core.Account)(0x1b6faf14e1e0), AccountURL:"https://localhost:24000/my-account/66326e77f8fbd678", Wildcard:false}
+        Pebble 2026/12/02 01:21:41 Starting 3 validations.
+        Pebble 2026/12/02 01:21:41 Attempting to validate w/ HTTP: http://good.example.com:28080/.well-known/acme-challenge/oErf0swSzoP_BxCdusleBrM3p3oMACXHmlSTqIaUqSE
+        Pebble 2026/12/02 01:21:41 Attempting to validate w/ HTTP: http://good.example.com:28080/.well-known/acme-challenge/oErf0swSzoP_BxCdusleBrM3p3oMACXHmlSTqIaUqSE
+        Pebble 2026/12/02 01:21:41 Attempting to validate w/ HTTP: http://good.example.com:28080/.well-known/acme-challenge/oErf0swSzoP_BxCdusleBrM3p3oMACXHmlSTqIaUqSE
+        Pebble 2026/12/02 01:21:41 authz aGgAXPgHeZTrEh0rIFTxhrjgoAArzJiWdrKLzupXMJs set VALID by completed challenge sbURqlmbEtZ_UfVC5YUKL5c-iJyVKhpp7a1IvUNEHxw
+        Pebble 2026/12/02 01:21:42 POST /authZ/ -> calling handler()
+        Pebble 2026/12/02 01:21:42 POST /finalize-order/ -> calling handler()
+        Pebble 2026/12/02 01:21:42 Order jfq6jYH6snPL0HEecQVNNWTxwD4hrM6F_nTOIUBYCsc is fully authorized. Processing finalization
+        Pebble 2026/12/02 01:21:42 Issued certificate serial 03e14a34db89f239 for order jfq6jYH6snPL0HEecQVNNWTxwD4hrM6F_nTOIUBYCsc
+        Pebble 2026/12/02 01:21:43 POST /my-order/ -> calling handler()
+        Pebble 2026/12/02 01:21:43 POST /certZ/ -> calling handler()
+        Pebble 2026/12/02 01:21:43 GET /draft-ietf-acme-ari-03/renewalInfo/ -> calling handler()
+--- PASS: TestV2V5V8V13 (2.90s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	5.048s
+=== TestV3HTTP01AnsweredOnHTTPSServer (-race)
+=== RUN   TestV3HTTP01AnsweredOnHTTPSServer
+    v3v4_test.go:57: V3: HTTP-01 fetches by Pebble=3, all arrived through a 308 to the https server (:28443); the cert was issued
+--- PASS: TestV3HTTP01AnsweredOnHTTPSServer (1.14s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	2.664s
+=== TestV4TLSALPN (-race)
+=== RUN   TestV4TLSALPN
+    v3v4_test.go:24: V4: certificate obtained with HTTP-01 disabled; pebble HTTP-01 fetches=0 (must be 0)
+--- PASS: TestV4TLSALPN (1.18s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	2.735s
+=== TestV5BadInputsAtLoad (-race)
+=== RUN   TestV5BadInputsAtLoad
+    v5b_test.go:36: V5b dead ACME directory (port closed)        -> Load err=<nil> (8ms)
+    v5b_test.go:36: V5b missing CA root file                     -> Load err=loading new config: loading http app module: provision http: getting tls app: loading tls app module: provision tls: provisioning automation policy 0: loading TLS automation management module: position 0: loading module 'acme': provision tls.issuance.acme: loading trusted root CA's PEM file: /nonexistent/root.pem: open /n
+    v5b_test.go:36: V5b email without @                          -> Load err=<nil> (8ms)
+    v5b_test.go:36: V5b email with a newline                     -> Load err=<nil> (4ms)
+    v5b_test.go:36: V5b uppercase name                           -> Load err=<nil> (10ms)
+    v5b_test.go:36: V5b directory is HTTP not HTTPS              -> Load err=<nil> (4ms)
+--- PASS: TestV5BadInputsAtLoad (0.65s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	2.238s
+=== TestEmailPlaceholderIsExpanded (-race)
+=== RUN   TestEmailPlaceholderIsExpanded
+    v5c_test.go:31: CA's error text: "contact email \"probe-value\" is invalid"
+    v5c_test.go:32: placeholder expanded in what the CA received: true
+--- PASS: TestEmailPlaceholderIsExpanded (0.72s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	2.295s
+=== TestV6V19ReloadsWithAFailingName (-race)
+=== RUN   TestV6V19ReloadsWithAFailingName
+    v6_test.go:42: boot load 1 (base)                 load=10ms     bad validations=2  INVALID=4  orders=3  good validations=1  issued=1
+    v6_test.go:42: boot load 2 (same config + a route) load=13ms     bad validations=2  INVALID=4  orders=2  good validations=0  issued=0
+    v6_test.go:42: add unrelated name extra1          load=6ms      bad validations=2  INVALID=4  orders=3  good validations=0  issued=1
+    v6_test.go:42: add unrelated name extra2          load=4ms      bad validations=2  INVALID=4  orders=3  good validations=0  issued=1
+    v6_test.go:42: change ACME email                  load=9ms      bad validations=2  INVALID=4  orders=2  good validations=0  issued=0
+    v6_test.go:42: remove extra1+extra2               load=6ms      bad validations=2  INVALID=4  orders=2  good validations=0  issued=0
+    v6_test.go:86: concurrent handshakes for the good name: ok=2235 failed=0 panel-leaf-instead=0
+    v6_test.go:91: total Pebble validations for the failing name over 6 loads: 12
+    v6_test.go:92: good name total validations=1, certificates issued overall=3 (extras included)
+    v6_test.go:99: cert_failed events=6 over 6 loads
+--- PASS: TestV6V19ReloadsWithAFailingName (30.69s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	32.272s
+=== TestV7AllMatchingCertificatesRace (-race)
+=== RUN   TestV7AllMatchingCertificatesRace
+    v7_test.go:74: V7: 13932 concurrent AllMatchingCertificates reads (8361 matches) across 40 Loads, 8 readers: no race reported
+    v7_test.go:84: V7 cost, cache with panel + 3 managed: 2735 ns/op, 448 B/op, 5 allocs/op
+    v7_test.go:91: V7 cost, no match: 2404 ns/op, 96 B/op, 4 allocs/op
+    v7_test.go:103: V7 cost of one x509 Verify (uncached; D6 caches by SHA-256+name): 210543 ns/op
+--- PASS: TestV7AllMatchingCertificatesRace (7.65s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	9.284s
+=== TestV8EmitIsSynchronousAndErrorsClassify (-race)
+=== RUN   TestV8EmitIsSynchronousAndErrorsClassify
+    v8_test.go:55: V8 slow handler (1.5 s sleep): event at 01:22:46.018, certificate first served 1.55s after the event (synchronous Emit blocks certmagic's goroutine before it caches the certificate)
+    v8_test.go:36: V8 cert_failed: errors.As(acme.Problem)=true type="urn:ietf:params:acme:error:unauthorized" status=403
+    v8_test.go:64: V8 recorded cert_obtained identifier=slow.example.com ctxErr=<nil>
+    v8_test.go:64: V8 recorded cert_failed identifier=badp.example.com ctxErr=<nil>
+--- PASS: TestV8EmitIsSynchronousAndErrorsClassify (5.65s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	7.209s
+=== TestV10Goroutines (-race)
+=== RUN   TestV10Goroutines
+    v10_test.go:63: managed=0 failing=0: goroutines=9 (delta vs 0/0 = +0); stack groups mentioning certmagic/caddytls/acmez/pki=1
+    v10_test.go:63: managed=1 failing=0: goroutines=11 (delta vs 0/0 = +2); stack groups mentioning certmagic/caddytls/acmez/pki=2
+    v10_test.go:63: managed=2 failing=0: goroutines=12 (delta vs 0/0 = +3); stack groups mentioning certmagic/caddytls/acmez/pki=2
+    v10_test.go:63: managed=0 failing=1: goroutines=15 (delta vs 0/0 = +6); stack groups mentioning certmagic/caddytls/acmez/pki=4
+    v10_test.go:63: managed=0 failing=2: goroutines=19 (delta vs 0/0 = +10); stack groups mentioning certmagic/caddytls/acmez/pki=4
+    v10_test.go:63: managed=1 failing=1: goroutines=17 (delta vs 0/0 = +8); stack groups mentioning certmagic/caddytls/acmez/pki=4
+    v10_test.go:63: managed=2 failing=2: goroutines=20 (delta vs 0/0 = +11); stack groups mentioning certmagic/caddytls/acmez/pki=4
+    v10_test.go:83: internal issuer (1 name): goroutines=18 (delta vs 0/0 = +9); pki mentions=2
+    v10_test.go:88: after caddy.Stop: goroutines=13 (delta vs first 0/0 load = +4)
+--- PASS: TestV10Goroutines (66.96s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	68.556s
+=== TestV11ManagerWithDeny (-race)
+=== RUN   TestV11ManagerWithDeny
+    v11_test.go:84: OK   uploaded name -> upload            sni="up.example.com"         got=upload-up.example.com/1001 want=upload-up.example.com/1001
+    v11_test.go:84: OK   listed name, no upload -> panel leaf sni="waiting.example.com"    got=localhost/1 want=localhost/1
+    v11_test.go:84: OK   unlisted name -> fallback_sni leaf sni="other.example.com"      got=localhost/1 want=localhost/1
+    v11_test.go:84: OK   exact only: subdomain of upload    sni="sub.up.example.com"     got=localhost/1 want=localhost/1
+    v11_test.go:84: OK   no SNI -> default_sni leaf         sni=""                       got=localhost/1 want=localhost/1
+    v11_test.go:84: OK   SNI localhost                      sni="localhost"              got=localhost/1 want=localhost/1
+    v11_test.go:95: manager calls=2, deny (on-demand permission) calls=0, new Pebble orders=0
+    v11_test.go:84: OK   after map swap (no load)           sni="up.example.com"         got=upload-up.example.com/1002 want=upload-up.example.com/1002
+    v11_test.go:84: OK   after map entry removed (no load)  sni="up.example.com"         got=localhost/1 want=localhost/1
+    v11_test.go:84: OK   manager answers nil for a listed name sni="waiting.example.com"    got=ERR remote error: tls: internal error want=ERR
+    v11_test.go:109: with a nil manager answer: deny calls=1
+    v11_test.go:113: V11 total Pebble orders for these names: 0 (must be 0); deny calls=1
+--- PASS: TestV11ManagerWithDeny (1.18s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	3.711s
+=== TestV12SourceSwitch (-race)
+=== RUN   TestV12SourceSwitch
+    v11_test.go:135: 1 automatic: /2892854209822537388
+    v11_test.go:145: 2 auto->upload, t+0s (step 0): upload-sw.example.com/2001
+    v11_test.go:145: 2 auto->upload, t+200ms (step 1): upload-sw.example.com/2001
+    v11_test.go:145: 2 auto->upload, t+1s (step 2): upload-sw.example.com/2001
+    v11_test.go:145: 2 auto->upload, t+3s (step 3): upload-sw.example.com/2001
+    v11_test.go:157: 3 upload->auto, right after the load (stored cert from step 1 exists): /2892854209822537388
+    v11_test.go:159: 3 upload->auto, settled: /2892854209822537388; new Pebble orders since start=1 (storage reuse means 1)
+    v11_test.go:169: 4 uploaded only: upload-sw2.example.com/3001
+    v11_test.go:177: 4 upload->auto while issuance fails: localhost/1 (fallback leaf expected)
+--- PASS: TestV12SourceSwitch (6.58s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	8.144s
+=== TestV15OneServerOneReverseProxy (-race)
+=== RUN   TestV15OneServerOneReverseProxy
+    v15_test.go:61: V15a plain GET on the server's first listener: "Client sent an HTTP request to an HTTPS server.\n"
+    v15_test.go:62: V15a https GET on the second listener:        "mixed"
+    v15_test.go:91: V15b Host=127.0.0.1        -> 200 "panel-unix" (one reverse_proxy, dial {http.vars.sd_upstream}, unix socket and tcp)
+    v15_test.go:91: V15b Host=app.example.com  -> 200 "app-tcp" (one reverse_proxy, dial {http.vars.sd_upstream}, unix socket and tcp)
+--- PASS: TestV15OneServerOneReverseProxy (0.64s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	2.270s
+=== TestV16ShortValidityRenewal (-race)
+=== RUN   TestV16ShortValidityRenewal
+    v16_test.go:28: V16 first cert: NotBefore=22:24:22 NotAfter=22:25:06 lifetime=44s
+    v16_test.go:41: V16 renewed: new NotAfter=22:25:38; cert_obtained renewal=true events=1; AAAA ::1 was the DNS answer (Pebble prefers AAAA; challenge connected to [::1]); both alt ports used (V3/V4)
+--- PASS: TestV16ShortValidityRenewal (33.96s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	35.528s
+=== TestV17WildcardListenerDualStack (-race)
+=== RUN   TestV17WildcardListenerDualStack
+    v15_test.go:111: V17 darwin/arm64: listener [::]:51741 IPV6_V6ONLY=0 (err=<nil>)
+    v15_test.go:126: V17 dial 127.0.0.1: err=<nil>
+    v15_test.go:126: V17 dial [::1]: err=<nil>
+--- PASS: TestV17WildcardListenerDualStack (0.00s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	1.565s
+=== TestV20IssuanceConcurrency ()
+=== RUN   TestV20IssuanceConcurrency
+    v20_test.go:61: V20 ten names issued in 3.358s; goroutines before=4 peak=37; HeapInuse before=4.2 MiB peak=9.0 MiB (peak delta 4.7 MiB)
+    v20_test.go:63: V20 pebble orders=10 issued=10
+--- PASS: TestV20IssuanceConcurrency (3.99s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	4.561s
+=== TestNoEmailTwoNamesFreshStorage (-race)
+=== RUN   TestNoEmailTwoNamesFreshStorage
+    v9b_test.go:65: run  0: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  1: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  2: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  3: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  4: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  5: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  6: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  7: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  8: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  9: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 10: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 11: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 12: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 13: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 14: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 15: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 16: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 17: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 18: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 19: both issued=true invalidContact failures=0 (events=2)
+    v9b_test.go:69: runs with an invalidContact failure or a missing certificate: 0 of 20
+--- PASS: TestNoEmailTwoNamesFreshStorage (49.26s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	50.890s
+=== TestNoEmailTwoFailingNamesFreshStorage (-race)
+=== RUN   TestNoEmailTwoFailingNamesFreshStorage
+    v9b_test.go:65: run  0: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  1: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  2: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  3: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  4: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  5: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  6: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  7: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  8: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  9: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 10: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 11: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:69: runs with an invalidContact failure or a missing certificate: 0 of 12
+--- PASS: TestNoEmailTwoFailingNamesFreshStorage (101.18s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	102.803s
+=== TestEventsViaConfigControl (-race)
+=== RUN   TestEventsViaConfigControl
+    v9b_test.go:65: run  0: both issued=false invalidContact failures=0 (events=2)
+==================
+WARNING: DATA RACE
+Read at 0x00c0008273b0 by goroutine 117:
+  runtime.mapaccess1_faststr()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/runtime/maps/runtime_faststr.go:114 +0x4c
+  runtime.mapaccess1_faststr()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/runtime/maps/runtime_faststr.go:115 +0x1c
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Emit()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:230 +0x324
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddytls/tls.go:1088 +0xd8
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent-fm()
+      <autogenerated>:1 +0x20
+  github.com/caddyserver/certmagic.(*Config).emit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:1469 +0x528
+  github.com/caddyserver/certmagic.(*Config).obtainCert.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:683 +0x458
+  github.com/caddyserver/certmagic.doWithRetry()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:200 +0x1f8
+  github.com/caddyserver/certmagic.(*Config).obtainCert()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:826 +0x744
+  github.com/caddyserver/certmagic.(*Config).ObtainCertAsync()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:622 +0x74
+  github.com/caddyserver/certmagic.(*Config).manageOne.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:505 +0x78
+  github.com/caddyserver/certmagic.(*jobManager).worker.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:91 +0xb8
+  github.com/caddyserver/certmagic.(*jobManager).worker()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:94 +0x94
+  github.com/caddyserver/certmagic.(*jobManager).Submit.gowrap2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2c
+
+Previous write at 0x00c0008273b0 by goroutine 27:
+  runtime.mapaccess2_faststr()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/runtime/maps/runtime_faststr.go:120 +0x2bc
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Subscribe()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:182 +0x2b8
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Start()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:148 +0x80
+  github.com/caddyserver/caddy/v2.run.func2()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:447 +0x560
+  github.com/caddyserver/caddy/v2.run()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:463 +0xc30
+  github.com/caddyserver/caddy/v2.unsyncedDecodeAndRun()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:363 +0x2dc
+  github.com/caddyserver/caddy/v2.changeConfig()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:247 +0xc0c
+  github.com/caddyserver/caddy/v2.Load()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:136 +0xa4
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.(*stack).load()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/harness_test.go:276 +0x9c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.noEmailLoop()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:43 +0x48c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.TestEventsViaConfigControl()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:28 +0x34
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x34
+
+Goroutine 117 (running) created at:
+  github.com/caddyserver/certmagic.(*jobManager).Submit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2e4
+  github.com/caddyserver/certmagic.(*Config).manageOne()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:531 +0x6dc
+  github.com/caddyserver/certmagic.(*Config).manageAll.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:468 +0x64
+  github.com/caddyserver/certmagic.(*Config).manageAll.gowrap1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:474 +0x48
+
+Goroutine 27 (running) created at:
+  testing.(*T).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x7bc
+  testing.runTests.func1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2744 +0x74
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.runTests()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2742 +0x7a0
+  testing.(*M).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2602 +0xb38
+  main.main()
+      _testmain.go:82 +0x100
+==================
+==================
+WARNING: DATA RACE
+Read at 0x00c00062e6b0 by goroutine 117:
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).ShouldEmit()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:208 +0x60
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Emit()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:230 +0x324
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddytls/tls.go:1088 +0xd8
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent-fm()
+      <autogenerated>:1 +0x20
+  github.com/caddyserver/certmagic.(*Config).emit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:1469 +0x1538
+  github.com/caddyserver/certmagic.(*Config).obtainCert.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:771 +0x1330
+  github.com/caddyserver/certmagic.doWithRetry()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:200 +0x1f8
+  github.com/caddyserver/certmagic.(*Config).obtainCert()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:826 +0x744
+  github.com/caddyserver/certmagic.(*Config).ObtainCertAsync()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:622 +0x74
+  github.com/caddyserver/certmagic.(*Config).manageOne.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:505 +0x78
+  github.com/caddyserver/certmagic.(*jobManager).worker.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:91 +0xb8
+  github.com/caddyserver/certmagic.(*jobManager).worker()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:94 +0x94
+  github.com/caddyserver/certmagic.(*jobManager).Submit.gowrap2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2c
+
+Previous write at 0x00c00062e6b0 by goroutine 27:
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Subscribe()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:182 +0x2c4
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Start()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:148 +0x80
+  github.com/caddyserver/caddy/v2.run.func2()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:447 +0x560
+  github.com/caddyserver/caddy/v2.run()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:463 +0xc30
+  github.com/caddyserver/caddy/v2.unsyncedDecodeAndRun()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:363 +0x2dc
+  github.com/caddyserver/caddy/v2.changeConfig()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:247 +0xc0c
+  github.com/caddyserver/caddy/v2.Load()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:136 +0xa4
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.(*stack).load()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/harness_test.go:276 +0x9c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.noEmailLoop()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:43 +0x48c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.TestEventsViaConfigControl()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:28 +0x34
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x34
+
+Goroutine 117 (running) created at:
+  github.com/caddyserver/certmagic.(*jobManager).Submit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2e4
+  github.com/caddyserver/certmagic.(*Config).manageOne()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:531 +0x6dc
+  github.com/caddyserver/certmagic.(*Config).manageAll.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:468 +0x64
+  github.com/caddyserver/certmagic.(*Config).manageAll.gowrap1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:474 +0x48
+
+Goroutine 27 (running) created at:
+  testing.(*T).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x7bc
+  testing.runTests.func1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2744 +0x74
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.runTests()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2742 +0x7a0
+  testing.(*M).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2602 +0xb38
+  main.main()
+      _testmain.go:82 +0x100
+==================
+==================
+WARNING: DATA RACE
+Read at 0x00c000361ec0 by goroutine 117:
+  runtime.mapaccess1_faststr()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/runtime/maps/runtime_faststr.go:114 +0x4c
+  runtime.mapaccess1_faststr()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/runtime/maps/runtime_faststr.go:115 +0x1c
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddytls/tls.go:1088 +0xd8
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent-fm()
+      <autogenerated>:1 +0x20
+  github.com/caddyserver/certmagic.(*Config).emit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:1469 +0x1538
+  github.com/caddyserver/certmagic.(*Config).obtainCert.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:771 +0x1330
+  github.com/caddyserver/certmagic.doWithRetry()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:200 +0x1f8
+  github.com/caddyserver/certmagic.(*Config).obtainCert()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:826 +0x744
+  github.com/caddyserver/certmagic.(*Config).ObtainCertAsync()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:622 +0x74
+  github.com/caddyserver/certmagic.(*Config).manageOne.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:505 +0x78
+  github.com/caddyserver/certmagic.(*jobManager).worker.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:91 +0xb8
+  github.com/caddyserver/certmagic.(*jobManager).worker()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:94 +0x94
+  github.com/caddyserver/certmagic.(*jobManager).Submit.gowrap2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2c
+
+Previous write at 0x00c000361ec0 by goroutine 27:
+  runtime.mapaccess2_faststr()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/runtime/maps/runtime_faststr.go:120 +0x2bc
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Subscribe()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:185 +0x3c4
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Start()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:148 +0x80
+  github.com/caddyserver/caddy/v2.run.func2()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:447 +0x560
+  github.com/caddyserver/caddy/v2.run()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:463 +0xc30
+  github.com/caddyserver/caddy/v2.unsyncedDecodeAndRun()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:363 +0x2dc
+  github.com/caddyserver/caddy/v2.changeConfig()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:247 +0xc0c
+  github.com/caddyserver/caddy/v2.Load()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:136 +0xa4
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.(*stack).load()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/harness_test.go:276 +0x9c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.noEmailLoop()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:43 +0x48c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.TestEventsViaConfigControl()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:28 +0x34
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x34
+
+Goroutine 117 (running) created at:
+  github.com/caddyserver/certmagic.(*jobManager).Submit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2e4
+  github.com/caddyserver/certmagic.(*Config).manageOne()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:531 +0x6dc
+  github.com/caddyserver/certmagic.(*Config).manageAll.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:468 +0x64
+  github.com/caddyserver/certmagic.(*Config).manageAll.gowrap1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:474 +0x48
+
+Goroutine 27 (running) created at:
+  testing.(*T).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x7bc
+  testing.runTests.func1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2744 +0x74
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.runTests()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2742 +0x7a0
+  testing.(*M).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2602 +0xb38
+  main.main()
+      _testmain.go:82 +0x100
+==================
+==================
+WARNING: DATA RACE
+Read at 0x00c0006ba9b8 by goroutine 117:
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Emit()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:298 +0xbc4
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddytls/tls.go:1088 +0xd8
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent-fm()
+      <autogenerated>:1 +0x20
+  github.com/caddyserver/certmagic.(*Config).emit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:1469 +0x1538
+  github.com/caddyserver/certmagic.(*Config).obtainCert.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:771 +0x1330
+  github.com/caddyserver/certmagic.doWithRetry()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:200 +0x1f8
+  github.com/caddyserver/certmagic.(*Config).obtainCert()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:826 +0x744
+  github.com/caddyserver/certmagic.(*Config).ObtainCertAsync()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:622 +0x74
+  github.com/caddyserver/certmagic.(*Config).manageOne.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:505 +0x78
+  github.com/caddyserver/certmagic.(*jobManager).worker.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:91 +0xb8
+  github.com/caddyserver/certmagic.(*jobManager).worker()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:94 +0x94
+  github.com/caddyserver/certmagic.(*jobManager).Submit.gowrap2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2c
+
+Previous write at 0x00c0006ba9b8 by goroutine 27:
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Subscribe()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:185 +0x444
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Start()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:148 +0x80
+  github.com/caddyserver/caddy/v2.run.func2()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:447 +0x560
+  github.com/caddyserver/caddy/v2.run()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:463 +0xc30
+  github.com/caddyserver/caddy/v2.unsyncedDecodeAndRun()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:363 +0x2dc
+  github.com/caddyserver/caddy/v2.changeConfig()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:247 +0xc0c
+  github.com/caddyserver/caddy/v2.Load()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:136 +0xa4
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.(*stack).load()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/harness_test.go:276 +0x9c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.noEmailLoop()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:43 +0x48c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.TestEventsViaConfigControl()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:28 +0x34
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x34
+
+Goroutine 117 (running) created at:
+  github.com/caddyserver/certmagic.(*jobManager).Submit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2e4
+  github.com/caddyserver/certmagic.(*Config).manageOne()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:531 +0x6dc
+  github.com/caddyserver/certmagic.(*Config).manageAll.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:468 +0x64
+  github.com/caddyserver/certmagic.(*Config).manageAll.gowrap1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:474 +0x48
+
+Goroutine 27 (running) created at:
+  testing.(*T).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x7bc
+  testing.runTests.func1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2744 +0x74
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.runTests()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2742 +0x7a0
+  testing.(*M).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2602 +0xb38
+  main.main()
+      _testmain.go:82 +0x100
+==================
+==================
+WARNING: DATA RACE
+Read at 0x00c000074650 by goroutine 117:
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Emit()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:298 +0xc08
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddytls/tls.go:1088 +0xd8
+  github.com/caddyserver/caddy/v2/modules/caddytls.(*TLS).onEvent-fm()
+      <autogenerated>:1 +0x20
+  github.com/caddyserver/certmagic.(*Config).emit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:1469 +0x1538
+  github.com/caddyserver/certmagic.(*Config).obtainCert.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:771 +0x1330
+  github.com/caddyserver/certmagic.doWithRetry()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:200 +0x1f8
+  github.com/caddyserver/certmagic.(*Config).obtainCert()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:826 +0x744
+  github.com/caddyserver/certmagic.(*Config).ObtainCertAsync()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:622 +0x74
+  github.com/caddyserver/certmagic.(*Config).manageOne.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:505 +0x78
+  github.com/caddyserver/certmagic.(*jobManager).worker.func2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:91 +0xb8
+  github.com/caddyserver/certmagic.(*jobManager).worker()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:94 +0x94
+  github.com/caddyserver/certmagic.(*jobManager).Submit.gowrap2()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2c
+
+Previous write at 0x00c000074650 by goroutine 27:
+  runtime.slicecopy()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/slice.go:392 +0x0
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Subscribe()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:185 +0x43c
+  github.com/caddyserver/caddy/v2/modules/caddyevents.(*App).Start()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyevents/app.go:148 +0x80
+  github.com/caddyserver/caddy/v2.run.func2()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:447 +0x560
+  github.com/caddyserver/caddy/v2.run()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:463 +0xc30
+  github.com/caddyserver/caddy/v2.unsyncedDecodeAndRun()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:363 +0x2dc
+  github.com/caddyserver/caddy/v2.changeConfig()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:247 +0xc0c
+  github.com/caddyserver/caddy/v2.Load()
+      ~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/caddy.go:136 +0xa4
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.(*stack).load()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/harness_test.go:276 +0x9c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.noEmailLoop()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:43 +0x48c
+  github.com/Docker-Hunterpedia/serverdock/spike/m4a.TestEventsViaConfigControl()
+      ~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v9b_test.go:28 +0x34
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x34
+
+Goroutine 117 (running) created at:
+  github.com/caddyserver/certmagic.(*jobManager).Submit()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/async.go:50 +0x2e4
+  github.com/caddyserver/certmagic.(*Config).manageOne()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:531 +0x6dc
+  github.com/caddyserver/certmagic.(*Config).manageAll.func1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:468 +0x64
+  github.com/caddyserver/certmagic.(*Config).manageAll.gowrap1()
+      ~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/config.go:474 +0x48
+
+Goroutine 27 (running) created at:
+  testing.(*T).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x7bc
+  testing.runTests.func1()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2744 +0x74
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164
+  testing.runTests()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2742 +0x7a0
+  testing.(*M).Run()
+      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2602 +0xb38
+  main.main()
+      _testmain.go:82 +0x100
+==================
+    v9b_test.go:65: run  1: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  2: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  3: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  4: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  5: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  6: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  7: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  8: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run  9: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 10: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:65: run 11: both issued=false invalidContact failures=0 (events=2)
+    v9b_test.go:69: runs with an invalidContact failure or a missing certificate: 0 of 12
+    testing.go:1867: race detected during execution of test
+--- FAIL: TestEventsViaConfigControl (101.20s)
+FAIL
+FAIL	github.com/Docker-Hunterpedia/serverdock/spike/m4a	102.811s
+FAIL
+=== TestEventsSubscribedInProvisionHaveNoRace (-race)
+=== RUN   TestEventsSubscribedInProvisionHaveNoRace
+    v9b_test.go:92: 25 loads, events delivered without apps.events: 45 (expected 2 per load: one cert_failed, one cert_obtained)
+--- PASS: TestEventsSubscribedInProvisionHaveNoRace (71.08s)
+PASS
+ok  	github.com/Docker-Hunterpedia/serverdock/spike/m4a	73.458s

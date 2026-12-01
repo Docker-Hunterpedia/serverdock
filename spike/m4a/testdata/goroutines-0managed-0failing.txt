@@ -1,0 +1,92 @@
+goroutine profile: total 9
+1 @ 0x1002c01ec 0x100302f44 0x10057f250 0x10057eef4 0x10057b8b0 0x101dfb228 0x101dfb9dc 0x100421718 0x10030be84
+#	0x10057f24f	runtime/pprof.writeRuntimeProfile+0xbf						/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/pprof/pprof.go:848
+#	0x10057eef3	runtime/pprof.writeGoroutine+0x83						/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/pprof/pprof.go:781
+#	0x10057b8af	runtime/pprof.(*Profile).WriteTo+0x12f						/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/pprof/pprof.go:405
+#	0x101dfb227	github.com/Docker-Hunterpedia/serverdock/spike/m4a.dump+0x87			~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v10_test.go:21
+#	0x101dfb9db	github.com/Docker-Hunterpedia/serverdock/spike/m4a.TestV10Goroutines+0x70b	~/Work/Oday_Projects/serverdock-m4a/spike/m4a/v10_test.go:51
+#	0x100421717	testing.tRunner+0x167								/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195
+
+1 @ 0x1003041d8 0x100294800 0x1002943b4 0x100421f5c 0x100429f78 0x100421718 0x100424da4 0x1004232ac 0x101e0bc84 0x1002c9fd0 0x10030be84
+#	0x100421f5b	testing.(*T).Run+0x7db		/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2268
+#	0x100429f77	testing.runTests.func1+0x77	/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2744
+#	0x100421717	testing.tRunner+0x167		/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195
+#	0x100424da3	testing.runTests+0x7a3		/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2742
+#	0x1004232ab	testing.(*M).Run+0xb3b		/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2602
+#	0x101e0bc83	main.main+0x103			_testmain.go:82
+#	0x1002c9fcf	runtime.main+0x37f		/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/proc.go:302
+
+1 @ 0x1003041d8 0x1002c3bf0 0x100303400 0x10035f0c8 0x1003604d0 0x1003604b5 0x10036d220 0x10036d1fd 0x1003510b0 0x10036de90 0x10036de59 0x10036dda0 0x100350f4c 0x10048129c 0x100481275 0x1004813ec 0x10030be84
+#	0x1003033ff	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/netpoll.go:351
+#	0x10035f0c7	internal/poll.(*pollDesc).wait+0xb7		/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1003604cf	internal/poll.(*pollDesc).waitRead+0x34f	/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1003604b4	internal/poll.(*FD).Read+0x334			/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_unix.go:170
+#	0x10036d21f	os.(*File).read+0xaf				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file_posix.go:30
+#	0x10036d1fc	os.(*File).Read+0x8c				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file.go:144
+#	0x1003510af	io.copyBuffer+0x20f				/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:429
+#	0x10036de8f	io.Copy+0x4f					/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:388
+#	0x10036de58	os.genericWriteTo+0x18				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file.go:295
+#	0x10036dd9f	os.(*File).WriteTo+0x8f				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file.go:273
+#	0x100350f4b	io.copyBuffer+0xab				/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:411
+#	0x10048129b	io.Copy+0x5b					/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:388
+#	0x100481274	os/exec.(*Cmd).writerDescriptor.func1+0x34	/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/exec/exec.go:613
+#	0x1004813eb	os/exec.(*Cmd).Start.func2+0x3b			/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/exec/exec.go:768
+
+1 @ 0x1003041d8 0x1002c3bf0 0x100303400 0x10035f0c8 0x1003604d0 0x1003604b5 0x10036d220 0x10036d1fd 0x100351ce8 0x100351060 0x10036de90 0x10036de59 0x10036dda0 0x100350f4c 0x10048129c 0x100481275 0x1004813ec 0x10030be84
+#	0x1003033ff	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/netpoll.go:351
+#	0x10035f0c7	internal/poll.(*pollDesc).wait+0xb7		/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1003604cf	internal/poll.(*pollDesc).waitRead+0x34f	/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1003604b4	internal/poll.(*FD).Read+0x334			/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_unix.go:170
+#	0x10036d21f	os.(*File).read+0xaf				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file_posix.go:30
+#	0x10036d1fc	os.(*File).Read+0x8c				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file.go:144
+#	0x100351ce7	io.discard.ReadFrom+0x97			/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:666
+#	0x10035105f	io.copyBuffer+0x1bf				/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:415
+#	0x10036de8f	io.Copy+0x4f					/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:388
+#	0x10036de58	os.genericWriteTo+0x18				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file.go:295
+#	0x10036dd9f	os.(*File).WriteTo+0x8f				/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/file.go:273
+#	0x100350f4b	io.copyBuffer+0xab				/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:411
+#	0x10048129b	io.Copy+0x5b					/opt/homebrew/Cellar/go/1.27.4/libexec/src/io/io.go:388
+#	0x100481274	os/exec.(*Cmd).writerDescriptor.func1+0x34	/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/exec/exec.go:613
+#	0x1004813eb	os/exec.(*Cmd).Start.func2+0x3b			/opt/homebrew/Cellar/go/1.27.4/libexec/src/os/exec/exec.go:768
+
+1 @ 0x1003041d8 0x1002c3bf0 0x100303400 0x10035f0c8 0x1003604d0 0x1003604b5 0x100638428 0x10064fc48 0x10083455c 0x10042cfd0 0x10042d21c 0x100835210 0x10030be84
+#	0x1003033ff	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/netpoll.go:351
+#	0x10035f0c7	internal/poll.(*pollDesc).wait+0xb7		/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1003604cf	internal/poll.(*pollDesc).waitRead+0x34f	/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1003604b4	internal/poll.(*FD).Read+0x334			/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_unix.go:170
+#	0x100638427	net.(*netFD).Read+0x47				/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/fd_posix.go:68
+#	0x10064fc47	net.(*conn).Read+0x87				/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/net.go:196
+#	0x10083455b	net/http.(*persistConn).Read+0x1cb		/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/transport.go:2300
+#	0x10042cfcf	bufio.(*Reader).fill+0x20f			/opt/homebrew/Cellar/go/1.27.4/libexec/src/bufio/bufio.go:113
+#	0x10042d21b	bufio.(*Reader).Peek+0xab			/opt/homebrew/Cellar/go/1.27.4/libexec/src/bufio/bufio.go:152
+#	0x10083520f	net/http.(*persistConn).readLoop+0x22f		/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/transport.go:2493
+
+1 @ 0x1003041d8 0x1002c3bf0 0x100303400 0x10035f0c8 0x1003643e0 0x1003643c5 0x10063a818 0x10065c8a0 0x10065b2b8 0x100742750 0x101cf8c28 0x100816f20 0x10030be84
+#	0x1003033ff	internal/poll.runtime_pollWait+0x9f						/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/netpoll.go:351
+#	0x10035f0c7	internal/poll.(*pollDesc).wait+0xb7						/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1003643df	internal/poll.(*pollDesc).waitRead+0x35f					/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1003643c4	internal/poll.(*FD).Accept+0x344						/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_unix.go:618
+#	0x10063a817	net.(*netFD).accept+0x37							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/fd_unix.go:149
+#	0x10065c89f	net.(*TCPListener).accept+0x3f							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/tcpsock_posix.go:159
+#	0x10065b2b7	net.(*TCPListener).Accept+0x67							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/tcpsock.go:387
+#	0x10074274f	crypto/tls.(*listener).Accept+0x3f						/opt/homebrew/Cellar/go/1.27.4/libexec/src/crypto/tls/tls.go:78
+#	0x101cf8c27	github.com/caddyserver/caddy/v2/modules/caddyhttp.(*http2Listener).Accept+0x47	~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyhttp/http2listener.go:34
+#	0x100816f1f	net/http.(*Server).Serve+0x46f							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/server.go:3578
+
+1 @ 0x1003041d8 0x1002c3bf0 0x100303400 0x10035f0c8 0x1003643e0 0x1003643c5 0x10063a818 0x10065c8a0 0x10065b2b8 0x101cf8c28 0x100816f20 0x10030be84
+#	0x1003033ff	internal/poll.runtime_pollWait+0x9f						/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/netpoll.go:351
+#	0x10035f0c7	internal/poll.(*pollDesc).wait+0xb7						/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1003643df	internal/poll.(*pollDesc).waitRead+0x35f					/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1003643c4	internal/poll.(*FD).Accept+0x344						/opt/homebrew/Cellar/go/1.27.4/libexec/src/internal/poll/fd_unix.go:618
+#	0x10063a817	net.(*netFD).accept+0x37							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/fd_unix.go:149
+#	0x10065c89f	net.(*TCPListener).accept+0x3f							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/tcpsock_posix.go:159
+#	0x10065b2b7	net.(*TCPListener).Accept+0x67							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/tcpsock.go:387
+#	0x101cf8c27	github.com/caddyserver/caddy/v2/modules/caddyhttp.(*http2Listener).Accept+0x47	~/go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/modules/caddyhttp/http2listener.go:34
+#	0x100816f1f	net/http.(*Server).Serve+0x46f							/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/server.go:3578
+
+1 @ 0x1003041d8 0x1002ddae4 0x100837568 0x10030be84
+#	0x100837567	net/http.(*persistConn).writeLoop+0x117	/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/transport.go:2833
+
+1 @ 0x1003041d8 0x1002ddae4 0x1009e1b8c 0x10030be84
+#	0x1009e1b8b	github.com/caddyserver/certmagic.(*Cache).maintainAssets+0x2eb	~/go/pkg/mod/github.com/caddyserver/certmagic@v0.25.6/maintain.go:69
+
