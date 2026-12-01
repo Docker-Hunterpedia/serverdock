@@ -77,7 +77,11 @@ type ReconcilerConfig struct {
 	// SweepLogs, if set, runs once in the first resync: it removes the deploy-log
 	// directories of services that no longer exist (*DeployLogs.Sweep).
 	SweepLogs func(ctx context.Context)
-	Log       *slog.Logger
+	// ServiceSecrets hides a service's secrets in the text of the container actions'
+	// errors (*Secrets.ForService); nil keeps the M3a behaviour. The log an action keeps
+	// is redacted by KeepLog (*DeployLogs.Keep) with its own hook.
+	ServiceSecrets ServiceSecretsFunc
+	Log            *slog.Logger
 
 	// Tunables (zero means the default; tests shorten them).
 	BackoffMin time.Duration // 1 s

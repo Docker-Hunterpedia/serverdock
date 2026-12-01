@@ -119,7 +119,7 @@ func (rc *Reconciler) removeContainer(ctx context.Context, in RemoveContainerIn)
 	stopErr := rc.cfg.Ops.ContainerStop(sctx, in.Container, in.Grace)
 	cancel()
 	if stopErr != nil && !agentops.IsCode(stopErr, agent.CodeNotFound) {
-		return out, fmt.Errorf("the container could not be stopped: %s", opText(stopErr, "Docker did not answer"))
+		return out, fmt.Errorf("the container could not be stopped: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, stopErr, "Docker did not answer"))
 	}
 	if !agentops.IsCode(stopErr, agent.CodeNotFound) {
 		// Stopped, not yet removed: keep what the container printed, including while it
@@ -141,7 +141,7 @@ func (rc *Reconciler) removeContainer(ctx context.Context, in RemoveContainerIn)
 		err := rc.cfg.Ops.ContainerRemove(rctx, in.Container)
 		rcancel()
 		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-			return out, fmt.Errorf("the container could not be removed: %s", opText(err, "Docker did not answer"))
+			return out, fmt.Errorf("the container could not be removed: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
 		}
 	}
 	rc.cfg.Routes.Untrack(in.Container)
@@ -167,7 +167,7 @@ func (rc *Reconciler) finishDeploy(ctx context.Context, in FinishDeployIn) (Fini
 	}
 	list, err := rc.cfg.Ops.ContainerList(ctx)
 	if err != nil {
-		return out, fmt.Errorf("listing containers: %s", opText(err, "Docker did not answer"))
+		return out, fmt.Errorf("listing containers: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
 	}
 	svc, dep := strconv.FormatInt(in.Service, 10), strconv.FormatInt(in.Deploy, 10)
 	type cand struct{ id string }
@@ -181,7 +181,7 @@ func (rc *Reconciler) finishDeploy(ctx context.Context, in FinishDeployIn) (Fini
 			continue
 		}
 		if err != nil {
-			return out, fmt.Errorf("inspecting a container: %s", opText(err, "Docker did not answer"))
+			return out, fmt.Errorf("inspecting a container: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
 		}
 		if !st.Owned {
 			continue
@@ -202,7 +202,7 @@ func (rc *Reconciler) finishDeploy(ctx context.Context, in FinishDeployIn) (Fini
 		err = rc.cfg.Ops.ContainerStart(sctx, c.id)
 		cancel()
 		if err != nil {
-			return out, fmt.Errorf("the container could not be started: %s", opText(err, "Docker did not answer"))
+			return out, fmt.Errorf("the container could not be started: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
 		}
 		out.Started++
 	}

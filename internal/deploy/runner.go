@@ -84,6 +84,10 @@ type RunnerConfig struct {
 	// are cut to 512 or 256 bytes; when it fails they fall back to a fixed text
 	// that names the stage. Nil keeps the M3a behaviour; step 7 sets it.
 	Secrets SecretsFunc
+	// ServiceSecrets is Secrets for the work that has no deploy of its own: the text
+	// of a service delete's Docker errors (*Secrets.ForService). Nil keeps the M3a
+	// behaviour.
+	ServiceSecrets ServiceSecretsFunc
 	// Registries, if set, checks each pull's registry addresses and builds its
 	// credential header (*RegistryResolver). Nil keeps the M3a behaviour.
 	Registries PullAuther

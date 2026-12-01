@@ -217,7 +217,7 @@ func TestDeployLogsRedactAcrossChunksAndBeforeTheReadCut(t *testing.T) {
 		t.Errorf("the cut left the start of the secret (truncated=%v, tail %q)", truncated, text[len(text)-30:])
 	}
 	// The raw read does cut inside it: this is what the order of redaction and cut prevents.
-	if raw, _, _ := g.dl.Read(g.svc, d2); !strings.HasSuffix(raw, "SECRET-SEN") {
+	if raw, _, _ := g.dl.readUnredacted(g.svc, d2); !strings.HasSuffix(raw, "SECRET-SEN") {
 		t.Errorf("the premise: the plain read ends %q", raw[len(raw)-20:])
 	}
 }

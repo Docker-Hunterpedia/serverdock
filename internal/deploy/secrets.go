@@ -73,6 +73,57 @@ func (s *Secrets) values(ctx context.Context, deploy int64) ([]string, error) {
 	if current.Valid {
 		ids[current.Int64] = true
 	}
+	return s.gather(ctx, service, ids, snap.ImageRef)
+}
+
+// ServiceSecretsFunc returns the Redactor of one service, for the work that has no
+// deploy of its own (a restart, a delete, the reconciler's container actions).
+type ServiceSecretsFunc func(ctx context.Context, service int64) (*redact.Redactor, error)
+
+// ForService is the SecretsFunc of a service: the secret variables of its current
+// env version and of its live deploy's, and the registry passwords of the host of
+// its image and of the live deploy's image. The same fail-closed rule as For.
+func (s *Secrets) ForService(ctx context.Context, service int64) (*redact.Redactor, error) {
+	vals, err := s.serviceValues(ctx, service)
+	if err != nil {
+		return nil, ErrSecretsUnavailable
+	}
+	return redact.ForSecrets(vals...), nil
+}
+
+func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, error) {
+	if s == nil || s.DB == nil {
+		return nil, errors.New("no database")
+	}
+	var image string
+	var current sql.NullInt64
+	var snapJSON sql.NullString
+	err := s.DB.R.QueryRowContext(ctx, `SELECT s.image_ref, s.env_version_id, d.snapshot_json
+		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&image, &current, &snapJSON)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[int64]bool{}
+	if current.Valid {
+		ids[current.Int64] = true
+	}
+	images := []string{image}
+	if snapJSON.Valid {
+		snap, err := ParseSnapshot(snapJSON.String)
+		if err != nil {
+			return nil, err
+		}
+		if snap.EnvVersionID != 0 {
+			ids[snap.EnvVersionID] = true
+		}
+		images = append(images, snap.ImageRef)
+	}
+	return s.gather(ctx, service, ids, images...)
+}
+
+// gather decrypts the secret variables of the env versions ids (of service) and the
+// registry passwords of the images' hosts.
+func (s *Secrets) gather(ctx context.Context, service int64, ids map[int64]bool, images ...string) ([]string, error) {
 	var out []string
 	for id := range ids {
 		_, doc, err := openEnvVersion(ctx, s.DB.R, s.Box, service, id)
@@ -88,11 +139,14 @@ func (s *Secrets) values(ctx context.Context, deploy int64) ([]string, error) {
 			}
 		}
 	}
-	pw, err := s.registryPasswords(ctx, snap.ImageRef)
-	if err != nil {
-		return nil, err
+	for _, img := range images {
+		pw, err := s.registryPasswords(ctx, img)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pw...)
 	}
-	return append(out, pw...), nil
+	return out, nil
 }
 
 // registryPasswords returns the passwords stored for the image's registry host.

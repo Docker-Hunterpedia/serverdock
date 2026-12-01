@@ -246,7 +246,7 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 	lcancel()
 	if err != nil {
 		r.cfg.Tracker.State().MarkUnknown(p.Service)
-		return fail("Docker could not list the containers: " + opText(err, "no answer"))
+		return fail("Docker could not list the containers: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "no answer"))
 	}
 	svc := strconv.FormatInt(p.Service, 10)
 	for _, c := range list.Containers {
@@ -257,14 +257,14 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 		err := r.cfg.Ops.ContainerStop(sctx, c.ID, grace)
 		cancel()
 		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-			return fail("a container of the service could not be stopped: " + opText(err, "Docker did not answer"))
+			return fail("a container of the service could not be stopped: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
 		}
 		if !agentops.IsCode(err, agent.CodeNotFound) {
 			rctx, rcancel := step(RemoveBound)
 			err = r.cfg.Ops.ContainerRemove(rctx, c.ID)
 			rcancel()
 			if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-				return fail("a container of the service could not be removed: " + opText(err, "Docker did not answer"))
+				return fail("a container of the service could not be removed: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
 			}
 		}
 		r.cfg.Tracker.Untrack(c.ID)

@@ -531,31 +531,45 @@ func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redact
 	}
 }
 
-// cleanWide is the cap of the first clean in cleanRedactCut: well above any text a
-// reason, a detail or a header line is cut to.
+// cleanWide is the least cap of the first clean in cleanRedactCut: well above any
+// text a reason, a detail or a header line is cut to.
 const cleanWide = 1 << 20
+
+// wideCap is the cap of the first clean of a text of len(s) bytes: at least
+// cleanWide, and never less than three times the text, because each invalid byte
+// becomes a 3-byte U+FFFD and a clean that reached its cap would cut the tail before
+// the redaction saw it (the same reason read() uses 3*len). A text longer than 1 MiB
+// is therefore never cut by the first clean.
+func wideCap(n int) int { return max(cleanWide, 3*n) }
 
 // cleanRedactCut makes text safe to store: it is cleaned (with a wide cap), then the
 // secrets are removed, then it is cut to max. The order is the point: redacting
 // first lets the clean rebuild a secret that had a control or bidirectional
 // character inside it, and cutting first can split a secret.
 func cleanRedactCut(rd *redact.Redactor, s string, max int) string {
-	return agent.CleanText(rd.String(agent.CleanText(s, cleanWide)), max)
+	return agent.CleanText(rd.String(agent.CleanText(s, wideCap(len(s)))), max)
 }
 
-// Read returns the log of a deploy as text: the decompressed file read through a
-// 1 MiB limit (a hostile file cannot expand in memory), cleaned of control and
-// bidirectional characters. truncated is true when the file held more.
-func (l *DeployLogs) Read(service, deploy int64) (text string, truncated bool, err error) {
+// readUnredacted returns the log of a deploy as text: the decompressed file read
+// through a 1 MiB limit (a hostile file cannot expand in memory), cleaned of control
+// and bidirectional characters. truncated is true when the file held more. It is NOT
+// exported: nothing outside this file may show a log without the redaction
+// (ReadRedacted); only the tests that look at the file's own format call it.
+func (l *DeployLogs) readUnredacted(service, deploy int64) (text string, truncated bool, err error) {
 	return l.read(service, deploy, nil)
 }
 
-// ReadRedacted is Read with the deploy's secrets removed from the text BEFORE it
-// is cut to LogMaxBytes (a secret split by the cut would otherwise leak its
-// start). If the secrets cannot be gathered it returns ErrSecretsUnavailable and
-// reads nothing ("the log cannot be shown safely right now").
+// ReadRedacted returns the log of a deploy with the deploy's secrets removed from the
+// text BEFORE it is cut to LogMaxBytes (a secret split by the cut would otherwise
+// leak its start), cleaned of control and bidirectional characters. truncated is true
+// when the file held more. If the secrets cannot be gathered (or no hook is set) it
+// returns ErrSecretsUnavailable and reads nothing ("the log cannot be shown safely
+// right now"): it never falls back to the raw text.
 func (l *DeployLogs) ReadRedacted(ctx context.Context, service, deploy int64) (string, bool, error) {
-	if l == nil || l.Secrets == nil {
+	if l == nil || l.Root == "" {
+		return "", false, ErrNoLog // logs are not kept on this server: nothing to hide
+	}
+	if l.Secrets == nil {
 		return "", false, ErrSecretsUnavailable
 	}
 	rd, err := l.Secrets(ctx, deploy)
@@ -625,6 +639,9 @@ func (l *DeployLogs) read(service, deploy int64, rd *redact.Redactor) (text stri
 		// and cut the tail before the redaction sees it.
 		red := rd.String(agent.CleanLogBytes(b, 3*len(b)))
 		truncated = hit || len(red) > LogMaxBytes
+		if len(red) <= LogMaxBytes {
+			return red, truncated, nil // already clean: a second pass would only copy it
+		}
 		return agent.CleanLogText(red, LogMaxBytes), truncated, nil
 	}
 	if len(b) > LogMaxBytes {

@@ -571,7 +571,11 @@ func (rn *run) redactor() (*redact.Redactor, bool) {
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(base), secretsBound)
 		defer cancel()
-		rd, err := rn.r.cfg.Secrets(ctx, rn.deploy)
+		id := rn.deploy
+		if id == 0 {
+			id = rn.svc.activeDeploy // a restart has no deploy of its own: the live one's secrets
+		}
+		rd, err := rn.r.cfg.Secrets(ctx, id)
 		rn.rd, rn.rdFailed = rd, err != nil
 	}
 	return rn.rd, !rn.rdFailed
@@ -593,12 +597,26 @@ func (rn *run) opText(err error, fallback string) string {
 	return fallback
 }
 
-func opText(err error, fallback string) string {
+// serviceOpText is opText for work that has no deploy of its own (a delete, the
+// reconciler's container actions): the same order, clean with a wide cap, redact,
+// then cut to 240 bytes, with the secrets of the SERVICE (its current and live env
+// versions and the registry passwords of its images). hook nil keeps the M3a
+// behaviour; a hook that fails gives a fixed text (fail closed).
+func serviceOpText(ctx context.Context, hook ServiceSecretsFunc, service int64, err error, fallback string) string {
 	var oe *agent.OpError
-	if errors.As(err, &oe) && oe.Msg != "" {
-		return agent.CleanText(oe.Msg, 240)
+	if !errors.As(err, &oe) || oe.Msg == "" {
+		return fallback
 	}
-	return fallback
+	var rd *redact.Redactor
+	if hook != nil {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretsBound)
+		defer cancel()
+		var herr error
+		if rd, herr = hook(c, service); herr != nil {
+			return "details withheld: secrets unavailable"
+		}
+	}
+	return cleanRedactCut(rd, oe.Msg, 240)
 }
 
 func (rn *run) canRetry() bool { return rn.attempt < rn.job.MaxAttempts }
@@ -1177,7 +1195,7 @@ func (rn *run) finish(f *failure) error {
 		}
 	}
 	if f.noRecord {
-		return errors.New(f.msg)
+		return errors.New(rn.errText(f))
 	}
 	// The end of the row gets its own fresh, short budget: a removal that used up
 	// its own must not stop the deploy from being recorded as ended.
@@ -1192,11 +1210,17 @@ func (rn *run) finish(f *failure) error {
 	}
 	if f.retry && rn.canRetry() {
 		rn.recordRetry(rctx, f)
-		return jobs.Retryable(errors.New(f.msg))
+		return jobs.Retryable(errors.New(rn.errText(f)))
 	}
 	rn.recordFinal(rctx, f)
-	return errors.New(f.msg)
+	return errors.New(rn.errText(f))
 }
+
+// errText is the text of the error the run returns, which the scheduler writes to
+// jobs.error: the failure's message with the deploy's secrets removed (clean, then
+// redact; the store cuts it afterwards), or the fixed text when they cannot be
+// gathered. The same rule as the deploy's own reason.
+func (rn *run) errText(f *failure) string { return rn.safeMsg(context.Background(), f.msg) }
 
 // removeCandidate stops and removes this attempt's container: the one it knows by
 // id, and, when a create was sent whose answer never arrived (a timeout) or the
@@ -1268,7 +1292,7 @@ func (rn *run) safeMsg(_ context.Context, msg string) string {
 	if !ok {
 		return fmt.Sprintf("the %s stage failed (details withheld: secrets unavailable)", orDefault(rn.stage, "deploy"))
 	}
-	return rd.String(agent.CleanText(msg, cleanWide)) // clean first: see cleanRedactCut
+	return rd.String(agent.CleanText(msg, wideCap(len(msg)))) // clean first: see cleanRedactCut
 }
 
 func (rn *run) recordRetry(ctx context.Context, f *failure) {

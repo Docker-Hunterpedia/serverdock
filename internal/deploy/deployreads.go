@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -108,6 +109,26 @@ type PullProgressOut struct {
 	Status     string `json:"status,omitempty"`
 }
 
+// DeployConfigOut is what a deploy's snapshot froze besides its image: the env
+// version it ran with (never a value), its mounts and limits. A deploy made before
+// version 2 snapshots has none of it.
+type DeployConfigOut struct {
+	EnvVersion      int        `json:"env_version,omitempty" doc:"the number of the environment variables version this deploy runs with; 0 or absent: none"`
+	StrategyForced  bool       `json:"strategy_forced,omitempty" doc:"the service's setting was blue_green, but a writable mount made this deploy stop_first"`
+	Mounts          []MountOut `json:"mounts,omitempty"`
+	MemoryMB        int        `json:"memory_mb,omitempty"`
+	CPUsMilli       int        `json:"cpus_milli,omitempty"`
+	NoNewPrivileges bool       `json:"no_new_privileges,omitempty"`
+}
+
+// MountOut is one mount a deploy recorded.
+type MountOut struct {
+	Kind     string `json:"kind" doc:"volume or bind"`
+	Source   string `json:"source" doc:"the volume's short name, or the bind source path as saved"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
 // DeploysGetOut is the output of deploys.get.
 type DeploysGetOut struct {
 	Service     string           `json:"service"`
@@ -115,6 +136,7 @@ type DeploysGetOut struct {
 	Stages      []StageItem      `json:"stages"`
 	Progress    *PullProgressOut `json:"progress,omitempty" doc:"the pull's latest progress, only while the deploy is pulling"`
 	Cancellable bool             `json:"cancellable" doc:"deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end)"`
+	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
 }
 
 // DeploysLogOut is the output of deploys.log.
@@ -151,8 +173,9 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[DeploysGetIn, DeploysLogOut]{
-		Name: "deploys.log", Summary: "The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it.",
-		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
+		Name: "deploys.log", Summary: "The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it. The app's secret values and the registry password are removed first; the read is audited (the intent is recorded before the log is read, and no log is shown if it cannot be).",
+		Risk: actions.RiskRead, Scope: actions.ScopeWrite, AuditRead: true,
+		Target: func(in DeploysGetIn) string { return fmt.Sprintf("%s#%d", in.Service, in.Number) },
 		Execute: func(ctx context.Context, _ actions.Call, in DeploysGetIn) (DeploysLogOut, error) {
 			return d.log(ctx, in)
 		},
@@ -271,6 +294,16 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 		}
 	}
 	out.Cancellable = live && hasJob && !cancelAsked && CancellableStage(r.item.Stage)
+	var raw string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT snapshot_json FROM deploys WHERE id = ?`, r.id).Scan(&raw); err == nil {
+		if snap, err := ParseSnapshot(raw); err == nil && snap.hasV2Fields() {
+			c := &DeployConfigOut{EnvVersion: snap.EnvVersion, StrategyForced: snap.StrategyForced, MemoryMB: snap.MemoryMB, CPUsMilli: snap.CPUsMilli, NoNewPrivileges: snap.NoNewPrivileges}
+			for _, m := range snap.Mounts {
+				c.Mounts = append(c.Mounts, MountOut{Kind: m.Kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+			}
+			out.Config = c
+		}
+	}
 	return out, nil
 }
 
@@ -280,11 +313,16 @@ func (d *deployReads) log(ctx context.Context, in DeploysGetIn) (DeploysLogOut, 
 		return DeploysLogOut{}, err
 	}
 	out := DeploysLogOut{Service: in.Service, Number: in.Number}
-	text, truncated, err := d.Logs.Read(r.service, r.id)
+	// Read through the redactor only: the app's secret values and the registry password
+	// are removed from the text BEFORE it is cut. When they cannot be gathered nothing
+	// is shown (fail closed).
+	text, truncated, err := d.Logs.ReadRedacted(ctx, r.service, r.id)
 	switch {
 	case err == nil:
 		out.Kept, out.Text, out.Truncated = true, text, truncated
 		return out, nil
+	case errors.Is(err, ErrSecretsUnavailable):
+		return DeploysLogOut{}, actions.Unavailable("the log cannot be shown safely right now")
 	case errors.Is(err, ErrLogBusy):
 		return DeploysLogOut{}, actions.Unavailable("deploy logs are being read right now; try again in a moment")
 	case !errors.Is(err, ErrNoLog):

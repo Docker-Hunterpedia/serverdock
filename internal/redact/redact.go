@@ -66,6 +66,7 @@ func (r *Redactor) String(s string) string {
 func (r *Redactor) scan(s string, limit int) (string, int) {
 	var b strings.Builder
 	i, last := 0, 0
+	replaced := false
 	for i < limit {
 		if !r.first[s[i]] {
 			i++
@@ -82,6 +83,13 @@ func (r *Redactor) scan(s string, limit int) (string, int) {
 			i++
 			continue
 		}
+		if !replaced {
+			// The first match: the result is about as long as the input, so it is made
+			// once instead of grown by doubling (a megabyte of log would otherwise cost
+			// about three).
+			replaced = true
+			b.Grow(len(s) + len(Placeholder))
+		}
 		b.WriteString(s[last:i])
 		b.WriteString(Placeholder)
 		i += len(matched)
@@ -91,6 +99,9 @@ func (r *Redactor) scan(s string, limit int) (string, int) {
 		i = max(i, last)
 	} else {
 		i = limit
+	}
+	if !replaced {
+		return s[:i], i // nothing to hide: the text itself, not a copy of it
 	}
 	b.WriteString(s[last:i])
 	return b.String(), i
