@@ -278,9 +278,9 @@ func TestIntegrationVolumeAndProjectNetworkOps(t *testing.T) {
 	t.Cleanup(docker.Close)
 	inst := itRandHex(16)
 	const service, project = 71, 41
-	vol := VolumeName(inst, service, "data")
-	foreign := VolumeName(inst, service, "other")
-	pnet := ProjectNetworkName(inst, project)
+	vol := policy.VolumeDockerName(inst, service, "data")
+	foreign := policy.VolumeDockerName(inst, service, "other")
+	pnet := policy.ProjectNetworkName(inst, project)
 	sub := netip.MustParsePrefix(itSubnet(t)).Addr()
 	sub25 := netip.PrefixFrom(sub, 25).String()
 	t.Cleanup(func() {

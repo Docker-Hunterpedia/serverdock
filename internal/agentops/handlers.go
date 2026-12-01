@@ -247,6 +247,11 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 	if err != nil {
 		return nil, opErr(agent.CodePolicy, "registry refused: %v", err)
 	}
+	if a.Auth != "" {
+		if err := checkAuthHost(a.Auth, pr.Host); err != nil {
+			return nil, err
+		}
+	}
 	if a.Auth != "" && !dockerapi.ValidRegistryAuth(a.Auth) {
 		// Never echo the value, not even a prefix.
 		return nil, opErr(agent.CodeInvalid, "auth must be base64url text of at most %d bytes", dockerapi.MaxRegistryAuth)

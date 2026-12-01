@@ -315,6 +315,10 @@ type VolumeArgs struct {
 
 // VolumeResult is the volume_ensure result. Created is false when the volume
 // already existed (and passed the ownership check).
+//
+// Created is ADVISORY (for a log line, say): the agent inspects first and then
+// creates, so another creator may have won in between and the flag can be wrong.
+// It must never drive cleanup or rollback (never "remove what we created").
 type VolumeResult struct {
 	Name    string `json:"name"`
 	Created bool   `json:"created"`

@@ -12,15 +12,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 var (
-	volName7 = VolumeName(testInstance, 7, "data")
-	pnet3    = ProjectNetworkName(testInstance, 3)
+	volName7 = policy.VolumeDockerName(testInstance, 7, "data")
+	pnet3    = policy.ProjectNetworkName(testInstance, 3)
 )
 
 func ourVol(service string) *fakeVolume {
@@ -28,7 +30,7 @@ func ourVol(service string) *fakeVolume {
 }
 
 func ourPNet(project, subnet string) *fakeNet {
-	name := ProjectNetworkName(testInstance, 3)
+	name := policy.ProjectNetworkName(testInstance, 3)
 	return &fakeNet{ID: containerID("net-" + name), Name: name, Subnet: subnet, Driver: "bridge", Internal: true,
 		Labels: map[string]string{LabelManaged: "1", LabelInstance: testInstance, LabelProject: project}}
 }
@@ -61,14 +63,14 @@ func TestVolumeEnsureRefusesBadNamesAndServices(t *testing.T) {
 		name    string
 		service int64
 	}{
-		"another service's name": {VolumeName(testInstance, 8, "data"), 7},
-		"another install":        {VolumeName("ffffffffffffffffffffffffffffffff", 7, "data"), 7},
-		"prefix of service 70":   {VolumeName(testInstance, 70, "data"), 7},
-		"no short name":          {VolumeName(testInstance, 7, ""), 7},
-		"upper case":             {VolumeName(testInstance, 7, "Data"), 7},
-		"starts with a digit":    {VolumeName(testInstance, 7, "1data"), 7},
-		"a path":                 {VolumeName(testInstance, 7, "a/b"), 7},
-		"service zero":           {VolumeName(testInstance, 0, "data"), 0},
+		"another service's name": {policy.VolumeDockerName(testInstance, 8, "data"), 7},
+		"another install":        {policy.VolumeDockerName("ffffffffffffffffffffffffffffffff", 7, "data"), 7},
+		"prefix of service 70":   {policy.VolumeDockerName(testInstance, 70, "data"), 7},
+		"no short name":          {policy.VolumeDockerName(testInstance, 7, ""), 7},
+		"upper case":             {policy.VolumeDockerName(testInstance, 7, "Data"), 7},
+		"starts with a digit":    {policy.VolumeDockerName(testInstance, 7, "1data"), 7},
+		"a path":                 {policy.VolumeDockerName(testInstance, 7, "a/b"), 7},
+		"service zero":           {policy.VolumeDockerName(testInstance, 0, "data"), 0},
 		"negative service":       {"sd-01234567-s-1-data", -1},
 		"a bare name":            {"data", 7},
 	} {
@@ -111,7 +113,7 @@ func TestVolumeRemoveChecksTheServiceID(t *testing.T) {
 	r.fd.volumes[volName7] = ourVol("9")
 	wantCode(t, r.cl.VolumeRemove(ctx5(t), volName7, 7), agent.CodeRefusedUnowned)
 	wantCode(t, r.cl.VolumeRemove(ctx5(t), volName7, 9), agent.CodePolicy)
-	other := VolumeName(testInstance, 9, "data")
+	other := policy.VolumeDockerName(testInstance, 9, "data")
 	r.fd.volumes[other] = ourVol("9")
 	wantCode(t, r.cl.VolumeRemove(ctx5(t), other, 7), agent.CodePolicy)
 	if r.fd.volumes[volName7] == nil || r.fd.volumes[other] == nil || len(r.fd.deleteQueries) != 0 {
@@ -173,8 +175,8 @@ func TestProjectNetworkEnsureRefusesBadArguments(t *testing.T) {
 		project      int64
 	}{
 		"the app network's name":  {testNet, "10.250.0.0/25", 3},
-		"another project's name":  {ProjectNetworkName(testInstance, 4), "10.250.0.0/25", 3},
-		"another install's name":  {ProjectNetworkName("ffffffffffffffffffffffffffffffff", 3), "10.250.0.0/25", 3},
+		"another project's name":  {policy.ProjectNetworkName(testInstance, 4), "10.250.0.0/25", 3},
+		"another install's name":  {policy.ProjectNetworkName("ffffffffffffffffffffffffffffffff", 3), "10.250.0.0/25", 3},
 		"a non-canonical number":  {testNet + "-p03", "10.250.0.0/25", 3},
 		"project zero":            {testNet + "-p0", "10.250.0.0/25", 0},
 		"a /24":                   {pnet3, "10.250.0.0/24", 3},
@@ -448,7 +450,7 @@ func (c *captureCheck) check(body []byte, _ CreateExpect) error {
 
 func TestCreateErrorsNeverEchoEnvValues(t *testing.T) {
 	const secret = `s3cret"Va<l>ue\n-xyz`
-	forms := []string{secret, `s3cret\"Va<l>ue\\n-xyz`, `"s3cret\"Va<l>ue\\n-xyz"`, "s3cret", "xyz"[:0] + "Va<l>ue"}
+	forms := []string{secret, `s3cret\"Va<l>ue\\n-xyz`, `"s3cret\"Va<l>ue\\n-xyz"`, "s3cret"}
 	logs := &syncBuf{}
 	lg := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	env := []string{"API_TOKEN=" + secret, "PLAIN=hello"}
@@ -463,7 +465,7 @@ func TestCreateErrorsNeverEchoEnvValues(t *testing.T) {
 			t.Errorf("%s: no error", what)
 			return
 		}
-		for _, f := range forms[:4] {
+		for _, f := range forms {
 			if strings.Contains(err.Error(), f) {
 				t.Errorf("%s: the error holds %q: %v", what, f, err)
 			}
@@ -509,7 +511,7 @@ func TestCreateErrorsNeverEchoEnvValues(t *testing.T) {
 	wantCode(t, err, agent.CodeInvalid)
 	noValue("unknown key", err)
 
-	for _, f := range forms[:4] {
+	for _, f := range forms {
 		if strings.Contains(logs.String(), f) {
 			t.Errorf("logs hold %q", f)
 		}
@@ -692,5 +694,91 @@ func TestNewOpsDecodeArgsStrictly(t *testing.T) {
 	}
 	if len(r.fd.calls) != 0 {
 		t.Errorf("Docker was called: %v", r.fd.calls)
+	}
+}
+
+// authFor builds an X-Registry-Auth value for a serveraddress.
+func authFor(server string) string {
+	return base64.URLEncoding.EncodeToString([]byte(`{"username":"u","password":"pw-Sentinel-98765","serveraddress":"` + server + `"}`))
+}
+
+func TestPullAuthIsTiedToTheImagesRegistry(t *testing.T) {
+	r := newRig(t)
+	for _, ref := range []string{"registry.example/app:1", "reg.example:5000/team/app:1", "nginx:1", "library/nginx:1", "someone/app:1"} {
+		r.fd.addImage(ref, imgID)
+	}
+	ok := []struct{ ref, server string }{
+		{"registry.example/app:1", "registry.example"},
+		{"registry.example/app:1", "https://registry.example/v2/"},
+		{"registry.example/app:1", "REGISTRY.example"},
+		{"reg.example:5000/team/app:1", "reg.example:5000"},
+		{"nginx:1", "https://index.docker.io/v1/"},
+		{"library/nginx:1", "index.docker.io"},
+		{"someone/app:1", "docker.io"},
+		{"someone/app:1", "registry-1.docker.io"},
+	}
+	for _, c := range ok {
+		if _, err := r.cl.ImagePullAuth(ctx5(t), c.ref, authFor(c.server), 0, nil); err != nil {
+			t.Errorf("%s with %s: %v", c.ref, c.server, err)
+		}
+	}
+	r.fd.pullAuths = nil
+	refused := []struct{ ref, server string }{
+		{"registry.example/app:1", "evil.example"},
+		{"registry.example/app:1", "registry.example.evil.example"},
+		{"registry.example/app:1", "registry.example:5000"},
+		{"reg.example:5000/team/app:1", "reg.example"},
+		{"nginx:1", "registry.example"},
+		{"registry.example/app:1", "https://index.docker.io/v1/"},
+		{"registry.example/app:1", ""},
+	}
+	for _, c := range refused {
+		_, err := r.cl.ImagePullAuth(ctx5(t), c.ref, authFor(c.server), 0, nil)
+		if !IsCode(err, agent.CodePolicy) && !IsCode(err, agent.CodeInvalid) {
+			t.Errorf("%s with %q: %v", c.ref, c.server, err)
+		} else if strings.Contains(err.Error(), "pw-Sentinel") || strings.Contains(err.Error(), c.server+"\"") {
+			t.Errorf("echoed: %v", err)
+		}
+	}
+	// Not JSON, or JSON with no serveraddress.
+	for _, a := range []string{base64.URLEncoding.EncodeToString([]byte("not json")), base64.URLEncoding.EncodeToString([]byte(`{"username":"u"}`))} {
+		_, err := r.cl.ImagePullAuth(ctx5(t), "registry.example/app:1", a, 0, nil)
+		wantCode(t, err, agent.CodeInvalid)
+	}
+	if len(r.fd.pullAuths) != 0 {
+		t.Errorf("a refused credential reached Docker: %d pulls", len(r.fd.pullAuths))
+	}
+}
+
+func TestCreateRefusesAnyMountTypeButVolumeAndBind(t *testing.T) {
+	cc := &captureCheck{}
+	r := newRig(t, func(d *Deps) { d.CheckCreate = cc.check; d.CheckBindSource = func(string) error { return nil } })
+	for _, typ := range []string{"tmpfs", "npipe", "cluster", "image", "", "Volume", "BIND"} {
+		a := goodCreate()
+		a.Spec.HostConfig.Mounts = []dockerapi.Mount{{Type: typ, Source: "x", Target: "/t"}}
+		_, err := r.create(a)
+		wantCode(t, err, agent.CodePolicy)
+	}
+	if len(r.fd.createBodies) != 0 {
+		t.Error("a mount of another type reached Docker")
+	}
+}
+
+func TestVolumeOwnershipCountsOnlyServerdockLabels(t *testing.T) {
+	// ourLabels keeps serverdock.* labels only, so a foreign label beside our three
+	// does not make a volume foreign; an extra serverdock.* label does (tested above).
+	r := newRig(t)
+	v := ourVol("7")
+	v.Labels["com.example.note"] = "x"
+	r.fd.volumes[volName7] = v
+	if _, err := r.cl.VolumeEnsure(ctx5(t), volName7, 7); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVolumeRemoveOpBudgetCoversTheClientTimeout(t *testing.T) {
+	sp, _ := agent.SpecFor(agent.OpVolumeRemove)
+	if sp.Timeout < dockerapi.VolumeRemoveTimeout+30*time.Second {
+		t.Errorf("op budget %v does not cover inspect + %v", sp.Timeout, dockerapi.VolumeRemoveTimeout)
 	}
 }

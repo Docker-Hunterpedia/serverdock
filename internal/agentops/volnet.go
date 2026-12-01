@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -15,37 +16,12 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
-// maxID is the largest id the id labels hold (^[1-9][0-9]{0,17}$).
-const maxID = 999999999999999999
-
-func validID(n int64) bool { return n >= 1 && n <= maxID }
-
-// ProjectNetworkName is the name of a project's network: serverdock-<install
-// id[:8]>-p<project id>. The control plane and the agent both derive it.
-func ProjectNetworkName(instance string, project int64) string {
-	return NetworkName(instance) + "-p" + strconv.FormatInt(project, 10)
-}
-
-// VolumeName is the Docker name of a service's named volume: sd-<install
-// id[:8]>-s<service id>-<name>.
-func VolumeName(instance string, service int64, name string) string {
-	return volumePrefix(instance, service) + name
-}
-
-func volumePrefix(instance string, service int64) string {
-	return "sd-" + instance[:8] + "-s" + strconv.FormatInt(service, 10) + "-"
-}
-
-// checkVolumeName requires name to be exactly VolumeName(instance, service, x)
-// for a short name x that passes policy.ValidateVolumeName: so a volume op can
-// only name a volume of the service it was given.
 func (h *handlers) checkVolumeName(a VolumeArgs) error {
-	if !validID(a.Service) {
+	if !policy.ValidObjectID(a.Service) {
 		return opErr(agent.CodeInvalid, "service must be a positive id")
 	}
-	short, ok := strings.CutPrefix(a.Name, volumePrefix(h.Instance, a.Service))
-	if !ok || policy.ValidateVolumeName(short) != nil {
-		return opErr(agent.CodePolicy, "the volume name must be sd-<install>-s<service>-<name> for this service")
+	if err := policy.CheckVolumeDockerName(h.Instance, a.Service, a.Name); err != nil {
+		return opErr(agent.CodePolicy, "%v", err)
 	}
 	return nil
 }
@@ -120,26 +96,12 @@ func (h *handlers) volumeRemove(ctx context.Context, raw json.RawMessage, _ *age
 	return Empty{}, nil
 }
 
-// projectOfNetwork returns N for a name that is exactly ProjectNetworkName(
-// instance, N) with N a canonical positive id.
-func (h *handlers) projectOfNetwork(name string) (int64, bool) {
-	rest, ok := strings.CutPrefix(name, NetworkName(h.Instance)+"-p")
-	if !ok {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(rest, 10, 64)
-	if err != nil || !validID(n) || strconv.FormatInt(n, 10) != rest {
-		return 0, false
-	}
-	return n, true
-}
-
 func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a ProjectNetworkArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	if !validID(a.Project) || a.Name != ProjectNetworkName(h.Instance, a.Project) {
+	if !policy.ValidObjectID(a.Project) || a.Name != policy.ProjectNetworkName(h.Instance, a.Project) {
 		return nil, opErr(agent.CodePolicy, "the network name must be %s-p<project>", NetworkName(h.Instance))
 	}
 	p, err := netip.ParsePrefix(a.Subnet)
@@ -164,7 +126,7 @@ func (h *handlers) networkRemove(ctx context.Context, raw json.RawMessage, _ *ag
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	project, ok := h.projectOfNetwork(a.Name)
+	project, ok := policy.ParseProjectNetworkName(h.Instance, a.Name)
 	if !ok {
 		return nil, opErr(agent.CodePolicy, "only a project network (%s-p<project>) can be removed", NetworkName(h.Instance))
 	}
@@ -197,13 +159,25 @@ func (h *handlers) networkRemove(ctx context.Context, raw json.RawMessage, _ *ag
 // rules and the CheckBindSource hook (the bind roots and the denied set; with no
 // hook, bind mounts are off), and it replaces the source in a copy of the
 // mounts, so Docker and the create check see the resolved path and no symlink
-// is followed later by the daemon. The mounts of other types pass through.
+// is followed by the daemon at this create. Any mount type other than volume
+// and bind is refused here too (defence in depth; the create check says the same).
+//
+// What this does not close: Docker mounts a bind source by path at every start
+// of the container, so a directory swapped for a symlink after this re-resolve is
+// followed at any later start. The window runs from the re-resolve to the last
+// start of the container. Who could swap it, and the rules that narrow it (no
+// writable bind covering the path, owner and mode on every ancestor of the
+// source), are in plan 0005, Policy, Bind mounts.
 func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error) {
 	out := make([]dockerapi.Mount, len(in))
 	copy(out, in)
 	for i, m := range out {
-		if m.Type != policy.MountBind {
+		switch m.Type {
+		case policy.MountVolume:
 			continue
+		case policy.MountBind:
+		default:
+			return nil, opErr(agent.CodePolicy, "a mount must be a volume or a bind")
 		}
 		if h.CheckBindSource == nil {
 			return nil, opErr(agent.CodePolicy, "bind mounts are not enabled on this agent")
@@ -227,4 +201,47 @@ func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error)
 		out[i].Source = real
 	}
 	return out, nil
+}
+
+// registryKey normalises a registry host for comparison: no scheme, no path,
+// lowercase, and every Docker Hub name as docker.io.
+func registryKey(h string) string {
+	h = strings.ToLower(strings.TrimSpace(h))
+	for _, p := range []string{"https://", "http://"} {
+		h = strings.TrimPrefix(h, p)
+	}
+	if i := strings.IndexByte(h, '/'); i >= 0 {
+		h = h[:i]
+	}
+	switch h {
+	case "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com":
+		return "docker.io"
+	}
+	return h
+}
+
+// checkAuthHost requires the pull's auth to be for the image's own registry: the
+// auth's serveraddress, normalised, must equal the reference's host (a reference
+// with no host is Docker Hub; Docker Hub's serveraddress is
+// https://index.docker.io/v1/). So a credential built for one registry is never
+// sent to another, whatever the control plane asked. The message never echoes
+// the value.
+func checkAuthHost(auth, refHost string) error {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(auth, "="))
+	if err != nil {
+		return opErr(agent.CodeInvalid, "auth is not base64url")
+	}
+	var cred struct {
+		ServerAddress string `json:"serveraddress"`
+	}
+	if json.Unmarshal(raw, &cred) != nil || cred.ServerAddress == "" {
+		return opErr(agent.CodeInvalid, "auth must carry a serveraddress")
+	}
+	if refHost == "" {
+		refHost = "docker.io"
+	}
+	if registryKey(cred.ServerAddress) != registryKey(refHost) {
+		return opErr(agent.CodePolicy, "auth is not for this image's registry")
+	}
+	return nil
 }
