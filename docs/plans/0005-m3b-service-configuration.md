@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -364,6 +364,74 @@ Verdicts on `5fd6ac1`: `footprint` APPROVE; `reviewer`, `security` and `systems`
 - **Step 8:** the service lock, the timeout rule (item 6), the unlabelled-volume recovery text.
 - **Step 9:** the per-project RW lock.
 - **M6:** the `sqlite_sequence` note (item 10).
+
+## Revision 5 (step 4 implemented)
+
+**Step 4 is done on PR #15.** The commits are:
+- `94b2e4f`: `CheckCreate` additions, env rules and cap;
+- `73b5482`: bind rules, registry address checks;
+- `74f2218`: `BuildCreate` and the worst-case request test;
+- `f87da29`: the agent's volume ownership check before create; the bind hook plugged in `cmd/serverdock`;
+- `d691d61`: test-only fix, the integration subnet pickers (CI run 46717135990) tolerate a network removed between `network ls` and `network inspect`.
+
+### What step 4 built
+- **`policy.CheckCreate`** (`create.go`, `create_m3b.go`), default-deny on each new leaf, in both processes:
+  - **Env**: optional on the agent; when present, strings `NAME=value`, valid names, no duplicates, the four `SD_` names exactly once and no other `SD_` name (any case), `SD_ENV=production`, `SD_DEPLOY_ID` equal to the deploy label, valid values, at most 100 user variables, encoded size at most 24 KiB.
+  - **Mounts**: 1 to 10, keys `Type`, `Source`, `Target`, optional `ReadOnly` and `BindOptions`. `volume`: name must pass `CheckVolumeDockerName` for the container's own `serverdock.service` label, no `BindOptions`, no repeats. `bind`: source shape rules; `BindOptions` only `{Propagation: "rprivate"}`. Targets pass the target rule and are unique. No `VolumeOptions`, `TmpfsOptions`, `Consistency` or `CreateMountpoint`.
+  - **Memory and MemorySwap** set together and equal, at least 32 MiB. **NanoCpus** at least 5x10^7 in steps of 5x10^7. **SecurityOpt** exactly `["no-new-privileges:true"]`.
+  - **Second endpoint**: at most one besides the app network, named `serverdock-<id8>-p<N>` with N equal to the project label, only `Aliases`, exactly one alias that passes `ValidateName`.
+  - **Exact mode (control plane only)**: `CreateExpect.Exact` (`ExactCreate`) carries what the builder built (env list, mounts, limits, option, endpoint and alias); the body must equal it. The agent leaves it nil.
+  - A create body that is not valid UTF-8 is refused (`encoding/json` would read bad bytes as U+FFFD).
+  - `ValidateMemoryAgainstHost` and `ValidateCPUsAgainstHost` take the host totals (steps 7 and 8 call them).
+- **`policy` env rules** (`env.go`): `ValidateEnvName`, `ValidateEnvValue`, `ValidateEnvVar` (secrets at least 8 bytes), `ValidateEnvSet` (count, duplicates, cap with the context variables at their maximum length), `EnvEncodedSize` (the `json.Marshal` length of the array).
+- **Bind rules** (`bind.go`, `bindfs_unix.go`): `NewBindRules` (once, at start), `CheckSource` (the agent hook), `Resolve` (control plane), `CheckBindOverlap`, `RunningInContainer`. Denied set as in the design, with `/` denied as itself only. Docker's data root is asked for on each check; while it is unknown every source is refused. The roots are judged against the denied set again on each check, so a Docker root that becomes known later cannot leave a root that contains it. The filesystem sits behind `BindFS` so owners and modes are tested with a fake.
+- **`CheckRegistryAddrs`** (`registryaddr.go`): refuses if any address is blocked; loopback needs `AllowLoopback` only; `AllowPrivate` covers RFC 1918, CGNAT, ULA, 198.18.0.0/15 and the host's own addresses (`HostInterfaceAddrs`, read per call, no cache). Mapped, compatible and NAT64 forms are judged as what they embed.
+- **`deploy.BuildCreate`**: new `CreateInput` fields `Instance`, `Env`, `FQDN`, `Commit`, `Mounts`, `MemoryMB`, `CPUsMilli`, `NoNewPrivileges`, `ProjectNetwork`. It runs the control-plane check with `Exact`.
+- **Agent**: `container_create` inspects each `volume` mount and runs the ownership check (local driver, no options, our three labels, this service) before Docker is called; a missing volume is `not_found` (Docker would create it unlabelled). `cmd/serverdock` plugs `Deps.CheckBindSource` through `bindSourceCheck`.
+
+### Departures and choices to confirm
+1. **"Any other permission bit" on roots and sources, write bits on ancestors.** The design says a root and every ancestor up to `/` may have no "other" bit. `/` is 0755 on every host, so that cannot hold for ancestors. Implemented: the root or source itself may have **no other bit at all** (`chmod o-rwx`); each ancestor must not be **other-writable** (a sticky bit does not excuse it). Both: owned by root or ServerDock's user, and not group-writable unless the group is root's or ServerDock's own. `reviewer` and `security` to confirm; the leaf rule is the strict reading.
+2. **Context variables are always appended by `BuildCreate`.** So from step 4 every created container gets `SD_DEPLOY_ID`, `SD_ENV=production`, `SD_FQDN=` and `SD_COMMIT=`, before the env UI exists. The agent accepts a body with no `Env` (M3a bodies), but a body with `Env` must carry all four.
+3. **No `--bind-root` flag yet** (step 8). `cmd/serverdock` builds `BindRules` with no roots, so the hook is the policy's and refuses every source with "no bind root is configured".
+4. **Overlap rule is a pure function** (`CheckBindOverlap(candidate, existing)`). Collecting `existing` (other services, queued and running deploys) belongs to the save and check stages in steps 7 and 8.
+5. **`allow_private` host addresses and `HostInterfaceAddrs`** exist, but nothing resolves a registry yet (step 6).
+6. A missing volume at create is `not_found`, not `policy`.
+
+### Tests
+All named tests exist and pass: `TestWorstCaseCreateRequestFitsTheRequestLine` (env array 24,576 bytes, request line 49,383 of 65,536), `TestBindRootRefusesAncestorsOfDeniedPaths`, `TestBindSourceUnderRootStillRefusesDataAndDockerRoot`, `TestOverlappingBindSourcesRefused`, `TestBindRootRefusedInAContainer`, `TestBindRootOwnerAndModeRules`, `TestBindPathRules`, `TestEnvRules`, `TestRegistryAddrRefusedIfAnyAddressIsBlocked`, `TestLoopbackRegistryNeedsTheFlagNotAllowPrivate`.
+- Fixtures: about 150 refusals in `m3bRefusals` (each applied to the agent with and without label expectations and to the control plane), including a project endpoint whose number differs from the label, two aliases and a volume `s<N>` that differs from the service label. Exact-mode tests refuse every deviation from the built list. Error texts are tested not to echo env values or sources.
+- Agent: `TestCreateChecksVolumeOwnershipBeforeDocker` (eleven cases, none reaches Docker), `TestCreateRefusesBindPropagationOtherThanRprivate`; `cmd/serverdock`: `TestBindSourceCheckIsPluggedAndRefusesWithoutRoots`.
+- Mutations checked to fail the tests: other-write, leaf other bits, group-write, owner, the ancestor-of-denied rule, the late root check, propagation, volume service tie, "any blocked address", and loopback via `allow_private`.
+- **Fuzzers**, 20 s each, local, no failures: `FuzzCheckCreate` (about 841k execs; it now also requires that an accepted body decodes into the full schema with unknown fields refused and re-encodes identically), `FuzzBindPath` (879k), `FuzzMountTarget` (885k), `FuzzEnvName` (804k), `FuzzEnvValue` (308k).
+- Build commands (go1.27.4, macOS arm64):
+  - `go build ./...`
+  - `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags testhooks ./...`: clean
+  - `go test -race -count=1 ./...`: all 24 packages ok
+  - `go test -tags integration ./internal/agentops ./internal/deploy -count=1`: ok (Docker 29.9.3)
+  - fuzz: `go test ./internal/policy -run '^$' -fuzz '^FuzzX$' -fuzztime 20s`
+  - `TestIntegrationRecordInternalGatewayAndHost` was not run in this pass (known local failure, left for CI).
+
+### Footprint (local, macOS arm64, Docker Desktop; informational, CI is the reference)
+Base `34ba310` against head `d691d61`, each from a clean worktree with `vendor/` and `web/build` added and no shims:
+
+| Run | base | head |
+|---|---|---|
+| QUICK S4, pair 1 | 48.0 MB | 48.4 MB |
+| QUICK S4, pair 2 | 50.7 MB | 50.9 MB |
+| **Full S4** (`SCENARIOS=4 bench/run.sh`, 3 runs, 120 s warm-up, 300 s idle) | per-run 48.2, 47.2, 50.9; **median 48.2 MB** | per-run 51.1, 49.0, 45.8; **median 49.0 MB** |
+
+- Idle CPU 0.01 % in every run; all gates pass. The run type is "informational" (Docker Desktop helper path). The two builds differ by +0.2 to +0.8 MB while one build varies by 5 MB between runs, so no step 4 delta is visible. Step 4 adds no S4 path: the new code runs only inside requests, with no goroutine, timer, cache or load-time work (`sync.OnceValue` for the few prefixes).
+- **Idle goroutine diff** (`bench/idle-memory.sh`, S2 shape, 60 s window): 28 goroutines at base and at head; RssAnon flat at 13.0 to 13.1 MB. The one stack difference is a blocked read in a debug-socket handler (7 against 6 `poll` waits plus one `syscall.read`), the dump's own connection.
+- Binary (`-tags spa -trimpath`, bench image): raw 51.0 to 51.1 MB, gzip -9 17.96 to 17.98 MB (about +20 KB).
+
+### Follow-ups
+- **Step 7:** the runner builds `CreateInput` from the snapshot (env, mounts, limits) and calls `ValidateMemoryAgainstHost` and `ValidateCPUsAgainstHost` with `Facts`.
+- **Step 8:** `--bind-root`, the startup log of the roots, the `existing` list for `CheckBindOverlap`, and the `volume_ensure` before create. Docs: `nosuid,nodev` on bind roots; the `o-rwx` rule on a root or source (departure 1).
+- **Step 6:** the resolver calls `CheckRegistryAddrs` with `HostInterfaceAddrs`.
+- The unix-only `bindfs_unix.go` has an `!unix` stub that refuses every bind.
+
+### Reviews required for step 4
+`reviewer`, `security` (required), `footprint`.
 
 ## Entry gate
 
