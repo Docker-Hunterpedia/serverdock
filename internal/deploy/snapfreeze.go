@@ -51,19 +51,52 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	}
 	f.envID, f.envNumber, f.lost = env.Int64, int(number.Int64), lost == 1
 	f.memoryMB, f.cpusMilli, f.nnp = int(mem.Int64), int(cpus.Int64), nnp == 1
+	f.mounts, err = loadMounts(ctx, q, service)
+	return f, err
+}
+
+// loadMounts reads a service's mounts (the non-detached rows). The cursor is closed
+// before it returns, so the caller holds one reader connection at a time.
+func loadMounts(ctx context.Context, q queryer, service int64) ([]SnapMount, error) {
 	rows, err := q.QueryContext(ctx, `SELECT kind, name, host_path, target, read_only FROM service_volumes WHERE service_id = ? AND detached_at IS NULL ORDER BY id`, service)
 	if err != nil {
-		return f, err
+		return nil, err
 	}
 	defer rows.Close()
+	var out []SnapMount
 	for rows.Next() {
 		m, err := scanMount(rows)
 		if err != nil {
-			return f, err
+			return nil, err
 		}
-		f.mounts = append(f.mounts, m)
+		out = append(out, m)
 	}
-	return f, rows.Err()
+	return out, rows.Err()
+}
+
+// loadAllMounts reads the mounts of every service in ONE query, grouped by service.
+func loadAllMounts(ctx context.Context, q queryer) (map[int64][]SnapMount, error) {
+	rows, err := q.QueryContext(ctx, `SELECT kind, name, host_path, target, read_only, service_id FROM service_volumes WHERE detached_at IS NULL ORDER BY service_id, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]SnapMount{}
+	for rows.Next() {
+		var m SnapMount
+		var name, path sql.NullString
+		var ro int
+		var svc int64
+		if err := rows.Scan(&m.Kind, &name, &path, &m.Target, &ro, &svc); err != nil {
+			return nil, err
+		}
+		m.Source, m.ReadOnly = name.String, ro == 1
+		if m.Kind == policy.MountBind {
+			m.Source = path.String
+		}
+		out[svc] = append(out[svc], m)
+	}
+	return out, rows.Err()
 }
 
 func scanMount(rows *sql.Rows) (SnapMount, error) {

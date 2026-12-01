@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"io"
 	"log/slog"
 	"strings"
@@ -301,4 +302,44 @@ func TestResolveInterruptedSettlesJobsOfAnEarlierBoot(t *testing.T) {
 	if n, err := ResolveInterrupted(context.Background(), st, "this-boot", time.Now(), nil); err != nil || n != 0 {
 		t.Errorf("second pass: %d %v", n, err)
 	}
+}
+
+// Wiring that gives the runner or the reconciler the master key but forgets a redaction
+// or registry hook cannot start: the hooks fail open, so the constructors refuse.
+func TestRunnerAndReconcilerRefuseAKeyWithoutTheirHooks(t *testing.T) {
+	box := testBox(t, 7)
+	g := newRRig(t)
+	full := g.runner.cfg
+	full.Box = box
+	full.Secrets = noSecrets
+	full.ServiceSecrets = func(context.Context, int64) (*redact.Redactor, error) { return nil, nil }
+	full.Registries = &RegistryResolver{DB: g.st}
+	NewRunner(full) // complete: fine
+	for name, mod := range map[string]func(*RunnerConfig){
+		"Secrets":        func(c *RunnerConfig) { c.Secrets = nil },
+		"ServiceSecrets": func(c *RunnerConfig) { c.ServiceSecrets = nil },
+		"Registries":     func(c *RunnerConfig) { c.Registries = nil },
+	} {
+		c := full
+		mod(&c)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("NewRunner accepted a Box without %s", name)
+				}
+			}()
+			NewRunner(c)
+		}()
+	}
+	rc := ReconcilerConfig{DB: g.st, Ops: &recOps{fakeOps: g.ops}, Routes: g.routes, Locks: g.runner.cfg.Locks, Act: g.runner.cfg.Inv, Box: box}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("NewReconciler accepted a Box without ServiceSecrets")
+			}
+		}()
+		NewReconciler(rc)
+	}()
+	rc.ServiceSecrets = full.ServiceSecrets
+	NewReconciler(rc)
 }

@@ -154,6 +154,13 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	if cfg.DB == nil || cfg.Jobs == nil || cfg.Inv == nil || cfg.Refresh == nil || cfg.Locks == nil {
 		panic("deploy: NewRunner needs DB, Jobs, Inv, Refresh and Locks")
 	}
+	// A runner that can decrypt variables must redact them and check registries: a
+	// missing hook would fail open (raw error text, no address check), so wiring that
+	// forgets one is a start-up panic, not a quiet leak. A runner with no Box (tests,
+	// M3a behaviour) keeps the nil hooks.
+	if cfg.Box != nil && (cfg.Secrets == nil || cfg.ServiceSecrets == nil || cfg.Registries == nil) {
+		panic("deploy: NewRunner with a Box needs Secrets, ServiceSecrets and Registries")
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}

@@ -557,7 +557,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			if err != nil {
 				return ServiceOut{}, err
 			}
-			return d.out(ctx, row), nil
+			return d.out(ctx, row)
 		},
 	})
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
@@ -609,9 +609,10 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.health_timeout_s, s.health_passes, s.strategy, s.drain_s, s.stop_grace_s,
 	s.active_deploy_id, d.number, d.ip, s.needs_attention, s.created_at, s.updated_at,
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
-	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges`
+	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
 	LEFT JOIN deploys ld ON ld.id = (SELECT x.id FROM deploys x WHERE x.service_id = s.id ORDER BY x.number DESC LIMIT 1)`
 
 // svcRow is a service row.
@@ -635,6 +636,8 @@ type svcRow struct {
 	memoryMB   sql.NullInt64
 	cpusMilli  sql.NullInt64
 	nnp        bool
+	envID      sql.NullInt64
+	envNumber  sql.NullInt64
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -652,7 +655,7 @@ func scanService(s rowScanner) (svcRow, error) {
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp)
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber)
 	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
@@ -683,7 +686,24 @@ func intPtr(n sql.NullInt64) *int {
 }
 
 // out turns a row into the API shape, with the state and the warnings.
-func (d *svcDeps) out(ctx context.Context, r svcRow) ServiceOut {
+func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
+	mounts, err := loadMounts(ctx, d.DB.R, r.id)
+	if err != nil {
+		return ServiceOut{}, err
+	}
+	return d.outWith(r, mounts), nil
+}
+
+// frozenOf is the service's configuration as its row (and its mounts) say, with no
+// further query.
+func frozenOf(r svcRow, mounts []SnapMount) frozen {
+	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp}
+}
+
+// outWith is out with the service's mounts already read (services.list reads them
+// for every service in one query, after its own cursor is closed).
+func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 	o := ServiceOut{
 		Service: r.project + "/" + r.name, Project: r.project, Name: r.name, ImageRef: r.imageRef,
 		ContainerPort: intPtr(r.containerPort), PublicPort: intPtr(r.publicPort),
@@ -695,10 +715,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) ServiceOut {
 	o.State = d.state(r)
 	o.EnvLost = r.envLost
 	o.EffectiveStrategy = r.strategy
-	if f, err := loadFrozen(ctx, d.DB.R, r.id); err == nil {
-		o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
-		o.PendingChanges = pendingChanges(f, r.activeSnap)
-	}
+	f := frozenOf(r, mounts)
+	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
+	o.PendingChanges = pendingChanges(f, r.activeSnap)
 	if r.last.number.Valid {
 		o.LastDeploy = &LastDeployOut{Number: int(r.last.number.Int64), Kind: r.last.kind.String, Status: r.last.status.String,
 			ReasonCode: r.last.reasonCode.String, AppSafe: r.last.appSafe.String, ImageRef: r.last.imageRef.String,
@@ -808,20 +827,40 @@ func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 }
 
 func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
-	rs, err := d.DB.R.QueryContext(ctx, `SELECT `+serviceCols+serviceFrom+` ORDER BY p.name, s.name`)
+	// The reader pool has two connections: a cursor that is held open while another
+	// query runs on the same pool can deadlock two concurrent lists. So the service
+	// rows are read and the cursor closed, then the mounts of ALL services in one
+	// query, and the rest is done in memory.
+	rows, err := d.listRows(ctx)
 	if err != nil {
 		return ServicesOut{}, err
 	}
+	mounts, err := loadAllMounts(ctx, d.DB.R)
+	if err != nil {
+		return ServicesOut{}, err
+	}
+	out := ServicesOut{Services: make([]ServiceOut, 0, len(rows))}
+	for _, r := range rows {
+		out.Services = append(out.Services, d.outWith(r, mounts[r.id]))
+	}
+	return out, nil
+}
+
+func (d *svcDeps) listRows(ctx context.Context) ([]svcRow, error) {
+	rs, err := d.DB.R.QueryContext(ctx, `SELECT `+serviceCols+serviceFrom+` ORDER BY p.name, s.name`)
+	if err != nil {
+		return nil, err
+	}
 	defer rs.Close()
-	out := ServicesOut{Services: []ServiceOut{}}
+	var rows []svcRow
 	for rs.Next() {
 		r, err := scanService(rs)
 		if err != nil {
-			return ServicesOut{}, err
+			return nil, err
 		}
-		out.Services = append(out.Services, d.out(ctx, r))
+		rows = append(rows, r)
 	}
-	return out, rs.Err()
+	return rows, rs.Err()
 }
 
 // ---- writing ----
@@ -965,7 +1004,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		return ServiceChangeOut{}, err
 	}
 	applied, notice := d.outcome(in.PublicPort != nil, row.publicPort, routeErr)
-	out := ServiceChangeOut{Service: d.out(ctx, row), Applied: applied, Notice: notice}
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	out := ServiceChangeOut{Service: so, Applied: applied, Notice: notice}
 	if in.Deploy {
 		q, err := d.queueDeploy(ctx, c, row, row.imageRef)
 		if err != nil {
@@ -1067,7 +1110,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: d.out(ctx, row), Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
 }
 
 func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceChangeOut, error) {
@@ -1092,7 +1139,11 @@ func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceCha
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: d.out(ctx, row), Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
 }
 
 // ensureBound bounds the lazy boot an action may run: a hung Docker must not
@@ -1160,7 +1211,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 	}
 	if !want.Valid && !cur.publicPort.Valid {
 		// Clearing a port that is not set: nothing to write and no route involved.
-		return ServiceChangeOut{Service: d.out(ctx, cur), Applied: true}, nil
+		so, oerr := d.out(ctx, cur)
+		if oerr != nil {
+			return ServiceChangeOut{}, oerr
+		}
+		return ServiceChangeOut{Service: so, Applied: true}, nil
 	}
 	if d.NoProxy {
 		// Clearing a port with no proxy: only the setting changes, no route exists.
@@ -1168,7 +1223,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 			return ServiceChangeOut{}, err
 		}
 		row, err := d.loadID(ctx, cur.id)
-		return ServiceChangeOut{Service: d.out(ctx, row), Applied: true}, err
+		so, oerr := d.out(ctx, row)
+		if oerr != nil {
+			return ServiceChangeOut{}, oerr
+		}
+		return ServiceChangeOut{Service: so, Applied: true}, err
 	}
 	d.ensureRoutes(ctx)
 	var routeErr error
@@ -1188,7 +1247,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 		return ServiceChangeOut{}, err
 	}
 	applied, notice := d.outcome(true, row.publicPort, routeErr)
-	return ServiceChangeOut{Service: d.out(ctx, row), Applied: applied, Notice: notice}, nil
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: applied, Notice: notice}, nil
 }
 
 // writePort is the DB write that ApplyRoutes runs as its mutate function: it
@@ -1219,7 +1282,11 @@ func (d *svcDeps) retryPort(ctx context.Context, in ServiceRefIn) (ServiceChange
 	d.ensureRoutes(ctx)
 	routeErr := d.Routes.Refresh(ctx)
 	applied, notice := d.outcome(true, cur.publicPort, routeErr)
-	return ServiceChangeOut{Service: d.out(ctx, cur), Applied: applied, Notice: notice}, nil
+	so, oerr := d.out(ctx, cur)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: applied, Notice: notice}, nil
 }
 
 // ---- exposure ----

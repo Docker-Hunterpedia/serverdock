@@ -245,10 +245,7 @@ func (r *RegistryResolver) ForPull(ctx context.Context, ref string) (string, err
 	if err != nil {
 		return "", &RegistryError{Msg: "the image reference is not valid"}
 	}
-	key := strings.ToLower(pr.Host)
-	if policy.IsHubHost(pr.Host) {
-		key = policy.HubKey
-	}
+	key := policy.RegistryKeyOfRef(pr)
 	var user sql.NullString
 	var ct []byte
 	var allow int

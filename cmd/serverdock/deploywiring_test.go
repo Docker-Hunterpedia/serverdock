@@ -28,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -45,6 +46,10 @@ type fakeEngine struct {
 	listFails atomic.Bool
 	// netsFail makes GET /networks answer 500 (the subnet cannot be chosen yet).
 	netsFail atomic.Bool
+	// pullMsg, when set, is the message of the 500 a POST /images/create answers with;
+	// pulls counts those requests.
+	pullMsg atomic.Value
+	pulls   atomic.Int32
 }
 
 func startFakeEngine(t *testing.T, networks string) (string, *fakeEngine) {
@@ -122,6 +127,13 @@ func startFakeEngine(t *testing.T, networks string) (string, *fakeEngine) {
 				return
 			}
 			io.WriteString(w, nets)
+		case r.Method == "GET" && path == "info":
+			io.WriteString(w, `{"DockerRootDir":"/nonexistent-sd-test-root","MemTotal":1073741824,"NCPU":1,"ServerVersion":"25.0.3"}`)
+		case r.Method == "POST" && strings.HasPrefix(path, "images/create"):
+			fe.pulls.Add(1)
+			msg, _ := fe.pullMsg.Load().(string)
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"message": msg})
 		case r.Method == "GET" && path == "version":
 			io.WriteString(w, `{"Version":"25.0.3","ApiVersion":"1.45"}`)
 		default:
@@ -760,4 +772,66 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// The redaction and the registry hooks are the server's own: deleting one from the
+// wiring must fail this test. A real deploy through the real server whose pull is refused
+// with the app's secret in Docker's message ends with "[redacted]" in the deploy's reason
+// and in jobs.error; and an image on an unknown host that is a private address is refused
+// by the registry check, with a policy failure and no request to Docker.
+func TestServerRedactsAndChecksRegistriesInARealDeploy(t *testing.T) {
+	const secret = "WIRED-SECRET-token-31337"
+	sock, fe := startFakeEngine(t, `[]`)
+	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t), DockerSocket: sock, Proxy: true,
+		Listen: testbinFree(t), HTTPSListen: testbinFree(t), AppSubnet: "10.78.0.0/24"})
+	defer stop()
+	waitFor(t, "the boot", func() bool { return indexOf(fe.sawPaths(), "GET /containers/json") >= 0 })
+	if err := addrs.booter.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	seedSession(t, addrs, "sess-w")
+	// A job runs as its user again at run time: the user needs a password and a confirmed authenticator.
+	if _, err := addrs.db.W.Exec(`UPDATE users SET password_hash = 'x', totp_confirmed_at = 1, password_changed_at = 1 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	call := func(name string, in any) (actions.Result, error) {
+		raw, _ := json.Marshal(in)
+		return addrs.reg.Invoke(context.Background(), sessionActor("sess-w"), name, raw, actions.Options{})
+	}
+	if _, err := call("services.create", map[string]any{"project": "p", "name": "web", "image_ref": "nginx:1",
+		"env": []map[string]any{{"name": "TOKEN", "value": secret, "secret": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	fe.pullMsg.Store("unauthorized: authentication required, token " + secret + " was refused")
+	res, err := call("services.deploy", map[string]any{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := res.Out.(deploy.DeployOut).Job
+	waitFor(t, "the deploy to end", func() bool { s := jobState(t, addrs, job); return s == jobs.StateFailed || s == jobs.StateSucceeded })
+	var reason, code, jerr string
+	if err := addrs.db.R.QueryRow(`SELECT COALESCE(d.reason, ''), COALESCE(d.reason_code, ''), COALESCE(j.error, '') FROM deploys d JOIN jobs j ON j.id = d.job_id WHERE j.id = ?`, job).Scan(&reason, &code, &jerr); err != nil {
+		t.Fatal(err)
+	}
+	if code != "pull_failed" || fe.pulls.Load() != 1 {
+		t.Fatalf("the deploy did not fail the way the test needs: %q %q (%d pulls)", code, reason, fe.pulls.Load())
+	}
+	for what, text := range map[string]string{"the reason": reason, "jobs.error": jerr} {
+		if strings.Contains(text, secret) || strings.Contains(text, "WIRED-SECRET") || !strings.Contains(text, "[redacted]") {
+			t.Errorf("%s is not redacted: %q", what, text)
+		}
+	}
+	// An unknown registry on a private address: refused before any request to Docker.
+	res, err = call("services.create", map[string]any{"project": "p", "name": "lan", "image_ref": "10.9.9.9:5000/app:1", "deploy": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job = res.Out.(deploy.ServiceChangeOut).Deploy.Job
+	waitFor(t, "the second deploy to end", func() bool { s := jobState(t, addrs, job); return s == jobs.StateFailed || s == jobs.StateSucceeded })
+	if err := addrs.db.R.QueryRow(`SELECT COALESCE(d.reason, ''), COALESCE(d.reason_code, '') FROM deploys d WHERE d.job_id = ?`, job).Scan(&reason, &code); err != nil {
+		t.Fatal(err)
+	}
+	if code != "policy" || !strings.Contains(reason, "allow_private") || fe.pulls.Load() != 1 {
+		t.Errorf("the private registry: %q %q (%d pulls)", code, reason, fe.pulls.Load())
+	}
 }

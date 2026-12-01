@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -285,7 +286,7 @@ func TestWriteTokenRollbackToAnotherEnvVersionNeedsAdmin(t *testing.T) {
 	}
 	// The rule is checked in the enqueue transaction: an env_set that lands after the
 	// request read the service, before its enqueue, is seen. (Simulated through the
-	// check the transaction runs.)
+	// check the transaction runs; TestEnqueueTransactionRechecksWhatTheRequestRead, a testhooks test, does it for real.)
 	if _, err := c.invoke(adminTok, "services.rollback", m{"service": "p/web", "to": 1}); err != nil {
 		t.Errorf("admin token: %v", err)
 	}
@@ -446,7 +447,7 @@ func TestSnapshotWithMountsIsRefusedUntilStorageIsRunByTheRunner(t *testing.T) {
 	})
 	c.sched.OpenGate()
 	c.wait(job)
-	if r := c.row(d); r.status != StatusFailed || r.code != CodeNotSupported || c.ops.count("create") != 0 {
+	if r := c.row(d); r.status != StatusFailed || r.code != CodeNotSupported || c.ops.count("create") != 0 || c.ops.count("pull") != 0 {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -634,4 +635,64 @@ func TestEnqueueRefusesAConfigurationThatChangedUnderIt(t *testing.T) {
 	if err := check(false); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "lost with the master key") {
 		t.Errorf("lost: %v", err)
 	}
+}
+
+// services.list never holds a reader connection while it asks for another: the pool has
+// two, and a cursor held across a nested query deadlocked two concurrent lists (and then
+// every reader). Two concurrent lists, and a list while another cursor is open, finish.
+func TestServicesListNeverNeedsASecondReaderWhileItsCursorIsOpen(t *testing.T) {
+	c := newCfgRig(t)
+	for i := 0; i < 5; i++ {
+		c.service(fmt.Sprintf("extra%d", i))
+	}
+	c.addVolume("data", "/data", false)
+	list := func(ctx context.Context) error {
+		_, err := callAsCtx[ServicesOut](ctx, c.svcRig(), adminActor(), "services.list", m{})
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() { errs <- list(ctx) }()
+	}
+	for i := 0; i < 8; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent lists: %v", err)
+		}
+	}
+	// One reader connection is taken by a cursor that stays open: a list still finishes.
+	rows, err := c.st.R.QueryContext(ctx, `SELECT id FROM services`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	rows.Next()
+	if err := list(ctx); err != nil {
+		t.Fatalf("a list beside an open cursor: %v", err)
+	}
+	// The data it returns is the same as get's, mounts included.
+	out, err := callAsCtx[ServicesOut](ctx, c.svcRig(), adminActor(), "services.list", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range out.Services {
+		if s.Service == "p/web" && s.EffectiveStrategy == "stop_first" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("list lost the effective strategy: %+v", out.Services)
+	}
+}
+
+func callAsCtx[T any](ctx context.Context, g *svcRig, a actions.Actor, name string, in any) (T, error) {
+	raw, _ := json.Marshal(in)
+	res, err := g.reg.Invoke(ctx, a, name, raw, actions.Options{})
+	var out T
+	if res.Out != nil {
+		out = res.Out.(T)
+	}
+	return out, err
 }

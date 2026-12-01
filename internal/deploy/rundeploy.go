@@ -339,6 +339,12 @@ func (rn *run) execute(ctx context.Context) *failure {
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
 
+	if len(rn.snap.Mounts) > 0 {
+		// Volumes and bind mounts are run from the snapshot by a later step; a snapshot
+		// that records some is refused rather than started without them, and before an
+		// image is pulled for it.
+		return &failure{code: CodeNotSupported, msg: "this deploy records storage mounts, which this version of ServerDock cannot run yet"}
+	}
 	pausePoint("pull:before")
 	if f := rn.pull(sctx); f != nil {
 		return f
@@ -778,11 +784,6 @@ func (rn *run) check(ctx context.Context) *failure {
 	if f != nil {
 		return f
 	}
-	if len(rn.snap.Mounts) > 0 {
-		// Volumes and bind mounts are run from the snapshot by a later step; a snapshot
-		// that records some is refused rather than started without them.
-		return &failure{code: CodeNotSupported, msg: "this deploy records storage mounts, which this version of ServerDock cannot run yet"}
-	}
 
 	// The address, under the allocator's lock, from a fresh container_list plus the DB.
 	addr, f := rn.allocate(ctx)
@@ -814,8 +815,14 @@ func (rn *run) check(ctx context.Context) *failure {
 // ?, and its AAD names both), or one that cannot be opened. No error carries a value
 // or a cause.
 func (rn *run) loadEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
+	// One query: the service's env_lost flag and, joined, the version the snapshot names
+	// (only when it is this service's: id = ? AND service_id = ?).
 	var lost int
-	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT env_lost FROM services WHERE id = ?`, rn.svc.id).Scan(&lost); err != nil {
+	var version sql.NullInt64
+	var ct []byte
+	err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT s.env_lost, v.version, v.ciphertext FROM services s
+		LEFT JOIN service_env_versions v ON v.id = ? AND v.service_id = s.id WHERE s.id = ?`, rn.snap.EnvVersionID, rn.svc.id).Scan(&lost, &version, &ct)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, rn.ctxFailure(ctx)
 		}
@@ -827,13 +834,11 @@ func (rn *run) loadEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
 	if rn.snap.EnvVersionID == 0 {
 		return nil, nil
 	}
-	_, doc, err := openEnvVersion(ctx, rn.r.cfg.DB.R, rn.r.cfg.Box, rn.svc.id, rn.snap.EnvVersionID)
-	switch {
-	case errors.Is(err, errEnvGone):
+	if !version.Valid {
 		return nil, &failure{code: CodeEnvGone, msg: "the variables this deploy was queued with no longer exist; save them again or deploy again"}
-	case err != nil && ctx.Err() != nil:
-		return nil, rn.ctxFailure(ctx)
-	case err != nil:
+	}
+	doc, err := decodeEnvVersion(rn.r.cfg.Box, rn.svc.id, int(version.Int64), ct)
+	if err != nil {
 		return nil, &failure{code: CodeEnvUnreadable, msg: "the variables cannot be read right now (the master key or the stored version)"}
 	}
 	env := make([]policy.EnvVar, len(doc.Vars))

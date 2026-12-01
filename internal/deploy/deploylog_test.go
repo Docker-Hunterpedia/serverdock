@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1146,6 +1147,32 @@ func TestDeployLogReadsAreCappedAtTwoAtOnce(t *testing.T) {
 	if _, _, err := g.dl.readUnredacted(g.svc, d); err != nil {
 		t.Errorf("after the slots were free: %v", err)
 	}
+}
+
+// A read that is refused as busy has gathered no secret: the slot is taken first.
+func TestBusyLogReadNeverCallsSecrets(t *testing.T) {
+	g := newLogRig(t)
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.set("c1", "x")
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { calls.Add(1); return redact.ForSecrets(), nil }
+	if !g.dl.acquire() || !g.dl.acquire() {
+		t.Fatal("two slots were not free")
+	}
+	if _, _, err := g.dl.ReadRedacted(context.Background(), g.svc, d); !errors.Is(err, ErrLogBusy) {
+		t.Fatalf("a third read: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Errorf("a read refused as busy gathered secrets (%d calls)", calls.Load())
+	}
+	g.dl.release()
+	if _, _, err := g.dl.ReadRedacted(context.Background(), g.svc, d); err != nil || calls.Load() != 1 {
+		t.Errorf("a read with a free slot: %v, %d calls", err, calls.Load())
+	}
+	g.dl.release()
 }
 
 // A read of a large log allocates about three times its size, not seven.

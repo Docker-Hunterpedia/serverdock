@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"log/slog"
 	"math/rand/v2"
 	"strconv"
@@ -81,7 +82,10 @@ type ReconcilerConfig struct {
 	// errors (*Secrets.ForService); nil keeps the M3a behaviour. The log an action keeps
 	// is redacted by KeepLog (*DeployLogs.Keep) with its own hook.
 	ServiceSecrets ServiceSecretsFunc
-	Log            *slog.Logger
+	// Box is the master key; with it set ServiceSecrets is required (NewReconciler
+	// panics otherwise), so a wiring that forgets the redactor cannot start.
+	Box *secretbox.Box
+	Log *slog.Logger
 
 	// Tunables (zero means the default; tests shorten them).
 	BackoffMin time.Duration // 1 s
@@ -121,6 +125,9 @@ type Reconciler struct {
 func NewReconciler(cfg ReconcilerConfig) *Reconciler {
 	if cfg.DB == nil || cfg.Ops == nil || cfg.Routes == nil || cfg.Locks == nil || cfg.Act == nil {
 		panic("deploy: NewReconciler needs DB, Ops, Routes, Locks and Act")
+	}
+	if cfg.Box != nil && cfg.ServiceSecrets == nil {
+		panic("deploy: NewReconciler with a Box needs ServiceSecrets")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)

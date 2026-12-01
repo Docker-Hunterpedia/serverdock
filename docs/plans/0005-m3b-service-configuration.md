@@ -641,6 +641,25 @@ Verdicts on `75d0026`: `reviewer` and `security` REVISE. Each reproduced real le
 ### Reviews required for steps 6 and 7
 `reviewer`, `security` (required), `systems` (required for step 7; step 6 `systems` too), `footprint` (the `deploys.log` peak). Not required: `accessibility` (no UI).
 
+## Revision 7, review fixes
+
+`systems` and `security` returned REVISE on `5afd9bd`.
+
+| # | Item | Done |
+|---|---|---|
+| S1 | **`services.list` deadlocked the reader pool** (two connections): it kept its cursor open and `out` ran `loadFrozen` for each row. | `serviceCols` carries `env_version_id` and the joined version number, `frozen` is built from the row (`frozenOf`), and the mounts of every service are read in ONE query (`loadAllMounts`) after the list's cursor is closed. `get` reads its one service's mounts (`loadMounts`). `out` returns its error. `TestServicesListNeverNeedsASecondReaderWhileItsCursorIsOpen`: eight concurrent lists, and a list while another cursor is open. |
+| SEC1 | **The redaction and registry hooks failed open, and their wiring was untested.** | `NewRunner` panics when `Box` is set and `Secrets`, `ServiceSecrets` or `Registries` is nil; `NewReconciler` (new `Box` field) when `ServiceSecrets` is nil (`TestRunnerAndReconcilerRefuseAKeyWithoutTheirHooks`). The fake engine of `cmd/serverdock` answers `/info` and `images/create`; `TestServerRedactsAndChecksRegistriesInARealDeploy` runs a real deploy through the real server whose pull is refused with the app's secret in Docker's message (the deploy's reason and `jobs.error` show `[redacted]`, one attempt), and an image on an unknown private address (a `policy` failure naming `allow_private`, no request to Docker). `DeployLogs.Secrets` is covered by the read test of Revision 7 (no hook is a 503). |
+| 1 | Log-read slot taken too late. | `read` takes the slot, then gathers the secrets; `TestBusyLogReadNeverCallsSecrets`. |
+| 2 | `Facts` hand-off (`Info` and `DataRoot` as wrappers over `Facts`). | **Moved to step 10**, which reads host facts for `set_resources` and the engine checks. |
+| 3 | Re-checks with no test. | A `testhooks` seam (`seam("enqueue")`, between the request's read and its enqueue transaction) and `TestEnqueueTransactionRechecksWhatTheRequestRead` (deploy, redeploy, rollback; lost; the write token's env rule after an `env_set`). Removing `tokenRules(..., cur.envID)` from the transaction fails it. CI runs the deploy package with `-tags testhooks`. |
+| 4 | `loadEnv` ran two queries. | One: `services.env_lost` LEFT JOIN the version (`id = ? AND service_id = s.id`). |
+| 5 | The mounts check came after the pull. | It is the first thing the run does (`TestSnapshotWithMountsIsRefused...` asserts no pull). |
+| 6 | The registry key was computed in three places. | `policy.RegistryKeyOfRef`; `registries.set`, the resolver and `Secrets` call it; `Secrets` still also reads the legacy Hub names. |
+| 7 | Retry count not asserted. | `TestPrivateRegistryDeployWithAuth` asserts the wrong password is not retryable and `jobs.attempt` is 1. |
+| 8 | A sub-case never failed. | The "hook that fails" cases are a hook returning `ErrSecretsUnavailable` and the real `Secrets` with the wrong key, both with a log file present (503), and without one ("no log"). |
+| 9 | Plan text. | The fuzzers also ran a full 300 s each in the review, with no failure. The `ae6c6d1` merge commit has trailers; only a stray `# Conflicts` block is in it, left as is (PR #15 is squash-merged). The `deploys.log` budget row and the step 15 `docs/security.md` list are updated. |
+| 10 | Rulings. | `registries.set` keeps the 503 on a lookup failure. Mounts are refused until step 8. The `services.list` mounts query is folded into one (S1). |
+
 ## Entry gate
 
 1. **M3a is merged** (PR #6) with its CI bench numbers recorded.
@@ -1270,7 +1289,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
 | **S4** | 46.5 MB | **≈ 46.5–46.8 MB** | 46.7 (tripwire 50), judged by full-run median plus cause | file-backed pages of new `dockerapi` code |
 | Idle CPU | 0.00 % | 0.00 % | < 1 % / < 0.5 % | none |
 | Peak per deploy job (cached image) | +0.3 MB (S7) | + ≤ 2 MB per job, **≤ 4 MB with 2 workers** | ≤ 5 MB | env (≤ 200 KiB per job), redactor hold-back (< 4 KiB per stream), `Info` |
-| **`deploys.log` read**, 1 MiB log, 100 secrets × 5 forms | ≈ 3.1 × log | measured in step 7; ≈ 3.5 MiB per read, **≤ 7 MiB with the 2-read cap** (the existing M3a limiter `MaxLogReads` in `internal/deploy/deploylog.go`, a 2-slot channel with no goroutine; step 7 keeps it in front of the redaction pass and tests that a third concurrent read waits or is refused) | report | one extra pass |
+| **`deploys.log` read**, 1 MiB log, 100 secrets × 5 forms | ≈ 3.1 × log | measured in step 7 (Revision 7): **≈ 5 / 6.5 / 9 MiB per read** (ordinary text / PEM-heavy / invalid bytes), **≈ 10 / 13 / 18 MiB with the 2-read cap**, transient; no streaming redaction (`reviewer`, `systems` and `security` accept it). The slot is taken before any secret is gathered (the existing M3a limiter `MaxLogReads` in `internal/deploy/deploylog.go`, a 2-slot channel with no goroutine; step 7 keeps it in front of the redaction pass and tests that a third concurrent read waits or is refused) | report | one extra pass |
 | **S10 cold pull** | — | step 15 | at 60 s: RSS within **+2 MB** of idle; goroutines equal; `HeapInuse` within 1 MB; peak and VmHWM reported | pull parsing |
 | **S11 leak loop** | — | step 15 | after 200 redeploys: RSS within **+2 MB** of the warm baseline; empty goroutine-dump diff; `HeapInuse` within 1 MB | — |
 | Binary (gzip) | 20.0 MB | ≈ 20.3 MB | ≤ 40 MB | code |
@@ -1591,6 +1610,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
         - the A5 bind row;
         - the accepted risks: limits off by default and no disk quota; narrowed deploy logs; Docker env in clear; the bind swap window and its actor; registry leftovers; project-network reach; B1's early resolution; admin reads every secret;
         - N13, now with its warning;
+        - **from Revision 7 review:** read-time redaction does not cover env versions that were pruned (kept logs rely on the write-time exact-match redaction); and the agent's 512-byte cut of `OpError.Msg` is an accepted limit;
         - **from step 5 (round 2):** the accepted risk that kept deploy-log files (mode 0600) are sensitive in backups, and that a control-character copy of a secret stays on disk (a prefix can show on read when it straddles the cap);
         - the unattended list, adding `reconciler.remove_network`;
         - the plan 0012 hand-off for MCP;

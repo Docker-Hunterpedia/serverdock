@@ -581,14 +581,18 @@ func (l *DeployLogs) ReadRedacted(ctx context.Context, service, deploy int64) (s
 	if l.Secrets == nil {
 		return "", false, ErrSecretsUnavailable
 	}
-	rd, err := l.Secrets(ctx, deploy)
-	if err != nil {
-		return "", false, ErrSecretsUnavailable
-	}
-	return l.read(service, deploy, rd)
+	// The secrets are gathered INSIDE the read's slot: a read that would be refused as
+	// busy must not have decrypted anything first.
+	return l.read(service, deploy, func() (*redact.Redactor, error) {
+		rd, err := l.Secrets(ctx, deploy)
+		if err != nil {
+			return nil, ErrSecretsUnavailable
+		}
+		return rd, nil
+	})
 }
 
-func (l *DeployLogs) read(service, deploy int64, rd *redact.Redactor) (text string, truncated bool, err error) {
+func (l *DeployLogs) read(service, deploy int64, getRD func() (*redact.Redactor, error)) (text string, truncated bool, err error) {
 	if l == nil || l.Root == "" {
 		return "", false, ErrNoLog
 	}
@@ -600,6 +604,12 @@ func (l *DeployLogs) read(service, deploy int64, rd *redact.Redactor) (text stri
 		return "", false, ErrLogBusy
 	}
 	defer l.release()
+	var rd *redact.Redactor
+	if getRD != nil {
+		if rd, err = getRD(); err != nil {
+			return "", false, err
+		}
+	}
 	if !plainDirs(l.Root, filepath.Dir(p)) {
 		return "", false, ErrNoLog
 	}

@@ -363,14 +363,14 @@ func TestCleanRedactCutNeverCutsTheTailBeforeRedaction(t *testing.T) {
 	_ = time.Second
 }
 
-// A deploy that has no log file is told "no log", not "cannot be shown safely", even when
-// its record cannot be read for secrets (a snapshot that does not parse) or no hook is
-// set: there is nothing to hide, and the 503 is for a log that exists.
+// A deploy that has no log file is told "no log", not "cannot be shown safely", whatever
+// the secrets hook does (it fails, or is not set): there is nothing to hide. The 503 is
+// for a log that exists and cannot be redacted, which the second half pins.
 func TestDeployLogWithoutAFileSaysSoWhateverTheSecrets(t *testing.T) {
 	g := newLogRig(t)
-	addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2") // snapshot_json is '{}': Secrets.For cannot read it
-	s := &Secrets{DB: g.st, Box: testBox(t, 7)}
-	for name, hook := range map[string]SecretsFunc{"a hook that fails": s.For, "no hook": nil} {
+	addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	failing := func(context.Context, int64) (*redact.Redactor, error) { return nil, ErrSecretsUnavailable }
+	for name, hook := range map[string]SecretsFunc{"a hook that fails": failing, "no hook": nil} {
 		g.dl.Secrets = hook
 		out, err := g.invoke(rigWrite, "deploys.log", m{"service": "p/web", "number": 1})
 		if err != nil {
@@ -378,6 +378,23 @@ func TestDeployLogWithoutAFileSaysSoWhateverTheSecrets(t *testing.T) {
 		}
 		if o := out.(DeploysLogOut); o.Kept || o.Message == "" || o.Text != "" {
 			t.Errorf("%s: %+v", name, o)
+		}
+	}
+	// With a log file, the same hooks are a 503; and so is the real Secrets with the wrong
+	// key (the service has a secret it cannot open).
+	e := &cfgRig{rrig: g.rrig, box: testBox(t, 7)}
+	e.pointAt(e.envVersion(1, envDocVar{Name: "T", Value: "SOME-SECRET-value-1", Secret: true}))
+	d := addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3")
+	g.src.set("c1", "output\n")
+	g.dl.Secrets = noSecrets
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	for name, hook := range map[string]SecretsFunc{"a hook that fails": failing, "no hook": nil, "the wrong key": (&Secrets{DB: g.st, Box: testBox(t, 9)}).For} {
+		g.dl.Secrets = hook
+		_, err := g.invoke(rigWrite, "deploys.log", m{"service": "p/web", "number": 2})
+		if !errors.Is(err, actions.ErrUnavailable) || !strings.Contains(err.Error(), "cannot be shown safely") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

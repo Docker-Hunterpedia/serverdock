@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -84,6 +85,7 @@ func TestPrivateRegistryDeployWithAuth(t *testing.T) {
 		c.Box = box
 		c.Registries = &RegistryResolver{DB: c.DB, Box: box, AllowLoopback: true}
 		c.Secrets = (&Secrets{DB: c.DB, Box: box}).For
+		c.ServiceSecrets = (&Secrets{DB: c.DB, Box: box}).ForService
 		c.Policy = policy.Options{AllowLoopbackRegistry: true}
 	})
 	snap := Snapshot{V: 1, ImageRef: tag, Health: SnapHealth{Kind: "running", TimeoutS: 10, Passes: 2}, Strategy: "blue_green", DrainS: 10}
@@ -102,10 +104,16 @@ func TestPrivateRegistryDeployWithAuth(t *testing.T) {
 		t.Fatalf("no credential: %s %s %q (%v)", status, code, reason, runErr)
 	}
 	store(wrong)
-	d, _ = x.deploy(t, snap)
+	d, runErr = x.deploy(t, snap)
 	status, code, reason, _ = x.row(t, d)
 	if status != "failed" || code != CodePullFailed || strings.Contains(reason, wrong) || strings.Contains(reason, pass) {
 		t.Fatalf("wrong password: %s %s %q", status, code, reason)
+	}
+	// A wrong password is one failed login, not three: the failure is not retryable and the job ran once.
+	var attempt int
+	x.st.R.QueryRow(`SELECT attempt FROM jobs ORDER BY id DESC LIMIT 1`).Scan(&attempt)
+	if jobs.IsRetryable(runErr) || attempt != 1 {
+		t.Errorf("a wrong password was retried: retryable=%v, attempt %d", jobs.IsRetryable(runErr), attempt)
 	}
 	store(pass) // the credential is read at each pull: no restart, no queue
 	// Variables ride along (the agent's own check accepts what the runner built), and a

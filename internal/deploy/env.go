@@ -279,17 +279,27 @@ func openEnvVersion(ctx context.Context, q rowQuerier, box *secretbox.Box, servi
 	if err != nil {
 		return 0, envDoc{}, err
 	}
+	doc, err := decodeEnvVersion(box, service, version, ct)
+	return version, doc, err
+}
+
+// decodeEnvVersion opens one version's ciphertext (the AAD names the service and the
+// version number) and decodes its document.
+func decodeEnvVersion(box *secretbox.Box, service int64, version int, ct []byte) (envDoc, error) {
+	if box == nil {
+		return envDoc{}, errEnvUnreadable()
+	}
 	pt, err := box.Open(envAAD(service, version), ct)
 	if err != nil {
-		return 0, envDoc{}, errEnvUnreadable()
+		return envDoc{}, errEnvUnreadable()
 	}
 	var doc envDoc
 	dec := json.NewDecoder(bytes.NewReader(pt))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil || doc.V != envDocVersion {
-		return 0, envDoc{}, errEnvUnreadable()
+		return envDoc{}, errEnvUnreadable()
 	}
-	return version, doc, nil
+	return doc, nil
 }
 
 func (e *envActions) get(ctx context.Context, in ServiceRefIn) (EnvGetOut, error) {

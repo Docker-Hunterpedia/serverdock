@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
@@ -155,8 +154,11 @@ func (s *Secrets) registryPasswords(ctx context.Context, imageRef string) ([]str
 	if err != nil {
 		return nil, err
 	}
-	hosts := []string{strings.ToLower(ref.Host)}
-	if ref.Host == "" || contains(hubAliases, strings.ToLower(ref.Host)) {
+	// The key of the reference's registry; a Docker Hub image also reads the legacy
+	// names a row could have been stored under.
+	key := policy.RegistryKeyOfRef(ref)
+	hosts := []string{key}
+	if key == policy.HubKey {
 		hosts = hubAliases
 	}
 	var out []string
@@ -179,13 +181,4 @@ func (s *Secrets) registryPasswords(ctx context.Context, imageRef string) ([]str
 		out = append(out, string(pt))
 	}
 	return out, nil
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

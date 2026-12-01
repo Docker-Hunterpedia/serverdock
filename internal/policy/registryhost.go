@@ -42,10 +42,7 @@ func RegistryKey(host string) (string, error) {
 	if r.Host == "" || r.Path != "x" || r.Tag != "" || r.Digest != "" || r.Host != key {
 		return "", errors.New("that is not a registry host: it needs a dot, a port, or to be localhost")
 	}
-	if IsHubHost(key) {
-		return HubKey, nil
-	}
-	return key, nil
+	return RegistryKeyOfRef(r), nil
 }
 
 // RegistryHostName returns the host part of a registry key or reference host,
@@ -53,4 +50,16 @@ func RegistryKey(host string) (string, error) {
 func RegistryHostName(h string) (name string, ok bool) {
 	name, _, err := splitHost(h)
 	return name, err == nil && name != ""
+}
+
+// RegistryKeyOfRef is the key under which the credentials of the registry a parsed
+// reference names are stored: HubKey for Docker Hub (a reference with no host, or one
+// of its three names), otherwise the host lowercase, with its port as written. It is
+// the one place that decides it: registries.set, the pull's resolver and the redactor's
+// lookup all call it.
+func RegistryKeyOfRef(r Ref) string {
+	if IsHubHost(r.Host) {
+		return HubKey
+	}
+	return strings.ToLower(r.Host)
 }

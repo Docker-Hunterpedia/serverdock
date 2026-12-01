@@ -10,3 +10,7 @@ const hooksCompiled = false
 // pausePoint marks a stage boundary of a deploy (name is "<stage>:<before|after>").
 // In the default build it does nothing.
 func pausePoint(string) {}
+
+// seam is the testhooks build's window between a request's read of the service and
+// its enqueue transaction; here it does nothing.
+func seam(string) {}
