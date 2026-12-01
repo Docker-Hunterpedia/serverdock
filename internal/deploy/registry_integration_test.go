@@ -3,6 +3,7 @@
 package deploy
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +108,18 @@ func TestPrivateRegistryDeployWithAuth(t *testing.T) {
 		t.Fatalf("wrong password: %s %s %q", status, code, reason)
 	}
 	store(pass) // the credential is read at each pull: no restart, no queue
+	// Variables ride along (the agent's own check accepts what the runner built), and a
+	// limit and no-new-privileges too.
+	doc, _ := json.Marshal(envDoc{V: envDocVersion, Vars: []envDocVar{{Name: "PLAIN_ONE", Value: "plain-value-1"}, {Name: "TOKEN_ONE", Value: "SECRET-value-1234", Secret: true}}})
+	ct, err := box.Seal(envAAD(x.svc, 1), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, x.st, `INSERT INTO service_env_versions(service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (?, 1, ?, '[]', 'user', '1', 'x')`, x.svc, ct)
+	var vid int64
+	x.st.R.QueryRow(`SELECT id FROM service_env_versions WHERE service_id = ?`, x.svc).Scan(&vid)
+	snap.EnvVersion, snap.EnvVersionID, snap.MemoryMB, snap.CPUsMilli, snap.NoNewPrivileges = 1, vid, 128, 500, true
+	snap.V = SnapshotVersion
 	d, runErr = x.deploy(t, snap)
 	status, code, reason, _ = x.row(t, d)
 	if runErr != nil || status != "succeeded" {
@@ -114,6 +127,13 @@ func TestPrivateRegistryDeployWithAuth(t *testing.T) {
 	}
 	if n := x.containersOfDeploy(t, d); n != 1 {
 		t.Errorf("%d containers for the deploy", n)
+	}
+	cid := itDocker(t, "ps", "-aq", "--filter", "label="+policy.LabelDeploy+"="+strconv.FormatInt(d, 10))
+	inspect := itDocker(t, "inspect", "-f", "{{json .Config.Env}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{json .HostConfig.SecurityOpt}}", cid)
+	for _, want := range []string{"PLAIN_ONE=plain-value-1", "TOKEN_ONE=SECRET-value-1234", "SD_ENV=production", "SD_DEPLOY_ID=" + strconv.FormatInt(d, 10), "134217728 500000000", "no-new-privileges:true"} {
+		if !strings.Contains(inspect, want) {
+			t.Errorf("docker inspect lacks %q: %s", want, inspect)
+		}
 	}
 	for _, p := range []string{pass, wrong} {
 		if strings.Contains(reason, p) {
