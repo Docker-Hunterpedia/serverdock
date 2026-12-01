@@ -2117,3 +2117,9 @@ Review fixes (PR #29):
 - Roadmap chart: capped at `max-inline-size: 40rem`, centred, with `filter: brightness(0.92)` on the dark site (none in print). M3b reads "in progress, PR #15, not merged" (also added to `docs/roadmap.md`), Phase 0 reads "DONE (one review item moved to Phase 1)", and M7a no longer implies it is the early usable version alone ("M1 to M7a is the early usable version"). The Exit lines use 20 px for wider fallback fonts. The alt text is built from the SVG `<desc>`.
 - `docs/diagrams/make_roadmap.py` deleted (retired generator).
 - Launch checklist: D2 is PARTIAL, D3 states which hosts were checked, and the summary and notes were corrected.
+
+**Review fixes (round 2), PR #30:**
+
+- Bug found by the reviewer: the overflow observer was created in `onMount` only if the box existed then. A table that first renders with 0 rows (API tokens on a fresh install) was never observed, so after the first token the cue and `aria-describedby` stayed off; the same after rows went to 0 and back. The observer is now a Svelte `{@attach}` on `.table-wrap`, so it lives exactly as long as the box and disconnects when the box is destroyed. New e2e (`security.spec.ts`, API tokens, 768 px): 0 tokens, create the first, force the width, the cue shows and describes the group; then the list comes back empty (the box is gone), a real list returns, and the cue shows again.
+- `fixtures.ts` comments say the dropped first ArrowRight and the Alt+Tab need are seen in Playwright's macOS WebKit and not verified in Safari itself. `security.spec.ts` uses the `tab` helper in the dialog focus-trap test. The services focus-ring check now asserts at least 6 px of room left of the link.
+- **Open follow-up:** three e2e tests fail in macOS WebKit only, also on main: `deploy-detail-log.spec.ts` lines 99 and 139, and `deploy-detail-review.spec.ts` line 121. Linux CI is unaffected.

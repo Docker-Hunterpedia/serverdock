@@ -69,7 +69,7 @@ export const test = base.extend<Fixtures>({
 });
 export { expect };
 
-// Safari on macOS skips links and buttons when tabbing unless Option is held; Playwright's macOS
+// Seen in Playwright's macOS WebKit (not verified in Safari itself): Safari on macOS skips links and buttons when tabbing unless Option is held; Playwright's macOS
 // WebKit follows that. Linux WebKit (CI) and every other browser tab through them, so only
 // webkit-on-darwin presses Alt+Tab, which walks the same order. Use this for Tab-order tests.
 export const tab = (page: Page) =>
@@ -163,7 +163,8 @@ export async function expectKeyboardScrollableTable(page: Page, group: ReturnTyp
 	await expect(group.locator('xpath=preceding-sibling::p[1]'), `${what}: the cue shows while the table overflows`).toBeVisible();
 	await expect(group).toHaveAccessibleDescription(CUE);
 	await tabToElement(page, group, what);
-	// Scrolling is animated, and WebKit drops the first arrow key after a focus change: press until it moves.
+	// Scrolling is animated, and Playwright's WebKit drops the first arrow key after a focus change (seen there, unverified in
+	// Safari): press until it moves.
 	await expect
 		.poll(
 			async () => {

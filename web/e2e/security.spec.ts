@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { expect, expectKeyboardScrollableTable, expectNoAxeViolations, test } from './fixtures';
+import { expect, CUE, expectKeyboardScrollableTable, expectNoAxeViolations, tab, test } from './fixtures';
 import { PASSWORD, signInWithRecoveryCode, totp, type Admin, type TestServer } from './server';
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -124,7 +124,7 @@ test.describe('sessions', () => {
 		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused(); // default focus on Cancel
 		await expectNoAxeViolations(page, 'revoke session dialog');
 		// Focus is trapped inside the dialog.
-		for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+		for (let i = 0; i < 4; i++) await tab(page);
 		expect(await page.evaluate(() => !!document.activeElement?.closest('dialog'))).toBe(true);
 		await page.keyboard.press('Escape');
 		await expect(d).toBeHidden();
@@ -178,6 +178,38 @@ test.describe('sessions', () => {
 });
 
 test.describe('API tokens', () => {
+	test('the token table box gets its scroll cue when the first row appears, and again after the rows went to zero and back', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await signIn(page, server, admin);
+		await page.setViewportSize({ width: 768, height: 900 });
+		await openSecurity(page, server);
+		await expect(page.getByText('No API tokens yet.')).toBeVisible(); // 0 rows: no table, no box
+		const group = page.getByRole('group', { name: 'API tokens' });
+		await expect(group).toHaveCount(0);
+		const cue = group.locator('xpath=preceding-sibling::p[1]');
+		const widen = () => group.evaluate((w) => ((w.querySelector('table') as HTMLElement).style.minWidth = '1400px'));
+		await createToken(page, 'first');
+		await expect(group).toBeVisible();
+		await widen();
+		await expect(cue).toBeVisible();
+		await expect(group).toHaveAccessibleDescription(CUE);
+		// The list comes back empty: the box goes away; then a real list returns and the box is new.
+		await page.route('**/api/v1/actions/tokens.list', async (r) => {
+			const res = await r.fetch();
+			const body = await res.json();
+			body.data.tokens = [];
+			await r.fulfill({ response: res, json: body });
+		});
+		await createToken(page, 'second');
+		await expect(group).toHaveCount(0);
+		await page.unroute('**/api/v1/actions/tokens.list');
+		await createToken(page, 'third');
+		await expect(group).toBeVisible();
+		await widen();
+		await expect(cue).toBeVisible();
+		await expect(group).toHaveAccessibleDescription(CUE);
+	});
+
 	test('create (shown once, copyable), use, revoke with a named confirmation, revoked stays listed', async ({ page, server, admin, context, browserName }) => {
 		if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		await signIn(page, server, admin);

@@ -106,11 +106,9 @@ test.describe('Services list screen states', () => {
 			// the left-edge focus ring of a row link is not clipped by the box
 			const link = group.locator('tbody th a').first();
 			await link.focus();
-			const [box, lb] = await Promise.all([group.boundingBox(), link.boundingBox()]);
 			await group.evaluate((w) => (w.scrollLeft = 0));
-			const lb0 = await link.boundingBox();
-			expect(lb0!.x - box!.x, 'room for the focus ring left of the link').toBeGreaterThanOrEqual(6);
-			expect(lb).not.toBeNull();
+			const [box, lb] = await Promise.all([group.boundingBox(), link.boundingBox()]);
+			expect(lb!.x - box!.x, 'room for the focus ring left of the link').toBeGreaterThanOrEqual(6);
 		}
 		// wide enough for the table: no cue
 		await page.setViewportSize({ width: 1280, height: 900 });

@@ -3,7 +3,6 @@
 	// the same rows as stacked cards (each card a list of labelled values). Both are
 	// in the DOM; CSS shows one, so each is exposed with the right semantics.
 	import type { Snippet } from 'svelte';
-	import { onMount } from 'svelte';
 
 	type Column = { key: string; label: string };
 	type Props = {
@@ -24,20 +23,23 @@
 
 	// The table scrolls inside its own box when it is wider than the content area (the width depends on the system
 	// font). The cue shows only while that is true; it is text, so forced colours cannot remove it.
-	let wrap = $state<HTMLDivElement>();
 	let overflows = $state(false);
-	onMount(() => {
-		if (!wrap) return;
+	// An attachment, so the observer lives exactly as long as the box: the box is not rendered while there are no rows
+	// (a fresh install has no tokens), and a mount-time observer would never see it appear or watch a replaced one.
+	function watchOverflow(box: HTMLDivElement) {
 		const measure = () => {
-			if (wrap) overflows = wrap.scrollWidth > wrap.clientWidth + 1;
+			overflows = box.scrollWidth > box.clientWidth + 1;
 		};
 		measure();
 		const ro = new ResizeObserver(measure);
-		ro.observe(wrap);
-		const t = wrap.querySelector('table');
+		ro.observe(box);
+		const t = box.querySelector('table');
 		if (t) ro.observe(t);
-		return () => ro.disconnect();
-	});
+		return () => {
+			ro.disconnect();
+			overflows = false;
+		};
+	}
 </script>
 
 {#if rows.length === 0}
@@ -47,7 +49,7 @@
 	<!-- A focusable, named group: a keyboard user can scroll it with the arrow keys even when no cell holds a link
 	     (the Settings tables). role="group", not "region", so many tables do not each become a landmark. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="table-wrap" bind:this={wrap} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows ? cueId : undefined}>
+	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows ? cueId : undefined}>
 	<table>
 		<caption id={captionId}>{caption}</caption>
 		<thead>
