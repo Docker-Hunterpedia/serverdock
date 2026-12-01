@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented), review fixes in [round 1](#revision-6-review-fixes-round-1)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented), review fixes in [round 1](#revision-6-review-fixes-round-1) and [round 2](#revision-6-review-fixes-round-2)). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -531,6 +531,21 @@ Verdicts on `75d0026`: `reviewer` and `security` REVISE. Each reproduced real le
 ### Results (local)
 - `go build ./...`; `go vet ./...`, `-tags integration`, `-tags testhooks`; `go test -race -count=1 ./...`: all clean and ok (every package) after the fixes.
 - Mutations checked to fail the tests: `Close` in place of `CloseTruncated`; a nil Redactor in the header; `safeMsg` unredacted; redact before clean in `read()`; the truncation flag without the limit hit; redaction removed from `opText` and `safeMsg` (the real-run test).
+
+## Revision 6, review fixes (round 2)
+
+`security` APPROVE; `reviewer` REVISE (one leak, one test gap).
+
+| # | Item | Done |
+|---|---|---|
+| A | **`read()` cut the tail before redaction.** `CleanLogBytes(b, len(b))` turns each lone invalid byte (1 byte) into U+FFFD (3 bytes) and stops at its cap, so the tail was cut before the redactor saw it. | The cap is `3*len(b)`, which the clean cannot reach. `TestReadRedactedLoneInvalidBytesDoNotCutTheTailBeforeRedaction` (a short file, and one longer than the read's room, with invalid bytes before a secret at the end) asserts no prefix of the secret and the right `truncated` flag; setting the cap back to `len(b)` fails it. **The other callers are safe:** `cleanRedactCut` and `safeMsg` clean with `cleanWide` (1 MiB); their inputs are an agent message of at most 512 bytes, a header field or a stage line of about 1 KiB at most, and a failure message built from a few such pieces, so even tripled they stay far below the cap. |
+| B | **`TestSafeMsgRedactsAndFailsClosed` passed without `context.WithoutCancel`.** | The stub returns `ctx.Err()` under a cancelled context; removing `WithoutCancel` in `redactor()` now fails the test. |
+| C | **Plan text.** | Below. |
+
+### Limits and hand-offs recorded (from `security`)
+- **On-disk control-character copy (extends the limit in round 1, item 3).** At the Keep cut, `CloseTruncated` drops only the last (longest form - 1) bytes. If control characters make a copy of a secret longer than that, its leading part is written raw, and a prefix of it can show on read when the copy straddles the cap.
+- **Step 15 (`docs/security.md` accepted risks):** kept deploy-log files (mode 0600) are sensitive in backups, because redaction is exact-match only and a transformed copy of a secret stays on disk.
+- **Step 7 (footprint entry):** the `deploys.log` peak measurement includes a PEM-heavy case. Many secrets that share a long prefix make `scan` cost about forms x prefix x bytes.
 
 ## Entry gate
 
@@ -1340,7 +1355,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
      - **`TestWriteTokenRollbackToAnotherEnvVersionNeedsAdmin`**; `TestEnvLostRefusesDeployRedeployRollback`;
      - `TestPendingChangesComparesWithTheActiveSnapshot`; `TestContextVariablesAreSetAndCannotBeOverridden`; `TestCreateWithEnvIsOneTransaction`;
      - **`TestAppSecretsNeverLeakThroughDeployReads`**; `TestServicesCreateAuditRowsHoldNoEnvValues`; `TestDeployLogReadIsAudited`; `TestKeptLogOfAnOrphanIsRedacted`;
-     - measure the `deploys.log` peak (reported).
+     - measure the `deploys.log` peak (reported); **from step 5 (round 2):** include a PEM-heavy case (many secrets sharing a long prefix make `scan` cost about forms x prefix x bytes).
    - Reviewers: `reviewer`, `security` (required), `systems` (required), `footprint`.
 
 8. **Volumes.**
@@ -1482,6 +1497,7 @@ The env and registry actions are built in steps 5 and 6 but **registered on the 
         - the A5 bind row;
         - the accepted risks: limits off by default and no disk quota; narrowed deploy logs; Docker env in clear; the bind swap window and its actor; registry leftovers; project-network reach; B1's early resolution; admin reads every secret;
         - N13, now with its warning;
+        - **from step 5 (round 2):** the accepted risk that kept deploy-log files (mode 0600) are sensitive in backups, and that a control-character copy of a secret stays on disk (a prefix can show on read when it straddles the cap);
         - the unattended list, adding `reconciler.remove_network`;
         - the plan 0012 hand-off for MCP;
         - the close-out.

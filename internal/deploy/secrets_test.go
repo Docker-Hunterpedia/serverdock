@@ -318,7 +318,13 @@ func TestControlCharactersInASecretDoNotRebuildItAfterRedaction(t *testing.T) {
 
 func TestSafeMsgRedactsAndFailsClosed(t *testing.T) {
 	rd := redact.ForSecrets("SECRET-SENTINEL-in-a-msg")
-	rn := &run{r: &Runner{cfg: RunnerConfig{Secrets: func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }}}, stage: StagePull}
+	// The stub refuses to work under a cancelled context, as the real lookup would.
+	rn := &run{r: &Runner{cfg: RunnerConfig{Secrets: func(ctx context.Context, _ int64) (*redact.Redactor, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return rd, nil
+	}}}, stage: StagePull}
 	if got := rn.safeMsg(context.Background(), "boom SECRET-SENTINEL-in-a-msg boom"); got != "boom [redacted] boom" {
 		t.Errorf("safeMsg: %q", got)
 	}
@@ -434,4 +440,43 @@ func TestSecretsNeverReachTheDatabaseThroughARealFailingRun(t *testing.T) {
 	g.stop()
 	g.st.Close()
 	scan("closed", dbBytes(t, g.st.Dir))
+}
+
+func TestReadRedactedLoneInvalidBytesDoNotCutTheTailBeforeRedaction(t *testing.T) {
+	const secret = "SECRET-SENTINEL-in-a-big-log"
+	g := newLogRig(t)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return redact.ForSecrets(secret), nil }
+	write := func(n int, body string) int64 {
+		d := addDeploy(t, g.st, g.svc, n, "failed", "10.250.0."+strconv.Itoa(n+1))
+		dir := filepath.Join(g.root, strconv.FormatInt(g.svc, 10))
+		os.MkdirAll(dir, 0o700)
+		var gz bytes.Buffer
+		w := gzip.NewWriter(&gz)
+		w.Write([]byte(body))
+		w.Close()
+		if err := os.WriteFile(filepath.Join(dir, strconv.FormatInt(d, 10)+".log.gz"), gz.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	// Short file: the invalid bytes grow to 3 bytes each, which a cap of len(b) would cut off.
+	short := strings.Repeat("\xffa", 5) + strings.Repeat("y", 100) + secret
+	// A file longer than the read's room, the secret just inside it.
+	long := strings.Repeat("\xffa", 2000) + strings.Repeat("y", LogMaxBytes-4000) + secret + strings.Repeat("z", 5000)
+	for name, body := range map[string]string{"short": short, "long": long} {
+		d := write(len(name), body)
+		text, truncated, err := g.dl.ReadRedacted(context.Background(), g.svc, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, "SECRET-S") || strings.Contains(text, "in-a-big") {
+			t.Errorf("%s: a part of the secret is in the text: %q", name, text[max(len(text)-60, 0):])
+		}
+		if name == "short" && (truncated || !strings.HasSuffix(text, "[redacted]")) {
+			t.Errorf("short: truncated=%v tail %q", truncated, text[max(len(text)-30, 0):])
+		}
+		if name == "long" && !truncated {
+			t.Errorf("long: truncated must be true")
+		}
+	}
 }

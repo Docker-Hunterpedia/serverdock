@@ -621,7 +621,9 @@ func (l *DeployLogs) read(service, deploy int64, rd *redact.Redactor) (text stri
 		// Clean (wide cap), redact, then cut: the clean must not rebuild a secret and
 		// the cut must never fall inside one. The read hit its limit: more may exist.
 		hit := int64(len(b)) >= room
-		red := rd.String(agent.CleanLogBytes(b, len(b)))
+		// 3*len: each lone invalid byte becomes a 3-byte U+FFFD, so the clean can never reach its cap
+		// and cut the tail before the redaction sees it.
+		red := rd.String(agent.CleanLogBytes(b, 3*len(b)))
 		truncated = hit || len(red) > LogMaxBytes
 		return agent.CleanLogText(red, LogMaxBytes), truncated, nil
 	}
