@@ -69,6 +69,12 @@ export const test = base.extend<Fixtures>({
 });
 export { expect };
 
+// Safari on macOS skips links and buttons when tabbing unless Option is held; Playwright's macOS
+// WebKit follows that. Linux WebKit (CI) and every other browser tab through them, so only
+// webkit-on-darwin presses Alt+Tab, which walks the same order. Use this for Tab-order tests.
+export const tab = (page: Page) =>
+	page.keyboard.press(process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
+
 /** Counts the requests a page sends to /api/ from now on (the no-requests-while-idle tests). */
 export function countApiRequests(page: Page) {
 	const seen: string[] = [];
