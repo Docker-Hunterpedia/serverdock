@@ -164,7 +164,7 @@ const dockerRootTimeout = 5 * time.Second
 // every bind source ("no bind root is configured"). Docker's data root is read
 // from the daemon on each check (no cache, no timer); while it cannot be read
 // the check refuses.
-func bindSourceCheck(roots []string, dataDir, dockerSocket string, docker *dockerapi.Client) (func(string) error, error) {
+func bindSourceCheck(roots []string, dataDir, dockerSocket, controlSocket, debugSocket string, docker *dockerapi.Client) (func(string) error, error) {
 	execDir := ""
 	if exe, err := os.Executable(); err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
@@ -173,7 +173,7 @@ func bindSourceCheck(roots []string, dataDir, dockerSocket string, docker *docke
 		execDir = filepath.Dir(exe)
 	}
 	rules, err := policy.NewBindRules(policy.BindConfig{
-		Roots: roots, Data: dataDir, DockerSocket: dockerSocket, ExecDir: execDir,
+		Roots: roots, Data: dataDir, DockerSocket: dockerSocket, ControlSocket: controlSocket, DebugSocket: debugSocket, ExecDir: execDir,
 		InContainer: policy.RunningInContainer(policy.OSBindFS()),
 		UID:         uint32(os.Geteuid()), GID: uint32(os.Getegid()),
 		DockerRootDir: func() string {

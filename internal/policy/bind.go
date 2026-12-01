@@ -17,6 +17,9 @@ import (
 // BindStat is what the rules need to know about one directory.
 type BindStat struct {
 	IsDir    bool
+	// HasACL is true when the directory has a POSIX access ACL, which can grant
+	// access the mode bits do not show. Such a directory is refused.
+	HasACL   bool
 	Mode     fs.FileMode // permission bits (the low nine)
 	UID, GID uint32
 }
@@ -38,6 +41,11 @@ type BindConfig struct {
 	// Data is ServerDock's data directory, the Docker socket's path and the
 	// directory of the ServerDock binary: all denied. Empty ones are skipped.
 	Data, DockerSocket, ExecDir string
+	// ControlSocket and DebugSocket are the control plane's and the debug unix
+	// sockets (--control-socket, --debug-socket). They may lie outside Data; the
+	// directory of each is denied, since a container that could reach the control
+	// socket would skip Caddy and its trusted forwarded headers.
+	ControlSocket, DebugSocket string
 	// DockerRootDir returns Docker's data root from the daemon's info, or "" while
 	// it has not been read. While it is empty every bind source is refused: the
 	// denied set is never checked partially.
@@ -48,6 +56,10 @@ type BindConfig struct {
 	InContainer bool
 	// UID and GID are ServerDock's own user and group. A directory may be owned
 	// by root or by UID, and may be group-writable only by group 0 or GID.
+	// ServerDock's group must therefore be private to it: every member of GID can
+	// then write into a directory the rules accept. (Chosen over refusing every
+	// non-root group, which would also refuse the usual "own user, own group"
+	// layout of a non-root install.)
 	UID, GID uint32
 	// FS is the filesystem; nil means the real one.
 	FS BindFS
@@ -98,8 +110,10 @@ func NewBindRules(cfg BindConfig) (*BindRules, error) {
 			deny = append(deny, p)
 		}
 	}
-	if cfg.DockerSocket != "" {
-		deny = append(deny, path.Dir(cfg.DockerSocket))
+	for _, sock := range []string{cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket} {
+		if sock != "" {
+			deny = append(deny, path.Dir(sock))
+		}
 	}
 	for _, d := range deny {
 		r.denied = appendUnique(r.denied, r.resolveLoose(d))
@@ -113,6 +127,9 @@ func NewBindRules(cfg BindConfig) (*BindRules, error) {
 			return nil, fmt.Errorf("bind root %q: %w", shown(root), err)
 		}
 		if err := r.checkChain(real); err != nil {
+			return nil, fmt.Errorf("bind root %q: %w", shown(root), err)
+		}
+		if err := r.checkRootLeaf(real); err != nil {
 			return nil, fmt.Errorf("bind root %q: %w", shown(root), err)
 		}
 		r.roots = appendUnique(r.roots, real)
@@ -153,8 +170,21 @@ func (r *BindRules) CheckSource(real string) error {
 			return fmt.Errorf("bind root %q: %w", shown(root), err)
 		}
 	}
-	if !slices.ContainsFunc(r.roots, func(root string) bool { return within(real, root) }) {
+	i := slices.IndexFunc(r.roots, func(root string) bool { return within(real, root) })
+	if i < 0 {
 		return errors.New("the bind source is not under a bind root")
+	}
+	root := r.roots[i]
+	if real == root {
+		// A container with a writable bind could chmod its own mount root open and
+		// leave a setuid file or a device node there for host users. A directory the
+		// container cannot chmod must sit between host users and the contents.
+		return errors.New("the bind source may not be a bind root itself; use a directory inside it")
+	}
+	// The root is judged again on every check: it is the directory that keeps
+	// other host users out of everything below it.
+	if err := r.checkRootLeaf(root); err != nil {
+		return fmt.Errorf("bind root %q: %w", shown(root), err)
 	}
 	if err := r.againstDenied(real, denied); err != nil {
 		return err
@@ -241,6 +271,8 @@ func (r *BindRules) checkChain(p string) error {
 		}
 		leaf := cur == p
 		switch {
+		case st.HasACL:
+			return fmt.Errorf("%s has a POSIX ACL, which the mode rules cannot judge", shown(cur))
 		case st.UID != 0 && st.UID != r.uid:
 			return fmt.Errorf("%s is owned by another user than root or ServerDock's", shown(cur))
 		case leaf && st.Mode&0o007 != 0:
@@ -254,6 +286,23 @@ func (r *BindRules) checkChain(p string) error {
 			return nil
 		}
 	}
+}
+
+// checkRootLeaf is the strict rule for a bind root, run at start and on every
+// source check: no permission bits for "other", and group bits only for root's
+// group or ServerDock's own.
+func (r *BindRules) checkRootLeaf(root string) error {
+	st, err := r.fs.Stat(root)
+	if err != nil || !st.IsDir {
+		return fmt.Errorf("%s cannot be checked", shown(root))
+	}
+	switch {
+	case st.Mode&0o007 != 0:
+		return fmt.Errorf("%s has permission bits for other users (chmod o-rwx)", shown(root))
+	case st.Mode&0o070 != 0 && st.GID != 0 && st.GID != r.gid:
+		return fmt.Errorf("%s has group permission bits for a group that is neither root's nor ServerDock's", shown(root))
+	}
+	return nil
 }
 
 // within reports whether p is base or under it. Both are clean absolute paths.

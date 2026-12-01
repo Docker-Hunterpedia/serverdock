@@ -25,7 +25,11 @@ func (osBindFS) Stat(p string) (BindStat, error) {
 	if !ok {
 		return BindStat{}, errors.New("no owner information")
 	}
-	return BindStat{IsDir: fi.IsDir(), Mode: fi.Mode().Perm(), UID: st.Uid, GID: st.Gid}, nil
+	acl, err := hasAccessACL(p)
+	if err != nil {
+		return BindStat{}, err
+	}
+	return BindStat{IsDir: fi.IsDir(), Mode: fi.Mode().Perm(), UID: st.Uid, GID: st.Gid, HasACL: acl}, nil
 }
 
 // OSBindFS returns the real filesystem for BindConfig.FS and RunningInContainer.

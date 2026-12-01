@@ -454,7 +454,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// Bind mounts stay off until --bind-root exists (plan 0005 step 8): with no
 	// roots the hook refuses every source, and it is already the one the agent runs.
-	checkBind, err := bindSourceCheck(nil, cfg.Data, cfg.DockerSocket, docker)
+	checkBind, err := bindSourceCheck(nil, cfg.Data, cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket, docker)
 	if err != nil {
 		return err
 	}

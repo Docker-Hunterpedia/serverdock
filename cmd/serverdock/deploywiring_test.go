@@ -647,7 +647,7 @@ func TestBindSourceCheckIsPluggedAndRefusesWithoutRoots(t *testing.T) {
 	docker := dockerapi.New(sock)
 	defer docker.Close()
 	data := t.TempDir()
-	check, err := bindSourceCheck(nil, data, sock, docker)
+	check, err := bindSourceCheck(nil, data, sock, "", "", docker)
 	if err != nil || check == nil {
 		t.Fatalf("hook: %v %v", check != nil, err)
 	}
@@ -659,14 +659,14 @@ func TestBindSourceCheckIsPluggedAndRefusesWithoutRoots(t *testing.T) {
 	}
 	// A root is judged when the hook is built: DATA itself and a directory other
 	// users can write to are refused (the rules are in internal/policy).
-	if _, err := bindSourceCheck([]string{data}, data, sock, docker); err == nil {
+	if _, err := bindSourceCheck([]string{data}, data, sock, "", "", docker); err == nil {
 		t.Error("DATA accepted as a bind root")
 	}
 	open := t.TempDir()
 	if err := os.Chmod(open, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bindSourceCheck([]string{open}, data, sock, docker); err == nil {
+	if _, err := bindSourceCheck([]string{open}, data, sock, "", "", docker); err == nil {
 		t.Error("a world-writable bind root accepted")
 	}
 }

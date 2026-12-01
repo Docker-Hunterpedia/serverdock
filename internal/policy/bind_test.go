@@ -310,7 +310,9 @@ func TestBindRootOwnerAndModeRules(t *testing.T) {
 		{"0777", func(f *fakeFS) { f.dir("/srv/bind", 0o777, selfUID, selfGID) }, "/srv/bind", true},
 		{"group-write, a foreign group (root:staff 0775)", func(f *fakeFS) { f.dir("/srv/bind", 0o770, 0, 20) }, "/srv/bind", true},
 		{"group-write, a foreign group, own user", func(f *fakeFS) { f.dir("/srv/bind", 0o770, selfUID, 50) }, "/srv/bind", true},
-		{"group-read only by a foreign group", func(f *fakeFS) { f.dir("/srv/bind", 0o750, selfUID, 50) }, "/srv/bind", false},
+		{"root: group-read by a foreign group", func(f *fakeFS) { f.dir("/srv/bind", 0o750, selfUID, 50) }, "/srv/bind", true},
+		{"root: a POSIX ACL", func(f *fakeFS) { st := f.dirs["/srv/bind"]; st.HasACL = true; f.dirs["/srv/bind"] = st }, "/srv/bind", true},
+		{"ancestor with a POSIX ACL", func(f *fakeFS) { st := f.dirs["/srv"]; st.HasACL = true; f.dirs["/srv"] = st }, "/srv/bind", true},
 
 		// ancestors
 		{"ancestor writable by other", func(f *fakeFS) { f.dir("/srv", 0o757, 0, 0) }, "/srv/bind", true},
@@ -359,7 +361,11 @@ func TestBindRootOwnerAndModeRules(t *testing.T) {
 			f.dir("/srv/bind/mid", 0o770, selfUID, 50)
 			f.dir("/srv/bind/mid/app", 0o700, selfUID, selfGID)
 		}, "/srv/bind/mid/app", true},
-		{"the root itself as a source", func(f *fakeFS) {}, "/srv/bind", false},
+		{"the root itself as a source", func(f *fakeFS) {}, "/srv/bind", true},
+		{"the root opened to other users after start (a container's chmod)", func(f *fakeFS) { f.dir("/srv/bind", 0o755, selfUID, selfGID) }, "/srv/bind/app", true},
+		{"the root opened to a foreign group after start", func(f *fakeFS) { f.dir("/srv/bind", 0o750, selfUID, 50) }, "/srv/bind/app", true},
+		{"the root with a POSIX ACL after start", func(f *fakeFS) { st := f.dirs["/srv/bind"]; st.HasACL = true; f.dirs["/srv/bind"] = st }, "/srv/bind/app", true},
+		{"a source with a POSIX ACL", func(f *fakeFS) { st := f.dirs["/srv/bind/app"]; st.HasACL = true; f.dirs["/srv/bind/app"] = st }, "/srv/bind/app", true},
 		{"an ancestor swapped after the root was checked", func(f *fakeFS) {}, "/srv/bind/app", true},
 	} {
 		f := host()
@@ -413,7 +419,6 @@ func TestBindPathRules(t *testing.T) {
 	}
 	for name, p := range map[string]string{
 		"a source under a root":       "/srv/bind/app",
-		"the root itself":             "/srv/bind",
 		"a link inside the root":      "/srv/bind/inside",
 		"a source with the same name": "/srv/bind/data",
 	} {
@@ -543,4 +548,55 @@ func FuzzMountTarget(f *testing.F) {
 			t.Fatalf("the create check refused a valid target %q: %v", p, err)
 		}
 	})
+}
+
+func TestRootItselfIsRefusedAsASource(t *testing.T) {
+	r, err := NewBindRules(cfgFor(host(), "/srv/bind"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Resolve("/srv/bind"); err == nil {
+		t.Error("a bind root accepted as a source")
+	}
+	if err := r.CheckSource("/srv/bind"); err == nil {
+		t.Error("a bind root accepted by CheckSource")
+	}
+}
+
+// The control and debug sockets may lie outside DATA; a root that holds the
+// directory of either is refused.
+func TestBindRootRefusesTheControlAndDebugSocketDirectories(t *testing.T) {
+	f := host()
+	f.dir("/srv/bind/run", 0o700, selfUID, selfGID)
+	f.dir("/srv/bind/dbg", 0o700, selfUID, selfGID)
+	for name, mod := range map[string]func(*BindConfig){
+		"control socket": func(c *BindConfig) { c.ControlSocket = "/srv/bind/run/cp.sock" },
+		"debug socket":   func(c *BindConfig) { c.DebugSocket = "/srv/bind/dbg/debug.sock" },
+	} {
+		c := cfgFor(f, "/srv/bind")
+		mod(&c)
+		if _, err := NewBindRules(c); err == nil {
+			t.Errorf("%s: a root holding its directory was accepted", name)
+		}
+		// Sockets elsewhere do not matter, and the directory itself is never a source.
+		c = cfgFor(f, "/srv/bind")
+		c.ControlSocket, c.DebugSocket = "/var/lib/serverdock/run/cp.sock", "/var/lib/serverdock/d.sock"
+		if _, err := NewBindRules(c); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A root next to the socket directory is fine, but a source cannot be it.
+	c := cfgFor(f, "/srv/bind/app")
+	c.ControlSocket = "/srv/bind/run/cp.sock"
+	r, err := NewBindRules(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.dir("/srv/bind/app/sub", 0o700, selfUID, selfGID)
+	if err := r.CheckSource("/srv/bind/app/sub"); err != nil {
+		t.Error(err)
+	}
+	if err := r.CheckSource("/srv/bind/run"); err == nil {
+		t.Error("the control socket directory was accepted as a source")
+	}
 }
