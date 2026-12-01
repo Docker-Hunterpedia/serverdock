@@ -615,3 +615,13 @@ External facts used above (fetched or searched 2026-12-01):
 - RFC 6797 §8.1 (HSTS ignored over connections with certificate errors): https://www.rfc-editor.org/rfc/rfc6797#section-8.1
 
 Not confirmed from a source and therefore marked "verify at step 1": every Caddy and certmagic internal named in V1–V16 (`get_certificate` manager semantics, cache lookups, events, HTTP-01 handling with `automatic_https` disabled, staging-first retries for custom directories, linked modules).
+
+## Maintainer answers (2026-12-01)
+
+The maintainer accepted every recommended answer:
+- **QM4a-1:** HSTS on the panel domain is one year, without `includeSubDomains` or `preload`.
+- **QM4a-2:** before its first certificate, `http://<app domain>` shows the "being set up" page, never the app over plain HTTP.
+- **QM4a-3:** only browser page loads on the public IP redirect to the panel domain; loopback and `/api/` never redirect.
+- **QM4a-4:** a panel domain behind Cloudflare's proxy is warned against, not refused.
+
+Bring-your-own certificates per domain (D11, D12) are in scope by the maintainer's decision of the same day.
