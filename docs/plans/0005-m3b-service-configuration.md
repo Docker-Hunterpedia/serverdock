@@ -668,6 +668,7 @@ Still refused: `Binds`, `VolumesFrom`, `Tmpfs`, `OomKillDisable`, `OomScoreAdj`,
   - **is equal to, an ancestor of, or under any denied path**;
   - **has any "other" permission bit set**, and so does **every ancestor directory from `/` down to the root** (a writable ancestor lets its owner swap the root itself); the same holds for each bind **source**, checked at save and at the check stage;
   - **is owned by anyone other than root or ServerDock's user**, as is every ancestor;
+  - **has the group-write bit set, on the root and on every ancestor, unless the directory's group is root's or ServerDock's own** (step 4 must refuse it; for example `root:staff 0775` lets any `staff` member swap the directory); the same holds for each bind source;
   - **is given while ServerDock runs in a container** (`/.dockerenv` or `/run/.containerenv` exists).
 - **A bind source:**
   - is absolute and canonical, ≤ 255 bytes, **printable characters only**, with no `..`;
