@@ -1,0 +1,298 @@
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strings"
+)
+
+// Bind mount rules (plan 0005, "Policy: Bind mounts"). Bind mounts are off
+// until at least one bind root is configured. Everything here works on real
+// paths (after EvalSymlinks) and treats the host's filesystem through BindFS, so
+// tests can stand in owners and modes that a test process cannot create.
+
+// BindStat is what the rules need to know about one directory.
+type BindStat struct {
+	IsDir    bool
+	Mode     fs.FileMode // permission bits (the low nine)
+	UID, GID uint32
+}
+
+// BindFS is the host filesystem as the bind rules see it.
+type BindFS interface {
+	// EvalSymlinks returns the real path (filepath.EvalSymlinks).
+	EvalSymlinks(p string) (string, error)
+	// Stat describes p, following symlinks.
+	Stat(p string) (BindStat, error)
+	// Exists reports whether p exists.
+	Exists(p string) bool
+}
+
+// BindConfig is what NewBindRules needs.
+type BindConfig struct {
+	// Roots are the --bind-root directories. None means bind mounts are off.
+	Roots []string
+	// Data is ServerDock's data directory, the Docker socket's path and the
+	// directory of the ServerDock binary: all denied. Empty ones are skipped.
+	Data, DockerSocket, ExecDir string
+	// DockerRootDir returns Docker's data root from the daemon's info, or "" while
+	// it has not been read. While it is empty every bind source is refused: the
+	// denied set is never checked partially.
+	DockerRootDir func() string
+	// InContainer is true when ServerDock itself runs in a container
+	// (RunningInContainer). Bind roots are refused then: the paths a container sees
+	// are not the host's paths that Docker would mount.
+	InContainer bool
+	// UID and GID are ServerDock's own user and group. A directory may be owned
+	// by root or by UID, and may be group-writable only by group 0 or GID.
+	UID, GID uint32
+	// FS is the filesystem; nil means the real one.
+	FS BindFS
+}
+
+// BindRules judges bind sources. It has no goroutine, timer or cache: the
+// denied set is resolved once at construction and the Docker root is asked for
+// on each check.
+type BindRules struct {
+	fs      BindFS
+	roots   []string // resolved
+	denied  []string // resolved; "/" is denied as itself only
+	dockerR func() string
+	uid     uint32
+	gid     uint32
+}
+
+// RunningInContainer reports whether ServerDock runs in a container
+// (/.dockerenv or /run/.containerenv exists).
+func RunningInContainer(f BindFS) bool {
+	return f.Exists("/.dockerenv") || f.Exists("/run/.containerenv")
+}
+
+// systemDenied are the fixed real paths that may never be mounted or be above a
+// bind root.
+var systemDenied = []string{
+	"/var/lib/containerd", "/run", "/var/run",
+	"/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/bin", "/sbin",
+	"/lib", "/lib32", "/lib64", "/libx32", "/root",
+}
+
+// NewBindRules validates the configured roots and builds the rules. It is
+// meant to run once, at start. A root is refused when it is not an existing
+// directory (after EvalSymlinks), is equal to, an ancestor of or under a denied
+// path, or fails the owner and mode rules on itself or any ancestor up to /.
+func NewBindRules(cfg BindConfig) (*BindRules, error) {
+	f := cfg.FS
+	if f == nil {
+		f = osBindFS{}
+	}
+	r := &BindRules{fs: f, dockerR: cfg.DockerRootDir, uid: cfg.UID, gid: cfg.GID}
+	if len(cfg.Roots) > 0 && cfg.InContainer {
+		return nil, errors.New("bind roots are not supported while ServerDock runs in a container: Docker would mount host paths, not the ones this container sees")
+	}
+	deny := append([]string{"/"}, systemDenied...)
+	for _, p := range []string{cfg.Data, cfg.ExecDir} {
+		if p != "" {
+			deny = append(deny, p)
+		}
+	}
+	if cfg.DockerSocket != "" {
+		deny = append(deny, path.Dir(cfg.DockerSocket))
+	}
+	for _, d := range deny {
+		r.denied = appendUnique(r.denied, r.resolveLoose(d))
+	}
+	for _, root := range cfg.Roots {
+		real, err := r.resolveDir(root)
+		if err != nil {
+			return nil, fmt.Errorf("bind root %q: %w", shown(root), err)
+		}
+		if err := r.againstDenied(real, r.denied); err != nil {
+			return nil, fmt.Errorf("bind root %q: %w", shown(root), err)
+		}
+		if err := r.checkChain(real); err != nil {
+			return nil, fmt.Errorf("bind root %q: %w", shown(root), err)
+		}
+		r.roots = appendUnique(r.roots, real)
+	}
+	return r, nil
+}
+
+// Roots returns the resolved bind roots (for the startup log).
+func (r *BindRules) Roots() []string { return slices.Clone(r.roots) }
+
+// On reports whether any bind root is configured.
+func (r *BindRules) On() bool { return len(r.roots) > 0 }
+
+// CheckSource judges a bind source that is already a real path (the agent's
+// CheckBindSource hook, which runs after its own EvalSymlinks). It must be an
+// existing directory under a root; neither equal to, an ancestor of nor under
+// any denied path, Docker's data root included; and it, and every ancestor up
+// to /, must pass the owner and mode rules. The roots are judged against the
+// denied set again each time, so a Docker root that becomes known later cannot
+// leave a root in place that contains it.
+func (r *BindRules) CheckSource(real string) error {
+	if len(r.roots) == 0 {
+		return errors.New("bind mounts are off: no bind root is configured")
+	}
+	if err := ValidateBindSourceShape(real); err != nil {
+		return err
+	}
+	var dr string
+	if r.dockerR != nil {
+		dr = r.dockerR()
+	}
+	if dr == "" {
+		return errors.New("bind mounts are refused until Docker's data directory is known")
+	}
+	denied := appendUnique(slices.Clone(r.denied), r.resolveLoose(dr))
+	for _, root := range r.roots {
+		if err := r.againstDenied(root, denied); err != nil {
+			return fmt.Errorf("bind root %q: %w", shown(root), err)
+		}
+	}
+	if !slices.ContainsFunc(r.roots, func(root string) bool { return within(real, root) }) {
+		return errors.New("the bind source is not under a bind root")
+	}
+	if err := r.againstDenied(real, denied); err != nil {
+		return err
+	}
+	st, err := r.fs.Stat(real)
+	if err != nil || !st.IsDir {
+		return errors.New("the bind source is not an existing directory")
+	}
+	return r.checkChain(real)
+}
+
+// Resolve is what the control plane runs at save and at the check stage: the
+// shape rules, EvalSymlinks, an existing directory, and CheckSource on the
+// result. It returns the real path, which is what a deploy records and Docker
+// receives.
+func (r *BindRules) Resolve(src string) (string, error) {
+	real, err := r.resolveDir(src)
+	if err != nil {
+		return "", err
+	}
+	if err := r.CheckSource(real); err != nil {
+		return "", err
+	}
+	return real, nil
+}
+
+func (r *BindRules) resolveDir(p string) (string, error) {
+	if err := ValidateBindSourceShape(p); err != nil {
+		return "", err
+	}
+	real, err := r.fs.EvalSymlinks(p)
+	if err != nil {
+		return "", errors.New("the path cannot be resolved")
+	}
+	if err := ValidateBindSourceShape(real); err != nil {
+		return "", err
+	}
+	if st, err := r.fs.Stat(real); err != nil || !st.IsDir {
+		return "", errors.New("the path is not an existing directory")
+	}
+	return real, nil
+}
+
+// resolveLoose resolves a denied path when it exists and otherwise keeps it
+// cleaned (a denied path that is missing today may appear later).
+func (r *BindRules) resolveLoose(p string) string {
+	p = path.Clean(p)
+	if real, err := r.fs.EvalSymlinks(p); err == nil && path.IsAbs(real) {
+		return path.Clean(real)
+	}
+	return p
+}
+
+// againstDenied refuses p when it is equal to, an ancestor of or under a denied
+// path. "/" is denied as itself only (every path is under it).
+func (r *BindRules) againstDenied(p string, denied []string) error {
+	for _, d := range denied {
+		switch {
+		case p == d:
+			return fmt.Errorf("%s is a denied path", shown(d))
+		case d == "/":
+			// only "/" itself
+		case within(p, d):
+			return fmt.Errorf("the path is under the denied path %s", shown(d))
+		case within(d, p):
+			return fmt.Errorf("the path contains the denied path %s", shown(d))
+		}
+	}
+	return nil
+}
+
+// checkChain applies the owner and mode rules to p and every ancestor up to /:
+//   - owned by root or by ServerDock's user;
+//   - not writable by "other" (and p itself has no "other" bit at all);
+//   - not group-writable, unless the group is root's or ServerDock's own.
+//
+// A directory another user can write into lets that user swap what is below it
+// for a symlink after the check.
+func (r *BindRules) checkChain(p string) error {
+	for cur := p; ; cur = path.Dir(cur) {
+		st, err := r.fs.Stat(cur)
+		if err != nil || !st.IsDir {
+			return fmt.Errorf("%s cannot be checked", shown(cur))
+		}
+		leaf := cur == p
+		switch {
+		case st.UID != 0 && st.UID != r.uid:
+			return fmt.Errorf("%s is owned by another user than root or ServerDock's", shown(cur))
+		case leaf && st.Mode&0o007 != 0:
+			return fmt.Errorf("%s has permission bits for other users (chmod o-rwx)", shown(cur))
+		case st.Mode&0o002 != 0:
+			return fmt.Errorf("%s is writable by other users", shown(cur))
+		case st.Mode&0o020 != 0 && st.GID != 0 && st.GID != r.gid:
+			return fmt.Errorf("%s is writable by a group that is neither root's nor ServerDock's", shown(cur))
+		}
+		if cur == "/" {
+			return nil
+		}
+	}
+}
+
+// within reports whether p is base or under it. Both are clean absolute paths.
+func within(p, base string) bool {
+	if p == base {
+		return true
+	}
+	if base == "/" {
+		return strings.HasPrefix(p, "/")
+	}
+	return strings.HasPrefix(p, base+"/")
+}
+
+func appendUnique(s []string, v string) []string {
+	if slices.Contains(s, v) {
+		return s
+	}
+	return append(s, v)
+}
+
+// CheckBindOverlap refuses bind sources that overlap: no two may be equal to,
+// an ancestor of or under one another, within candidate and between candidate
+// and existing. All paths must be freshly resolved real paths. existing is the
+// other services' sources and the mounts recorded by queued and running
+// deploys; pairs inside existing are not judged here (they were checked when
+// they were saved). Services may share nothing, so the same path in two
+// services is refused too.
+func CheckBindOverlap(candidate, existing []string) error {
+	for i, a := range candidate {
+		for _, b := range candidate[i+1:] {
+			if within(a, b) || within(b, a) {
+				return fmt.Errorf("bind sources %s and %s overlap", shown(a), shown(b))
+			}
+		}
+		for _, b := range existing {
+			if within(a, b) || within(b, a) {
+				return fmt.Errorf("bind source %s overlaps %s, which is used elsewhere", shown(a), shown(b))
+			}
+		}
+	}
+	return nil
+}
