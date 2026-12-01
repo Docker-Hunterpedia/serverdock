@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 )
 
 // This file is the pre-switch half of a deploy (plan 0004 step 8a): pull, check,
@@ -172,6 +173,9 @@ type run struct {
 	incomplete   bool   // a write after the commit failed ("record incomplete")
 	jobCtx       context.Context
 	snapErr      error
+	rd           *redact.Redactor // the deploy's secrets, loaded on first use (redactor)
+	rdLoaded     bool
+	rdFailed     bool
 	create       agentops.CreateArgs
 }
 
@@ -532,6 +536,41 @@ func transientPull(err error) bool {
 	return false
 }
 
+// redactor returns the deploy's secrets, gathered once per run, and false when they
+// cannot be (the caller then withholds the text). With no Secrets hook it returns
+// an empty Redactor: the M3a behaviour.
+func (rn *run) redactor() (*redact.Redactor, bool) {
+	if rn.r.cfg.Secrets == nil {
+		return nil, true
+	}
+	if !rn.rdLoaded {
+		rn.rdLoaded = true
+		ctx := rn.jobCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		rd, err := rn.r.cfg.Secrets(ctx, rn.deploy)
+		rn.rd, rn.rdFailed = rd, err != nil
+	}
+	return rn.rd, !rn.rdFailed
+}
+
+// opText is the text of an agent error for a reason or a detail. The deploy's
+// secrets are removed BEFORE the text is cut to 240 bytes: a cut first could split
+// a secret and keep its start. When the secrets cannot be gathered the text is a
+// fixed one (fail closed).
+func (rn *run) opText(err error, fallback string) string {
+	var oe *agent.OpError
+	if errors.As(err, &oe) && oe.Msg != "" {
+		rd, ok := rn.redactor()
+		if !ok {
+			return "details withheld: secrets unavailable"
+		}
+		return agent.CleanText(rd.String(oe.Msg), 240)
+	}
+	return fallback
+}
+
 func opText(err error, fallback string) string {
 	var oe *agent.OpError
 	if errors.As(err, &oe) && oe.Msg != "" {
@@ -567,7 +606,7 @@ func (rn *run) pull(ctx context.Context) *failure {
 		}
 		var oe *agent.OpError
 		if !errors.As(err, &oe) || oe.Code != agent.CodeNotFound {
-			return &failure{code: CodeDocker, msg: "Docker could not look for the image: " + opText(err, "no answer"), retry: rn.canRetry()}
+			return &failure{code: CodeDocker, msg: "Docker could not look for the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 		}
 		if rn.snap.RepoDigest == "" {
 			return &failure{code: "image_gone", msg: "the image of that deploy is no longer on this server"}
@@ -587,14 +626,14 @@ func (rn *run) pull(ctx context.Context) *failure {
 		if errors.As(err, &oe) {
 			switch oe.Code {
 			case agent.CodeDiskFull:
-				return &failure{code: CodeDiskFull, msg: "the server's disk is full: " + opText(err, "no space left")}
+				return &failure{code: CodeDiskFull, msg: "the server's disk is full: " + rn.opText(err, "no space left")}
 			case agent.CodeStalled:
-				return &failure{code: CodePullStalled, msg: "the pull stopped making progress: " + opText(err, "stalled")}
+				return &failure{code: CodePullStalled, msg: "the pull stopped making progress: " + rn.opText(err, "stalled")}
 			case agent.CodePolicy, agent.CodeInvalid:
-				return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + opText(err, "refused")}
+				return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + rn.opText(err, "refused")}
 			}
 		}
-		f := &failure{code: CodePullFailed, msg: "the image could not be pulled: " + opText(err, "Docker or the registry did not answer")}
+		f := &failure{code: CodePullFailed, msg: "the image could not be pulled: " + rn.opText(err, "Docker or the registry did not answer")}
 		if transientPull(err) {
 			f.retry = rn.canRetry()
 		}
@@ -645,7 +684,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		if ctx.Err() != nil {
 			return rn.ctxFailure(ctx)
 		}
-		return &failure{code: CodeDocker, msg: "Docker could not inspect the image: " + opText(err, "no answer"), retry: rn.canRetry()}
+		return &failure{code: CodeDocker, msg: "Docker could not inspect the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 	}
 	rep, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys, Volumes: info.Volumes, ExposedPorts: info.ExposedPorts})
 	if err != nil {
@@ -735,7 +774,7 @@ func (rn *run) allocate(ctx context.Context) (netip.Addr, *failure) {
 		}
 		rn.op(ctx, err)
 		if isDockerTrouble(err) {
-			return netip.Addr{}, &failure{code: CodeDocker, msg: "Docker could not allocate an address: " + opText(err, "no answer"), retry: rn.canRetry()}
+			return netip.Addr{}, &failure{code: CodeDocker, msg: "Docker could not allocate an address: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 		}
 		return netip.Addr{}, &failure{code: CodeDB, msg: "an address could not be recorded"}
 	}
@@ -771,7 +810,7 @@ func (rn *run) start(ctx context.Context) *failure {
 		if ctx.Err() != nil {
 			return rn.ctxFailure(ctx)
 		}
-		return &failure{code: CodeStartFailed, msg: "the new version could not be started: " + opText(err, "Docker did not answer")}
+		return &failure{code: CodeStartFailed, msg: "the new version could not be started: " + rn.opText(err, "Docker did not answer")}
 	}
 	rn.op(ctx, nil)
 	if f := rn.confirm(ctx); f != nil {
@@ -792,9 +831,9 @@ func (rn *run) createFailure(ctx context.Context, err error) *failure {
 	if errors.As(err, &oe) {
 		switch oe.Code {
 		case agent.CodeConflict:
-			return &failure{code: CodeNameConflict, msg: opText(err, "the container name is taken")}
+			return &failure{code: CodeNameConflict, msg: rn.opText(err, "the container name is taken")}
 		case agent.CodePolicy, agent.CodeInvalid:
-			return &failure{code: CodePolicy, msg: "the create request was refused: " + opText(err, "refused")}
+			return &failure{code: CodePolicy, msg: "the create request was refused: " + rn.opText(err, "refused")}
 		case agent.CodeDiskFull:
 			return &failure{code: CodeDiskFull, msg: "the server's disk is full"}
 		case agent.CodeNotFound:
@@ -805,7 +844,7 @@ func (rn *run) createFailure(ctx context.Context, err error) *failure {
 	}
 	// Outcome unknown (a timeout, Docker erroring): finish looks the container up
 	// by its labels, not by an id that never arrived.
-	return &failure{code: CodeStartFailed, msg: "the new version could not be created: " + opText(err, "Docker did not answer")}
+	return &failure{code: CodeStartFailed, msg: "the new version could not be created: " + rn.opText(err, "Docker did not answer")}
 }
 
 // confirm is the runner's own inspect of its candidate: it trusts the answer only
@@ -819,7 +858,7 @@ func (rn *run) confirm(ctx context.Context) *failure {
 		if ctx.Err() != nil {
 			return rn.ctxFailure(ctx)
 		}
-		return &failure{code: CodeStartFailed, msg: "the new version could not be inspected: " + opText(err, "Docker did not answer")}
+		return &failure{code: CodeStartFailed, msg: "the new version could not be inspected: " + rn.opText(err, "Docker did not answer")}
 	}
 	if !rn.ours(st) {
 		rn.cid = "" // not trusted: the clean-up goes by labels, never by this id
@@ -939,7 +978,7 @@ func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure
 		if isDockerTrouble(err) {
 			*lastErr = "Docker did not answer the inspect"
 		} else {
-			*lastErr = opText(err, "the container could not be inspected")
+			*lastErr = rn.opText(err, "the container could not be inspected")
 		}
 		return nil, false
 	}
@@ -975,9 +1014,9 @@ func (rn *run) probe(hctx, ctx context.Context, target string, h SnapHealth, las
 		if hctx.Err() == nil {
 			var oe *agent.OpError
 			if errors.As(err, &oe) && (oe.Code == agent.CodePolicy || oe.Code == agent.CodeRefusedUnowned) {
-				return false, &failure{code: CodeNetwork, msg: "ServerDock cannot reach the app network to check the new version: " + opText(err, "refused")}
+				return false, &failure{code: CodeNetwork, msg: "ServerDock cannot reach the app network to check the new version: " + rn.opText(err, "refused")}
 			}
-			*lastErr = opText(err, "the check could not run")
+			*lastErr = rn.opText(err, "the check could not run")
 		}
 		return false, nil
 	}
@@ -1116,8 +1155,20 @@ func (rn *run) removeCandidate(ctx context.Context, f *failure) {
 	}
 }
 
+// safeMsg removes the deploy's secrets from a failure message. It runs BEFORE the
+// message is cut to MaxReasonText or MaxDetailText: a cut first could split a
+// secret and leave its start in the row. If the secrets cannot be gathered the
+// message is replaced by a fixed text that names the stage (fail closed).
+func (rn *run) safeMsg(_ context.Context, msg string) string {
+	rd, ok := rn.redactor()
+	if !ok {
+		return fmt.Sprintf("the %s stage failed (details withheld: secrets unavailable)", orDefault(rn.stage, "deploy"))
+	}
+	return rd.String(msg)
+}
+
 func (rn *run) recordRetry(ctx context.Context, f *failure) {
-	detail := fmt.Sprintf("waiting to retry (attempt %d of %d): %s", rn.attempt+1, rn.job.MaxAttempts, f.msg)
+	detail := fmt.Sprintf("waiting to retry (attempt %d of %d): %s", rn.attempt+1, rn.job.MaxAttempts, rn.safeMsg(ctx, f.msg))
 	err := rn.r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE deploy_stages SET state = 'pending', detail = ? WHERE deploy_id = ? AND stage = ?`,
 			agent.CleanText(detail, agent.MaxDetailText), rn.deploy, orDefault(rn.stage, StagePull))
@@ -1136,6 +1187,7 @@ func orDefault(s, d string) string {
 }
 
 func (rn *run) recordFinal(ctx context.Context, f *failure) {
+	msg := rn.safeMsg(ctx, f.msg)
 	status := rn.statusOf(f)
 	safe := rn.appSafe(f)
 	err := rn.r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -1146,7 +1198,7 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		// Only a row that is still live: an end state the queue wrote (a cancel, a
 		// supersede of a queued deploy) is not rewritten.
 		res, err := tx.ExecContext(ctx, `UPDATE deploys SET status = ?, reason_code = ?, reason = ?, app_safe = ?, superseded_by = COALESCE(?, superseded_by),
-			finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`, status, f.code, agent.CleanText(f.msg, agent.MaxReasonText), safe, by, rn.now(), rn.deploy)
+			finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`, status, f.code, agent.CleanText(msg, agent.MaxReasonText), safe, by, rn.now(), rn.deploy)
 		if err != nil {
 			return err
 		}
@@ -1155,7 +1207,7 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		}
 		if rn.stage != "" {
 			if _, err := tx.ExecContext(ctx, `UPDATE deploy_stages SET state = 'failed', finished_at = ?, detail = ? WHERE deploy_id = ? AND stage = ? AND state IN ('running', 'pending')`,
-				rn.now(), rn.failDetail(f.msg), rn.deploy, rn.stage); err != nil {
+				rn.now(), rn.failDetail(msg), rn.deploy, rn.stage); err != nil {
 				return err
 			}
 		}

@@ -78,6 +78,11 @@ type RunnerConfig struct {
 	// PruneLogs, if set, deletes the deploy logs of the service beyond its newest
 	// LogKeep deploys; it runs when a deploy finishes (*DeployLogs.Prune).
 	PruneLogs func(ctx context.Context, service int64)
+	// Secrets, if set, gives the Redactor of a deploy (*Secrets.For). The reason
+	// and the stage details a deploy ends with are redacted with it BEFORE they
+	// are cut to 512 or 256 bytes; when it fails they fall back to a fixed text
+	// that names the stage. Nil keeps the M3a behaviour; step 7 sets it.
+	Secrets SecretsFunc
 }
 
 // Runner runs the jobs of the scheduler (jobs.RunFunc). Every run, and every

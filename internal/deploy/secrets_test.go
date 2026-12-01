@@ -1,0 +1,222 @@
+package deploy
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+)
+
+func snapFor(image string, envVersionID int64) string {
+	s := `{"v":2,"image_ref":"` + image + `","container_port":8080,"health":{"kind":"tcp","timeout_s":5,"passes":1},"strategy":"blue_green","drain_s":10,"stop_grace_s":0`
+	if envVersionID != 0 {
+		s += `,"env_version":1,"env_version_id":` + strconv.FormatInt(envVersionID, 10)
+	}
+	return s + `}`
+}
+
+func TestSecretsForCoversTheDeploysVersionTheCurrentVersionAndTheRegistry(t *testing.T) {
+	e := newEnvRig(t)
+	e.mustSet(0, v{Name: "OLD", Value: "OLD-SECRET-value-1", Secret: true}, v{Name: "PLAIN", Value: "plain-visible-1"})
+	v1 := e.currentID()
+	e.mustSet(1, v{Name: "NEW", Value: "NEW-SECRET-value-2", Secret: true}, v{Name: "PLAIN", Value: "plain-visible-1"})
+	for host, pw := range map[string]string{"ghcr.io": "GHCR-PASSWORD-value", "docker.io": "HUB-PASSWORD-value", "other.example": "OTHER-HOST-password"} {
+		ct, err := e.box.Seal("registries/"+host+"/secret", []byte(pw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, e.st, `INSERT INTO registries(host, username, secret, allow_private, created_at, updated_at) VALUES (?, 'u', ?, 0, 'x', 'x')`, host, ct)
+	}
+	s := &Secrets{DB: e.st, Box: e.box}
+	hide := func(deploy int64, text string) string {
+		rd, err := s.For(context.Background(), deploy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rd.String(text)
+	}
+	all := "OLD-SECRET-value-1 NEW-SECRET-value-2 plain-visible-1 GHCR-PASSWORD-value HUB-PASSWORD-value OTHER-HOST-password"
+	// A deploy that ran version 1 of an image on ghcr.io: both versions' secrets and that host's password.
+	d := addDeployWithSnap(t, e.st, e.svc, 1, "failed", "10.250.0.2", snapFor("ghcr.io/acme/web:1", v1))
+	got := hide(d, all)
+	if got != "[redacted] [redacted] plain-visible-1 [redacted] HUB-PASSWORD-value OTHER-HOST-password" {
+		t.Errorf("ghcr deploy: %s", got)
+	}
+	// An image with no host is Docker Hub: its password is hidden, not the others.
+	d2 := addDeployWithSnap(t, e.st, e.svc, 2, "failed", "10.250.0.3", snapFor("nginx:1", 0))
+	if got := hide(d2, all); got != "OLD-SECRET-value-1 [redacted] plain-visible-1 GHCR-PASSWORD-value [redacted] OTHER-HOST-password" {
+		t.Errorf("hub deploy: %s", got)
+	}
+	// The wrong key fails closed, with no cause in the error.
+	bad := &Secrets{DB: e.st, Box: testBox(t, 9)}
+	rd, err := bad.For(context.Background(), d)
+	if !errors.Is(err, ErrSecretsUnavailable) || rd != nil || err.Error() != "secrets unavailable" {
+		t.Errorf("wrong key: %v %v", rd, err)
+	}
+	if _, err := (&Secrets{DB: e.st}).For(context.Background(), d); !errors.Is(err, ErrSecretsUnavailable) {
+		t.Errorf("no key: %v", err)
+	}
+	if _, err := s.For(context.Background(), 99999); !errors.Is(err, ErrSecretsUnavailable) {
+		t.Errorf("unknown deploy: %v", err)
+	}
+	// A deploy with nothing secret needs no key.
+	e3 := newEnvRig(t)
+	d3 := addDeployWithSnap(t, e3.st, e3.svc, 1, "failed", "10.250.0.2", snapFor("ghcr.io/acme/web:1", 0))
+	if rd, err := (&Secrets{DB: e3.st}).For(context.Background(), d3); err != nil || rd.String("x") != "x" {
+		t.Errorf("no secrets, no key: %v", err)
+	}
+}
+
+func TestReasonsRedactedBeforeTruncation(t *testing.T) {
+	const secret = "SECRET-SENTINEL-straddles-the-cut"
+	pad := strings.Repeat("a", 220)
+	fail := func(g *rrig) {
+		g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+			return agentops.PullResult{}, opErr(agent.CodeDocker, pad+secret+" and more text after it")
+		}
+	}
+	run := func(opts ...rigOpt) (drow, string) {
+		g := newRRig(t, opts...)
+		fail(g)
+		g.start(false)
+		d, job := g.deploy(g.svc)
+		g.wait(job)
+		var detail string
+		g.st.R.QueryRow(`SELECT COALESCE(detail, '') FROM deploy_stages WHERE deploy_id = ? AND state = 'failed'`, d).Scan(&detail)
+		return g.row(d), detail
+	}
+	// Without redaction the cut falls inside the secret: its start is stored. This
+	// is what a redact-after-truncate order would keep, so the test proves its own premise.
+	plain, _ := run()
+	if !strings.Contains(plain.reason, secret[:6]) || strings.Contains(plain.reason, secret) {
+		t.Fatalf("the test cut does not fall inside the secret: %d %q", len(plain.reason), plain.reason[:60])
+	}
+	rd := redact.ForSecrets(secret)
+	red, detail := run(func(c *RunnerConfig) {
+		c.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }
+	})
+	if strings.Contains(red.reason, secret[:6]) || len(red.reason) > agent.MaxReasonText {
+		t.Errorf("the reason keeps part of the secret or is too long (%d): %q", len(red.reason), red.reason)
+	}
+	if strings.Contains(detail, secret[:6]) {
+		t.Errorf("the stage detail keeps part of the secret: %q", detail)
+	}
+	if !strings.Contains(red.reason, "[redacted]") && !strings.Contains(detail, "[redacted]") {
+		t.Errorf("no placeholder: %q / %q", red.reason, detail)
+	}
+	// When the secrets cannot be gathered, the reason is a fixed text that names the stage.
+	failed, fdetail := run(func(c *RunnerConfig) {
+		c.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return nil, ErrSecretsUnavailable }
+	})
+	if failed.status != "failed" || !strings.Contains(failed.reason, "pull stage failed (details withheld: secrets unavailable)") || strings.Contains(failed.reason, pad[:20]) {
+		t.Errorf("fail-closed reason: %q", failed.reason)
+	}
+	if strings.Contains(fdetail, pad[:20]) {
+		t.Errorf("fail-closed detail: %q", fdetail)
+	}
+}
+
+func TestSecretsForFailureKeepsNoLogAndRefusesTheRead(t *testing.T) {
+	g := newLogRig(t)
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.set("c1", "output with SECRET-SENTINEL-in-a-log\n")
+	// An earlier, unredacted log exists (kept before the secret store was in use).
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(g.root, strconv.FormatInt(g.svc, 10), strconv.FormatInt(d, 10)+".log.gz")
+	os.Remove(file)
+
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return nil, ErrSecretsUnavailable }
+	err := g.dl.Keep(context.Background(), d, "c1")
+	if !errors.Is(err, ErrSecretsUnavailable) {
+		t.Fatalf("Keep with unavailable secrets: %v", err)
+	}
+	if _, serr := os.Stat(file); !os.IsNotExist(serr) {
+		t.Errorf("a log was written without its secrets: %v", serr)
+	}
+	if ents, _ := os.ReadDir(filepath.Dir(file)); len(ents) != 0 {
+		t.Errorf("leftovers: %v", ents)
+	}
+	// The read refuses too, even when a file is there.
+	g.dl.Secrets = nil
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return nil, ErrSecretsUnavailable }
+	text, _, err := g.dl.ReadRedacted(context.Background(), g.svc, d)
+	if !errors.Is(err, ErrSecretsUnavailable) || text != "" {
+		t.Fatalf("ReadRedacted with unavailable secrets: %q %v", text, err)
+	}
+	// With no Secrets hook at all the redacted read also refuses: it never falls back to the raw text.
+	g.dl.Secrets = nil
+	if text, _, err := g.dl.ReadRedacted(context.Background(), g.svc, d); !errors.Is(err, ErrSecretsUnavailable) || text != "" {
+		t.Errorf("no hook: %q %v", text, err)
+	}
+}
+
+func TestDeployLogsRedactAcrossChunksAndBeforeTheReadCut(t *testing.T) {
+	const secret = "SECRET-SENTINEL-in-a-big-log"
+	g := newLogRig(t)
+	rd := redact.ForSecrets(secret)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	// The secret sits at many offsets around the 32 KiB copy buffer's edges.
+	var out strings.Builder
+	for _, off := range []int{32*1024 - 5, 64*1024 - 11, 96*1024 - 1} {
+		for out.Len() < off {
+			out.WriteString("x")
+		}
+		out.WriteString(secret + "\n")
+	}
+	g.src.set("c1", out.String())
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(g.root, strconv.FormatInt(g.svc, 10), strconv.FormatInt(d, 10)+".log.gz")
+	b, _ := os.ReadFile(file)
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(zr)
+	if bytes.Contains(raw, []byte("SECRET-SENTINEL")) || bytes.Count(raw, []byte("[redacted]")) != 3 {
+		t.Fatalf("the file holds the secret or misses placeholders (%d)", bytes.Count(raw, []byte("[redacted]")))
+	}
+	// The read cut: a file written without redaction, with the secret straddling LogMaxBytes.
+	g.dl.Secrets = nil
+	d2 := addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3")
+	body := strings.Repeat("y", LogMaxBytes-10) + secret + "\n"
+	g.src.set("c2", body) // Keep caps the container output, so write the file by hand
+	dir := filepath.Dir(file)
+	f2 := filepath.Join(dir, strconv.FormatInt(d2, 10)+".log.gz")
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write([]byte(body))
+	w.Close()
+	if err := os.WriteFile(f2, gz.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return rd, nil }
+	text, truncated, err := g.dl.ReadRedacted(context.Background(), g.svc, d2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "SECRET-S") || !truncated {
+		t.Errorf("the cut left the start of the secret (truncated=%v, tail %q)", truncated, text[len(text)-30:])
+	}
+	// The raw read does cut inside it: this is what the order of redaction and cut prevents.
+	if raw, _, _ := g.dl.Read(g.svc, d2); !strings.HasSuffix(raw, "SECRET-SEN") {
+		t.Errorf("the premise: the plain read ends %q", raw[len(raw)-20:])
+	}
+}

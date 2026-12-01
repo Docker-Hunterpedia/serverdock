@@ -634,7 +634,7 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 	ids, lerr := rn.oldContainers(ctx, old)
 	if len(ids) == 0 {
 		if lerr != nil {
-			msg := "the previous container could not be looked up: " + opText(lerr, "Docker did not answer") + "; the next resync removes it"
+			msg := "the previous container could not be looked up: " + rn.opText(lerr, "Docker did not answer") + "; the next resync removes it"
 			rn.warn(msg)
 			return msg
 		}
@@ -650,7 +650,7 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 		scancel()
 		gone := agentops.IsCode(stopErr, agent.CodeNotFound)
 		if stopErr != nil && !gone {
-			msg := "the previous container could not be stopped: " + opText(stopErr, "Docker did not answer") + "; the next resync removes it"
+			msg := "the previous container could not be stopped: " + rn.opText(stopErr, "Docker did not answer") + "; the next resync removes it"
 			rn.warn(msg)
 			notes = append(notes, msg)
 			continue
@@ -674,7 +674,7 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 		rn.op(rctx, rmErr)
 		rcancel()
 		if rmErr != nil && !agentops.IsCode(rmErr, agent.CodeNotFound) {
-			msg := "the previous container could not be removed: " + opText(rmErr, "Docker did not answer") + "; the next resync removes it"
+			msg := "the previous container could not be removed: " + rn.opText(rmErr, "Docker did not answer") + "; the next resync removes it"
 			rn.warn(msg)
 			notes = append(notes, msg)
 			continue

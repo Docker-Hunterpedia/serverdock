@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -82,6 +83,11 @@ type DeployLogs struct {
 	Src  LogSource
 	Log  *slog.Logger
 	Now  func() time.Time
+	// Secrets, if set, gives the Redactor of a deploy (plan 0005 step 5): what Keep
+	// writes and what ReadRedacted returns have those secrets removed, and a
+	// failure to gather them fails closed (no log is kept, no log is shown). Nil
+	// keeps the M3a behaviour; step 7 sets it when env versions can exist.
+	Secrets SecretsFunc
 
 	semOnce sync.Once
 	sem     chan struct{}
@@ -264,6 +270,12 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	if !recent {
 		return ErrOlderDeploy
 	}
+	var rd *redact.Redactor
+	if l.Secrets != nil {
+		if rd, err = l.Secrets(ctx, deploy); err != nil {
+			return ErrSecretsUnavailable // fail closed: no file is written
+		}
+	}
 	final, err := logFile(l.Root, h.service, deploy)
 	if err != nil {
 		return err
@@ -332,15 +344,23 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		gz.Reset(tmp)
 		cw := &countWriter{w: gz}
 		last := round == maxTailRounds || tail == 1
-		l.writeHead(ctx, cw, h, stages, container, note)
+		hw := rd.Writer(cw) // the header holds the failure's message and the stage details
+		l.writeHead(ctx, hw, h, stages, container, note)
+		if err := hw.Close(); err != nil {
+			return fmt.Errorf("the log file could not be written: %s", cleanErr(err))
+		}
 		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
 			return errors.New("the deploy's header is too large")
 		}
 		lc := &lineCounter{w: cw}
-		lc.Write((*buf)[:first])
-		n, err := io.CopyBuffer(lc, io.LimitReader(src, room-int64(first)), *buf)
+		rw := rd.Writer(lc) // secrets are removed before a byte reaches the file, across chunk boundaries
+		rw.Write((*buf)[:first])
+		n, err := io.CopyBuffer(rw, io.LimitReader(src, room-int64(first)), *buf)
+		if err == nil {
+			err = rw.Close()
+		}
 		n += int64(first)
 		if err != nil {
 			var we *writeError
@@ -511,6 +531,25 @@ func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, h deployHead, sta
 // 1 MiB limit (a hostile file cannot expand in memory), cleaned of control and
 // bidirectional characters. truncated is true when the file held more.
 func (l *DeployLogs) Read(service, deploy int64) (text string, truncated bool, err error) {
+	return l.read(service, deploy, nil)
+}
+
+// ReadRedacted is Read with the deploy's secrets removed from the text BEFORE it
+// is cut to LogMaxBytes (a secret split by the cut would otherwise leak its
+// start). If the secrets cannot be gathered it returns ErrSecretsUnavailable and
+// reads nothing ("the log cannot be shown safely right now").
+func (l *DeployLogs) ReadRedacted(ctx context.Context, service, deploy int64) (string, bool, error) {
+	if l == nil || l.Secrets == nil {
+		return "", false, ErrSecretsUnavailable
+	}
+	rd, err := l.Secrets(ctx, deploy)
+	if err != nil {
+		return "", false, ErrSecretsUnavailable
+	}
+	return l.read(service, deploy, rd)
+}
+
+func (l *DeployLogs) read(service, deploy int64, rd *redact.Redactor) (text string, truncated bool, err error) {
 	if l == nil || l.Root == "" {
 		return "", false, ErrNoLog
 	}
@@ -549,13 +588,27 @@ func (l *DeployLogs) Read(service, deploy int64) (text string, truncated bool, e
 	if err != nil {
 		return "", false, errors.New("the log file is damaged")
 	}
+	// With secrets to hide, read past the cap by the longest form, so a secret that
+	// straddles the cap is whole when it is redacted (the cut comes after).
+	room := int64(LogMaxBytes + 1)
+	if rd != nil {
+		room += int64(rd.MaxLen())
+	}
 	var buf bytes.Buffer
-	buf.Grow(int(min(max(hint, 512), LogMaxBytes+1)))
-	_, err = buf.ReadFrom(io.LimitReader(zr, LogMaxBytes+1))
+	buf.Grow(int(min(max(hint, 512), room)))
+	_, err = buf.ReadFrom(io.LimitReader(zr, room))
 	if err != nil && buf.Len() == 0 {
 		return "", false, errors.New("the log file is damaged")
 	}
 	b := buf.Bytes()
+	if rd != nil {
+		// Redact first, then cut: the cut must never fall inside a secret.
+		red := []byte(rd.String(string(b)))
+		if len(red) > LogMaxBytes {
+			red, truncated = red[:LogMaxBytes], true
+		}
+		return agent.CleanLogBytes(red, LogMaxBytes), truncated, nil
+	}
 	if len(b) > LogMaxBytes {
 		b, truncated = b[:LogMaxBytes], true
 	}

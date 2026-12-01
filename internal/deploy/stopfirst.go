@@ -117,7 +117,7 @@ func (rn *run) findOld(ctx context.Context) (*oldVersion, *failure) {
 		if ctx.Err() != nil {
 			return nil, rn.ctxFailure(ctx)
 		}
-		return nil, &failure{code: CodeDocker, msg: "Docker could not look for the running version: " + opText(err, "no answer")}
+		return nil, &failure{code: CodeDocker, msg: "Docker could not look for the running version: " + rn.opText(err, "no answer")}
 	}
 	o := &oldVersion{port: rn.snap.ContainerPort, health: rn.snap.Health}
 	var raw string
@@ -138,7 +138,7 @@ func (rn *run) findOld(ctx context.Context) (*oldVersion, *failure) {
 			if agentops.IsCode(err, agent.CodeNotFound) {
 				continue
 			}
-			return nil, &failure{code: CodeDocker, msg: "Docker could not inspect the running version: " + opText(err, "no answer")}
+			return nil, &failure{code: CodeDocker, msg: "Docker could not inspect the running version: " + rn.opText(err, "no answer")}
 		}
 		if !rn.oldOurs(st, id) || !(st.Running || st.Restarting) {
 			continue
@@ -189,7 +189,7 @@ func (rn *run) stopOldFirst(ctx context.Context) *failure {
 			if ctx.Err() != nil {
 				return rn.ctxFailure(ctx)
 			}
-			return &failure{code: CodeStopFailed, msg: "the previous version could not be stopped: " + opText(err, "Docker did not answer")}
+			return &failure{code: CodeStopFailed, msg: "the previous version could not be stopped: " + rn.opText(err, "Docker did not answer")}
 		}
 	}
 	rn.trackOld(context.WithoutCancel(ctx))
@@ -345,7 +345,7 @@ func (rn *run) startOld(ctx context.Context) (reason string, unverified bool) {
 		case agentops.IsCode(err, agent.CodeNotFound):
 			return "its container no longer exists", false
 		case err != nil:
-			return "Docker did not answer: " + opText(err, "no answer"), false
+			return "Docker did not answer: " + rn.opText(err, "no answer"), false
 		case !rn.oldOurs(st, id):
 			return "its container is not the one that was stopped", false
 		}
@@ -355,7 +355,7 @@ func (rn *run) startOld(ctx context.Context) (reason string, unverified bool) {
 		err = ops.ContainerStart(ctx, id)
 		rn.op(ctx, err)
 		if err != nil {
-			return "it could not be started: " + opText(err, "Docker did not answer"), false
+			return "it could not be started: " + rn.opText(err, "Docker did not answer"), false
 		}
 	}
 	return rn.gateOld(ctx)

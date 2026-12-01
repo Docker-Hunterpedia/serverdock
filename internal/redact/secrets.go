@@ -71,6 +71,11 @@ func jsonInner(v string, escapeHTML bool) string {
 	return s[1 : len(s)-1]
 }
 
+// MaxLen is the length of the longest form the Redactor hides (0 when it hides
+// nothing). A reader that cuts text at a limit reads this many bytes more, so a
+// secret that straddles the limit is whole in the buffer it redacts.
+func (r *Redactor) MaxLen() int { return r.maxForm() }
+
 // maxForm is the length of the longest form, 0 for an empty Redactor.
 func (r *Redactor) maxForm() int {
 	if r == nil || len(r.values) == 0 {
