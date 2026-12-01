@@ -556,7 +556,9 @@ Verdicts on `75d0026`: `reviewer` and `security` REVISE. Each reproduced real le
 - `171e3c1`: step 7, redaction everywhere and the audited, redacted `deploys.log`;
 - `3b9ff71`: step 7, registration, OpenAPI and web types, route matrix, wiring tests;
 - `0311ac7`: the registry integration test also checks env, limits and no-new-privileges at the real agent;
-- the last commit: the three fuzzers, the `RegistryKey` fix they found, the changelog notes and this text.
+- `3db200b`: the three fuzzers, the `RegistryKey` fix they found, the changelog notes and this text;
+- `ae6c6d1`: `main` merged into the branch (the PR had a conflict in `site/public/screens/manifest.json`, so CI did not run on the next push; the merge commit has no trailer lines);
+- the commit after it: `deploys.log` and `Secrets` fixes found by the first CI run (departure 11), then "Refresh screenshots (run 46758927971)" (the manifest only: no image changed).
 
 ### What step 6 built
 - **`policy.CheckRegistryAddrs`** also judges the IPv4 addresses a **6to4** (`2002::/16`) or **Teredo** (`2001::/32`: the server's, and the client's with every bit flipped) address carries, each as an address of its own (so a tunnel form of loopback, private, metadata or this host's own address is refused or needs the same option as the plain one), and treats the deprecated site-local `fec0::/10` as private (`allow_private`).
@@ -613,6 +615,7 @@ Verdicts on `75d0026`: `reviewer` and `security` REVISE. Each reproduced real le
 - Fuzzers, 90 s each locally (not the 5 minutes the test plan asks for; the seeds run in CI): `FuzzCheckRegistryAddrs`, `FuzzRegistrySetIn` and `FuzzRegistryKey` pass. **`FuzzRegistryKey` found a bug in its first run** (`"A"`: `ParseRef` reads an uppercase first component as a host, so `RegistryKey` accepted it and gave the key `a`, which is not a fixed point); the key is now judged in its lowercase form, `"A"` is a seed.
 - The `nopkginit` guard (`TestNoPackageLevelWorkInNewPackages`) covers `deploy` and `policy` and passes.
 - Mutations checked to fail the tests are listed under Tests.
+- **CI on the head of the batch** (draft PR #15): `lint-test`, `integration` (Linux, real Docker, including `TestPrivateRegistryDeployWithAuth`), `e2e-docker`, `e2e-ui` (3 shards), `web`, `build` (amd64, arm64) and `screens` pass; `screens-capture` is skipped (fast path: the manifest matches). `bench-gate` fails because the PR is a draft, by design. The first run of the batch failed 23 Playwright cases (departure 11). The `site` workflow fails in `npm audit (deploy lockfile)`, as on the commits before this batch (not touched here).
 - `docs/api/openapi.json` and `web/src/lib/api-types.ts` regenerated; `npm run check`, `npm run check:e2e` and `npm run build` pass (JavaScript 41.5 KB first load, 115.1 KB total gzip, unchanged). **The committed screenshots are stale** (`node site/scripts/screens.mjs state`): `docs/api/openapi.json` and `web/src` are inputs of their hash, although no view changed.
 
 ### Footprint
