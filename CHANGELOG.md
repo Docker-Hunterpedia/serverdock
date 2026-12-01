@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Upgrade notes (M3b)
+- ServerDock now refuses an app network or project network that carries a Docker driver option it does not set (other than the gateway modes, `enable_icc`, `enable_ipv4`/`enable_ipv6` and an MTU of 68 to 65535), for example one added by `default-network-opts` in `daemon.json`. On an upgrade, such a network is reported on the Overview and new deploys are refused until it is fixed; running apps keep serving. Steps: [docs/architecture.md, Network option recovery](docs/architecture.md#network-option-recovery).
+
 ### Upgrade notes (M2)
 - `--internal` is removed: the control plane listens on a unix socket (`--control-socket`, default `DATA/run/cp.sock`), not on TCP.
 - `DATA` must be mode 0700 and owned by the user ServerDock runs as; the server refuses to start otherwise (`chmod 700 /var/lib/serverdock`).

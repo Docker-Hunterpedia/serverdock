@@ -127,6 +127,21 @@ ServerDock refuses a network (the app network, or a project's network) whose `co
 
 Until step 3, running apps keep serving, and they stay exposed as long as the network is in this state.
 
+### Network option recovery
+
+ServerDock checks the driver options of the app network and of each project network. Only these are allowed: the gateway modes (unset or `nat`), `enable_icc`, `enable_ipv4`, `enable_ipv6` and `com.docker.network.driver.mtu` (an integer from 68 to 65535). Any other option, for example `com.docker.network.bridge.trusted_host_interfaces`, `host_binding_ipv4` or `enable_ip_masquerade`, changes who can reach the network or the host, so the network is refused. New deploys are refused and the Overview shows the reason with a link here. Apps that are already running on that network keep running, and they stay exposed as long as it is in this state.
+
+The usual cause is a `default-network-opts` entry in `/etc/docker/daemon.json`, which Docker adds to every network it creates.
+
+- **A network ServerDock has just created** (a fresh install, or a new project) is removed again by ServerDock when it finds the option. Remove the entry from `default-network-opts` in `/etc/docker/daemon.json`, restart Docker, and deploy again. That is all.
+- **A network that already existed** is never changed or removed by ServerDock. Fixing it means app downtime, because the option cannot be removed in place:
+  1. Remove the entry from `default-network-opts` in `/etc/docker/daemon.json` (or stop creating the network by hand with that option) and restart Docker.
+  2. Stop ServerDock.
+  3. Stop and remove the apps on that network: `docker rm -f $(docker ps -aq --filter "label=serverdock.instance=<instance id>")` for the app network, or add `--filter "label=serverdock.project=<project id>"` for one project's network. Named volumes are kept by `docker rm -f`.
+  4. Remove the network: `docker network rm "<network name>"`. The name is in the Overview reason (`serverdock-<first 8 characters of the instance id>`, with `-p<project id>` for a project network).
+  5. Start ServerDock. It creates the network again.
+  6. Redeploy each service.
+
 ## Deploy strategies
 
 - **Blue-green** (default for stateless): start beside, health gate, switch, drain connections, graceful stop timeout.

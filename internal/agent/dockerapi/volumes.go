@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -83,6 +84,12 @@ func decodeVolume(op, name string, body []byte) (VolumeInfo, error) {
 	return VolumeInfo{Name: r.Name, Driver: agent.CleanText(r.Driver, 32), Labels: labels, LabelsDropped: dropped, HasOptions: len(r.Options) > 0}, nil
 }
 
+// VolumeRemoveTimeout bounds VolumeRemove. A big volume can take minutes to
+// delete (the local driver removes its files), so it does not use the 30 s
+// short timeout. When it fires the outcome is UNKNOWN, not "kept": the caller
+// inspects again and treats a missing volume as removed.
+const VolumeRemoveTimeout = 5 * time.Minute
+
 // VolumeRemove removes a volume and never forces. A volume in use is
 // ErrConflict; a missing one is ErrNotFound. The caller has already inspected the
 // volume and checked that it is ServerDock's own and belongs to the service.
@@ -90,7 +97,7 @@ func (c *Client) VolumeRemove(ctx context.Context, name string) error {
 	if !isName(name, 128) {
 		return errors.New("dockerapi: invalid volume name")
 	}
-	st, body, err := c.call(ctx, c.short, http.MethodDelete, "/volumes/"+url.PathEscape(name)+"?force=0", nil)
+	st, body, err := c.call(ctx, c.volRemove, http.MethodDelete, "/volumes/"+url.PathEscape(name)+"?force=0", nil)
 	if err != nil {
 		return err
 	}

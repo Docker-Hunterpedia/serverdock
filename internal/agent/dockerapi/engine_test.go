@@ -79,6 +79,7 @@ func startEngineAPI(t *testing.T, api string, h func(w http.ResponseWriter, r *h
 	c := New(sock)
 	c.short = 300 * time.Millisecond
 	c.slack = 300 * time.Millisecond
+	c.volRemove = 1500 * time.Millisecond // longer than short, as in production
 	t.Cleanup(c.Close)
 	return c, e
 }

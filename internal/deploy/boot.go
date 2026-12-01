@@ -259,9 +259,10 @@ func NetworkMismatch(err error) (string, bool) {
 	switch oe.Code {
 	case agent.CodeConflict, agent.CodeRefusedUnowned, agent.CodePolicy, agent.CodeInvalid:
 		msg := agent.CleanText(oe.Msg, 240)
-		if strings.Contains(msg, dockerapi.GatewayModeDocs) {
-			// A gateway mode that is not nat is an exposure of running apps, not only
-			// of new deploys, so this reason does not say they are unaffected.
+		if strings.Contains(msg, dockerapi.GatewayModeDocs) || strings.Contains(msg, dockerapi.OptionsDocs) {
+			// A gateway mode that is not nat, or a network option ServerDock does not
+			// set (trusted_host_interfaces, say), is an exposure of running apps, not
+			// only of new deploys, so this reason does not say they are unaffected.
 			return "the app network can't be used: " + msg + ". New deploys are refused until it is fixed", true
 		}
 		return "the app network can't be used: " + msg + ". New deploys are refused until it is fixed; running apps are not affected", true

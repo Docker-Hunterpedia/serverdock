@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // The M3a create body, byte for byte: the M3b fields are omitempty, so a spec
@@ -191,7 +192,7 @@ func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
 			}
 			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
 		})
-		if err := c.NetworkRemove(ctx, otherN); err != nil {
+		if err := rmNet(ctx, c, otherN); err != nil {
 			t.Fatal(err)
 		}
 		r := e.last()
@@ -209,7 +210,7 @@ func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
 			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
 		})
 		var ae *APIError
-		err := c.NetworkRemove(ctx, otherN)
+		err := rmNet(ctx, c, otherN)
 		if !errors.Is(err, ErrConflict) || !errors.As(err, &ae) || ae.Status != 403 || !strings.Contains(err.Error(), "active endpoints") {
 			t.Fatalf("an in-use network must be ErrConflict with the Engine's text: %v", err)
 		}
@@ -222,7 +223,7 @@ func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
 			}
 			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
 		})
-		if err := c3.NetworkRemove(ctx, otherN); errors.Is(err, ErrConflict) || !errors.As(err, &ae) {
+		if err := rmNet(ctx, c3, otherN); errors.Is(err, ErrConflict) || !errors.As(err, &ae) {
 			t.Fatalf("%v", err)
 		}
 		c2, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
@@ -233,13 +234,13 @@ func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
 			}
 			io.WriteString(w, strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", nil), `"nid"`, `"`+netID+`"`, 1))
 		})
-		if err := c2.NetworkRemove(ctx, otherN); !errors.Is(err, ErrConflict) {
+		if err := rmNet(ctx, c2, otherN); !errors.Is(err, ErrConflict) {
 			t.Fatalf("%v", err)
 		}
 	})
 	t.Run("a name that matches only an id prefix removes nothing", func(t *testing.T) {
 		c, e := startEngine(t, reply(200, netInspectJSON("some-other-name", "10.250.0.0/25", nil)))
-		if err := c.NetworkRemove(ctx, otherN); !errors.Is(err, ErrNotFound) {
+		if err := rmNet(ctx, c, otherN); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%v", err)
 		}
 		if e.last().Method != "GET" {
@@ -248,11 +249,11 @@ func TestNetworkRemoveInspectsThenRemovesByFullIDAndNeverForces(t *testing.T) {
 	})
 	t.Run("a missing network is not found; a bad id from the daemon is refused", func(t *testing.T) {
 		c, _ := startEngine(t, reply(404, `{"message":"x"}`))
-		if err := c.NetworkRemove(ctx, otherN); !errors.Is(err, ErrNotFound) {
+		if err := rmNet(ctx, c, otherN); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%v", err)
 		}
 		c2, e2 := startEngine(t, reply(200, netInspectJSON(otherN, "10.250.0.0/25", nil))) // id "nid"
-		if err := c2.NetworkRemove(ctx, otherN); err == nil {
+		if err := rmNet(ctx, c2, otherN); err == nil {
 			t.Fatal("removed by a short id")
 		}
 		if e2.last().Method != "GET" {
@@ -901,7 +902,7 @@ func TestProjectNetworkRefusesOptionsItDoesNotSet(t *testing.T) {
 	} {
 		c, e := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, opts)))
 		_, err := c.ProjectNetworkEnsure(ctx, spec)
-		if !errors.Is(err, ErrNetworkSettings) || !strings.Contains(err.Error(), "does not set") || e.last().Method != "GET" {
+		if !errors.Is(err, ErrNetworkSettings) || !strings.HasSuffix(err.Error(), OptionsDocs) || e.last().Method != "GET" {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -923,5 +924,156 @@ func TestValidRegistryAuth(t *testing.T) {
 		if !ValidRegistryAuth(s) {
 			t.Errorf("%q refused", s)
 		}
+	}
+}
+
+// rmNet is the removal the old unchecked NetworkRemove did, for tests of the
+// Engine's behaviour: a check that accepts every network.
+func rmNet(ctx context.Context, c *Client, name string) error {
+	return c.NetworkRemoveIf(ctx, name, func(NetworkInfo) error { return nil })
+}
+
+func TestNetworkRemoveNeedsACheck(t *testing.T) {
+	c, e := startEngine(t, reply(200, "{}"))
+	if err := c.NetworkRemoveIf(context.Background(), otherN, nil); err == nil || len(e.reqs) != 0 {
+		t.Fatalf("a removal with no check: %v, %d requests", err, len(e.reqs))
+	}
+}
+
+// appInspectJSON is netInspectJSON (the M3a app network as Docker reports it)
+// with the given extra options.
+func appInspectJSON(name string, labels map[string]string, extra string) string {
+	s := netInspectJSON(name, "10.250.0.0/24", labels)
+	if extra != "" {
+		s = strings.Replace(s, `"Options":{`, `"Options":{`+extra+`,`, 1)
+	}
+	return s
+}
+
+func TestAppNetworkRefusesOptionsItDoesNotSet(t *testing.T) {
+	ctx := context.Background()
+	ours := map[string]string{"serverdock.instance": "abc"}
+	spec := NetworkSpec{Name: otherN, Subnet: "10.250.0.0/24", Labels: ours}
+	for name, opt := range map[string]string{
+		"trusted_host_interfaces": `"com.docker.network.bridge.trusted_host_interfaces":"eth0"`,
+		"host_binding_ipv4":       `"com.docker.network.bridge.host_binding_ipv4":"10.0.0.5"`,
+		"a masquerade switch":     `"com.docker.network.bridge.enable_ip_masquerade":"false"`,
+		"an unknown option":       `"x.y":"z"`,
+		"mtu below 68":            `"com.docker.network.driver.mtu":"67"`,
+		"mtu above 65535":         `"com.docker.network.driver.mtu":"65536"`,
+		"mtu not a number":        `"com.docker.network.driver.mtu":"big"`,
+		"mtu with a plus":         `"com.docker.network.driver.mtu":"+1500"`,
+		"mtu with a space":        `"com.docker.network.driver.mtu":"1500 "`,
+		"mtu empty":               `"com.docker.network.driver.mtu":""`,
+	} {
+		c, e := startEngine(t, reply(200, appInspectJSON(otherN, ours, opt)))
+		_, err := c.NetworkEnsure(ctx, spec)
+		if !errors.Is(err, ErrNetworkSettings) || !strings.HasSuffix(err.Error(), OptionsDocs) || e.last().Method != "GET" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The boot reason keeps 240 bytes: the longest message must still end with the anchor.
+	long := checkNetworkOptions(strings.Repeat("n", 64), NetworkInfo{Options: map[string]string{"com.docker." + strings.Repeat("k", 80): "v"}})
+	if msg := strings.TrimPrefix(long.Error(), "dockerapi: "); len(msg) > 240 || !strings.HasSuffix(msg, OptionsDocs) {
+		t.Errorf("%d bytes: %s", len(msg), msg)
+	}
+}
+
+func TestMTUIsAcceptedOnTheAppNetworkAndOnProjectNetworks(t *testing.T) {
+	ctx := context.Background()
+	for _, mtu := range []string{"68", "1450", "1500", "9000", "65535"} {
+		opt := `"com.docker.network.driver.mtu":"` + mtu + `"`
+		ours := map[string]string{"serverdock.instance": "abc"}
+		c, _ := startEngine(t, reply(200, appInspectJSON(otherN, ours, opt)))
+		if _, err := c.NetworkEnsure(ctx, NetworkSpec{Name: otherN, Subnet: "10.250.0.0/24", Labels: ours}); err != nil {
+			t.Errorf("app network, mtu %s: %v", mtu, err)
+		}
+		pl := map[string]string{"serverdock.instance": "abc", "serverdock.project": "3"}
+		spec := ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: pl}
+		c2, _ := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", pl, true, opt)))
+		if _, err := c2.ProjectNetworkEnsure(ctx, spec); err != nil {
+			t.Errorf("project network, mtu %s: %v", mtu, err)
+		}
+	}
+	// And a bad one is refused on a project network too.
+	pl := map[string]string{"serverdock.instance": "abc", "serverdock.project": "3"}
+	spec := ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: pl}
+	c, _ := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", pl, true, `"com.docker.network.driver.mtu":"20"`)))
+	if _, err := c.ProjectNetworkEnsure(ctx, spec); !errors.Is(err, ErrNetworkSettings) {
+		t.Errorf("mtu 20: %v", err)
+	}
+}
+
+// A network this very call created, whose check then fails (a daemon-wide
+// default-network-opts added an option), is removed again, best effort and
+// never forced; one that already existed is never removed.
+func TestNetworkCreatedByThisCallIsRemovedWhenItsCheckFails(t *testing.T) {
+	ctx := context.Background()
+	ours := map[string]string{"serverdock.instance": "abc"}
+	pl := map[string]string{"serverdock.instance": "abc", "serverdock.project": "3"}
+	inject := `"com.docker.network.bridge.host_binding_ipv4":"10.0.0.5"`
+	run := func(t *testing.T, inspect func() string, ensure func(*Client) error) {
+		created, deleted := false, ""
+		c, e := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == "GET" && !created:
+				http.NotFound(w, r)
+			case r.Method == "POST":
+				created = true
+				w.WriteHeader(201)
+				io.WriteString(w, `{"Id":"`+netID+`"}`)
+			case r.Method == "DELETE":
+				deleted = r.URL.Path + "?" + r.URL.RawQuery
+				w.WriteHeader(204)
+			default:
+				io.WriteString(w, inspect())
+			}
+		})
+		err := ensure(c)
+		if !errors.Is(err, ErrNetworkSettings) || !strings.HasSuffix(err.Error(), OptionsDocs) {
+			t.Fatalf("%v", err)
+		}
+		if deleted != "/networks/"+netID+"?" {
+			t.Fatalf("the created network was not removed (without force) by id: %q (%d requests)", deleted, len(e.reqs))
+		}
+	}
+	t.Run("app network", func(t *testing.T) {
+		run(t, func() string { return strings.Replace(appInspectJSON(otherN, ours, inject), `"nid"`, `"`+netID+`"`, 1) },
+			func(c *Client) error {
+				_, err := c.NetworkEnsure(ctx, NetworkSpec{Name: otherN, Subnet: "10.250.0.0/24", Labels: ours})
+				return err
+			})
+	})
+	t.Run("project network", func(t *testing.T) {
+		spec := ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: pl}
+		run(t, func() string { return projInspectJSON(spec.Name, "10.250.0.0/25", pl, true, inject) },
+			func(c *Client) error { _, err := c.ProjectNetworkEnsure(ctx, spec); return err })
+	})
+	t.Run("a network that already existed is left alone", func(t *testing.T) {
+		c, e := startEngine(t, reply(200, appInspectJSON(otherN, ours, inject)))
+		_, err := c.NetworkEnsure(ctx, NetworkSpec{Name: otherN, Subnet: "10.250.0.0/24", Labels: ours})
+		if !errors.Is(err, ErrNetworkSettings) {
+			t.Fatal(err)
+		}
+		for _, r := range e.reqs {
+			if r.Method != "GET" {
+				t.Fatalf("sent %s", r.Method)
+			}
+		}
+	})
+}
+
+// VolumeRemove has its own, longer timeout: a slow delete is not cut at the
+// client's 30 s short timeout (300 ms in these tests).
+func TestVolumeRemoveHasItsOwnLongerTimeout(t *testing.T) {
+	c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(700 * time.Millisecond) // twice the short timeout
+		w.WriteHeader(204)
+	})
+	if err := c.VolumeRemove(context.Background(), "sd-01234567-s1-data"); err != nil {
+		t.Fatalf("a slow removal failed at the short timeout: %v", err)
+	}
+	if got := New("/x"); got.volRemove != VolumeRemoveTimeout || VolumeRemoveTimeout < 5*time.Minute {
+		t.Errorf("production timeout %v", got.volRemove)
 	}
 }

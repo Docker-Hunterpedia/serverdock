@@ -294,7 +294,7 @@ func TestIntegrationInternalNetworkAndTwoNetworkCreate(t *testing.T) {
 	}
 
 	// Removal: a network with an endpoint is not removed (not forced); free, it is.
-	if err := c.NetworkRemove(ctx, proj.Name); !errors.Is(err, ErrConflict) {
+	if err := rmNet(ctx, c, proj.Name); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a network with a running container on it: want ErrConflict, got %v", err)
 	} else {
 		t.Logf("remove of a network in use: %v", err)
@@ -308,10 +308,10 @@ func TestIntegrationInternalNetworkAndTwoNetworkCreate(t *testing.T) {
 	if err := c.ContainerRemove(ctx, cid); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.NetworkRemove(ctx, proj.Name); err != nil {
+	if err := rmNet(ctx, c, proj.Name); err != nil {
 		t.Fatalf("remove when free: %v", err)
 	}
-	if err := c.NetworkRemove(ctx, proj.Name); !errors.Is(err, ErrNotFound) {
+	if err := rmNet(ctx, c, proj.Name); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second remove: %v", err)
 	}
 }
@@ -733,7 +733,7 @@ func TestIntegrationRecordStartAfterTheNetworkWasRecreated(t *testing.T) {
 	if err := c.Stop(ctx, cid, 1); err != nil {
 		t.Fatal(err)
 	}
-	rmErr := c.NetworkRemove(ctx, proj.Name)
+	rmErr := rmNet(ctx, c, proj.Name)
 	t.Logf("RECORDED: removing the network while only a stopped container references it: err=%v", rmErr)
 	if rmErr != nil {
 		return
@@ -774,4 +774,54 @@ func TestIntegrationNewNetworksCarryTheNatMode(t *testing.T) {
 	if info.GatewayModeIPv4 != "nat" {
 		t.Errorf("%+v", info)
 	}
+}
+
+// A network option ServerDock does not set refuses the app network and a project
+// network, and an MTU is accepted on both. It also pins that a real engine
+// reports a network option in Options (the field a daemon-wide
+// default-network-opts entry is expected to appear in; that entry itself needs a
+// daemon restart and is not exercised here). The removal of a network created by
+// the same call is covered by the fake-daemon test.
+func TestIntegrationNetworkOptionsDefaultDenyAndMTU(t *testing.T) {
+	r := newRigWith(t, "busybox:1")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	gw, rng, err := networkAddrs(r.subnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// App network with an MTU: accepted. Docker reports it in Options.
+	docker(t, "network", "create", "--subnet", r.subnet, "--gateway", gw.String(), "--ip-range", rng.String(),
+		"-o", "com.docker.network.bridge.enable_icc=false", "-o", "com.docker.network.driver.mtu=1400",
+		"--label", "serverdock.instance="+r.inst, r.net)
+	if got := docker(t, "network", "inspect", "-f", `{{index .Options "com.docker.network.driver.mtu"}}`, r.net); got != "1400" {
+		t.Fatalf("Docker does not report the MTU in Options: %q", got)
+	}
+	if _, err := r.c.NetworkEnsure(ctx, r.spec); err != nil {
+		t.Fatalf("app network with an MTU: %v", err)
+	}
+	// Project network with an MTU: accepted; with another option: refused.
+	psub := pickSubnet25(t)
+	pn := r.net + "-p8"
+	pl := map[string]string{"serverdock.instance": r.inst}
+	docker(t, "network", "create", "--internal", "--subnet", psub, "-o", "com.docker.network.driver.mtu=1450", "--label", "serverdock.instance="+r.inst, pn)
+	if _, err := r.c.ProjectNetworkEnsure(ctx, ProjectNetworkSpec{Name: pn, Subnet: psub, Labels: pl}); err != nil {
+		t.Fatalf("project network with an MTU: %v", err)
+	}
+	psub2 := pickSubnet25(t)
+	pn2 := r.net + "-p7"
+	docker(t, "network", "create", "--internal", "--subnet", psub2, "-o", "com.docker.network.bridge.trusted_host_interfaces=lo", "--label", "serverdock.instance="+r.inst, pn2)
+	_, err = r.c.ProjectNetworkEnsure(ctx, ProjectNetworkSpec{Name: pn2, Subnet: psub2, Labels: pl})
+	if !errors.Is(err, ErrNetworkSettings) || !strings.HasSuffix(err.Error(), OptionsDocs) {
+		t.Fatalf("project network with trusted_host_interfaces: %v", err)
+	}
+	// The app network of another rig with the same option.
+	docker(t, "network", "rm", r.net)
+	docker(t, "network", "create", "--subnet", r.subnet, "--gateway", gw.String(), "--ip-range", rng.String(),
+		"-o", "com.docker.network.bridge.enable_icc=false", "-o", "com.docker.network.bridge.trusted_host_interfaces=lo",
+		"--label", "serverdock.instance="+r.inst, r.net)
+	if _, err := r.c.NetworkEnsure(ctx, r.spec); !errors.Is(err, ErrNetworkSettings) || !strings.HasSuffix(err.Error(), OptionsDocs) {
+		t.Fatalf("app network with trusted_host_interfaces: %v", err)
+	}
+	docker(t, "network", "rm", pn, pn2)
 }

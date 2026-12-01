@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -115,7 +116,7 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		if err := checkGatewayMode(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
-		if err := checkProjectOptions(spec.Name, info); err != nil {
+		if err := checkNetworkOptions(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
 		switch {
@@ -157,7 +158,11 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		}
 		return NetworkInfo{}, err
 	}
-	return check()
+	info, err = check()
+	if err != nil {
+		c.removeCreated(ctx, resp)
+	}
+	return info, err
 }
 
 type createNetwork struct {
@@ -390,7 +395,7 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 		if err := checkGatewayMode(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
-		if err := checkProjectOptions(spec.Name, info); err != nil {
+		if err := checkNetworkOptions(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
 		switch {
@@ -427,27 +432,49 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 		}
 		return NetworkInfo{}, err
 	}
-	return check()
+	info, err = check()
+	if err != nil {
+		c.removeCreated(ctx, resp)
+	}
+	return info, err
 }
 
-// projectOptionOK lists the driver options a project network may carry: the
-// gateway modes (checked on their own), inter-container traffic, and the
-// IPv4/IPv6 switches Docker records on every network. Anything else (a
-// trusted_host_interfaces, a host binding address, a masquerade switch, an
-// option a daemon-wide default-network-opts added) changes who can reach the
-// network or the host, and is refused: the project network is default-deny.
-var projectOptionOK = map[string]bool{
+// OptionsDocs is where the recovery steps for a network option ServerDock does
+// not set are written.
+const OptionsDocs = "docs/architecture.md#network-option-recovery"
+
+const optMTU = "com.docker.network.driver.mtu"
+
+// networkOptionOK lists the driver options one of our networks (the app network
+// or a project's) may carry: the gateway modes (checked on their own), inter-
+// container traffic, the IPv4/IPv6 switches Docker records on every network and
+// an MTU (checked for its value). Anything else (a trusted_host_interfaces, a
+// host binding address, a masquerade switch, any other option a daemon-wide
+// default-network-opts added) changes who can reach the network or the host,
+// and is refused: the check is default-deny.
+var networkOptionOK = map[string]bool{
 	optGatewayModeIPv4:                     true,
 	optGatewayModeIPv6:                     true,
 	"com.docker.network.bridge.enable_icc": true,
 	"com.docker.network.enable_ipv4":       true,
 	"com.docker.network.enable_ipv6":       true,
+	optMTU:                                 true,
 }
 
-func checkProjectOptions(name string, info NetworkInfo) error {
+// validMTU reports whether v is a canonical integer from 68 to 65535.
+func validMTU(v string) bool {
+	n, err := strconv.Atoi(v)
+	return err == nil && n >= 68 && n <= 65535 && strconv.Itoa(n) == v
+}
+
+// checkNetworkOptions refuses a network with a driver option outside
+// networkOptionOK, or an MTU that is not 68..65535. The text is short on purpose
+// (a boot reason keeps 240 bytes): the network, the option and the docs anchor
+// that holds the recovery steps. It is an ErrNetworkSettings.
+func checkNetworkOptions(name string, info NetworkInfo) error {
 	keys := make([]string, 0, len(info.Options))
-	for k := range info.Options {
-		if !projectOptionOK[k] {
+	for k, v := range info.Options {
+		if !networkOptionOK[k] || (k == optMTU && !validMTU(v)) {
 			keys = append(keys, k)
 		}
 	}
@@ -455,35 +482,47 @@ func checkProjectOptions(name string, info NetworkInfo) error {
 		return nil
 	}
 	sort.Strings(keys)
-	return fmt.Errorf("%w: network %s has the option %q, which ServerDock does not set", ErrNetworkSettings, agent.CleanText(name, 64), agent.CleanText(keys[0], 80))
+	return &optionError{fmt.Sprintf("dockerapi: network %s: option %s is not one ServerDock sets. Steps: %s",
+		agent.CleanText(name, 64), agent.CleanText(keys[0], 56), OptionsDocs)}
 }
 
-// NetworkRemove removes a network by exact name, never forced (the Engine API
-// has no force for networks). A network that still has endpoints is ErrConflict:
-// the Engine answers 403 "has active endpoints", and that is mapped here with
-// its message kept (still an *APIError with status 403).
-// The name is inspected first and the removal goes by the full id, because
-// Docker also matches an id prefix: a name that looks like one must not remove
-// another network. A missing network is ErrNotFound. The caller checks that the
-// network is ServerDock's own before it calls this.
-func (c *Client) NetworkRemove(ctx context.Context, name string) error {
-	return c.NetworkRemoveIf(ctx, name, nil)
+type optionError struct{ msg string }
+
+func (e *optionError) Error() string        { return e.msg }
+func (e *optionError) Is(target error) bool { return target == ErrNetworkSettings }
+
+// removeCreated removes a network this same call just created (by the id
+// Docker answered with), best effort and never forced, when the check of what
+// was created fails: so recovery from a daemon-wide default-network-opts is "fix
+// daemon.json, deploy again". Nothing else is ever removed this way.
+func (c *Client) removeCreated(ctx context.Context, resp []byte) {
+	var r struct{ Id string }
+	if json.Unmarshal(resp, &r) != nil || !validNetworkID(r.Id) {
+		return
+	}
+	_, _, _ = c.call(ctx, c.short, http.MethodDelete, "/networks/"+r.Id, nil)
 }
 
-// NetworkRemoveIf is NetworkRemove with a check on the network that is about to
-// be removed: it inspects once, hands that inspection to check (nil means no
-// check) and, if check returns nil, deletes by the id it inspected. The check
-// and the removal therefore judge the same network, not two inspections of a
-// name that could have been reused in between.
+// NetworkRemoveIf removes a network by exact name, never forced (the Engine API
+// has no force for networks), after a required check of that network: it inspects
+// once, hands that inspection to check and, if check returns nil, deletes by the
+// id it inspected. The check and the removal therefore judge the same network,
+// not two inspections of a name that could have been reused in between (Docker
+// also matches an id prefix, which is why the delete goes by the full id). A
+// check is required: there is no unchecked removal. A network that still has
+// endpoints is ErrConflict: the Engine answers 403 "has active endpoints", mapped
+// here with its message kept (still an *APIError with status 403). A missing
+// network is ErrNotFound.
 func (c *Client) NetworkRemoveIf(ctx context.Context, name string, check func(NetworkInfo) error) error {
+	if check == nil {
+		return errors.New("dockerapi: network remove needs a check")
+	}
 	info, err := c.NetworkInspect(ctx, name)
 	if err != nil {
 		return err
 	}
-	if check != nil {
-		if err := check(info); err != nil {
-			return err
-		}
+	if err := check(info); err != nil {
+		return err
 	}
 	if info.ID == "" || !validNetworkID(info.ID) {
 		return errors.New("dockerapi: network remove: bad network id")

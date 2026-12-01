@@ -53,6 +53,8 @@ type Client struct {
 
 	short time.Duration // deadline for short calls; DefaultCallTimeout, shortened in tests
 	slack time.Duration // added to a stop or restart grace period; stopMargin, shortened in tests
+	// volRemove is the deadline of VolumeRemove: VolumeRemoveTimeout, shortened in tests.
+	volRemove time.Duration
 
 	mu     sync.Mutex
 	prefix string // "/v1.xx" once negotiated; success is cached, failure is not
@@ -73,7 +75,7 @@ func New(socket string) *Client {
 	// A redirect is never followed: the daemon does not redirect, and a followed
 	// one could carry a request header (X-Registry-Auth) to another place.
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &Client{hc: hc, short: DefaultCallTimeout, slack: stopMargin}
+	return &Client{hc: hc, short: DefaultCallTimeout, slack: stopMargin, volRemove: VolumeRemoveTimeout}
 }
 
 // Close releases the client's idle connections. In-flight calls are not
