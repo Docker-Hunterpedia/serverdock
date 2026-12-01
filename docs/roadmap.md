@@ -38,6 +38,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] GitHub push-to-deploy + generic webhook, commit status
 - [x] Blue-green handover, health gate, automatic rollback, one-click rollback from deploy snapshots; auto-cancel superseded deploys — built in M3a ([plan 0004](plans/0004-m3a-deploy-from-image.md) steps 4a–10, 13; tests: `TestBlueGreenSwitchWithZeroNon2xx`, `TestUnhealthyCandidateKeepsOldServingWithZeroNon2xx`, `TestRollbackPinsTheImageIdAndRunsThatSnapshot`, `TestSupersedeDuringHealthGateIsUnhealthy`, the kill -9 suite; [security.md](security.md#m3a-close-out-status)). A deploy, rollback or redeploy of one app does not reload the proxy: it drops no request on other apps or on the panel, and none on the deployed app that finishes within `drain_s` (at least 10 s); longer requests and open streams end when the old version is stopped. A restart is an outage by design, and the stop-first gap answers 503 (maintenance page); adding, changing or clearing a public port reloads the proxy and can close a connection being opened at that moment (expected never to have been processed, so safe to retry; to be confirmed by the measurements). The release measurements are still pending
 - [ ] Domains with automatic HTTPS (embedded Caddy) and actionable diagnostics; TLS problems never take a running app down
+- [ ] Bring-your-own certificate per domain (e.g. Cloudflare Origin CA for "Full (strict)"), stored encrypted, with expiry warnings (M4a; pulled forward from Phase 2 by the maintainer 2026-12-01, [plan 0006](plans/0006-m4a-domains-https.md))
 - [ ] Passkeys for the panel once it has a domain (WebAuthn), with TOTP and recovery codes as fallback (M4b, after M6)
 - [ ] Env vars & secrets (encrypted, audited reveal)
 - [ ] Postgres / MySQL / Redis one-click + scheduled S3 backups + restore
@@ -91,7 +92,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Promote staging → prod; clone environment; preview lifecycle (auto-delete, cap, DB seed, fork approval)
 - [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP
 - [ ] Build for target architecture (arm64); templates tested on arm64
-- [ ] Master key re-key; agent cert renewal/revocation; BYO TLS certs; per-project alert routing
+- [ ] Master key re-key; agent cert renewal/revocation; internal CA for private names; per-project alert routing *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
 - [ ] Compose conformance test suite
 
 **Exit:** 3 servers (one behind NAT) managed from one panel; remote node ≤ 100 MB with proxy (tripwire 50 MB, ADR 0011); template CI green.
