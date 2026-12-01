@@ -1,7 +1,7 @@
 {
-	"inputs_hash": "1844f186ab5eba1c62c5be3e3c9e9c9244dea98e",
-	"captured_at": "2026-12-01T15:52:50Z",
-	"run_id": "46683925277",
+	"inputs_hash": "1457e16f49d054bac80dd33df8c0523769a04fb8",
+	"captured_at": "2026-12-01T16:20:14Z",
+	"run_id": "46689398824",
 	"runner_image": "ubuntu26-20261122.9.1",
 	"chromium": "Google Chrome for Testing 159.0.8154.6",
 	"growth": [
@@ -27,6 +27,10 @@
 		},
 		{
 			"captured_at": "2026-12-01T15:52:50Z",
+			"bytes_added": 0
+		},
+		{
+			"captured_at": "2026-12-01T16:20:14Z",
 			"bytes_added": 0
 		}
 	],
