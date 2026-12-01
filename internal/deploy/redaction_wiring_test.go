@@ -362,3 +362,58 @@ func TestCleanRedactCutNeverCutsTheTailBeforeRedaction(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+// A deploy that has no log file is told "no log", not "cannot be shown safely", even when
+// its record cannot be read for secrets (a snapshot that does not parse) or no hook is
+// set: there is nothing to hide, and the 503 is for a log that exists.
+func TestDeployLogWithoutAFileSaysSoWhateverTheSecrets(t *testing.T) {
+	g := newLogRig(t)
+	addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2") // snapshot_json is '{}': Secrets.For cannot read it
+	s := &Secrets{DB: g.st, Box: testBox(t, 7)}
+	for name, hook := range map[string]SecretsFunc{"a hook that fails": s.For, "no hook": nil} {
+		g.dl.Secrets = hook
+		out, err := g.invoke(rigWrite, "deploys.log", m{"service": "p/web", "number": 1})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if o := out.(DeploysLogOut); o.Kept || o.Message == "" || o.Text != "" {
+			t.Errorf("%s: %+v", name, o)
+		}
+	}
+}
+
+// What to hide is read from two fields of the snapshot (json_extract), so a snapshot that
+// does not pass every check of ParseSnapshot (an older or newer shape, a seeded fixture)
+// still has the service's secrets hidden; a snapshot that is not JSON fails closed.
+func TestSecretsForReadsOnlyWhatItNeedsFromTheSnapshot(t *testing.T) {
+	const secret = "LOOSE-SNAPSHOT-secret-77"
+	e := newEnvRig(t)
+	e.mustSet(0, v{Name: "TOKEN", Value: secret, Secret: true})
+	s := &Secrets{DB: e.st, Box: e.box}
+	hide := func(snap string) (string, error) {
+		d := addDeployWithSnap(t, e.st, e.svc, int(e.nextNumber()), "failed", "10.250.0.9", snap)
+		rd, err := s.For(context.Background(), d)
+		if err != nil {
+			return "", err
+		}
+		return rd.String("x " + secret + " y"), nil
+	}
+	for name, snap := range map[string]string{
+		"only an image":  `{"image_ref":"nginx:1.27"}`,
+		"another shape":  `{"v":9,"image_ref":"nginx:1.27","something_new":true}`,
+		"nothing at all": `{}`,
+	} {
+		if got, err := hide(snap); err != nil || got != "x [redacted] y" {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+	if _, err := hide(`not json`); !errors.Is(err, ErrSecretsUnavailable) {
+		t.Errorf("a snapshot that is not JSON: %v", err)
+	}
+	// A version named by the snapshot that no longer exists is skipped, not an error.
+	if got, err := hide(`{"image_ref":"nginx:1","env_version_id":99999}`); err != nil || got != "x [redacted] y" {
+		t.Errorf("a pruned version: %q %v", got, err)
+	}
+}
+
+func (e *envRig) nextNumber() int { nextDeployNumber++; return 1000 + nextDeployNumber }

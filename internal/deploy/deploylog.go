@@ -569,6 +569,15 @@ func (l *DeployLogs) ReadRedacted(ctx context.Context, service, deploy int64) (s
 	if l == nil || l.Root == "" {
 		return "", false, ErrNoLog // logs are not kept on this server: nothing to hide
 	}
+	// A deploy with no log file has nothing to hide: say so before the secrets are
+	// gathered (a deploy that never ran a container, or one whose record cannot be
+	// read, must still be told "no log", not "cannot be shown safely"). The file is
+	// looked at again by read().
+	if p, err := logFile(l.Root, service, deploy); err == nil {
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			return "", false, ErrNoLog
+		}
+	}
 	if l.Secrets == nil {
 		return "", false, ErrSecretsUnavailable
 	}

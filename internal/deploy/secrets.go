@@ -54,26 +54,30 @@ func (s *Secrets) values(ctx context.Context, deploy int64) ([]string, error) {
 	if s == nil || s.DB == nil {
 		return nil, errors.New("no database")
 	}
+	// The snapshot is read for two fields only, with json_extract and not ParseSnapshot:
+	// what to hide must not depend on the rest of the snapshot passing every check (a
+	// version this build does not know, a row an older build wrote). A value that is not
+	// JSON at all is an error (fail closed).
 	var service int64
-	var snapJSON string
-	var current sql.NullInt64
-	err := s.DB.R.QueryRowContext(ctx, `SELECT d.service_id, d.snapshot_json, s.env_version_id
-		FROM deploys d JOIN services s ON s.id = d.service_id WHERE d.id = ?`, deploy).Scan(&service, &snapJSON, &current)
-	if err != nil {
-		return nil, err
-	}
-	snap, err := ParseSnapshot(snapJSON)
+	var snapEnv, current sql.NullInt64
+	var snapImage sql.NullString
+	var image string
+	err := s.DB.R.QueryRowContext(ctx, `SELECT d.service_id, json_extract(d.snapshot_json, '$.env_version_id'), json_extract(d.snapshot_json, '$.image_ref'),
+		s.env_version_id, s.image_ref FROM deploys d JOIN services s ON s.id = d.service_id WHERE d.id = ?`, deploy).Scan(&service, &snapEnv, &snapImage, &current, &image)
 	if err != nil {
 		return nil, err
 	}
 	ids := map[int64]bool{}
-	if snap.EnvVersionID != 0 {
-		ids[snap.EnvVersionID] = true
+	if snapEnv.Valid && snapEnv.Int64 != 0 {
+		ids[snapEnv.Int64] = true
 	}
 	if current.Valid {
 		ids[current.Int64] = true
 	}
-	return s.gather(ctx, service, ids, snap.ImageRef)
+	if snapImage.Valid { // the image this deploy ran; the service's own only when the snapshot names none
+		image = snapImage.String
+	}
+	return s.gather(ctx, service, ids, image)
 }
 
 // ServiceSecretsFunc returns the Redactor of one service, for the work that has no
@@ -96,10 +100,10 @@ func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, e
 		return nil, errors.New("no database")
 	}
 	var image string
-	var current sql.NullInt64
-	var snapJSON sql.NullString
-	err := s.DB.R.QueryRowContext(ctx, `SELECT s.image_ref, s.env_version_id, d.snapshot_json
-		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&image, &current, &snapJSON)
+	var current, liveEnv sql.NullInt64
+	var liveImage sql.NullString
+	err := s.DB.R.QueryRowContext(ctx, `SELECT s.image_ref, s.env_version_id, json_extract(d.snapshot_json, '$.env_version_id'), json_extract(d.snapshot_json, '$.image_ref')
+		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&image, &current, &liveEnv, &liveImage)
 	if err != nil {
 		return nil, err
 	}
@@ -107,16 +111,12 @@ func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, e
 	if current.Valid {
 		ids[current.Int64] = true
 	}
+	if liveEnv.Valid && liveEnv.Int64 != 0 {
+		ids[liveEnv.Int64] = true
+	}
 	images := []string{image}
-	if snapJSON.Valid {
-		snap, err := ParseSnapshot(snapJSON.String)
-		if err != nil {
-			return nil, err
-		}
-		if snap.EnvVersionID != 0 {
-			ids[snap.EnvVersionID] = true
-		}
-		images = append(images, snap.ImageRef)
+	if liveImage.Valid {
+		images = append(images, liveImage.String)
 	}
 	return s.gather(ctx, service, ids, images...)
 }
