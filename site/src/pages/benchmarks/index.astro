@@ -9,10 +9,12 @@ const NOT_YET = 'Not measured yet';
 ---
 
 <Base title="Benchmarks" description="Measured idle memory, CPU, size, zero-downtime and restart numbers for ServerDock, each with its environment, commit, date and source. Research on other panels is labelled as research." path="/benchmarks/">
+	<div class="page-head prose">
 	<h1>Benchmarks</h1>
 	<p class="lead">One figure in each row's headline value is checked against a line of our research notes, and the site's CI fails if the two stop matching. The Environment column (run sizes, stage times, ranges) is not checked automatically. What we have not measured says "Not measured yet".</p>
+	</div>
 
-	<section aria-labelledby="method">
+	<section class="section prose" aria-labelledby="method">
 		<h2 id="method">Method</h2>
 		<ul>
 			<li><b>VmRSS</b> is the memory a process holds in RAM, read from <code>/proc/&lt;pid&gt;/status</code> on the host while the process runs in its container. It includes pages of the program file that the system can drop under pressure.</li>
@@ -22,7 +24,7 @@ const NOT_YET = 'Not measured yet';
 		</ul>
 	</section>
 
-	<section aria-labelledby="table-a">
+	<section class="section" aria-labelledby="table-a">
 		<h2 id="table-a">Table A: ServerDock</h2>
 		<p>Measured by us, and checked against the sources on <time datetime={AS_OF}>{AS_OF}</time>. Each row names where it was measured and which commit.</p>
 		<TableRegion captionId="cap-a">
@@ -37,9 +39,9 @@ const NOT_YET = 'Not measured yet';
 							<th scope="row">{r.label}</th>
 							<td><b>{r.value}</b></td>
 							<td>{r.environment}</td>
-							<td class="nowrap">{r.commit ? <a href={`${REPO}/commit/${r.commit}`}><code>{r.commit}</code><span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a> : 'Not recorded in the source'}</td>
-							<td class="nowrap">{r.date ? <time datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
-							<td><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></td>
+							<td>{r.commit ? <a class="nowrap" href={`${REPO}/commit/${r.commit}`}><code>{r.commit}</code><span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a> : 'Not recorded in the source'}</td>
+							<td>{r.date ? <time class="nowrap" datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
+							<td class="nowrap"><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></td>
 						</tr>
 					))}
 					{NOT_MEASURED.map((r) => (
@@ -55,7 +57,7 @@ const NOT_YET = 'Not measured yet';
 				</tbody>
 			</table>
 		</TableRegion>
-		<Callout title="Not measured yet">
+		<Callout kind="warn" title="Not measured yet">
 			<ul>
 				{NOT_MEASURED.map((r) => <li>{r.label}</li>)}
 			</ul>
@@ -63,7 +65,7 @@ const NOT_YET = 'Not measured yet';
 		</Callout>
 	</section>
 
-	<section aria-labelledby="table-b">
+	<section class="section" aria-labelledby="table-b">
 		<h2 id="table-b">Table B: other panels</h2>
 		<p>Idle memory and official minimums only. These are <b>not our measurements</b>: they come from the projects' own documentation, a public issue, and our research summary, which was written on <time datetime="2026-11-20">2026-11-20</time>.</p>
 		<TableRegion captionId="cap-b">
@@ -78,7 +80,7 @@ const NOT_YET = 'Not measured yet';
 							<th scope="row">{r.label}</th>
 							<td><b>{r.value}</b></td>
 							<td>{r.environment}</td>
-							<td class="nowrap">{r.date ? <time datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
+							<td>{r.date ? <time class="nowrap" datetime={r.date}>{r.date}</time> : 'Not recorded in the source'}</td>
 							<td><a href={r.primary_url}>Source<span class="sr-only"> for {r.label} ({new URL(r.primary_url).hostname === 'github.com' ? 'on GitHub' : 'external site'})</span><span class="ext" aria-hidden="true"></span></a></td>
 						</tr>
 					))}

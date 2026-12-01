@@ -1,27 +1,28 @@
-/* Reset, layout, header, footer, skip link and focus ring. Tokens come from tokens.css. */
+/* Reset, layout, buttons, header, footer, skip link and focus ring (plan 0014, Revision 4). Tokens: tokens.css. */
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
 	margin: 0;
 	background: var(--bg);
 	color: var(--text);
-	font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-	font-size: 1rem;
-	line-height: 1.55;
+	font-family: var(--font-sans);
+	font-size: var(--fs-body);
+	line-height: 1.6;
 }
 @media (prefers-reduced-motion: no-preference) {
 	html { scroll-behavior: smooth; }
 }
-h1, h2, h3, h4 { line-height: 1.2; scroll-margin-top: 1rem; }
-h1 { font-size: clamp(1.75rem, 6vw, 2.5rem); letter-spacing: -0.02em; }
-h2 { font-size: 1.5rem; }
-h3 { font-size: 1.2rem; }
+h1, h2, h3, h4 { line-height: 1.15; scroll-margin-top: 1rem; text-wrap: balance; }
+h1 { font-size: var(--fs-h1); font-weight: 800; letter-spacing: -0.03em; margin-block: 0 var(--space-4); }
+h2 { font-size: var(--fs-h2); font-weight: 800; letter-spacing: -0.03em; }
+h3 { font-size: var(--fs-h3); font-weight: 700; }
 :target { scroll-margin-top: 1rem; }
-a { color: var(--accent2-text); text-underline-offset: 0.15em; }
+a { color: var(--accent-ink); text-underline-offset: 0.15em; }
 main a:not([class]) { padding-block: 0.25rem; overflow-wrap: anywhere; }
-code, kbd, samp { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; overflow-wrap: anywhere; }
+code, kbd, samp { font-family: var(--font-mono); font-size: 0.9em; overflow-wrap: anywhere; }
 ul, ol { padding-inline-start: 1.25rem; }
 img, svg { max-width: 100%; }
+p { text-wrap: pretty; }
 
 .sr-only {
 	position: absolute;
@@ -35,9 +36,9 @@ img, svg { max-width: 100%; }
 	border: 0;
 }
 
-/* Focus: a 2px ring with a 2px offset, at least 3:1 in both themes. */
+/* Focus: a 2px outline with a 2px offset (never a box-shadow, so it survives forced colours). */
 :focus-visible {
-	outline: 2px solid var(--accent2-text);
+	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
 main:focus { outline: none; }
@@ -58,47 +59,111 @@ main:focus { outline: none; }
 }
 .skip-link:focus { inset-block-start: 0.5rem; }
 
-/* Header: never sticky. */
-.site-header {
+/* Layout: one container, explicit sections. */
+.container { max-inline-size: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
+main { display: block; max-inline-size: var(--container); margin-inline: auto; padding: var(--space-6) var(--gutter) var(--space-8); }
+.page { display: block; }
+.prose { max-inline-size: var(--prose); }
+.prose > :first-child { margin-block-start: 0; }
+main { --section-gap: var(--space-9); }
+@media (max-width: 63.99rem) { main { --section-gap: var(--space-8); } }
+@media (max-width: 47.99rem) { main { --section-gap: 3.5rem; } }
+.section { margin-block-start: var(--section-gap); }
+.lead { font-size: var(--fs-lead); color: var(--muted); max-inline-size: 40rem; line-height: 1.55; }
+.eyebrow-mono { font-family: var(--font-mono); font-size: var(--fs-small); color: var(--amber-ink); margin: 0; }
+
+/* Buttons: real borders, 48px tall, the focus outline keeps its offset. */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-block-size: 3rem;
+	padding: 0 var(--space-5);
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	font-weight: 600;
+	font-size: var(--fs-body);
+	text-decoration: none;
+	color: var(--text);
+}
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.btn-secondary { background: transparent; border: 1px solid var(--border); }
+@media (prefers-reduced-motion: no-preference) {
+	.btn, .site-footer a, .nav-wide a { transition: color 0.15s, background-color 0.15s; }
+}
+.btn-secondary:hover { background: var(--surface-2); }
+.btn-primary:hover { background: var(--text); border-color: var(--text); }
+
+/* Standalone links outside prose: weight 600 and underlined, 44px tall. */
+.link-strong { display: inline-flex; align-items: center; min-block-size: 2.75rem; font-weight: 600; text-decoration: underline; color: var(--accent-ink); }
+
+/* Header: never sticky. DOM order is logo, "Pre-release", nav, menu at every width (no CSS order). */
+.site-header { border-block-end: 1px solid var(--line); }
+.site-header-in {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.25rem 1rem;
-	padding: 0.5rem 1rem;
-	border-block-end: 1px solid var(--line);
+	gap: 0.25rem var(--space-5);
+	max-inline-size: var(--container);
+	margin-inline: auto;
+	padding: var(--space-2) var(--gutter);
 }
 .brand {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.6rem;
-	min-height: 2.75rem;
-	font-weight: 800;
-	font-size: 1.15rem;
+	min-block-size: 2.75rem;
+	font-weight: 700;
+	font-size: 1.125rem;
+	letter-spacing: -0.01em;
 	color: var(--text);
 	text-decoration: none;
 }
-.pill {
+.prerelease {
 	display: inline-flex;
 	align-items: center;
-	min-height: 2.75rem;
-	padding: 0 0.9rem;
-	border: 1px solid var(--border);
-	border-radius: 999px;
-	color: var(--text);
+	gap: var(--space-2);
+	min-block-size: 2.75rem;
+	font-size: var(--fs-small);
+	color: var(--muted);
 	text-decoration: none;
-	font-size: 0.9rem;
+}
+.prerelease:hover, .prerelease:focus-visible { text-decoration: underline; }
+/* A dot is drawn with a border, so forced colours keep it (a background would vanish). */
+.dot-amber, .dot-stage {
+	display: inline-block;
+	flex: none;
+	inline-size: 0;
+	block-size: 0;
+	border: 0.25rem solid var(--amber);
+	border-radius: 50%;
 }
 .site-header ul, .site-footer ul, .docs-nav ul, .toc ul { list-style: none; margin: 0; padding: 0; }
 .nav-wide { margin-inline-start: auto; }
-.nav-wide ul { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.nav-wide a, .nav-narrow nav a, .site-footer a, .docs-nav a, .toc a {
+.nav-wide ul { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); }
+.nav-wide a, .nav-narrow nav a, .docs-nav a, .toc a {
 	display: inline-flex;
 	align-items: center;
-	min-height: 2.75rem;
-	min-width: 2.75rem;
-	padding: 0 0.6rem;
-	color: var(--text);
+	min-block-size: 2.75rem;
+	min-inline-size: 2.75rem;
+	padding: 0 var(--space-2);
+	color: var(--muted);
+	text-decoration: none;
+	font-size: var(--fs-small);
+	font-weight: 500;
 }
+.nav-wide a:hover, .nav-narrow nav a:hover { color: var(--text); text-decoration: underline; }
+/* The current page is shown by weight and a thick underline, not by colour, so it survives forced colours and more contrast. */
+.site-header a[aria-current="page"] { color: var(--text); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.35em; }
+.nav-wide a.btn-github, .nav-narrow nav a.btn-github {
+	gap: var(--space-2);
+	padding: 0 var(--space-4);
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	color: var(--text);
+	font-weight: 600;
+}
+.btn-github svg { flex: none; }
 .nav-narrow { display: none; margin-inline-start: auto; }
 .nav-narrow nav { padding-block: 0.25rem; }
 .nav-narrow ul { display: grid; }
@@ -107,12 +172,12 @@ main:focus { outline: none; }
 summary {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.5rem;
-	min-height: 2.75rem;
-	min-width: 2.75rem;
-	padding: 0 0.9rem;
+	gap: var(--space-2);
+	min-block-size: 2.75rem;
+	min-inline-size: 2.75rem;
+	padding: 0 var(--space-4);
 	border: 1px solid var(--border);
-	border-radius: 0.5rem;
+	border-radius: var(--r-md);
 	cursor: pointer;
 	list-style: none;
 }
@@ -122,38 +187,67 @@ details[open] > summary::after { content: "\2212"; content: "\2212" / ""; }
 @media (max-width: 47.99rem) {
 	.nav-wide { display: none; }
 	.nav-narrow { display: block; }
+	.nav-narrow[open] { flex: 1 1 100%; }
+	.nav-narrow[open] > summary { margin-inline-start: auto; }
+}
+/* Below 30rem: two rows by wrapping only. Row 1 logo and "Pre-release"; row 2 the Menu at the start. */
+@media (max-width: 29.99rem) {
+	.brand { font-size: 1rem; }
+	.nav-narrow { flex: 1 1 100%; margin-inline-start: 0; }
+	.nav-narrow[open] > summary { margin-inline-start: 0; }
 }
 
-main { display: block; padding: 1.5rem 1rem 3rem; max-inline-size: 64rem; margin-inline: auto; }
-.page { display: block; }
-.page--docs { display: block; max-inline-size: 80rem; margin-inline: auto; }
+.page--docs { display: block; max-inline-size: var(--container); margin-inline: auto; }
 @media (min-width: 48rem) {
-	.page--docs { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 1rem; padding-inline: 1rem; }
+	.page--docs { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--space-6); padding-inline: var(--gutter); }
 	.page--docs main { padding-inline: 0; margin-inline: 0; }
 }
-.docs-nav { padding: 0.5rem 1rem; }
+.docs-nav { padding: var(--space-2) var(--gutter); }
 .docs-nav-wide { display: none; }
 @media (min-width: 48rem) {
-	.docs-nav-wide { display: block; padding-block: 1.5rem; }
+	.docs-nav-wide { display: block; padding-block: var(--space-5); }
 	.docs-nav-narrow { display: none; }
 	.docs-nav { padding-inline: 0; }
 }
 .docs-nav-narrow nav { padding-block: 0.25rem; }
-.toc { border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.5rem 1rem; background: var(--card); }
-.toc h2 { font-size: 1rem; margin: 0.25rem 0; }
+.docs-nav a { padding-inline-start: calc(var(--space-3) + 2px); inline-size: 100%; }
+/* Only the current link has a border (a transparent one would show in forced colours); it is also bold. */
+.docs-nav a[aria-current="page"] { color: var(--text); font-weight: 700; border-inline-start: 2px solid var(--accent); padding-inline-start: var(--space-3); }
+.toc { border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--space-2) var(--space-4); background: var(--surface); margin-block-end: var(--space-5); }
+.toc h2 { font-size: 1rem; margin: 0.25rem 0; letter-spacing: 0; }
 
-.site-footer {
-	padding: 1.5rem 1rem 2.5rem;
-	border-block-start: 1px solid var(--line);
-	color: var(--muted);
-	font-size: 0.9rem;
+.site-footer { border-block-start: 1px solid var(--line); color: var(--faint); font-size: var(--fs-small); }
+.site-footer-in {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-5);
+	max-inline-size: var(--container);
+	margin-inline: auto;
+	padding: var(--space-5) var(--gutter) var(--space-6);
 }
-.site-footer p { margin: 0.5rem 0; }
-.site-footer ul { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.site-footer a { color: var(--accent2-text); }
+.site-footer p { margin: 0; }
+.site-footer nav { margin-inline-start: auto; }
+.site-footer ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.site-footer a {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 2.75rem;
+	min-inline-size: 2.75rem;
+	color: var(--muted);
+}
+.site-footer a:hover, .site-footer a:focus-visible { text-decoration: underline; }
+@media (max-width: 47.99rem) {
+	.site-footer-in { display: block; }
+	.site-footer nav { margin-inline-start: 0; }
+	.site-footer p + p { margin-block-start: var(--space-1); }
+}
 
 @media print {
 	.site-header nav, .nav-narrow, .skip-link, .docs-nav, .site-footer nav, .scroll-cue { display: none !important; }
 	a[href^="http"]::after, a[href^="/"]::after { content: " (" attr(href) ")"; overflow-wrap: anywhere; }
 	.sr-only { display: none; }
 }
+
+.section-tight { margin-block-start: var(--space-5); }
+main > p, main > h1 { max-inline-size: var(--prose); }

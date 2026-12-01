@@ -56,13 +56,13 @@ for (const path of docPaths) {
 	});
 }
 
-test('/roadmap/: #status exists, the pill leads to it, and the milestones are listed in order', async ({ page }) => {
+test('/roadmap/: #status exists, the header Pre-release link leads to it, and the milestones are listed in order', async ({ page }) => {
 	await page.goto('/roadmap/#status');
 	await expect(page.locator('h2#status')).toBeVisible();
 	const ids = await page.$$eval('.milestones li b', (bs) => bs.map((b) => b.textContent));
 	expect(ids).toEqual(['M1', 'M2', 'M3a', 'M3b', 'M4a', 'M7a', 'M7b', 'M5', 'M6', 'M4b', 'M8', 'M9']);
 	await page.goto('/');
-	await page.locator('.pill').click();
+	await page.locator('.site-header .prerelease').click();
 	await expect(page).toHaveURL(/\/roadmap\/#status$/);
 });
 

@@ -86,6 +86,86 @@ test.describe('Services list screen states', () => {
 		await expectNoAxeViolations(page, 'Services, 3 seeded services');
 	});
 
+	test('a 63-character service name at 900 px does not scroll the page sideways, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await page.setViewportSize({ width: 900, height: 900 });
+		const name = 'a'.repeat(63);
+		await mockServices(page, [serviceFixture({ project: 'shop', name, state: 'running', public_port: 8081, active_deploy: 1 })]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.locator(`[data-row="shop/${name}"]:visible`)).toBeVisible();
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		// a header word is never split: each th is at least as wide as its longest word
+		const split = await page.locator('table:visible thead th').evaluateAll((ths) =>
+			ths.filter((th) => {
+				const r = document.createRange();
+				r.selectNodeContents(th);
+				const lineHeight = parseFloat(getComputedStyle(th).lineHeight) || 20;
+				const words = (th.textContent ?? '').trim().split(/\s+/).length;
+				return r.getBoundingClientRect().height > lineHeight * (words + 0.5);
+			}).map((th) => th.textContent),
+		);
+		expect(split).toEqual([]);
+	});
+
+	test('a 63-character service name at 320 px does not scroll the page sideways and its link is 44 px', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['phone-390', 'phone-320'].includes(testInfo.project.name), 'phone layouts only');
+		await page.setViewportSize({ width: 320, height: 800 });
+		const name = 'a'.repeat(63);
+		await mockServices(page, [serviceFixture({ project: 'shop', name, state: 'running', public_port: 8081, active_deploy: 1 })]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		const row = page.locator(`[data-row="shop/${name}"]:visible`);
+		await expect(row).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+		const box = await row.getByRole('link', { name }).first().boundingBox();
+		expect(box!.height).toBeGreaterThanOrEqual(43.5);
+	});
+
+	test('short service names keep the Name column narrow, and the page does not scroll sideways at 900 px', async ({ page, server, admin }, testInfo) => {
+		// Guards against a minimum width on the row header (a 12ch minimum once added 40 to 100 px of overflow at 768 to 900 px).
+		// Overflow below about 860 px is an older, separate issue (roadmap), and it depends on the font: on CI (Linux) it is
+		// 98, 66, 46, 32 and 6 px at 768, 800, 820, 834 and 860 px with short names, and 0 from 900 px; with a 12ch minimum
+		// it was 145, 113, 93, 79, 53 and 13 px, still 13 at 900. So: overflow is checked at 900 px, and the Name column
+		// width is checked at 820 px (87 px on CI, 134 px with a 12ch minimum).
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await mockServices(page, [
+			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
+			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' })
+		]);
+		await signIn(page, server, admin);
+		await page.setViewportSize({ width: 820, height: 900 });
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.locator('table:visible [data-row="shop/worker"]')).toBeVisible();
+		const nameColumn = await page.locator('table:visible thead th').first().evaluate((th) => th.getBoundingClientRect().width);
+		expect(nameColumn, 'the Name column is as narrow as its content').toBeLessThan(110);
+		await page.setViewportSize({ width: 900, height: 900 });
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+	});
+
+	test('short service names stay on one line at the 1040 px capture width', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
+		await page.setViewportSize({ width: 1040, height: 900 });
+		await mockServices(page, [
+			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
+			serviceFixture({ project: 'shop', name: 'api', state: 'running', public_port: 8081, active_deploy: 1 }),
+			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' })
+		]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		for (const name of ['web', 'api', 'worker']) {
+			const link = page.locator(`table:visible [data-row="shop/${name}"] th a`);
+			await expect(link).toBeVisible();
+			const lines = await link.evaluate((a) => {
+				const r = document.createRange();
+				r.selectNodeContents(a);
+				return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+			});
+			expect(lines, name).toBe(1);
+		}
+	});
+
 	test('running, exited, missing and unknown show a symbol plus a word, no axe violations', async ({ page, server, admin }) => {
 		await mockServices(page, MOCK_FOUR());
 		await signIn(page, server, admin);

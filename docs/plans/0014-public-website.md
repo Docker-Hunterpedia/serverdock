@@ -1,6 +1,6 @@
 # Plan 0014: Public website (serverdock.oday-bakkour.com)
 
-**Status:** revision 3 approved 2026-11-28 by reviewer, security, accessibility and footprint (`94a0493`). Their approval NITs are folded in; see "Revision 3, approval NITs". The maintainer accepted the recommended answers (Q1–Q4, Q6–Q8); Q5 (Bot Fight Mode) is decided at step 6. · **Author:** planner (AI). The maintainer has not confirmed this plan, except where the [maintainer answers](#10-maintainer-answers-2026-11-28) are recorded. · **Date:** 2026-11-28
+**Status:** steps 1–6 merged; the site is live. **Revision 4 (visual redesign) is APPROVED (reviewer, accessibility, footprint; 2026-11-29) and implemented in PR #28, now in review round 1**; see [Revision 4](#revision-4-visual-redesign-maintainer-decision-2026-11-29). Earlier: revision 3 approved 2026-11-28 by reviewer, security, accessibility and footprint (`94a0493`). Their approval NITs are folded in; see "Revision 3, approval NITs". The maintainer accepted the recommended answers (Q1–Q4, Q6–Q8); Q5 (Bot Fight Mode) is decided at step 6. · **Author:** planner (AI). The maintainer has not confirmed this plan, except where the [maintainer answers](#10-maintainer-answers-2026-11-28) are recorded. · **Date:** 2026-11-28
 
 **Roadmap:** this is not a product milestone. It serves the README's "Open" and "Honest" promises and gives the project reach before the early usable version. It changes nothing in the binary, the agent or the web UI.
 
@@ -612,6 +612,7 @@ Each step is one PR into `main` and can be tested on its own.
 | security | Step 1: CSP, `_headers`, gates, `bench-needed.sh`, CODEOWNERS. Step 3b: demo data, excluded screens, the `screens` CI job. Step 6: deployer, token, environment, account choice, Cloudflare settings. |
 | footprint | Step 1: the page-weight script, gates and dependency counts. Step 3b: image budgets, encoder, repo growth (**sign-off required**). Steps 3 and 4: budget exceptions and Home. Also confirms the product footprint is unchanged. |
 | systems | Not required. The reviewer may ask for it on the `bench-needed.sh` change. |
+| design review *(Revision 4, R4-12)* | **Required** before any PR that changes how a page looks merges, starting with R4-B. Before and after screenshots of Home, Features, Benchmarks and one docs page at 1440 and 390 px, posted in the PR. Two passes, both must approve: **accessibility**, and a **visual-quality pass against the mockup by the reviewer**, where drift outside the listed deliberate deviations is a REVISE. |
 
 ## 9. Dependencies
 
@@ -1440,3 +1441,655 @@ AI-written; the maintainer has not confirmed it. Round 1: security and reviewer 
 - D1 **Ruleset reality.** `Docker-Hunterpedia` is the only collaborator and an admin. One account cannot approve its own PR, so every merge to `main` uses the admin bypass; CODEOWNERS and the ruleset block nothing today and are not counted as controls. Known gap: whoever controls that account can change `site.yml` or `site/deploy/` and so reach the token. Recommended fix: an agent-only fine-grained token without admin or Workflows permission. **Pending: a maintainer decision.** Recorded in ADR 0013.
 - D2 Required reviewer: "Decision: no required reviewer (maintainer, 2026-11-29)", replaced in the ADR and in this plan (Step 6 inventory and the PENDING list); the environment has `can_admins_bypass: true`. Controls that hold: the narrow token, a single step, the isolated lockfile, the `main`-only branch policy, the 90-day expiry, the gates before the token.
 - D3 The permission is named "Account → Cloudflare Pages → Edit" (dashboard summary "Pages Write"). D4 the concurrency wording matches section 3.5 (a newer pending run replaces an older pending one). D5 the rollback rule is in the ADR and the checklist: redeploy only by `workflow_dispatch` on `main`, never by re-running an old run (it rolls the site back within the 7-day artifact retention). D6 checklist D11 describes one method: a deliberately failing commit on a fork's `main`, where `deploy` is expected to be skipped; a dispatch on another branch never deploys.
+
+## Revision 4 (visual redesign, maintainer decision 2026-11-29)
+
+**Author:** planner (AI). The maintainer approved the visual direction "A · Quiet dark (product-first)" and asked for this revision. The rest of the text below has not been confirmed by the maintainer, except for the answers recorded in R4-2, R4-3 and P-R4. **Status: APPROVED on 2026-11-29 (see the plan status line at the end of this file); implemented in PR #28.**
+
+**Why.** The maintainer looked at the live site and said the layout, UX and UI are very ugly, and they are right. Revisions 1 to 3 defined content, honesty, accessibility and weight. None of them defined visual quality, and no review checked how the site looks. This revision adds a visual system, maps every page onto it, and adds a design review that can block a merge.
+
+**The spec.** The approved mockup is a full HTML page (Home at 1440 px). Its source and a 1440 px render are committed under `docs/design/` (commit `bfb9cd8`).
+- **This revision is the binding spec.** The tokens, type scale, layout rules and section order below are taken from the mockup and corrected where the mockup fails a rule.
+- **Definition of drift** (used by the design review, R4-12): a built page **drifts** when it differs from a value or rule in this revision, or, **where this revision is silent**, from the mockup's composition (order, alignment, proportions, spacing rhythm, frame and card treatment). A difference that this revision itself prescribes is not drift; R4-12 lists those differences so that reviewers do not have to search for them.
+- **Precondition P-R4: met.** `docs/design/` holds the mockup source and its 1440 render. **There is no phone render**, because the mockup overflows at 390 px (the wireframe grid's `minmax(420px, 1fr)` is wider than the screen). The phone layout is therefore written in this plan (R4-7, "Layout at every width"), and the 390 px review is judged against that text. `docs/design/` is not in the docs allowlist, so it is never published. The mockup's Google Fonts link does nothing in the repo, and the site never loads it.
+
+**Unchanged from Revisions 1 to 3:** the honesty rules, the CSP (see R4-2), no JavaScript, the gates, the screenshot pipeline and its captions, the evidence links, the table semantics and sticky-column rules, focus and target sizes, no sticky header, forced colours and the print stylesheet.
+
+### R4 decisions
+
+**R4-1. Visual language: Quiet dark.** There is a near-black ground, one accent (green) for things that work today, and amber for anything pre-release or not built yet. Text sits only on solid surfaces. The single glow, behind the hero screenshot, sits in an area without text. Two visual rules carry meaning, and the page text always says the same thing in words:
+- **solid frame, green** = built and working today (screenshots, feature cards);
+- **dashed frame, amber label** = not built yet (wireframes, "Planned" tags, the pre-release band).
+
+**R4-2. Fonts: a system font stack, no web fonts.** *Decided (maintainer answer 3, 2026-11-29).*
+
+| Option | Bytes | Requests | CSP | Review |
+|---|---|---|---|---|
+| **A. System stack (chosen)** | **0** | **0** | unchanged (`font-src 'none'`) | none extra |
+| B. Self-hosted woff2 subsets | Inter variable (wght 400–800), Latin subset: about 35–48 KB. JetBrains Mono 400, Latin subset: about 20 KB. **About 55–70 KB in total.** These are estimates from published subset sizes, not measured here. | +2. Home's first view would go from 4 to 6, over the 5-request ceiling. | `font-src 'self'` | security (CSP, `_headers`), footprint (webfont ceiling 0 → 70 KB) |
+
+- **Stacks:**
+  - `--font-sans: "Inter", "InterVariable", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;`
+  - `--font-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;`
+- These names only use fonts already installed on the visitor's machine. There is no `@font-face`, so nothing is downloaded and the CSP does not change. If a visitor has Inter installed, they see exactly the mockup. On macOS and iOS, SF Pro is close to Inter. On Windows the stack falls back to Segoe UI Variable, and on Android and Linux to Roboto or the distribution's sans.
+- **Rationale.** Option B breaks the 5-request ceiling, adds 55–70 KB to every first view (the measured first view without images is 9 KB today), and needs a CSP change with a security review. All of that buys a closer match on non-Apple systems only. The look comes from the scale, the weights, the spacing and the colours, and a system stack keeps all of them.
+- **Consequence.** The CI runners use Linux fonts, which are wider. The layout tests below are written for that worst case, and the visual review (R4-12) is judged on macOS, with one Linux shot to check the fallback.
+
+**R4-3. Light mode: dropped. The site is dark only, and print stays light.** *Decided (maintainer answer 1, 2026-11-29). This supersedes Q7.*
+- **Why.** The approved direction is dark, and the mockup has no light version. A second theme doubles the design work and the visual review, and it doubles the contrast pairs to test. A dark-only site meets WCAG; a light mode is not required. The product's own web UI keeps both themes. Only the marketing site changes.
+- **What it costs, stated plainly.** Some people read better on a light background: people with photophobia who still prefer light pages, some people with dyslexia, anyone reading in bright sunlight, and some people with astigmatism, who see halation (light text bleeding into a dark ground). The site no longer follows their system setting.
+- **What a visitor who prefers light still gets:** a dark page that declares itself dark (`color-scheme: dark` on `:root` and `<meta name="color-scheme" content="dark">`, so browser UI, scrollbars and form controls match); full browser zoom and text-only zoom; browser reader mode, which shows the content in the reader's own colours; the light print theme; and `prefers-contrast: more`, which removes every grey (below).
+- **Follow-up:** a light theme comes back if anyone asks for it in a GitHub issue. It is a new plan revision, not a toggle.
+- **What changes:**
+  - `:root { color-scheme: dark; }` and `<meta name="color-scheme" content="dark">` in `Base.astro`;
+  - one `theme-color` (`#0A0C0F`);
+  - the `prefers-color-scheme: light` block in `tokens.css` is removed;
+  - the `@media print` block stays, as the print theme: black on white with its own tokens, tested in the contrast test.
+- **Screenshots.** In `Screen.astro` the default `<img>` is the **dark** capture (`src` the 800 w dark file, `srcset` the dark 800 w and 1600 w files). The light files appear only in a `<source media="print">`, so printing still uses the light image and no screen ever shows it. The light files stay in the capture set (the pipeline is unchanged). The "Open the full-size image file" link keeps only the dark copy, so the `only-light` link goes. A test checks this markup (R4-11).
+- **Playwright.** The `dark` and `light` projects go. `desktop` already emulates `light` (Playwright's default), and the site now looks the same under any setting. `structure.spec.ts` asserts, on Home, that the body background is `--bg` under `colorScheme: 'light'`, under `'no-preference'` and under forced colours (where it is the system `Canvas`, so the check there is only that nothing forces a light theme of our own). That leaves 9 projects instead of 11 (see R4-11).
+
+**R4-4. Design tokens** (`site/src/styles/tokens.css`, replacing the current values; one `--name: value;` per line, so the contrast test can parse it).
+
+| Token | Value | Used for | Rule |
+|---|---|---|---|
+| `--bg` | `#0A0C0F` | page ground | surface |
+| `--surface` | `#0D1014` | cards, wireframe frames, table regions | surface |
+| `--surface-2` | `#0F1318` | screenshot frames, code blocks, the pre-release band | surface (also replaces `--code-bg`) |
+| `--line` | `#1A1F26` | card borders, header and footer rules, the number band's dividers (each item's own border, R4-7) | **decorative only** |
+| `--line-frame` | `#1F252D` | screenshot frames and the window frame's header rule (the mockup's frame colour) | **decorative only** |
+| `--line-2` | `#2A313B` | the hero pill outline (not a control), the window-frame dots | **decorative only** |
+| `--line-dashed` | `#3A4350` | dashed wireframe frames | **decorative only**; the "Not built yet" text carries the meaning |
+| `--border` | `#5B6B80` | boundaries that matter: `<summary>`, table region outline, **the secondary button and the header GitHub button**, the "Planned" tag | ≥ 3:1 on every surface |
+| `--text` | `#E8ECF1` | body text, headings | ≥ 4.5:1 |
+| `--muted` | `#A6B0BC` | leads, card text, nav links | ≥ 4.5:1 |
+| `--faint` | `#7D8896` | source lines, captions, the footer, mono labels | ≥ 4.5:1. **The mockup's `#6B7684` fails: about 4.25:1 on `--bg` and 4.0:1 on `--surface-2`.** `#7D8896` gives about 5.4:1 and 5.2:1 and looks almost the same. This is a deliberate deviation from the mockup |
+| `--accent` | `#3DDC97` | the h1's second line, links, icons, primary button fill | ≥ 4.5:1 as text on every surface (about 10:1) |
+| `--on-accent` | `#06110C` | text on the primary button | ≥ 4.5:1 on `--accent` |
+| `--amber` | `#F5B83D` | pre-release dot, "Not built yet" and phase labels, the "Planned" tag, the "Design preview" badge | ≥ 4.5:1 on every surface; replaces `--warn-text` |
+| `--focus` | `#E8ECF1` | the focus ring: always `outline: 2px solid`, `outline-offset: 2px` (also on `.btn-primary`), never a box-shadow, so it survives forced colours | ≥ 3:1 on every surface. A light ring stays distinct from the green primary button |
+| `--glow` | `0 2.5rem 7.5rem -2.5rem rgb(61 220 151 / 0.25)` | box-shadow behind the hero screenshot only | not text; behind no text |
+| `--prism-*` | kept, re-checked | code tokens | ≥ 4.5:1 on `--surface-2` and `--bg`. `--prism-comment` becomes `--muted` |
+
+- **Removed:** `--bg2`, `--card`, `--code-bg`, `--accent-text`, `--accent2`, `--accent2-text`, `--warn-text`, `--meter-track` and `--meter-fill`. The implementer renames them in the CSS; no aliases are kept.
+- **Print block** (`@media print`): `--bg #ffffff`, `--surface #ffffff`, `--surface-2 #f4f6f8`, `--text #0b0f14`, `--muted #3d4a5c`, `--faint #52627a`, `--accent #0a6b45`, `--amber #7a4f00`, `--border #7a8899`, and the light Prism values from today's file. All of them are tested on white and on `--surface-2`.
+- **`prefers-contrast: more`:**
+  - `--text` is the only text colour: `--muted`, `--faint`, `--accent-ink` and `--amber-ink` all take `--text`. (`--accent-ink: var(--accent)` and `--amber-ink: var(--amber)` are the text-colour aliases; CSS uses them for text and the base tokens for fills, borders and dots, so the primary button keeps its green fill.) Links stay underlined, so they are still distinguishable;
+  - `--border` becomes `#8A9BB0` (stronger), and `--line`, `--line-frame`, `--line-2` and `--line-dashed` take it (dashed frames stay dashed);
+  - the glow is removed.
+- **Forced colours** (section 3.4's rules still apply, plus these):
+  - every divider and frame is a real `border` or `outline` on its own element, never a gap that shows a coloured background through it (backgrounds are replaced in forced colours, so such dividers vanish). This applies to the number band, the cards, both frame types, the pre-release band, the badge and the "Planned" tag;
+  - every dot (the hero pill, the header "Pre-release" link, the window-frame dots, the stage dots) is drawn with a **border** (for example `inline-size: 0; block-size: 0; border: 0.25rem solid var(--amber); border-radius: 50%`), not a background, so it becomes `CanvasText` instead of disappearing;
+  - buttons have a real border (the primary button gets `border: 1px solid var(--accent)`), so their shape stays visible;
+  - the focus ring is an `outline` (above);
+  - the amber and green meaning is always in text too.
+  - An automated check runs this (R4-11).
+
+**R4-5. Type scale and layout** (in `rem`, root 16 px; tokens in `tokens.css`).
+
+| Token | Value | px range | Used for |
+|---|---|---|---|
+| `--fs-hero` | `clamp(1.75rem, 0.6rem + 6vw, 4.75rem)` | 28.8 at 320 → 76 | Home h1 |
+| `--fs-h1` | `clamp(1.75rem, 1.2rem + 3vw, 3rem)` | 28 → 48 | h1 on every other page |
+| `--fs-h2` | `clamp(1.625rem, 1.1rem + 2.4vw, 2.75rem)` | 26 → 44 | section headings |
+| `--fs-h3` | `1.1875rem` | 19 | card titles |
+| `--fs-stat` | `clamp(2rem, 1.5rem + 1.5vw, 2.5rem)` | 32 → 40 | the number band |
+| `--fs-lead` | `clamp(1.0625rem, 1rem + 0.5vw, 1.25rem)` | 17 → 20 | leads |
+| `--fs-body` | `1rem`; prose `1.0625rem` | 16; 17 | text |
+| `--fs-small` | `0.875rem` | 14 | captions, footer, nav, **the "Design preview" badge, wireframe phase labels, the band's "Pre-release" label, the "Planned" tag** (anything that carries meaning is at least 14 px) |
+| `--fs-label` | `0.8125rem` | 13 | **decorative, `aria-hidden` text only**: the window frame's path and its "Demo data" badge (the caption carries those words) |
+
+- **Weights:** 400 text, 600 links and buttons, 700 h3, 800 h1, h2 and stats. Where a system font stops at 700 (Segoe UI Variable), 800 renders as 700, which is accepted.
+- **Line height:** hero 1.05, headings 1.15, body 1.6.
+- **Letter spacing:** −0.035em on the hero, −0.03em on h2 and stats. Text containers have no fixed heights, so the WCAG 1.4.12 override cannot clip.
+- **Spacing:** `--space-1` to `--space-9` = 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4.5 and 6 rem. Sections are 6 rem apart on wide screens and 3.5 rem below 48 rem.
+- **Radii:** `--r-sm` 0.625rem (inner images), `--r-md` 0.75rem (buttons), `--r-lg` 1rem (cards and the band), `--r-xl` 1.125rem (figure frames), `--r-pill` 999px.
+- **Container:** `--container: 75rem` (1200 px) with `--gutter: clamp(1rem, 4vw, 2rem)`. Prose pages use `--prose: 44rem` (about 70 characters, under the 75-character limit of the review checklist). `main`'s old `max-inline-size: 64rem` goes.
+- **Measures (max widths), from the mockup:**
+  - the Home h1: **no max width** (it spans the container). The mockup's `max-width: 900px` is not used, because at 1440 it breaks each sentence onto two lines and leaves "server." and "apps." alone on a line;
+  - the hero lead: `40rem` (640 px), centred;
+  - section leads: `35rem` (560 px) under "Built for the small box."; `40rem` (640 px) for the "Where it's going." intro; the section 6 text column follows its grid column;
+  - the pre-release band text: `40rem`.
+- **Wrapping:** `text-wrap: balance` on h1, h2 and h3, and `text-wrap: pretty` on leads, so no heading line holds a single word where the browser supports it. Figures with units use a non-breaking space: `1&nbsp;GB`, `{N}&nbsp;MB`, `{N}&nbsp;KB`. Components that print a figure insert the ` ` themselves.
+- **The Home h1 at 1440 px: one line per sentence.** The target is `--fs-hero`'s maximum, 76 px, across the full container (1,136 px of content). Step B3 measures it on macOS (the system font, SF Pro). If either sentence still breaks there, step B3 lowers the clamp's maximum to the largest size that fits, but not below `4.25rem` (68 px), and records the value here. The drift pin (R4-12) then uses the recorded value. CI's Linux fonts are wider, so CI does not assert one line (R4-11).
+- **Rule: h1 > h2 > h3 at every width.** At 320 px the hero is 28.8 px, h1 28.8 px (1.2rem + 3vw), h2 26 px and h3 19 px. The existing test (desktop, phone-320, zoom-400) stays.
+- **Resize text (WCAG 1.4.4).** Every `clamp()` has a `rem` minimum, a `rem` maximum and a `rem` term in the preferred value, so text grows with browser text-only zoom as well as page zoom.
+- **Motion.** The glow and the frames are static. Any new `transition` or `animation` (for example a hover colour change) sits inside `@media (prefers-reduced-motion: no-preference)`. A CSS text test fails on any `transition` or `animation` declaration outside that query (R4-11).
+- **Links not identified by colour alone (WCAG 1.4.1).** Links in prose are always underlined. Links outside prose that are not buttons ("All features →", "The full roadmap →", the band's source link, card Evidence links) are weight 600 **and** underlined. Header nav links are identified by their position in the nav, as before.
+- **Targets.** These are at least 44 × 44 px, through `display: inline-flex; align-items: center; min-block-size: 2.75rem` and padding: the header "Pre-release" link, the CTAs (48 px), card Evidence links, "All features →", "The full roadmap →", the band links ("See the roadmap", "Build from source (contributors only)"), the band's source link, the "Built with AI" GitHub links on Features, and any link inside a Planned card. They are added to the bounding-box target list of section 3.4 and to the structure spec's target test.
+
+**R4-6. Header and footer (every page).**
+- **Header** (not sticky, as before):
+  - the logo and "ServerDock". The current mark from og.html is kept, because it is shared with `og.png` and the GitHub social preview. Changing the logo is out of scope;
+  - `<nav aria-label="Main">` with Features, Benchmarks, Roadmap, Docs (in `--muted`, `aria-current="page"` in `--text`), and the GitHub link styled as the mockup's outlined button (with the GitHub icon, the hidden " (on GitHub)" and the `ext` arrow that the step 3 test requires);
+  - the narrow `<details>` "Menu" pattern is unchanged. The GitHub button's outline uses `--border` (≥ 3:1), not the mockup's `#2A313B`.
+- **Pre-release link: a deliberate deviation from the mockup.** The mockup moves the status pill out of the header into the Home hero. Section 3.1 requires the status to be visible on every page, and the honesty rule wins. So the header keeps a small link after the logo: an amber dot (drawn with a border, `aria-hidden`) plus "Pre-release", linking to `/roadmap/#status`. It is at least 44 px tall, and its name starts with its visible text, followed by hidden ". See project status". It is `--fs-small` in `--muted`. **It is never inside the Menu:** it stays visible at every width without opening anything. (Decided: maintainer answer 2, 2026-11-29, in "Revision 4: maintainer answers".)
+- **Header layout by width:**
+  - **≥ 48rem:** one row: logo, "Pre-release", then the nav and the GitHub button pushed to the end.
+  - **30rem to 48rem:** one row: logo, "Pre-release", then the "Menu" summary pushed to the end. The open menu drops below as a full-width list.
+  - **Below 30rem (320 px, and 400% zoom):** two rows, by `flex-wrap` only. Row 1: the logo and "Pre-release" (about 150 + 110 px, which fits in 288 px; the logo text may drop to `1rem` here). Row 2: the "Menu" summary at the start, and the open menu below it. The DOM order is logo, "Pre-release", menu at every width, and no CSS `order` is used, so the visual order and the tab order always match. Nothing overlaps, and the header never scrolls sideways. If the logo and the link do not fit on one row in Linux fonts, the link wraps to row 2 before "Menu"; that is accepted, still in DOM order.
+  - A test checks this at phone-320 and zoom-400 (R4-11).
+- **Footer:** one row on wide screens and stacked on phones, in `--faint` at `--fs-small`. It holds the same content as section 3.1 (AGPL-3.0, no tracking, hosting, Security, Contributing, source on GitHub, "Built with AI agents, led by a human"), inside `<nav aria-label="Footer">`. Footer links use `--muted` and are underlined on hover and focus; their targets stay 44 px.
+
+**R4-7. Home, in this order, mapped to components.**
+
+| # | Section | Built from | Component |
+|---|---|---|---|
+| 1 | Header | R4-6 | `Header.astro` (**rewritten**) |
+| 2 | Centred hero: pill, h1, lead, two CTAs | `status.json`, `benchmarks.json` | new markup in `index.astro`; buttons as classes `.btn-primary`/`.btn-secondary` |
+| 3 | The hero screenshot `deploy-live`, in a window frame with the glow, eager | `screens.json`, manifest | `Screen.astro` (**rewritten**: `frame="window"` variant) |
+| 4 | The number band: 4 figures joined by 1 px gaps, with a source line | `benchmarks.json` rows by id | new `StatBand.astro` |
+| 5 | "Built for the small box.", 6 feature cards with inline stroke icons and Evidence links | page data | new `FeatureCard.astro` (replaces `Card.astro`); `Evidence.astro` (**kept**, restyled) |
+| 6 | Split: "One screen for every service." with text and the `services` screenshot, lazy | `screens.json` | `Screen.astro` (plain frame) |
+| 7 | "Where it's going.": a section badge, intro, 3 wireframe figures, a roadmap link | `wireframes.json` (R4-8) | new `WireframeFigure.astro`, `PreviewBadge.astro` |
+| 8 | Pre-release band | `status.json` | `Callout.astro` is not used here; new `.band` markup |
+| 9 | Footer | R4-6 | `Footer.astro` (**rewritten**) |
+
+- **Removed from Home:**
+  - the eyebrow and old h1;
+  - the three chips (`Chip.astro` **deleted**);
+  - the meter (`Meter.astro` **deleted**, with its CSS, its print rule and its tests);
+  - the stage list (`Stages.astro` **kept** and moved to Features, R4-9);
+  - the status callout (replaced by the band);
+  - the eight cards that stretched to the tallest one (and the phone screenshot inside the "Usable" card);
+  - "Built with AI, led by a human" (moved to Features, R4-9);
+  - the "What works today" and "What's next" lists (moved to Features, and replaced on Home by section 7 and the band);
+  - the "Build from source" line (moved to the pre-release band as a secondary link, "Build from source (contributors only)").
+- **Section 1's hook moves.** The hook "AI can build what you ask for, but someone has to lead it and check the work" stays on the site, in the Features "Built with AI" section (R4-9) and in the README. Home leads with the product line instead. Section 1's goal is otherwise unchanged.
+
+**Wording and sourcing rules for Home** (the reviewer checks them; the tests named here enforce the ones that can be checked mechanically):
+1. **Pill:** "Pre-release · Phase 1 · not ready for production yet", with the phase taken from `status.json`. It is a `<p>` with an amber dot (drawn with a border, `aria-hidden`) and a `--line-2` outline; it is not a control. The header link and the band carry the link to the status.
+2. **h1:** "Ship apps to your own server." then "Keep the server for the apps." in `--accent`. Each sentence is a `<span class="h1-line">` with `display: block`, and there is no `<br>`.
+3. **Lead:** "A self-hosted server manager that idles at about {IDLE_RAM_MB}&nbsp;MB in our CI benchmark, built to run on a 1&nbsp;GB VPS next to what you run. Open source, AGPL-3.0."
+   - The figure comes from `benchmarks.json` through `config.ts`, which gate 12 already guards.
+   - **The mockup's "so it fits on a 1 GB VPS" is not used.** The real 1 GB VPS check is still "not measured yet" on Benchmarks, so the site may say "built to run on" but not "fits".
+4. **CTAs:** "Read the docs" (`/docs/`, primary) and "See the benchmarks" (`/benchmarks/`, secondary). Both are at least 48 px tall.
+5. **Hero screenshot:**
+   - The window frame's header holds three decorative dots (drawn with borders) and the mono path "serverdock / demo / api / deploy #7", all `aria-hidden`, and the existing "Demo data" badge (`aria-hidden`). The frame border is `--line-frame`. The frame may use `overflow: hidden` to clip the image to its radius, because it contains nothing focusable; the full-size link and the caption sit outside the frame, so no focus ring is ever clipped.
+   - The figure keeps its `<figcaption>`, ending with the exact Demo data sentence, below the frame in `--faint` `--fs-small`. Gate 10 requires it. The mockup has no caption, so this is a deliberate deviation.
+   - **Display width: at most 50rem (800 CSS px), centred.** The captures are 800 CSS px wide (Revision 3). Showing them at the mockup's roughly 1,136 px would scale UI text by 1.4 and soften it on 2x screens. A wider capture would be a change to the capture pipeline, which needs its own plan revision (see "Out of scope").
+6. **Number band:** each figure is derived from a row of `benchmarks.json` by id, never typed by hand.
+
+   | Figure shown | Derived how (one function each, in `src/lib/benchmarks.ts`, unit-tested) | Label | Row |
+   |---|---|---|---|
+   | "54&nbsp;MB" | `IDLE_RAM_MB` (already `Math.round(parseFloat(value))` of "54.0 MB"), then ` MB` | "idle RAM: panel, agent and proxy" | `idle-ram` |
+   | "0.00%" | the row's `value`, unchanged | "idle CPU" | `idle-cpu` |
+   | "0" | `leadingInteger(value)`: the integer at the start of "0, in 3 of 3 runs" (the regex `^\d+`; it throws if there is none, which fails the build) | "failed requests in **blue-green** deploys under load, 3 of 3 runs" | `zero-downtime` |
+   | "20" | `leadingInteger(value)` of the new row's value, "20 stages, 3 runs" | "crash points tested across blue-green and stop-first deploys; each recovers" | **new row `crash-points`** (step R4-A4) |
+
+   - **Why "blue-green" is in the label.** The `zero-downtime` row is the healthy blue-green case only. Stop-first deploys deliberately serve a maintenance page with 503s while the old version is down (plan 0004 l.1159), so "0 failed requests in deploys" without the strategy would be false. A test asserts that the label contains "blue-green".
+   - **Why "across blue-green and stop-first".** The 20 crash points are 9 blue-green and 11 stop-first stages (research 05, the QM3a-9 table, l.68–89).
+   - **The source line is a fixed map from row id to phrase.** Only the dates come from the data:
+     - `idle-ram`, `idle-cpu` → "Idle figures: our CI benchmark, {date}";
+     - `zero-downtime` → "Blue-green deploys under load: our integration test rig, {date}";
+     - `crash-points` → "Crash points: our kill -9 test suite, 3 runs" (plus ", {date}" only if the row has a date);
+     - then "Sources and method: Benchmarks" (link to `/benchmarks/#table-a`, weight 600 and underlined, 44 px target).
+     Dates are `<time datetime>`. A row id with no phrase in the map fails the build. The mockup's "Measured in CI on 2026-11-27 and 28" is **not** used, because the zero-downtime row comes from the integration test rig, not the CI benchmark.
+   - **Known limit, stated as Step 5 did:** gate 12 checks "3 of 3" on the zero-downtime row, and the "0" is read from the same table row without being checked. The band label contains "3 of 3", so the checked figure is on the page.
+   - **The `crash-points` row:** `source_path` `docs/plans/0004-m3a-deploy-from-image.md`, `match_label` "The kill -9 suite ×3", `match_value` "20" (not "20 stages": gate 12's token-boundary rule rejects a match followed by ",", on the source line and in the displayed value) (l.1158: "**The kill -9 suite ×3** (20 stages, with the two-versions sampler)"), `value` "20 stages, 3 runs", and the anchor of the heading above that line. Research 05 has no single line that states 20, so plan 0004 is the source. Step R4-A4 confirms that the label is unique in the file (gate 12 rejects an ambiguous label). The row also appears in Benchmarks Table A, with the environment "kill -9 at every blue-green (9) and stop-first (11) stage; research 05, QM3a-9".
+   - **Markup** (accessibility A3): `<ul class="band" role="list">` with four `<li>`. Each `<li>` holds one `<p>`: `<strong class="stat">54&nbsp;MB</strong> <span>idle RAM: panel, agent and proxy</span>`. So the number comes first in the DOM and the label follows in the same sentence. The items are not links and not focusable; only the source-line link is.
+   - **Dividers:** each `<li>` draws its own border in `--line` (for example `border-inline-start` and `border-block-start`, with the outer frame on the `<ul>`), not a 1 px gap over a coloured background (R4-4, forced colours).
+   - `home.spec.ts` asserts each figure equals the derived value, each `<li>` contains a figure and a label, and the list has 4 items.
+7. **Section 5:**
+   - The lead is **"Everything in this section works today. Planned work is marked as planned."** The mockup's "What is planned is on the roadmap, not on this page" would be false, because section 7 shows planned designs on the same page.
+   - **Rule: every card's text must be supported by the README or by the page its Evidence link targets.** These are the final texts:
+
+     | Title | Text | Source | Evidence link (name; target) |
+     |---|---|---|---|
+     | Blue-green deploys | "Traffic moves to the new version only after its health check passes. A failing new version never takes traffic." | README l.29 and l.59 | "Evidence for blue-green deploys: zero-downtime recording" → research 05 `#zero-downtime-recording-plan-0004-exit-evidence` (on GitHub) |
+     | Automatic rollback | "If the health check fails, the old version keeps serving and the deploy rolls back on its own. You can also roll back to an earlier deploy in one click." | README l.59 ("automatic rollback when the health check fails, one-click rollback to an earlier deploy") | "Evidence for automatic rollback: threat model, M3a" → `/docs/security/#m3a-surface-as-built-with-the-tests-that-pin-it` |
+     | Survives a crash | "In our tests, ServerDock is killed at {crash-points} stages of blue-green and stop-first deploys, and it comes back to a correct state: finished, rolled back or cleaned up." | README l.30 and l.61; the number from the `crash-points` row (never typed) | "Evidence for crash recovery: outage measurements" → research 05 `#m3a-outage-while-serverdock-is-killed-and-restarted-qm3a-9` (on GitHub) |
+     | Safe by default | "Typed Docker API calls, never shell strings. 2FA for dangerous actions, an audit log, and secrets kept out of logs." | README l.32 | "Evidence for safe operations: threat model" → `/docs/security/` |
+     | Honest status | "The UI says unknown when it doesn't know, and never reports success before the work is done." | README l.31 | "Evidence for honest state: project rules" → `CLAUDE.md` (on GitHub) |
+     | Works anywhere you are | "Works on a phone, at 200% zoom, with forced colours and with a keyboard only." | README l.33 | "Evidence for keyboard and zoom support: checklist" → `docs/accessibility/m3a-screen-reader-checklist.md` (on GitHub) |
+
+     The reviewer checks the line numbers when the README changes. If the `crash-points` row is ever removed, the "Survives a crash" card drops the number and says "at each tested stage of blue-green and stop-first deploys" (not "every stage", which no source states).
+   - The Evidence links are a deliberate deviation: the mockup's cards have no links, but section 3.2 requires evidence. They are weight 600, underlined, 44 px tall, with the `ext` arrow for GitHub targets.
+   - **Markup** (accessibility A3): `<ul class="features" role="list">` with six `<li>`. Each `<li>` holds the icon, an `<h3>` title, the text `<p>` and the Evidence link. Only the Evidence link is focusable. Tests check 6 `li` and 6 `h3` inside the list.
+   - Icons are inline `<svg aria-hidden="true">` using `stroke="currentColor"`, with the colour from CSS (`--accent`), so they stay visible in forced colours. No `style=`.
+   - Cards hold no images, so cards in a row may share a height without the old stretching problem.
+8. **Section 6:**
+   - The copy may only use README "works today" claims. "Deploy from an image, watch each stage live, and see every service's true state, including unknown" is fine. **"The page tells you what happened and what to do next" is not allowed:** that is the `DeployFailed` wireframe, which is not built yet.
+   - The services screenshot keeps its caption and the Revision 3 claim sentence ("Every service shows its true state, including unknown") on the page.
+   - "All features →" goes to `/features/`, is weight 600 and underlined, and is 44 px tall.
+9. **Section 7 (wireframes):** see R4-8.
+10. **Pre-release band:**
+    - The label "Pre-release" (mono, amber, `--fs-small`, upper case through CSS only, so screen readers read the word, not the letters) is a `<p>` before the h2.
+    - The h2 is "Not ready for your production server yet."
+    - The text is "There is no install script yet. The first usable release comes with milestone {early.id}: {early.title}." It is built from `status.json`'s `early_usable` milestone; the mockup's hand-typed feature list is not used.
+    - The links are "See the roadmap" (`/roadmap/#status`, a secondary button with a `--border` outline) and "Build from source (contributors only)" (`/contributing/`, a weight-600 underlined link). Both are at least 44 px tall.
+    - **The background is solid `--surface-2`.** The mockup's `linear-gradient` is not used, because axe reports text over a gradient as "incomplete" for colour contrast, and section 3.4 fails the build on that.
+11. **The deploy-live claim on Home.** Revision 3 put the stage list beside the hero as the page text that carries the hero's claim (accessibility R1). With the list moved to Features, the hero's claim on Home is carried by the "Blue-green deploys" card ("Traffic moves to the new version only after its health check passes.") together with the caption. The Revision 3 views table is updated: `deploy-live` on Home is carried by the Blue-green card, and the stage list goes with Features. `phone-deploy` is no longer used on Home; it stays on Features. Accessibility re-reviews this mapping.
+
+**Layout at every width** (the mockup has no phone render, so this text is the spec below 1440 px). Breakpoints: `30rem` (480 px), `40rem` (640 px), `48rem` (768 px) and `64rem` (1024 px). Grids use explicit column counts per breakpoint, **never `auto-fit`**: at 820 px the mockup's `auto-fit` band breaks into 3 + 1, and its `minmax(420px, 1fr)` wireframe grid overflows at 390.
+
+| Part | ≥ 64rem | 48–64rem | 30–48rem | < 30rem (390, 320) |
+|---|---|---|---|---|
+| Gutter, section gap | 2rem; 6rem | 2rem; 4.5rem | 1.5rem; 3.5rem | 1rem; 3.5rem |
+| Hero | centred; padding-top 6rem; h1 one line per sentence at 1440 (R4-5) | centred; padding-top 4.5rem | centred; padding-top 3.5rem | centred; padding-top 2.5rem; h1 28.8 px, each sentence at most 2 lines |
+| CTAs | side by side, centred | side by side | side by side | **stacked**, each full width, 48 px tall, 0.75rem apart, primary first |
+| Hero figure | ≤ 50rem, centred | ≤ 50rem | full width | full width; the frame's path text truncates with an ellipsis (it is `aria-hidden`), the "Demo data" badge stays |
+| Number band | 4 columns, one row | 2 × 2 | 2 × 2 | 1 column (4 rows) |
+| Feature cards | 3 columns (2 rows of 3) | 2 columns | 1 column | 1 column; card padding 1.25rem instead of 1.75rem |
+| Section 6 split | 2 columns, `minmax(0, 5fr) minmax(0, 7fr)`, gap 3rem, text first; image fills its column (about 40rem) | stacked: text, then image at full width | stacked | stacked |
+| Wireframes | overview full width; the other two in `repeat(2, minmax(0, 1fr))`, `align-items: start` | overview full width; the other two stacked | stacked | stacked; frame padding 0.75rem |
+| Pre-release band | text and the two links side by side | side by side | stacked: text, then links | stacked; links full width, "See the roadmap" first |
+| Footer | one row | one row, wrapping | stacked | stacked |
+
+- **Unequal wireframe heights:** `servers` is 1440 × 1261 and `deploy-failed` 1440 × 1000, so the pair has unequal heights. With `align-items: start`, each frame is as tall as its own image and caption, and the shorter one ends early. That is accepted and listed in R4-12, and is better than stretching an empty frame.
+- No horizontal scroll at any width or at 400% zoom, except inside table regions and code blocks (unchanged rule).
+
+**R4-8. "Where it's going": the three wireframes.**
+- **Content.** From `docs/wireframes/`: `Main.png`, `DeployFailed.png` and `Servers.png`. They are approved designs for the target product, drawn in grey on purpose (their README). No other wireframe is added without a plan revision.
+
+  | id | Title | Text | Phase label (amber, mono) | `phase_refs` |
+  |---|---|---|---|---|
+  | `overview` | Overview | Every server and service on one screen, with what needs attention first. | "Not built yet · Phase 1 to 2 · multi-server is Phase 2" | `Phase 1`, `Phase 2` |
+  | `deploy-failed` | A failed deploy explains itself | The log, the likely cause and the fix, next to proof that your app kept serving. | "Not built yet · Git builds: Phase 1 (M5) · AI help: Phase 3" | `M5`, `Phase 3` |
+  | `servers` | Add more servers | A small agent dials out from each server, so nothing new is exposed to the internet. | "Not built yet · Phase 2" | `Phase 2` |
+
+- **Wording rules:**
+  1. The section starts with the badge "Design preview · the target product, not built yet" (amber, dashed amber border, `--fs-small`, so at least 14 px). It is real text, not `aria-hidden`, and it sits before the h2 "Where it's going." in the DOM.
+  2. The intro is fixed: "These are the approved wireframes for the finished product: layout and flows, drawn in grey before the visual design. Each one says which phase brings it. **Names and numbers in them are placeholders, not measurements.** What works today is shown above."
+     - The last-but-one sentence is required. The wireframes show invented figures, such as "52 MB RAM · 0.3% CPU" in the sidebar, which differ from the measured 54 MB and 0.00%. They also show a placeholder enrolment token and an install command for a feature that does not exist.
+  3. **Every figure carries its own "Not built yet" and a phase label** in its `<figcaption>`, so a figure found alone (by a screen reader's figure navigation, or a search snippet) is still honest. The mockup shows only the phase per figure; adding "Not built yet ·" in front of it is a deliberate, required deviation.
+  4. **Alt text starts with "Design preview of"** (changed in PR #28 review, accessibility): "Not built yet" is carried by the caption and the section badge, not the alt. It describes the layout, says the data shown is placeholder data (it contains the word "placeholder"), and never quotes the placeholder numbers or the token. It follows the Revision 3 alt rules (not empty, no "screenshot", ≤ 250 characters, unique on the page, not equal to the caption). Example for `overview`: "Design preview of the overview page: three servers, a needs-attention banner for a failed deploy, a services table and recent activity, all with placeholder data." The figcaption stays as well. The wireframes contain images of text; that is acceptable here, because each is an illustration of a design whose particular presentation is the point (WCAG 1.4.5), and nothing in them is needed to use the site.
+  5. **Within `wireframes.json` (every field) and every wireframe `<figcaption>`**, the text never says "available", "works", "today" or "now", and never contains a tick (✓, ✔, ☑). This rule does not apply to the fixed section intro, which says "What works today is shown above." Gate 13 item 4 checks it.
+  6. A wireframe is never inside `figure.screen`, never carries the "Demo data" badge or sentence, and a screenshot is never inside `figure.wireframe`.
+  7. A phase label may name only phases and milestones that are not done: each `phase_refs` milestone id must be in `status.json` and not done, and each "Phase N" must match the start of a heading in `docs/roadmap.md` with `^## Phase N\b` (so "Phase 1" does not match "Phase 10", and a mention in body text does not count). A label that only says "Phase 1" is not allowed, because Phase 1 is partly built; the overview label names Phase 2 for the part that makes it a target.
+  8. The section ends with "The full roadmap →" (`/roadmap/`, 44 px).
+- **Markup.** `<figure class="wireframe">` inside a dashed `--line-dashed` frame on `--surface`, with padding and `--r-xl`. Inside it, an `<img>` with `width`, `height`, `alt`, `loading="lazy"` and `decoding="async"` (or a `<picture>` with one `srcset`), then a `<figcaption>` with a `<strong>` title, the text, and the amber mono phase label at `--fs-small` (at least 14 px). The frame is a real dashed `border`, so it stays in forced colours. The layout is the overview at full container width, then the other two in `repeat(2, minmax(0, 1fr))` with `align-items: start` at 64rem and up, stacked below (see "Layout at every width" in R4-7).
+- **The wireframes are light-grey images on a dark page.** That is intended: it makes them look different from the dark, real screenshots, which supports the honesty rule. In forced colours they stay as they are, and the frames keep borders.
+
+**R4-9. Features, Benchmarks, docs and the other pages in the same system.**
+- **Features** (`features/index.astro`):
+  - A page header with the h1 "Features" (`--fs-h1`) and a lead.
+  - **"Works today (M1 to M3a)"** as split rows: the claim text (h3 plus sentence) on the left, and the screenshot in its frame on the right; stacked on phones, text first. **The stage list moves here,** beside the `deploy-live` figure, with its caption and the health-check sentence; gate 10b is unchanged. The other README items go in a card grid with no images. `new-service` stays the one eager image. Images are unchanged (430.4 KB).
+  - **"Planned"**, grouped by phase, as compact cards. Each carries the amber dashed text tag "Planned" (a text tag, never a tick, as section 3.2 says).
+  - **"Built with AI, led by a human"** (moved from Home): the pipeline as a wrapping row of numbered steps, then the four bullets and the GitHub links. The hook sentence from section 1 opens it.
+  - **"What's next"** (moved from Home): from `status.json`, linking to `/roadmap/#status`.
+  - The link to `/docs/features/`.
+- **Benchmarks:**
+  - A page header and Method as prose at `--prose` width, with `--muted` for secondary text.
+  - **Tables in the new look:** `th` in `--muted` at `--fs-small` weight 600, row rules in `--line`, numbers in `--text` weight 600 with `font-variant-numeric: tabular-nums`, a region outline in `--border` (it marks a scrolling, focusable area, so it is a boundary that matters), and `--r-lg` corners.
+  - **The sticky-column rules from Step 5 are kept exactly:**
+    - `--first-col: 7rem` below 37.5rem;
+    - an opaque `--surface` background on the sticky cell;
+    - `scroll-padding-inline-start`;
+    - the "Scroll sideways for more columns" cue;
+    - `min-width` on `.bench` tables;
+    - native table `display`;
+    - the row-height (< 250 px) and label checks.
+  - The "Not measured yet" callout uses an amber left border and an amber label on `--surface`.
+  - Table A gains the `crash-points` row.
+- **Docs pages** (`docs/[...slug].astro`, `/security/`, `/contributing/`, `/docs/`):
+  - the new header, footer and tokens;
+  - prose at `--prose` width and `1.0625rem`/1.7;
+  - h2 with `--space-8` above it;
+  - links in `--accent`, always underlined in prose;
+  - the sidebar in `--muted` with `aria-current` in `--text` and a 2 px accent bar;
+  - "On this page" in a `--surface` card.
+  - **Code blocks:** `--surface-2`, a 1 px `--line` border, `--r-md`, `--font-mono` at 0.875rem, `tabindex="0"` (as now), and a horizontal scroll inside the block only. Inline `code` gets a `--surface-2` chip.
+  - Tables use the same `TableRegion` look as Benchmarks.
+- **Roadmap, 404 and the styleguide:** same header, footer and tokens. The Roadmap status block becomes a `--surface` card with the phase, "done" and "next" in two columns. The roadmap SVG keeps its solid light panel (section 3.2). The styleguide shows every new component (buttons, the band, the feature card, both frame types, the wireframe figure, the badge, the pill and the header link) and drops the meter and chips.
+
+**R4-10. Wireframe assets.**
+- **Location:** `site/public/wireframes/<id>-<width>.webp` plus `site/public/wireframes/manifest.json`. They are separate from `public/screens/`, because they are not screenshots.
+- **Pipeline: the same encoder as the screens, but run by hand.**
+  - A new script, `site/scripts/wireframes.mjs` (`npm run wireframes`), launches the Chromium that Playwright already installs in `site/` (no new dependency).
+  - It follows the screens encoder in `web/e2e/screens.capture.ts` (l.302–330) as its pattern: the page is `about:blank`; the PNG **bytes** are passed in (not a `file://` URL, which taints the canvas and makes `toBlob` fail); the page decodes them with `createImageBitmap`, draws them on a `<canvas>` at each target width with `imageSmoothingEnabled = true` and `imageSmoothingQuality = 'high'`, and exports with `toBlob('image/webp', q)`, starting at 0.8 and stepping down by 0.05 until the file is under its cap, never below 0.4 (the same loop and floor as the screens encoder). Below 0.4 it fails with the screens encoder's message (raise the cap with a written reason instead of making the text unreadable), and the quality chosen for each file is written to the step A5 record (F-B).
+  - It rewrites the RIFF container without `ICCP`, `EXIF` and `XMP `, using a small `node:`-only helper, `site/scripts/webp.mjs`. The site cannot import from `web/`, so this is a copy of the screens rewrite; the unit tests are shared in spirit and written fresh.
+  - It **never upscales**: a target width larger than the source is dropped, and the largest file is at most the source width.
+  - It writes the manifest. Unlike screenshots, the input is a committed PNG and no fonts are involved, so a local run is allowed (the screens' "CI artifact only" rule exists because of font rendering).
+- **Widths:**
+  - `overview`, shown at the full width inside its frame (at most about 70rem, 1,120 CSS px): 720 w and 1440 w, `sizes="(min-width: 75rem) 70rem, 100vw"`.
+  - `deploy-failed` and `servers`, shown at up to about 34rem in the two-column grid (64rem and up) and at full width below: 540 w and 1080 w, `sizes="(min-width: 64rem) 34rem, 100vw"`.
+  - The sources are 1440 px wide (`servers` 1440 × 1261, `deploy-failed` 1440 × 1000). Step R4-A2 records all three. If a source is narrower than its 2x width, the largest file is the source width, and that is recorded.
+- **Per-file caps (raw bytes):** 1440 w ≤ **55 KB** (tightened from 60 KB at footprint's condition F-A, so the caps add up to under 300 KB); 1080 w ≤ 40 KB; 720 w ≤ 30 KB; 540 w ≤ 20 KB. All wireframe files together: ≤ 250 KB in `dist`. Quality is tuned in R4-A2. A cap is raised with a written reason rather than making text unreadable (the Revision 3 rule).
+- **Manifest (strict schema; unknown keys fail):**
+  - top level: `{ "entries": [...] }`;
+  - each entry: `id` (`^[a-z0-9-]+$`), `source` (one of the three allowlisted paths under `docs/wireframes/`), `source_blob` (the 40-hex git blob hash of the source PNG), and `files` (`name` matching `^<id>-\d+\.webp$`, `width`, `height`, `bytes`).
+- **Gate 10 does not cover wireframes.** Gate 10 reads only `public/screens/`, and its rules (CI capture, route allowlist, Demo data caption) do not apply to a design. Wireframes get their own gate, gate 13, below. They are listed in their own manifest and in `site/src/data/wireframes.json`, never in `screens.json`.
+- **Gate 13, "wireframes"** (`gates.mjs`, `node:` built-ins only):
+  1. The manifest passes the schema. Every `source` is in the **code-owned allowlist of three paths** in `gates.mjs`.
+  2. **Freshness.** `source_blob` equals the git blob hash of the current source file. The gate computes `sha1("blob <len>\0" + bytes)` with `node:crypto`, so it needs no git binary. A mismatch fails with "wireframes are stale: run npm run wireframes". So when `tools/export.sh` changes a PNG, the site build says so.
+  3. **Files.** Every file under `public/wireframes/` except the manifest is listed, and every listed file exists. Each file has the WebP magic, only the allowed chunks (as gate 10), and real dimensions equal to the manifest's. The widths are allowed ones, and the caps hold.
+  4. **Data.** `wireframes.json` has exactly the manifest's ids. Each entry has exactly `title`, `text`, `alt`, `phase_label` and `phase_refs`. The alt rules are R4-8 rule 4 (starts "Design preview of", contains "placeholder" (changed in PR #28 review, accessibility)). `phase_label` starts with "Not built yet · ", and every `phase_refs` item passes R4-8 rule 7 (it reads `src/data/status.json` and `docs/roadmap.md` as text; phases match `^## Phase N\b`). **No field contains "available", "works", "today" or "now" as a whole word (case-insensitive), or a tick character** (R4-8 rule 5).
+  5. **Built pages** (when `dist` is given): every `<img>` or `<source>` that names `/wireframes/` sits inside a `<figure class="wireframe">`. That figure's `<figcaption>` contains "Not built yet" and its entry's `phase_label`, contains none of the banned words or ticks of rule 5, and does not contain "Demo data". The `<img>` alt starts with "Design preview of" (changed in PR #28 review, accessibility). The figure sits after the badge text "Design preview · the target product, not built yet" within the same `<section>`. Wireframe images appear only on `/` (and on `/styleguide/` in test builds). No `figure.wireframe` holds a `/screens/` image. Every wireframe `<img>` is `loading="lazy"`.
+  - **Gate 5 (`--dist-only`, run again in the deploy job)** extends its WebP chunk check from `dist/screens/` to `dist/wireframes/`.
+  - **Fixtures:** one failing fixture each for a stale source hash, an unknown manifest key, a stray file, an EXIF chunk, a caption without "Not built yet", a missing phase label, a done milestone in `phase_refs`, "Phase 1" matched only by a "Phase 10" heading or by body text, "works today" in a `text` field, a tick in a figcaption, an alt that does not start with "Design preview of", a wireframe outside `figure.wireframe`, a wireframe on another page, and an eager wireframe.
+- **~~R4-A puts the files live before any page links them.~~ Superseded (one PR, 2026-11-29):** R4-A and R4-B now ship as one PR, so no deploy serves the files without a page that shows them. The designs are in any case public as PNGs on GitHub in `docs/wireframes/`, and nothing in them is secret (R4 security notes).
+- **Footprint decision (2026-11-29, F-B fix).** `servers` is the tallest source (1440 × 1261), and its 1080 w file does not fit 40 KB at any quality of at least 0.4 (40,890 B at 0.4, 44,056 B at 0.5, 46,886 B at 0.6). Footprint approved these exact caps in raw bytes, enforced by gates 11 and 13: `overview-1440` 55,000; `overview-720` 30,000; `deploy-failed-1080` 40,000; `deploy-failed-540` 20,000; `servers-1080` **48,000** (a per-id override); `servers-540` 20,000. The per-file quality floor for wireframes is **0.5** (the encoder's tooling floor stays 0.4; the wireframe script uses 0.5), so no file is made less readable than 0.5. The total cap stays 250,000 B and the Home image ceiling stays 300,000 B. `servers` keeps the widths 540 and 1080 (no 720 w file). Home's `services` screenshot offers only its 800 w files in `srcset` (with `sizes` of about 34rem); the 1600 w files stay on Features. Gate 11 counts the largest candidate, so the `services` worst case on Home is about 29 KB. Expected Home worst case: about 259 to 262 KB; over 290 KB stops the work.
+- **Gate 11 (`page-weight.mjs`) counts wireframes.**
+  - Images under `/wireframes/` are added to the image worst case for each `<picture>` or `<img>` (raw bytes, largest candidate).
+  - They count as lazy, so they are left out of first-view bytes and requests.
+  - The per-file caps and the 250 KB total above are checked.
+  - A wireframe on any page but Home (or the test-only styleguide) fails.
+- **Home image budget.** This is honestly over 190 KB. **Footprint approved 300 KB in review round 1, with conditions F-A to F-D.**
+
+  | Image | Worst case (raw) |
+  |---|---|
+  | `deploy-live` hero, eager (heavier theme: light, the print source) | 89.7 KB (measured) |
+  | `services`, lazy | 70.8 KB (measured) |
+  | `overview` 1440 w, lazy | ≤ 55 KB (cap) |
+  | `deploy-failed` 1080 w, lazy | ≤ 40 KB (cap) |
+  | `servers` 1080 w, lazy | ≤ 40 KB (cap) |
+  | **Total** | **≤ 295.5 KB at the caps; expected about 260–280 KB** |
+
+  - **Decision: the Home image ceiling goes from 190 KB to 300 KB worst case** (full scroll).
+  - **F-B.** Step A5 records the measured size of each of the six wireframe files and the Home total. If the Home total is over 290 KB, or a file fits its cap only with unreadable text, it goes back to footprint before R4-B. No further raise of this ceiling without a written reason and footprint sign-off. The **first view is unchanged:** one eager image ≤ 120 KB, about 125 KB in total, and **4 requests** (HTML, CSS, favicon and the hero), under the ceiling of 5. Inline SVG icons add no requests.
+  - **Rationale:** the extra bytes are all lazy and below the fold, and the site is not the product, so idle RAM and CPU on a user's server do not change. Features' ceiling is already 700 KB.
+  - **Fallbacks, if F-B sends it back:** first, `services` drops to its 800 w file only (it is shown at about 40rem at most, so 800 w is about 1x to 2x there): about −42 KB (70.8 → 28.7). If that is not enough, each wireframe goes to one width only (`overview` 1080 w, the others 720 w), which gives about 89.7 + 28.7 + 3 × about 25 ≈ 190 KB. The cost is softer images on 2x desktop screens.
+  - **F-C. Chromium lazy loading, stated honestly.** Chromium starts loading lazy images within a distance of the viewport (the styleguide fix measured 3,000 px). On Home, the `services` image may load with the first view on some screens. **The budget is defined by attributes**, as in Revision 3, and the page-weight summary says so in one line under its table. The 320 px check changes to: "the eager image is the only image without `loading="lazy"`, and no image farther than 3,000 px below the first viewport loads before scrolling". Gate 11's code comment keeps the 3,000 px note.
+
+**R4-11. Tests that change.**
+- **`home.spec.ts` (rewritten; it still runs only in desktop, phone and phone-320):**
+  - **The h1 at 320 px and at 400% zoom** (phone-320 and zoom-400; the h1 test adds the `zoom-400` project to its list): each `.h1-line` takes at most 2 lines (its height ÷ line height, rounded), so the h1 has at most 4 lines, which accessibility accepted. The h1 is at least 28 px. This replaces "the h1 fits in two lines": the new copy is two sentences, and at 320 px with Linux fonts each sentence needs two lines at a readable size. At desktop width, each `.h1-line` takes at most 2 lines. One line per sentence at 1440 px is checked on macOS by the visual review and the drift pin's recorded size (R4-5, R4-12); CI does not assert it, because its Linux fonts are wider.
+  - **"h1 > h2 > h3 at every width"** stays (desktop, phone-320 and zoom-400, on Home and Features).
+  - **Order:** the DOM order and the vertical positions follow R4-7: the pill, h1, lead and CTAs, then the hero figure, then the band, then the h2s "Built for the small box.", "One screen for every service.", "Where it's going." and "Not ready for your production server yet.", then the footer. The h1 and lead come before the hero image at every width (the Revision 3 rule).
+  - **Band:** `ul.band[role=list]` with 4 `li`; each `li` contains a `strong.stat` followed by its label in the same `<p>`. Each figure equals its derived value (`src/lib/benchmarks.ts`). The `zero-downtime` label contains "blue-green", and the `crash-points` label contains "blue-green and stop-first". The source line has `<time>` elements, one phrase per row from the fixed map, and a link to `/benchmarks/#table-a`. Nothing in the band is focusable except that link.
+  - **Feature grid:** `ul.features[role=list]` with 6 `li` and 6 `h3`; the texts equal the R4-7 table; 6 unique Evidence names matching `^Evidence for .+: .+`; the number in "Survives a crash" equals the `crash-points` value; the lead text "Everything in this section works today."
+  - **Wireframes:** 3 `figure.wireframe`, each with a visible "Not built yet" and its `phase_label` from `wireframes.json`, an alt starting "Design preview of" (changed in PR #28 review, accessibility), and `loading="lazy"`. The section badge text is visible before the h2. No "Demo data" text inside any `figure.wireframe`. Badge and phase labels compute to at least 14 px.
+  - **Layout at every width** (R4-7 table), in desktop, phone and phone-320: the band has 4 items in one row at desktop, 1 column at 320; the feature grid has 3 columns at desktop and 1 at 320; the CTAs are stacked at 320; no element's right edge is past the viewport.
+  - **Band:** text from `status.json`'s early-usable milestone, plus links to `/roadmap/#status` and `/contributing/`.
+  - **Removed elements:** zero `.chips`, `.meter`, `.stages` and `.callout` on Home.
+  - **Images:** exactly one eager image; no `[style]`; the lazy-distance check (R4-10).
+  - The meter, chip, eight-card and callout tests are deleted.
+- **Stage-list tests** move to the Features block of `home.spec.ts`: 8 stages, "step 1: " hidden text, the figure named by its caption, and the stage list before the `deploy-live` image when stacked.
+- **Features:** the existing tests stay (Planned tags, six figures, one eager image), plus the "Built with AI" pipeline list and "What's next" with M3b first (moved from Home).
+- **Benchmarks:** the existing tests stay. Table A expects one more row (`crash-points`). The row-height (< 250 px) and label checks still apply to it.
+- **`contrast.test.mjs` (rewritten):**
+  - It parses the dark `:root` and the `@media print` block; there is no light block.
+  - Text tokens (`--text`, `--muted`, `--faint`, `--accent`, `--amber`, every `--prism-*`) must be ≥ 4.5:1 on `--bg`, `--surface` and `--surface-2`.
+  - `--on-accent` on `--accent` must be ≥ 4.5:1.
+  - `--border` and `--focus` must be ≥ 3:1 on every surface.
+  - The print block must pass the same rules on its own surfaces.
+  - `--line`, `--line-frame`, `--line-2` and `--line-dashed` are decorative and not tested, but a test asserts that the `<summary>`, `.table-region`, `.btn-secondary` and header GitHub button rules use `--border`, never a decorative token.
+  - The `prefers-contrast: more` block sets `--muted`, `--faint`, `--accent-ink` and `--amber-ink` to `--text`, and its `--border` (`#8A9BB0`) is ≥ 3:1 on every surface.
+  - **Motion text test:** no `transition` or `animation` declaration in the built CSS outside `@media (prefers-reduced-motion: no-preference)`.
+  - **Large text:** the h1's accent line and the stats are large, but they are held to 4.5:1 anyway (they pass at about 10:1), so there is no separate 3:1 list to keep in sync.
+  - **The og.html token-match test is replaced** by a pin test: the dark values equal the R4-4 table, written in the test. `og.png` keeps its own palette, which is out of scope.
+  - The Prism "used and defined" test is unchanged.
+- **Axe:** harness unchanged; zero violations; "incomplete" colour contrast still fails. The solid band background (R4-7 rule 10) is there for this reason.
+- **Playwright projects:** `dark` and `light` are removed (R4-3), leaving 9 projects. The `runsIn` subset for generated doc pages loses `dark` and `light`. Accessibility signs off on that, because the site has one theme and `desktop` covers it.
+- **`structure.spec.ts`:**
+  - **colour scheme:** on Home, the body background is `#0A0C0F` under `colorScheme: 'light'` and under `'no-preference'`; the `<meta name="color-scheme">` is `dark`;
+  - **screenshot markup:** every `figure.screen` has its default `<img>` pointing at a `-dark-` file, and every light file appears only in a `<source media="print">`;
+  - **header at phone-320 and zoom-400:** the header's `scrollWidth` is not larger than its `clientWidth`; the "Pre-release" link is visible without opening the menu and is at least 44 × 44 px; the boxes of the logo, the link and the "Menu" summary do not overlap; the tab order is logo, "Pre-release", "Menu";
+  - **targets:** the new targets from R4-5 are added to the bounding-box list.
+- **Forced colours on Home** (a new test in the `forced-colors` project, Home only): each band `li`, one feature card, one wireframe frame (dashed), the hero frame, `.btn-primary` and `.btn-secondary` have a computed border (or outline) with a width above 0 and a style other than `none`; the pill dot and the header dot have a non-zero border width; a focused button shows an `outline`, not a box-shadow.
+- **`styleguide.test.mjs` and `styleguide.spec.ts`:** updated component list (R4-9); the lazy-distance assertion is kept.
+- **Unit tests:** gate 13 and the gate 5 and gate 11 extensions (R4-10), and `webp.mjs` (chunk rewrite: drops ICCP, EXIF and XMP, keeps VP8, VP8L, VP8X and ALPH, fixes the RIFF size).
+
+**R4-12. Design review (new).**
+- **When it is required (mechanical trigger):** before merging any PR that changes a file under `site/src/styles/**`, `site/src/components/**`, `site/src/layouts/**` or `site/src/pages/**`, starting with R4-B. The reviewer checks the PR's file list; content-only edits to those paths still trigger it.
+- **Shots.** Full page, of the new version only (maintainer decision, 2026-11-29: no "before" set), of **Home, Features, Benchmarks, Roadmap and `/docs/architecture/`**, at **1440 × 900, 820 × 1180 (mid width) and 390 × 844**: 5 pages × 3 widths = 15 images. Plus these accessibility shots of Home: **320 px**, **200% zoom** (640 × 400 at scale 2), **forced colours** (desktop), and **keyboard focus** (desktop, with focus on the GitHub button, a primary CTA, a card's Evidence link and the band's source link, one shot each).
+  - Taken with a new local script, `site/scripts/shots.mjs` (`npm run shots -- <base-url> <out-dir>`), which uses Playwright (already a dependency) against `serve.mjs`. The shots are of a build of the PR head.
+  - **Primary set on macOS** (the system font is close to Inter). **Plus a Linux set** of Home at 1440 and 390, from the official Playwright image, to show the fallback font.
+  - The script is not part of `npm test` or CI, so it costs no CI time.
+- **Where they go: always** pushed to a throwaway branch `design-shots/pr-<N>` (never merged, deleted after merge), so that every reviewer can open them, and linked from a PR comment, one link per image with its page and width in the link text. They are never committed to `main`.
+- **Automated drift pin** (a new Playwright test, `design.spec.ts`, desktop project only, so it adds a handful of tests to CI). On Home at 1280 × 800 (the desktop project's size) and at 1440 × 900 (set in the test):
+  - the hero h1's computed `font-size` equals `--fs-hero`'s maximum (76 px, or the value R4-5 records after step B3);
+  - an h2's computed `font-size` is 44 px;
+  - the `main` content box is at most 1,200 px wide;
+  - the hero figure is at most 800 px wide (plus its frame);
+  - the band's 4 items share one row (same `top`);
+  - the feature grid has 3 columns (3 distinct `left` values among the cards);
+  - the section 6 split has 2 columns.
+  It reads computed values, not pixels, so fonts do not make it flaky.
+- **Two review passes, and both must approve:**
+  1. **accessibility** (required): the usual pass, plus contrast in context, focus visibility on the new buttons and cards, the wireframe wording, reading order at 390 and 320, the forced-colours and 200% shots. **An accessibility fix never needs the deviation list, and the accessibility pass wins any tie with the visual pass.**
+  2. **Visual quality**, by the `reviewer`, with `docs/design/` (the mockup source and the 1440 render) next to the "after" shots at 1440, and the R4-7 "Layout at every width" table next to the 820, 390 and 320 shots. It checks:
+     - section order;
+     - the type scale and weights;
+     - the spacing rhythm;
+     - colours used only as R4-1 says;
+     - alignment and the container width;
+     - frames, glow and dashed styling;
+     - the header and footer;
+     - the mid-width and phone layouts.
+
+     **Drift is a REVISE.** Drift is defined at the top of this revision: a difference from an R4 value or rule, or, where R4 is silent, from the mockup's composition. The maintainer sees the same shots and may overrule either way.
+  - **"Ugly even if it matches" checklist** (also a REVISE, at any of the three widths):
+    - a heading line that holds a single word;
+    - a grid row with uneven heights that leaves an empty-looking frame (except the accepted wireframe pair, below), or a lone item in a last row;
+    - prose lines longer than about 75 characters;
+    - targets or text crowded against each other (less than `--space-2` between targets, or text touching a frame edge);
+    - anything that scrolls sideways outside a table or code block;
+    - images visibly upscaled or soft at 1x.
+- **Differences this revision prescribes** (listed so reviewers need not search; they are not drift):
+  1. the header "Pre-release" link (R4-6);
+  2. Demo data captions under screenshots (R4-7 rule 5);
+  3. Evidence links in feature cards (R4-7 rule 7);
+  4. the hero image at most 800 CSS px wide (R4-7 rule 5);
+  5. the kept logo (R4-6);
+  6. "Not built yet ·" in front of each wireframe's phase, and alt texts starting "Design preview of" (R4-8; changed in PR #28 review);
+  7. `--faint` lightened to `#7D8896` (R4-4);
+  8. a solid band background instead of a gradient (R4-7 rule 10);
+  9. the corrected leads and card texts: "built to run on", not "fits"; the section 5 lead; the six card texts; the section 6 copy; the band labels with "blue-green"; the source line; the section 7 intro; the band text from `status.json` (R4-7, R4-8);
+  10. system fonts instead of Inter and JetBrains Mono (R4-2);
+  11. the `ext` arrow on the GitHub button, and `--border` outlines on the secondary and GitHub buttons (R4-6);
+  12. the h1 spanning the container, one line per sentence at 1440, instead of the mockup's 900 px measure; `text-wrap: balance`; non-breaking spaces in figures (R4-5);
+  13. the unequal heights of the two wireframe frames, top-aligned (R4-7 layout);
+  14. explicit grid columns instead of `auto-fit`, and the whole phone layout (R4-7 layout);
+  15. the footer content of section 3.1 instead of the mockup's three links (R4-6);
+  16. 14 px minimum for the badge and phase labels (R4-5);
+  17. forced-colours borders and border-drawn dots, which look identical in normal colours (R4-4).
+
+**R4-13. CI time** (footprint's rules from step 3 and step 4 stay: 2 shards, the 9-minute rule per job, `timeout-minutes: 10`, no retries, WebKit off on pull requests and on for `main`).
+- **The longest WebKit-on shard is 6 m 08 s today.**
+- Expected effect:
+  - removing the `dark` and `light` projects cuts about 2/11 of the per-project tests;
+  - the rewritten `home.spec.ts` has about the same number of tests as now;
+  - the new wireframe tests run in the 3 `EXTRA` projects only;
+  - the new header, forced-colours and drift-pin tests are a handful, each in one or a few projects;
+  - gate 13 runs in the `build` job (milliseconds);
+  - the shots script is not in CI.
+- **Expected: equal or shorter.**
+- **F-D.** R4-B records the `build` job and **both shard times** from its first CI run on the PR, and again from the first `main` run with WebKit on. It also checks that the 9 projects split evenly across the two shards (the shard times within about a minute of each other); if not, it records why. If a shard passes 7.5 minutes, the step 3 order applies: `runsIn` for layout-only tests first. A third shard needs footprint sign-off.
+
+### Out of scope (Revision 4)
+- Redrawing `og.png`/`og.html`, the favicon or the logo in the new palette (a follow-up; `og.png` keeps its own palette).
+- A wider hero capture (for example 1,200 CSS px) or any change to the screenshot pipeline, its views or its allowlist.
+- New wireframes, or editing the wireframe sources. The site shows the committed PNGs as they are.
+- Web fonts (R4-2), a theme toggle, and a light theme (R4-3).
+- Any JavaScript, animation beyond the existing reduced-motion rules, or third-party requests.
+- Rendering `docs/wireframes/` as pages. Three images on Home are not a wireframes page; section 2's exclusion stands.
+
+### Security notes (Revision 4)
+- **No CSP change** (system fonts) and no new third-party request. `img-src 'self'` covers `/wireframes/`.
+- **New inputs:** three committed PNGs from `docs/wireframes/`. They are re-encoded through a canvas, which drops metadata. Gate 13 rejects metadata chunks and any file not listed, and gate 5 re-checks the files in the deploy job.
+- The wireframes contain placeholder secrets by design ("sd_enroll_7Q2K…X9", a `curl | sh` line). They are not real, and the intro and the alt rules forbid quoting them.
+- **CODEOWNERS** adds `/site/public/wireframes/`, `/site/src/data/wireframes.json`, `/site/scripts/wireframes.mjs` and `/site/scripts/webp.mjs`. CODEOWNERS is not a control today (Step 6 review fixes, D1), so the gates are what hold.
+- **The security review is not required**, because the CSP and fonts do not change (maintainer answer 3: system fonts).
+
+### Footprint budget (Revision 4)
+- **Product:** no change. `site/` is not embedded.
+- **CSS:** one file, from 4.2 KB gzip to an expected 6–8 KB (ceiling 15 KB). **Web fonts:** 0 bytes.
+- **Home without images:** HTML from 4.6 KB to an expected 6–7 KB gzip (inline icons about 1.2 KB raw), and the total non-image weight is about 15 KB (ceiling 80 KB).
+- **Home images:** ceiling 190 → **300 KB** worst case (R4-10; approved by footprint with conditions F-A to F-D; caps sum to 295.5 KB). The first view is unchanged at about 125 KB and 4 requests.
+- **Features:** unchanged (430.4 KB of images). **Benchmarks and docs:** no images added.
+- **`dist` and repo:** 6 wireframe files, expected about 150–200 KB raw (cap 250 KB). Each refresh happens only when a source PNG changes.
+- **CI:** R4-13.
+
+### Steps (one PR)
+
+**One PR (maintainer decision, 2026-11-29),** committed in logical steps (R4-A first, then B1 to B6). It was two PRs in the first approved text, so that the invisible part (encoder, gates, budget sign-off) could be reviewed alone. The live site must never show half a redesign: every merge to `main` deploys, so the whole look lands at once. The R4-A commits stay separate, so the reviewer can still read them alone.
+
+**R4-A: "Site: wireframe assets and gates" (first commits of the PR; no visual change except one Benchmarks row).**
+1. **A1.** P-R4 is met (`bfb9cd8`). Record the three source PNGs' pixel sizes.
+2. **A2.** `site/scripts/webp.mjs` and `site/scripts/wireframes.mjs` (`npm run wireframes`); generate `public/wireframes/` and `manifest.json`; tune the quality to the caps; record the file sizes.
+   - *Test:* `webp.mjs` unit tests; running it twice gives identical files on the same machine.
+3. **A3.** `src/data/wireframes.json` (titles, texts, alt, phase labels and refs as in R4-8); gate 13; gate 5 extended; gate 11 extended, with the Home image ceiling set to 300 KB (approved by footprint, conditions F-A to F-D) and the 1440 w cap at 55 KB; fixtures; CODEOWNERS.
+   - *Test:* `npm test` with every new fixture failing as designed; gates pass on the real build.
+4. **A4.** The `crash-points` row in `benchmarks.json`, sourced from plan 0004 l.1158 as R4-7 rule 6 specifies (the label must be unique in the file, as gate 12 requires), shown in Table A. `leadingInteger()` and the band's source-line map in `src/lib/benchmarks.ts`, with unit tests (a value without a leading integer throws; a row id without a phrase throws).
+   - *Test:* gate 12 unit test against the real file; the `benchmarks.ts` unit tests; `benchmarks.spec.ts` row count and row height.
+5. **A5.** Record in this plan ("Revision 4, step A record"): the six wireframe files' sizes and chosen qualities, the Home image total (F-B: over 290 KB goes back to footprint), the gate times and the CI times.
+- **Reviews:** reviewer; footprint (the F-B record); accessibility (alt text, captions and phase wording in `wireframes.json`, before they appear on a page).
+
+**R4-B: "Site: Quiet dark redesign" (the rest of the PR).** It needs R4-A committed first and P-R4 met.
+1. **B1. Tokens, type and global.**
+   - Work: `tokens.css` (R4-4, dark plus print), the type scale and layout tokens (R4-5), `global.css` (reset, container, buttons, focus, skip link, header and footer base), `color-scheme: dark`, one `theme-color`, the `contrast.test.mjs` rewrite, and removing the `dark` and `light` Playwright projects plus the new light-emulation check.
+   - *Test:* `npm test`, axe on every page (the old Home layout still renders in the new tokens inside this PR), and the gates.
+2. **B2. Components.**
+   - Work: `Header`/`Footer` (R4-6); `Screen` (window frame, dark-only plus print source, one full-size link); `FeatureCard`, `StatBand`, `WireframeFigure` and `PreviewBadge`; restyled `Callout`, `Evidence` and `TableRegion`; delete `Meter`, `Chip` and `Card`; update the styleguide and its tests.
+   - *Test:* axe and structure on the styleguide in all projects; no `style=`.
+3. **B3. Home** as R4-7 and R4-8, plus the `home.spec.ts` rewrite (R4-11).
+   - Also: measure the h1 at 1440 on macOS and record the final `--fs-hero` maximum (R4-5); add `design.spec.ts` (the drift pin, R4-12) and the forced-colours Home test (R4-11).
+   - *Test:* `home.spec.ts`, `design.spec.ts`, the forced-colours test, axe, page weight (≤ 300 KB images, 1 eager, ≤ 5 requests), gate 13 on the built page, and gate 10 captions.
+4. **B4. Features and Benchmarks** (R4-9): the stage list, the AI section and "What's next" moved to Features; the table look; the moved tests.
+   - *Test:* the Features and Benchmarks specs, including the sticky-column and row-height checks, in Linux fonts (the Playwright noble image) at phone-320 and zoom-400.
+5. **B5. Docs, Roadmap, security, contributing and 404** (R4-9): prose width, code blocks, sidebar and the status card.
+   - *Test:* `docs.spec.ts` (regions, focusable code, sidebar order, links), axe on the doc pages in their `runsIn` projects, and `docs-build.test.mjs`.
+6. **B6. Design review pack and record.**
+   - Work: `site/scripts/shots.mjs`; the 15 shots of the new version, the Linux set and the accessibility shots, pushed to `design-shots/pr-<N>` and linked from the PR (R4-12); a record in this plan of the CSS and HTML sizes, the page weight table, the CI times of the `build` job and both shards on the PR and on the first `main` run (F-D), and any drift fixed after the visual pass.
+- **Reviews:** reviewer (honesty rules R4-7 and R4-8, **plus the visual-quality pass**), accessibility (**required**), footprint (CSS size, page weight, CI time). Security is not required (no CSP or font change).
+
+### Test plan (Revision 4)
+- **Unit:** gate 13 and its fixtures; gate 5 and gate 11 extensions; `webp.mjs`; the contrast and token-pin tests; gate 12 with the `crash-points` row.
+- **Build gates:** 1–13, plus page weight with the new Home ceiling.
+- **E2E (9 projects, WebKit off on pull requests):** axe and structure on every page, the rewritten `home.spec.ts`, and the Features, Benchmarks, docs and styleguide specs as in R4-11.
+- **Manual:** the design review (R4-12). Add rows to `docs/accessibility/site-launch-checklist.md` for the redesign: VoiceOver on Home (wireframe figures are read with "Not built yet"), forced colours on Home (frames, badges, band), 200% text-only zoom at 320 px on Benchmarks, and print preview of Home (light print theme, light screenshots).
+- **1 GB VPS:** not relevant; nothing runs on the user's server.
+
+### Maintainer questions (Revision 4)
+The next subsection, "Revision 4: maintainer answers", was added to this file in `bfb9cd8` and records answers to all three. P-R4 is resolved: the mockup source and its 1440 render are committed in `docs/design/` (`bfb9cd8`), and there is no phone render, so the phone layout is the R4-7 table.
+
+### Revision 4: maintainer answers (2026-11-29)
+
+1. **Light mode: dropped.** The site is dark only; print stays light (R4-3). This replaces answer Q7.
+2. **Pre-release link in the header on every page: yes**, a small amber item linking to the roadmap status.
+3. **Fonts: system fonts** (R4-2). No `@font-face`, CSP unchanged, no security review.
+
+### Superseded by Revision 4
+
+An implementer reads Revision 4 instead of these earlier passages (line numbers as of `bfb9cd8`):
+
+| Where | What it said | Now |
+|---|---|---|
+| §2, l.31 | "a theme toggle (Q7)" as out of scope, with light following the system | still out of scope, and there is no light theme at all (R4-3) |
+| §3.1, l.59 | the header status pill "Pre-release · Phase 1" | the header "Pre-release" link (R4-6); the full pill text is on Home only (R4-7 rule 1) |
+| §3.2, l.82–105 | the Home outline: og.html h1, chips, deploy card, meter, status callout, eight cards, AI section, works today, what's next, closing line | R4-7 and R4-8 |
+| §3.4, l.192–214 | the token table (og.html values, light column, `--accent2`, `--meter-*`), the contrast test for both themes, and the og.html token-match test | R4-4 and the R4-11 contrast and token-pin tests |
+| §3.4, l.217 | og.html's radial glows and 40 px grid in the hero margins | one glow behind the hero screenshot only (R4-1, `--glow`); no grid |
+| §3.4, l.219–221 | `color-scheme: dark light`; light under `prefers-color-scheme: light` | `color-scheme: dark`; print is the only light theme (R4-3) |
+| §3.4, l.229 | the focus ring in `--accent2-text` | `--focus`, an `outline` (R4-4) |
+| §3.4, l.233 | the target list naming the pill and the chips | the list minus the chips, plus the R4-5 targets |
+| §3.4, l.243 | the component list (chip, card, stage list, meter, …) | R4-7 and R4-9 (chip, card and meter deleted; stage list on Features) |
+| §3.4, l.248 | `theme-color` for both schemes | one `theme-color` (R4-3) |
+| §4, Home images row | at most 190 KB worst case | at most 300 KB (R4-10) |
+| Revision 3, views table | `deploy-live` carried on Home by the stage list; `phone-deploy` on Home | R4-7 rule 11 |
+
+### Revision 4 review fixes (round 1, 2026-11-29)
+
+Reviewer and accessibility said REVISE; footprint approved with conditions. Each fix is made in the R4 text above, so the R4 sections are the single spec; this list says where.
+
+**Reviewer**
+1. **Band "0":** the label is "failed requests in blue-green deploys under load, 3 of 3 runs", with the reason (stop-first deliberately serves 503s); a test asserts "blue-green". R4-7 rule 6, R4-11.
+2. **"20 crash points":** "across blue-green and stop-first deploys" (9 + 11, research 05 l.68–89). Source is plan 0004 l.1158 (×3 runs); "prefer research 05" is dropped. The card's number comes from the row, or the card drops it. R4-7 rules 6 and 7, step A4.
+3. **Card texts:** all six final texts with their README line or Evidence target are in a table; the rule is "README or the card's Evidence target". R4-7 rule 7.
+4. **Band derivation:** `IDLE_RAM_MB` for RAM, the value unchanged for CPU, `leadingInteger()` for the other two; the source line is a fixed map from row id to phrase, with only dates from the data. R4-7 rule 6, step A4.
+5. **Banned words:** limited to `wireframes.json` fields and figcaptions, in gate 13 item 4 and 5, with fixtures. R4-8 rule 5, R4-10.
+6. **h1:** one line per sentence at 1440 (spanning the container, 76 px, stepping down to at least 68 px if needed and recorded); `text-wrap: balance`; measures for the hero lead (640 px) and section leads (560/640 px); non-breaking spaces in figures; listed in R4-12. R4-5.
+7. **Drift:** defined once at the top of the revision (an R4 value or rule, or the mockup's composition where R4 is silent); the deviation list became "differences this revision prescribes"; `--line-frame` (`#1F252D`) added for frames. Top of R4, R4-4, R4-12.
+8. **Phone layout:** a per-breakpoint table (explicit columns, never `auto-fit`; band 4 → 2×2 → 1; features 3 → 2 → 1; CTAs stacked below 30rem; section 6 split 5fr/7fr; wireframe pair 2 columns at 64rem, stacked below). R4-7 "Layout at every width".
+9. **Header at 320:** logo and "Pre-release" on row 1, "Menu" on row 2, DOM order kept, no CSS `order`; the link is never in the menu; a phone-320 and zoom-400 test. R4-6, R4-11.
+10. **Design review:** mechanical trigger on `styles`, `components`, `layouts` and `pages`; an 820 px width and the Roadmap page added; the `design.spec.ts` drift pin; an "ugly even if it matches" checklist; shots always on `design-shots/pr-<N>`. R4-12. (Later: one PR, and no "before" shots; see Steps.)
+11. **Maintainer answers:** the R4-2 and R4-3 headings say decided; P-R4 is recorded as met, with no phone render. Top of R4, R4-2, R4-3, maintainer questions.
+12. **Superseded list:** added above.
+13. **Phase match:** `^## Phase N\b`. R4-8 rule 7, gate 13 item 4, with a "Phase 10" fixture.
+14. **Encoder pattern:** `web/e2e/screens.capture.ts` l.302–330 named, with the bytes-on-`about:blank` rule (a `file://` URL taints the canvas), `createImageBitmap`, high smoothing and the 0.8 → 0.4 step-down. R4-10.
+15. **Unequal wireframe heights:** `align-items: start`, accepted and listed. R4-7 layout, R4-8 markup, R4-12 item 13.
+16. **Unlinked files live after R4-A:** accepted, because the PNGs are already public on GitHub. R4-10.
+
+**Accessibility**
+- A1. **Forced colours:** own borders on every band item and frame, border-drawn dots, real borders on buttons, `outline` focus rings, and an automated forced-colours test on Home. R4-4, R4-7 rule 6, R4-11.
+- A2. **Wireframe alt** starts "Not built yet. Design preview of" and mentions placeholder data; the figcaption stays; the 1.4.5 note is added. R4-8 rule 4, gate 13.
+- A3. **Markup:** the band is `ul[role=list]` > `li` > `p` with `strong` then label; the cards are `ul[role=list]` > `li` with `h3`; only links are focusable; tests count them. R4-7 rules 6 and 7, R4-11.
+- A4. **Dark only:** what is lost and what light-preferring users still get; `<meta name="color-scheme" content="dark">`; a light theme as a follow-up on request; `prefers-contrast: more` uses only `--text` and a `#8A9BB0` border, through the `--accent-ink`/`--amber-ink` aliases. R4-3, R4-4, R4-11.
+- A5. **44 px targets** for Evidence, band, AI-section and Planned links, added to the target test; the header test (as reviewer 9). R4-5, R4-11.
+- A6. **h1 test** adds zoom-400; the 1.4.4 note on `rem` terms. R4-5, R4-11.
+- A7. **Focus offset** kept on `.btn-primary`; frames with `overflow: hidden` hold nothing focusable. R4-4, R4-7 rule 5.
+- A8. **Secondary and GitHub buttons** use `--border`. R4-4, R4-6, R4-11.
+- A9. **Motion:** transitions only inside `prefers-reduced-motion: no-preference`; a CSS text test. R4-5, R4-11.
+- A10. **14 px minimum** for the badge, phase labels, band label and Planned tag; 13 px for `aria-hidden` decoration only. R4-5, R4-8.
+- A11. **Standalone links** are weight 600 and underlined. R4-5, R4-7.
+- A12. **Accessibility shots** (320, 200%, forced colours, keyboard focus); the accessibility pass wins any tie and needs no list. R4-12.
+- A13. **Colour-scheme checks** under `light`, `no-preference` and forced colours on Home; the dark 800 w capture is the default `<img>`, and light files appear only in `media="print"`, with a test. R4-3, R4-11.
+
+**Footprint conditions**
+- F-A. The 1440 w wireframe cap is 55 KB; the caps sum to 295.5 KB. R4-10.
+- F-B. Step A5 records the six files and the Home total; over 290 KB or unreadable text goes back to footprint; no further raise without a written reason. R4-10, step A5.
+- F-C. The 3,000 px lazy-distance note is kept, and the page-weight summary says the budget is by attributes. R4-10.
+- F-D. Both shard times are recorded on the first PR run and the first `main` WebKit-on run; an even split across the 9 projects is checked; over 7.5 min means `runsIn` first, and a third shard needs sign-off. R4-13, step B6.
+- The "services to 800 w (about −42 KB)" fallback is kept as the first fallback. R4-10.
+
+
+### R4-A record (implementer, 2026-11-29)
+
+- **A1. Source PNGs** (`docs/wireframes/`): `Main.png` (overview) 1440 × 1000; `DeployFailed.png` 1440 × 1000; `Servers.png` 1440 × 1261. All three are at least as wide as their 2x width, so no width was dropped.
+- **A2. Measured files** (`npm run wireframes`, Chromium from `site/node_modules`; a second run gave byte-identical files):
+
+| File | Size | Raw bytes | Cap | Quality chosen |
+|---|---|---|---|---|
+| `overview-720.webp` | 720 × 500 | 23,198 | 30,000 | 0.80 |
+| `overview-1440.webp` | 1440 × 1000 | 53,600 | 55,000 | 0.70 |
+| `deploy-failed-540.webp` | 540 × 375 | 13,704 | 20,000 | 0.80 |
+| `deploy-failed-1080.webp` | 1080 × 750 | 39,422 | 40,000 | 0.80 |
+| `servers-540.webp` | 540 × 473 | 18,938 | 20,000 | 0.80 |
+| `servers-1080.webp` | 1080 × 946 | 47,588 | 48,000 | 0.65 |
+
+  All six files together: **196,450 B** (cap 250,000). Deviation: footprint's note said to encode `servers-1080` at q0.6 (46,886 B); the step-down loop (0.8, 0.75, ... down to the 0.5 floor, first fit) chose 0.65, which fits the cap with better quality. Nothing is below the 0.5 floor.
+- **A3.** `src/data/wireframes.json`, gate 13, gate 5 for `dist/wireframes/`, gate 11 (Home ceiling 300 KB, per-file caps with the `servers-1080` override, 250 KB total, Home only, eager/lazy by attributes, the summary line and the 3,000 px note), fixtures for every case named in R4-10, and CODEOWNERS.
+  - One interpretation: R4-10 says wireframes "count as lazy". Gate 11 counts them by their attributes, like screenshots, so an eager wireframe counts as a second eager image and fails; gate 13 also fails it.
+- **A4.** `crash-points` row (Table A, after `zero-downtime`): `match_label` "The kill -9 suite ×3", `match_value` "20", source plan 0004 l.1158 (unique in the file), anchor `revision-16-step-10-implementation-notes`, `commit` and `date` null. `leadingInteger()`, `BAND_SOURCE_PHRASES` and `bandSources()` in `src/lib/benchmarks.ts`, with unit tests.
+- **A5. Home image total.** Projected from the built files: `deploy-live` hero 89.7 KB (eager, heavier theme) + `services` 800 w only (about 29 KB) + 53.6 + 39.4 + 47.6 = about 259 KB, under the 290 KB line of F-B. The real built total is recorded after the Home markup lands (see "R4-B record").
+
+### R4-B record (implementer, 2026-11-29)
+
+One PR with R4-A (maintainer decision). Commits: `c61980a` (R4-A), then the R4-B commits on `public-site-redesign`.
+
+- **Home image total (F-B), measured from the built `dist`:** 258.9 KB worst case (`deploy-live` 89.7 + `services` 800 w only + `overview-1440` 53.6 + `deploy-failed-1080` 39.4 + `servers-1080` 47.6), under the 290 KB line and the 300 KB ceiling. The first view is unchanged: one eager image and 4 requests.
+- **Page weight (gate 9):** CSS 6.2 KB gzip in one file (ceiling 15 KB); Home HTML 4.6 KB gzip, Home total 11.0 KB gzip; Features images unchanged at 430.4 KB.
+- **The h1 at 1440 (R4-5), measured on macOS (system font, SF Pro) in Chromium:** 76 px (`--fs-hero` maximum, `4.75rem`), each sentence on one line. The same holds in the Playwright noble image (Linux fonts). So the clamp is not lowered, and `design.spec.ts` pins 76 px.
+- **Deviations from the plan text:**
+  1. Under forced colours Chromium keeps the author colour in `-webkit-text-fill-color` while it forces `color`, and axe reads the fill, so it reported every text as light on white. With the light theme gone this showed up in the `forced-colors` project. Fix: `:root { -webkit-text-fill-color: CanvasText; }` inside `@media (forced-colors: active)`. Real rendering was already black on white.
+  2. The text-spacing test (WCAG 1.4.12) skips `aria-hidden` decoration, because the window frame's path is truncated with an ellipsis by design (R4-7).
+  3. The stage dot is a ring (a real `border`) with a tick inside, not a filled disc, so that it survives forced colours.
+  4. The band's dividers are `border-inline-end` and `border-block-end` on each item, with the outer top and left edges on the `<ul>`, so every item has a computed border.
+  5. The styleguide fixtures use plain file names (`dark-800.webp`); the full-size link test matches that.
+  6. The `design-shots` branch name is `design-shots/public-site-redesign` until a PR number exists; rename it to `design-shots/pr-<N>` when the PR is opened.
+- **Tests (local):** `npm test` 193 passed; Playwright on all 9 projects (Chromium, forced colours, contrast, WebKit) 1585 passed, 0 failed; Playwright noble image (Linux fonts), desktop, phone-320 and zoom-400: 905 passed; gates 1-13 ok; page weight ok.
+
+### Review fixes (round 1) (implementer, 2026-11-29)
+
+PR #28, review round 1: footprint APPROVE; reviewer and accessibility REVISE. The fixes:
+
+1. **Forced colours (accessibility wins the tie).** The `-webkit-text-fill-color: CanvasText` rule is deleted (it overrode the user's link colours). `axe.spec.ts` disables only the `color-contrast` rule in the `forced-colors` project, with a comment: axe reads the author colour and does not model forced colours; token contrast is covered by `contrast.test.mjs`. **Deviation:** the requested assertion "a nav link's `webkitTextFillColor` equals its `color`" cannot hold in Chromium: under forced colours `color` is the system link colour (`rgb(0, 0, 159)`), while the computed `-webkit-text-fill-color` keeps the author value (`rgb(166, 176, 188)`), yet the page paints the forced colour (checked by screenshot). Replaced by two checks: the forced-colours test asserts the nav link's computed `color` is not the author's `--muted`, and `contrast.test.mjs` fails if any stylesheet sets `-webkit-text-fill-color` or `forced-color-adjust`.
+2. **Current page without colour.** `a[aria-current="page"]` in the main nav is bold with a 2px underline (hover stays a thin underline). In the docs sidebar only the current link has a border (2px, plus bold); non-current links have none, so forced colours show no stray borders. A new test runs in `desktop`, `forced-colors` and `contrast-more`.
+3. **`shots.mjs`** scrolls the page top to bottom and back and decodes every image before the full-page shot. Both sets were re-shot and opened.
+4. **Benchmarks Source column:** `nowrap` is on the `<time>` and the commit link only; the Source cell is `white-space: nowrap`. "Not recorded in the source" can wrap.
+5. **Number band:** the `<ul>` has a full border (closed corners); each item draws its own start and top border, pulled over the list border by -1px under `overflow: hidden`.
+6. **"Not measured yet" callout** is `kind="warn"` (amber).
+7. **Services screenshot:** the real cause is in the web UI. `web/src/lib/ResponsiveTable.svelte` set `overflow-wrap: anywhere` on every th/td, which broke headings mid-word ("Nam e"). It is now `break-word`, with `anywhere` kept only for `<code>` in a cell (long image references). This makes the committed screenshots stale; they are refreshed from the CI artifact (below).
+8. **Stage ring** shows the step number, matching the hidden "step N" word. The tick is gone.
+9. **Wireframe caption and alt (accessibility reviewer decision, supersedes A2 and R4-8 rule 4):** the caption title ends with a period; the alt text starts "Design preview of" and says the data is placeholder data; "Not built yet" is carried by the badge and by the caption's phase label (gate 13's caption check, unchanged). Gate 13 and its fixtures now require "Design preview of" in the alt and "Not built yet" in the caption.
+10. **Wireframe full-size link:** each figure has an "Open the full-size image file" link (44 px) to its largest file.
+11. **`.toc`** has `margin-block-end: var(--space-5)`.
+12. **Evidence link:** the label is one span and the `ext` arrow is a separate flex item.
+13. **Cleanups:** the forced-colours test also asserts the focus ring has `box-shadow: none`; the dead styleguide allowance in gate 13 and gate 11 is dropped (the styleguide exists only in test builds, which these gates do not read); the text-spacing skip is narrowed to `.frame-path`; the stale status lines at the top of the plan and of Revision 4 are updated.
+
+**Tests after the fixes:** `npm test` 194 passed; Playwright on all 9 projects 1587 passed and 1 failed (the nav fill assertion above, replaced); noble image (Linux fonts), desktop, phone-320, zoom-400 and forced-colors: 992 passed.
+
+**Plan status (2026-11-29):** Revision 4 is APPROVED by reviewer (after the `crash-points` `match_value` fix), accessibility and footprint (with conditions F-A to F-D, folded in). Implementation starts with PR R4-A.
+
+## Follow-ups (site-followups PR)
+
+Three items approved on PR #28 by the reviewer and accessibility:
+
+1. **Evidence link arrow:** `.evidence` is now `display: inline-block` (44 px from `padding-block` plus `line-height`, with `min-block-size`). The arrow stays inline right after the last word, joined to it with a word joiner so it never wraps alone, and only the label span is underlined. New e2e check: the arrow is within 24 px of the end of the last text line and on that line.
+2. **Long service names in panel tables:** `th[scope="row"] a` in `web/src/lib/ResponsiveTable.svelte` uses `overflow-wrap: anywhere` (as `td code` does). New web e2e: a 63-character service name at 900 px gives no sideways page scroll and no header word is split.
+3. **Plan wording:** R4-8 rule 4, gate 13 items 4 and 5, deviation 6 (Revision 4 list, "Not built yet ·" and alt texts), the fixture list and the Home test text now say the wireframe alt starts "Design preview of".
+
+Review fixes (PR #29): a first fix (`th[scope='row']` with `min-inline-size: 12ch`) made the tablet overflow worse (97 px at 768, 45 at 820) and squeezed the Image column, so it was removed. Ordinary names keep `overflow-wrap: break-word` (never split). Only names longer than 16 characters get the class `long-name` (set by the services page, data-driven) and `overflow-wrap: anywhere` in `ResponsiveTable.svelte`. Web e2e: 1040 px (web, api, worker are one line each), 900 px with a 63-character name (no overflow; fails without the class, 432 px), a short-names case (the Name column is under 110 px wide at 820 px, 87 px on CI and 134 px with the 12ch minimum; no page overflow at 900 px, where the 12ch version still overflowed by 13 px on CI). A first version asserted 0 overflow at 820 px, which is 46 px on CI and failed there; no single width separates the two builds on every font, so the guard is the column width plus the 900 px overflow, and 320 px with the long name (no overflow, link at least 44 px). Also: the Evidence accessible-name and no-U+2060 checks, and a CSS comment on the 44 px.
+
+**Open follow-up (tracked in `docs/roadmap.md`, Phase 1 accessibility items):** the panel tables overflow the page between 768 and about 860 px wide on CI (Linux, ubuntu-latest). Measured on the final head (page overflow in px, short names: CI on Linux 98 at 768, 66 at 800, 46 at 820, 32 at 834, 6 at 860, 0 from 900 up; macOS 43, 11, 0, 0, 0, 0 at 768, 800, 820, 834, 900 and up; the Playwright noble image 12 at 768 and 0 from 800 up; with a 63-character name on macOS 34 at 768, 2 at 800 and 0 from 820). Short names match main (macOS and the noble image; not measured on CI). Likely cause: the table's minimum width right at the 768 px switch from cards to table. Exit check: move or extend the long-name e2e to 768 px once it is fixed.

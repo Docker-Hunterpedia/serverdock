@@ -1,0 +1,61 @@
+{
+	"entries": [
+		{
+			"id": "overview",
+			"source": "docs/wireframes/Main.png",
+			"source_blob": "885aa9fe4c18f4d56dd5b16c5033dfe502d5f8e1",
+			"files": [
+				{
+					"name": "overview-720.webp",
+					"width": 720,
+					"height": 500,
+					"bytes": 23198
+				},
+				{
+					"name": "overview-1440.webp",
+					"width": 1440,
+					"height": 1000,
+					"bytes": 53600
+				}
+			]
+		},
+		{
+			"id": "deploy-failed",
+			"source": "docs/wireframes/DeployFailed.png",
+			"source_blob": "08d42b08c5ab2aefd2216dfc75e2ca22bcd20fb0",
+			"files": [
+				{
+					"name": "deploy-failed-540.webp",
+					"width": 540,
+					"height": 375,
+					"bytes": 13704
+				},
+				{
+					"name": "deploy-failed-1080.webp",
+					"width": 1080,
+					"height": 750,
+					"bytes": 39422
+				}
+			]
+		},
+		{
+			"id": "servers",
+			"source": "docs/wireframes/Servers.png",
+			"source_blob": "737888f5b6f13515148ca1ab4095ee467b3ce2fd",
+			"files": [
+				{
+					"name": "servers-540.webp",
+					"width": 540,
+					"height": 473,
+					"bytes": 18938
+				},
+				{
+					"name": "servers-1080.webp",
+					"width": 1080,
+					"height": 946,
+					"bytes": 47588
+				}
+			]
+		}
+	]
+}
