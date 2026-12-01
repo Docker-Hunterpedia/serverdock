@@ -847,3 +847,81 @@ func TestInfoParsesVersionsLeniently(t *testing.T) {
 		t.Errorf("Info: %q %v", v, err)
 	}
 }
+
+func TestNetworkRemoveIfChecksTheInspectedNetworkAndDeletesThatID(t *testing.T) {
+	ctx := context.Background()
+	inspect := strings.Replace(netInspectJSON(otherN, "10.250.0.0/25", map[string]string{"serverdock.project": "3"}), `"nid"`, `"`+netID+`"`, 1)
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "DELETE" {
+			w.WriteHeader(204)
+			return
+		}
+		io.WriteString(w, inspect)
+	}
+	t.Run("the check sees the inspected network, and one inspect serves both", func(t *testing.T) {
+		c, e := startEngine(t, handler)
+		var seen NetworkInfo
+		if err := c.NetworkRemoveIf(ctx, otherN, func(n NetworkInfo) error { seen = n; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if seen.ID != netID || seen.Labels["serverdock.project"] != "3" {
+			t.Fatalf("check saw %+v", seen)
+		}
+		gets := 0
+		for _, r := range e.reqs {
+			if r.Method == "GET" {
+				gets++
+			}
+		}
+		if gets != 1 || e.last().Method != "DELETE" || e.last().Path != "/networks/"+netID {
+			t.Fatalf("%d inspects, last %s %s", gets, e.last().Method, e.last().Path)
+		}
+	})
+	t.Run("a refusing check sends no delete and its error is returned as is", func(t *testing.T) {
+		c, e := startEngine(t, handler)
+		refuse := errors.New("not ours")
+		if err := c.NetworkRemoveIf(ctx, otherN, func(NetworkInfo) error { return refuse }); err != refuse {
+			t.Fatalf("%v", err)
+		}
+		if e.last().Method != "GET" {
+			t.Fatal("sent a delete")
+		}
+	})
+}
+
+func TestProjectNetworkRefusesOptionsItDoesNotSet(t *testing.T) {
+	ctx := context.Background()
+	ours := map[string]string{"serverdock.instance": "abc", "serverdock.project": "3"}
+	spec := ProjectNetworkSpec{Name: otherN + "-p3", Subnet: "10.250.0.0/25", Labels: ours}
+	for name, opts := range map[string]string{
+		"trusted_host_interfaces": `"com.docker.network.bridge.trusted_host_interfaces":"eth0"`,
+		"host_binding_ipv4":       `"com.docker.network.bridge.host_binding_ipv4":"10.0.0.5"`,
+		"a masquerade switch":     `"com.docker.network.bridge.enable_ip_masquerade":"false"`,
+		"an unknown option":       `"x.y":"z"`,
+	} {
+		c, e := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, opts)))
+		_, err := c.ProjectNetworkEnsure(ctx, spec)
+		if !errors.Is(err, ErrNetworkSettings) || !strings.Contains(err.Error(), "does not set") || e.last().Method != "GET" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// What Docker records itself, and the gateway modes ServerDock sets, pass.
+	ok := `"com.docker.network.enable_ipv4":"true","com.docker.network.enable_ipv6":"false","com.docker.network.bridge.gateway_mode_ipv4":"nat","com.docker.network.bridge.enable_icc":"true"`
+	c, _ := startEngine(t, reply(200, projInspectJSON(spec.Name, "10.250.0.0/25", ours, true, ok)))
+	if _, err := c.ProjectNetworkEnsure(ctx, spec); err != nil {
+		t.Fatalf("Docker's own options refused: %v", err)
+	}
+}
+
+func TestValidRegistryAuth(t *testing.T) {
+	for _, s := range []string{"", "a b", "a+b", "a/b", "a\nb", strings.Repeat("A", MaxRegistryAuth+1), "é"} {
+		if ValidRegistryAuth(s) {
+			t.Errorf("%q accepted", s)
+		}
+	}
+	for _, s := range []string{"abc", "ab-_=", strings.Repeat("A", MaxRegistryAuth)} {
+		if !ValidRegistryAuth(s) {
+			t.Errorf("%q refused", s)
+		}
+	}
+}

@@ -55,7 +55,9 @@ type NetworkInfo struct {
 	GatewayModeIPv4, GatewayModeIPv6 string
 	// EnableIPv6 is the network's EnableIPv6 flag.
 	EnableIPv6 bool
-	Labels     map[string]string
+	// Options are the network's driver options as Docker reports them.
+	Options map[string]string
+	Labels  map[string]string
 	// Used maps the address of every connected endpoint to the container id.
 	// Docker lists only connected endpoints, so a stopped container is absent.
 	Used map[string]string
@@ -111,6 +113,9 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 			return NetworkInfo{}, fmt.Errorf("%w (%s, asked for %s)", ErrSubnetMismatch, info.Subnet, spec.Subnet)
 		}
 		if err := checkGatewayMode(spec.Name, info); err != nil {
+			return NetworkInfo{}, err
+		}
+		if err := checkProjectOptions(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
 		switch {
@@ -207,7 +212,7 @@ func (c *Client) NetworkInspect(ctx context.Context, name string) (NetworkInfo, 
 	if r.Name != name { // Docker also matches id prefixes
 		return NetworkInfo{}, &APIError{Op: "network inspect", Status: http.StatusNotFound}
 	}
-	info := NetworkInfo{ID: r.Id, Driver: r.Driver, ICC: r.Options["com.docker.network.bridge.enable_icc"], Internal: r.Internal, EnableIPv6: r.EnableIPv6, Labels: r.Labels, Used: map[string]string{},
+	info := NetworkInfo{Options: r.Options, ID: r.Id, Driver: r.Driver, ICC: r.Options["com.docker.network.bridge.enable_icc"], Internal: r.Internal, EnableIPv6: r.EnableIPv6, Labels: r.Labels, Used: map[string]string{},
 		GatewayModeIPv4: r.Options[optGatewayModeIPv4], GatewayModeIPv6: r.Options[optGatewayModeIPv6]}
 	for _, cfg := range r.IPAM.Config {
 		if p, err := netip.ParsePrefix(cfg.Subnet); err == nil && p.Addr().Is4() {
@@ -385,6 +390,9 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 		if err := checkGatewayMode(spec.Name, info); err != nil {
 			return NetworkInfo{}, err
 		}
+		if err := checkProjectOptions(spec.Name, info); err != nil {
+			return NetworkInfo{}, err
+		}
 		switch {
 		case info.Driver != "bridge":
 			return NetworkInfo{}, fmt.Errorf("%w: driver is %q, not bridge", ErrNetworkSettings, agent.CleanText(info.Driver, 32))
@@ -422,6 +430,34 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 	return check()
 }
 
+// projectOptionOK lists the driver options a project network may carry: the
+// gateway modes (checked on their own), inter-container traffic, and the
+// IPv4/IPv6 switches Docker records on every network. Anything else (a
+// trusted_host_interfaces, a host binding address, a masquerade switch, an
+// option a daemon-wide default-network-opts added) changes who can reach the
+// network or the host, and is refused: the project network is default-deny.
+var projectOptionOK = map[string]bool{
+	optGatewayModeIPv4:                     true,
+	optGatewayModeIPv6:                     true,
+	"com.docker.network.bridge.enable_icc": true,
+	"com.docker.network.enable_ipv4":       true,
+	"com.docker.network.enable_ipv6":       true,
+}
+
+func checkProjectOptions(name string, info NetworkInfo) error {
+	keys := make([]string, 0, len(info.Options))
+	for k := range info.Options {
+		if !projectOptionOK[k] {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys)
+	return fmt.Errorf("%w: network %s has the option %q, which ServerDock does not set", ErrNetworkSettings, agent.CleanText(name, 64), agent.CleanText(keys[0], 80))
+}
+
 // NetworkRemove removes a network by exact name, never forced (the Engine API
 // has no force for networks). A network that still has endpoints is ErrConflict:
 // the Engine answers 403 "has active endpoints", and that is mapped here with
@@ -431,9 +467,23 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, spec ProjectNetworkSp
 // another network. A missing network is ErrNotFound. The caller checks that the
 // network is ServerDock's own before it calls this.
 func (c *Client) NetworkRemove(ctx context.Context, name string) error {
+	return c.NetworkRemoveIf(ctx, name, nil)
+}
+
+// NetworkRemoveIf is NetworkRemove with a check on the network that is about to
+// be removed: it inspects once, hands that inspection to check (nil means no
+// check) and, if check returns nil, deletes by the id it inspected. The check
+// and the removal therefore judge the same network, not two inspections of a
+// name that could have been reused in between.
+func (c *Client) NetworkRemoveIf(ctx context.Context, name string, check func(NetworkInfo) error) error {
 	info, err := c.NetworkInspect(ctx, name)
 	if err != nil {
 		return err
+	}
+	if check != nil {
+		if err := check(info); err != nil {
+			return err
+		}
 	}
 	if info.ID == "" || !validNetworkID(info.ID) {
 		return errors.New("dockerapi: network remove: bad network id")

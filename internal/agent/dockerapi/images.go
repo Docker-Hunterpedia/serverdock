@@ -113,6 +113,9 @@ func validRegistryAuth(auth string) bool {
 	return true
 }
 
+// ValidRegistryAuth reports whether auth is acceptable as an ImagePullAuth value.
+func ValidRegistryAuth(auth string) bool { return validRegistryAuth(auth) }
+
 // authScrubber returns a function that removes everything derived from auth
 // from a text: the header value (with and without padding), its decoded JSON,
 // the password and tokens in it, the decoded "auth" field (user:pass) and its
