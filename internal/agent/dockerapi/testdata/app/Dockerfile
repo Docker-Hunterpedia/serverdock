@@ -15,6 +15,9 @@
 #                  container and answers what it got (200), or 502 when the name does
 #                  not resolve or the peer does not answer: a health path that is
 #                  healthy only once a peer service is reachable by name.
+# The web UI's end-to-end test adds one more:
+#   /cgi-bin/env?name=<NAME>  answers the value the container was started with for NAME (its
+#                  own environment, read from PID 1; busybox httpd clears the CGI script's).
 # busybox:1, pinned by digest (the multi-arch index).
 FROM busybox:1@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
 RUN mkdir -p /www/cgi-bin /data && echo ok > /www/index.html \
@@ -22,5 +25,7 @@ RUN mkdir -p /www/cgi-bin /data && echo ok > /www/index.html \
  && printf '#!/bin/sh\nif [ "$REQUEST_METHOD" = POST ]; then head -c "${CONTENT_LENGTH:-0}" > /data/file; fi\necho "Content-type: text/plain"\necho\ncat /data/file 2>/dev/null\n' > /www/cgi-bin/data \
  && printf '#!/bin/sh\nname="${QUERY_STRING#name=}"\nhead -c "${CONTENT_LENGTH:-0}" >/dev/null\nif out=$(wget -q -T 3 -O - "http://$name:8080/cgi-bin/id" 2>&1); then\n echo "Content-type: text/plain"; echo; echo "$out"\nelse\n echo "Status: 502 Bad Gateway"; echo "Content-type: text/plain"; echo; echo "peer $name: $out"\nfi\n' > /www/cgi-bin/peer \
  && chmod +x /www/cgi-bin/id /www/cgi-bin/data /www/cgi-bin/peer
+COPY env.cgi /www/cgi-bin/env
+RUN chmod +x /www/cgi-bin/env
 EXPOSE 8080
 CMD ["sh", "-c", "echo \"sd-testapp ready $(hostname)\"; exec httpd -f -p 8080 -h /www"]
