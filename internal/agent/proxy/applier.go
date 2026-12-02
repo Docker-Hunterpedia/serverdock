@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -52,6 +53,20 @@ type Applier struct {
 	desired       Desired // the last desired state; Apply keeps its TLS part
 	bootErr       error   // why Start fell back to the panel-only base, if it did
 	loads         int     // load calls of the Apply in progress
+
+	// failedKey is the full key (port set and part hash) of the last apply whose loads
+	// all failed: a deploy with the same key does not load again, only the retry path
+	// or a changed key does (D3, review fix 3).
+	failedKey string
+	failedErr error // why the loads of failedKey failed
+	// lastLoadFailed: the last Caddy load failed and nothing succeeded after it. Caddy
+	// v2.11.9 leaves certmagic's shared cache options bound to the discarded tls app of
+	// a failed load (tls.go:218-224, caddy.go:435,505-513, Cleanup tls.go:531), so
+	// renewals and events stop until the next good load: ApplyDesired then loads the
+	// committed config once more (the restore load). restoreTried keeps a failing
+	// restore from repeating on every deploy.
+	lastLoadFailed bool
+	restoreTried   bool
 }
 
 // Desired is the complete state proxy_apply sends: the public-port routes, the
@@ -96,8 +111,15 @@ func (a *Applier) Start() error {
 	a.cur = a.base.TLS
 	a.attemptedHash = a.base.TLS.Hash()
 	a.rememberPanelLeaf() // before the first load: the manager answers with it
-	err := a.try(nil, a.base.TLS)
-	if err != nil && !a.base.TLS.Empty() || err != nil && a.base.TLS.ACME != (ACME{}) {
+	hasPart := !a.base.TLS.Empty() || a.base.TLS.ACME != (ACME{})
+	var err error
+	if verr := a.validatePart(a.base.TLS); verr != nil {
+		// The base part comes from the database: it is checked like proxy_apply's.
+		err = verr
+	} else {
+		err = a.try(nil, a.base.TLS)
+	}
+	if err != nil && hasPart {
 		a.bootErr = err
 		a.cfgErr = err
 		a.tlsFailed = true
@@ -109,8 +131,25 @@ func (a *Applier) Start() error {
 	}
 	a.started = true
 	a.commit(nil, nil)
-	a.swapHosts(Desired{TLS: a.base.TLS})
+	a.swapHosts(Desired{TLS: a.base.TLS, KeepIP: a.base.KeepIP})
 	return nil
+}
+
+// panelHostList is the --panel-host names.
+func (a *Applier) panelHostList() []string {
+	if a.base.Panel == nil {
+		return nil
+	}
+	return a.base.Panel.Hosts
+}
+
+// validatePart is TLSPart.Validate plus the rule that no name is a --panel-host name
+// (the agent never routes an app domain to the control plane). No file is touched.
+func (a *Applier) validatePart(p TLSPart) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	return p.checkPanelHosts(a.panelHostList())
 }
 
 // BootError is why Start fell back to the panel-only base config, or nil.
@@ -154,14 +193,30 @@ func (a *Applier) rememberPanelLeaf() {
 	}
 }
 
-// swapHosts stores the host table for d (nil when there is nothing to answer). Domains
-// with no upstream and no page answer "not running".
+// swapHosts stores the host table. Which names exist, the panel domain and the test
+// flag come from the COMMITTED part (what the running config serves: a failed
+// domain change must keep the old names served, with no 421 and no HSTS on a name
+// whose certificate was never loaded); the upstreams, the pages and keep-IP come
+// from d, so a deploy switch lands whatever happened to the last domain change.
 func (a *Applier) swapHosts(d Desired) {
-	if len(d.TLS.Domains) == 0 && d.TLS.PanelDomain == "" {
+	c := a.committed
+	if len(c.Domains) == 0 && c.PanelDomain == "" {
 		hosts.Store(nil)
 		return
 	}
-	hosts.Store(newHostTable(d.TLS.Domains, d.TLS.PanelDomain, d.KeepIP))
+	want := make(map[string]Domain, len(d.TLS.Domains))
+	for _, x := range d.TLS.Domains {
+		want[x.Host] = x
+	}
+	ds := make([]Domain, 0, len(c.Domains))
+	for _, cd := range c.Domains {
+		nd := Domain{Host: cd.Host, Test: cd.Test}
+		if dd, ok := want[cd.Host]; ok {
+			nd.Upstream, nd.Static = dd.Upstream, dd.Static
+		}
+		ds = append(ds, nd)
+	}
+	hosts.Store(newHostTable(ds, c.PanelDomain, d.KeepIP))
 }
 
 // Stop shuts Caddy down.
@@ -198,15 +253,21 @@ func (a *Applier) commit(applied []AppRoute, failed []int) {
 }
 
 // try loads routes' port set with the domain part tls. A successful load clears
-// the trust cache of D6.
+// the trust cache of D6. A refusal before Caddy was called leaves everything as it
+// was; any other failure marks the restore load due.
 func (a *Applier) try(routes []AppRoute, tls TLSPart) error {
 	cfg := a.base
 	cfg.Apps = routes
 	cfg.TLS = tls
 	a.loads++
 	err := a.load(cfg)
-	if err == nil {
+	var nl *notLoadedError
+	switch {
+	case err == nil:
 		resetTrust()
+		a.lastLoadFailed, a.restoreTried = false, false
+	case !errors.As(err, &nl):
+		a.lastLoadFailed = true
 	}
 	return err
 }
@@ -273,7 +334,13 @@ func without(routes []AppRoute, drop ...int) []AppRoute {
 // for the ports served and the dropped ports become the failed set. If no load
 // succeeds, the previous table, served routes and failed set are kept and the
 // error is returned. A cancelled ctx stops the retries between loads.
-func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed bool, tls TLSPart, force bool) (failed []int, err error) {
+//
+// noLoad swaps the table for the ports the running config serves and loads nothing
+// (the ports that are not served count as failed); force means tls is a new part, so
+// an error that names no port is returned at once (the caller's fallback decides,
+// plan 0006 review fix 5); with automate names the probing below stops after one
+// successful load.
+func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed bool, tls TLSPart, force, noLoad bool) (failed []int, err error) {
 	a.cur = tls
 	// Validate before touching Caddy: a bad route list is the caller's bug.
 	cfg := a.base
@@ -301,14 +368,37 @@ func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed
 			}
 		}
 	}
-	if same {
+	if same || noLoad {
 		var live []AppRoute
-		for _, r := range routes {
-			if have[r.Port] {
+		if noLoad {
+			// The running config is what it is: its ports stay, each with the new answer
+			// if the control plane still sends the port, else the old one.
+			want := map[int]AppRoute{}
+			for _, r := range routes {
+				want[r.Port] = r
+			}
+			for _, r := range a.applied {
+				if n, ok := want[r.Port]; ok {
+					r = n
+				}
 				live = append(live, r)
+			}
+		} else {
+			for _, r := range routes {
+				if have[r.Port] {
+					live = append(live, r)
+				}
 			}
 		}
 		fl := a.failedList()
+		if noLoad {
+			for _, p := range added {
+				if !a.failed[p] {
+					fl = append(fl, p)
+				}
+			}
+			sort.Ints(fl)
+		}
 		a.commit(live, fl)
 		return fl, nil
 	}
@@ -316,6 +406,9 @@ func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed
 	if loadErr == nil {
 		a.commit(routes, nil)
 		return nil, nil
+	}
+	if _, named := bindErrorPort(loadErr); force && !named {
+		return nil, loadErr
 	}
 	if len(added) == 0 {
 		return nil, loadErr // nothing new to bind: not a bind failure
@@ -378,7 +471,12 @@ func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed
 		return nil, loadErr // the new port was not the problem
 	}
 	// Several failed (or the problem is elsewhere): the new ports one by one on
-	// top of everything else.
+	// top of everything else. With automate names every load restarts the failing
+	// names' attempts, so this path stops after one successful load: the rest is the
+	// caller's error.
+	if prod, test, _ := a.cur.automated(nil); len(prod)+len(test) > 0 {
+		return nil, loadErr
+	}
 	keep := without(cur, left...)
 	if err := a.tryOrSkip(keep); err != nil {
 		return nil, err
@@ -419,7 +517,10 @@ func (a *Applier) Apply(ctx context.Context, routes []AppRoute, retryFailed bool
 	a.mu.Unlock()
 	d.Routes = routes
 	res, err := a.ApplyDesired(ctx, d, retryFailed)
-	return res.Failed, err
+	if err != nil {
+		return nil, err
+	}
+	return res.Failed, nil
 }
 
 // ApplyDesired makes d the proxy's state (plan 0006 D3). It always swaps the tables
@@ -428,56 +529,143 @@ func (a *Applier) Apply(ctx context.Context, routes []AppRoute, retryFailed bool
 // changes neither, so it never loads.
 //
 // The domain part is tried when its hash differs from the one last tried (or on the
-// retry path while the last try failed). If that load fails, the one-level fallback
-// loads the new ports with the last committed part (an empty one when the base
-// failed at boot): working domains keep serving, a later port change still applies,
-// and Result.ConfigError says the domain part is not loaded. A failed hash is never
-// tried again on a deploy. If the fallback fails too, the error is returned and
-// nothing changed.
+// retry path while the last try failed). Only a try that really loads reads the file
+// system (the CA root): an unreadable root is a failed try with no Caddy call. If the
+// try fails, the one-level fallback loads the new ports with the last committed part
+// (an empty one when the base failed at boot): working domains keep serving, a later
+// port change still applies, and Result.ConfigError says the domain part is not
+// loaded. If the fallback fails too, the tables are still swapped for what the running
+// config serves and the full key (ports and part) is remembered: only the retry path
+// or a changed key loads again, a deploy never does. After a failed Caddy load with
+// nothing good after it, one restore load of the committed config follows, because
+// Caddy leaves certmagic bound to the discarded config (Revision 7, review fix 2);
+// Result.Loads counts it.
 func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool) (Result, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.started {
 		return Result{}, ErrNotStarted
 	}
-	if err := d.TLS.Validate(); err != nil {
-		return Result{}, errors.Join(ErrBadDesired, err)
-	}
-	if err := checkCARoot(d.TLS.ACME.CARootFile); err != nil {
+	if err := a.validatePart(d.TLS); err != nil {
 		return Result{}, errors.Join(ErrBadDesired, err)
 	}
 	a.loads = 0
-	h := d.TLS.Hash()
-	attempt := h != a.attemptedHash || (retryFailed && a.tlsFailed)
-	use := a.committed
-	if attempt {
-		use = d.TLS
+	if retryFailed {
+		a.restoreTried = false
 	}
-	force := use.Hash() != a.committedHash
-	failed, err := a.applyPorts(ctx, d.Routes, retryFailed, use, force)
-	switch {
-	case err != nil && attempt && force && ctx.Err() == nil:
-		// D3's one-level fallback: the last committed part (a.committed was not
-		// touched by the failed load).
-		first := err
-		fb := a.committed
-		failed, err = a.applyPorts(ctx, d.Routes, retryFailed, fb, false)
-		if err == nil {
-			a.attemptedHash, a.tlsFailed, a.cfgErr = h, true, first
+	renewalStopped := a.restoreIfDue(ctx) // a failure whose restore was cut short earlier
+	h := d.TLS.Hash()
+	key := fullKey(d.Routes, h)
+	attempt := h != a.attemptedHash || (retryFailed && a.tlsFailed)
+	var cfgFail error
+	var failed []int
+	var err error
+	sameFailedKey := !retryFailed && a.failedKey != "" && a.failedKey == key
+	if attempt && !sameFailedKey && h != a.committedHash {
+		// A new part that needs a load: only now is the file system looked at.
+		if perr := checkCARoot(d.TLS.ACME.CARootFile); perr != nil {
+			cfgFail = perr
+		} else {
+			failed, err = a.applyPorts(ctx, d.Routes, retryFailed, d.TLS, true, false)
+			cfgFail = err
 		}
-	case err == nil && attempt:
-		a.attemptedHash, a.tlsFailed, a.cfgErr = h, false, nil
+		err = cfgFail
+	} else {
+		failed, err = a.applyPorts(ctx, d.Routes, retryFailed, a.committed, false, sameFailedKey)
+	}
+	if cfgFail != nil && ctx.Err() == nil {
+		// D3's one-level fallback (a.committed was not touched by the failed load).
+		failed, err = a.applyPorts(ctx, d.Routes, retryFailed, a.committed, false, false)
+		if err == nil {
+			a.attemptedHash, a.tlsFailed, a.cfgErr = h, true, cfgFail
+		}
 	}
 	if err != nil {
-		return Result{Loads: a.loads}, err
+		if ctx.Err() != nil {
+			return Result{Loads: a.loads}, err
+		}
+		// Every load failed. The tables still follow the running config, and the same
+		// key is not tried again.
+		a.failedKey, a.failedErr = key, err
+		first := err
+		if cfgFail != nil {
+			first = cfgFail
+		}
+		failed, _ = a.applyPorts(ctx, d.Routes, false, a.committed, false, true)
+		a.desired = d
+		a.swapHosts(d)
+		stopped := a.restoreIfDue(ctx) || renewalStopped
+		res := Result{Failed: failed, ConfigError: ConfigReason(first), Loads: a.loads}
+		if stopped {
+			res.ConfigError = msgRenewalStopped
+		}
+		return res, err
+	}
+	if cfgFail == nil {
+		if a.loads > 0 || a.failedKey != key {
+			a.failedKey, a.failedErr = "", nil
+		}
+		if attempt {
+			a.attemptedHash, a.tlsFailed, a.cfgErr = h, false, nil
+		}
 	}
 	a.desired = d
 	a.swapHosts(d)
+	if a.committedHash == h {
+		markStaleUploads(d.TLS.Uploaded)
+	}
+	if a.restoreIfDue(ctx) {
+		renewalStopped = true
+	}
 	res := Result{Failed: failed, Loads: a.loads}
 	if a.tlsFailed {
 		res.ConfigError = ConfigReason(a.cfgErr)
 	}
+	if a.failedKey != "" && a.failedKey == key {
+		res.ConfigError = ConfigReason(a.failedErr) // the same key as the failed one: say so, load nothing
+	}
+	if renewalStopped || (a.lastLoadFailed && a.restoreTried) {
+		res.ConfigError = msgRenewalStopped
+	}
 	return res, nil
+}
+
+// msgRenewalStopped is the ConfigError when the restore load failed too.
+const msgRenewalStopped = "certificate renewal is stopped until the proxy configuration loads"
+
+// restoreIfDue makes the restore load when the last Caddy load failed and nothing
+// good came after it, at most once per failure. It reports whether renewal is still
+// stopped (the failure stands and the restore did not fix it).
+func (a *Applier) restoreIfDue(ctx context.Context) bool {
+	if !a.lastLoadFailed {
+		return false
+	}
+	// Only a committed part with managed names has certmagic work to lose: a config of
+	// public ports alone (M3a) has none, and keeps M3a's load counts.
+	if prod, test, _ := a.committed.automated(nil); len(prod)+len(test) == 0 {
+		a.lastLoadFailed = false
+		return false
+	}
+	if a.restoreTried || ctx.Err() != nil {
+		return a.restoreTried
+	}
+	a.restoreTried = true
+	a.cur = a.committed
+	if err := a.try(a.applied, a.committed); err != nil {
+		return true
+	}
+	return false
+}
+
+// fullKey is the key of one desired state for the failed-key rule: the sorted ports
+// and the part hash.
+func fullKey(routes []AppRoute, partHash string) string {
+	ports := make([]int, len(routes))
+	for i, r := range routes {
+		ports[i] = r.Port
+	}
+	sort.Ints(ports)
+	return fmt.Sprint(ports) + "|" + partHash
 }
 
 // ConfigReason is a fixed sentence for a failed load: Caddy's own text can name
@@ -486,7 +674,7 @@ func ConfigReason(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, os.ErrNotExist) || regexpCARoot().MatchString(err.Error()):
+	case errors.Is(err, errCARoot) || errors.Is(err, os.ErrNotExist) || regexpCARoot().MatchString(err.Error()):
 		return "the CA root file could not be read"
 	}
 	if _, ok := bindErrorPort(err); ok {

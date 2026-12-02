@@ -230,3 +230,32 @@ func TestRemoteAgentServesNoCertificateOp(t *testing.T) {
 }
 
 func stringf(f string, a ...any) string { return fmtpkg.Sprintf(f, a...) }
+
+// 200 names of 253 characters fit the result caps of tls_cert_list and cert_status
+// with room to spare (review fix 14): the issuer text is restricted to a set JSON never
+// escapes, so the caps hold whatever a certificate says.
+func TestWorstCaseCertStatusAndListFitTheirCaps(t *testing.T) {
+	host := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 58) + ".co"
+	if len(host) != 253 {
+		t.Fatalf("host is %d bytes", len(host))
+	}
+	sha := strings.Repeat("f", 64)
+	var list CertListResult
+	var st CertStatusResult
+	for i := 0; i < MaxDomains; i++ {
+		list.Certs = append(list.Certs, CertListed{Host: host, SHA256: sha})
+		st.Hosts = append(st.Hosts, HostCertStatus{Host: host, Source: proxy.SourceManaged, Present: true, Trusted: true,
+			NotBefore: "2026-12-02T10:00:00Z", NotAfter: "2027-12-02T10:00:00Z", Issuer: strings.Repeat("'", 128), SHA256: sha})
+	}
+	for op, v := range map[string]any{agent.OpTLSCertList: list, agent.OpCertStatus: st} {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp, _ := agent.SpecFor(op)
+		if len(b) > sp.MaxResult-64 {
+			t.Errorf("%s: %d bytes of %d", op, len(b), sp.MaxResult)
+		}
+		t.Logf("%s: %d of %d bytes", op, len(b), sp.MaxResult)
+	}
+}

@@ -38,10 +38,8 @@ func (Manager) GetCertificate(_ context.Context, hello *tls.ClientHelloInfo) (*t
 		// D2's Host function: without it "UP.example.com" or a trailing dot would get
 		// the panel leaf instead of the upload.
 		if key, ok := domains.NormaliseHost(hello.ServerName); ok {
-			if m := certMap.Load(); m != nil {
-				if c := (*m)[key]; c != nil {
-					return c, nil
-				}
+			if c := usableUpload(key); c != nil {
+				return c, nil
 			}
 		}
 	}

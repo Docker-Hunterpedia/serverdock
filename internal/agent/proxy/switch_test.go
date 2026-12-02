@@ -210,8 +210,11 @@ func TestTableAndConfigNeverDivergeAfterAFailedLoad(t *testing.T) {
 	if failed, err := ap.Apply(ctx, []AppRoute{up(9000, "10.0.0.7:80"), up(9002, "10.0.0.8:80")}, false); err == nil || failed != nil {
 		t.Fatalf("%v %v", failed, err)
 	}
-	if !reflect.DeepEqual(ap.Applied(), []int{9000}) || tableOf(9000) != "up 10.0.0.2:80" || len(*table.Load()) != 1 || !ap.failed[9001] {
-		t.Fatalf("state moved on a failed load: applied %v table %v failed %v", ap.Applied(), *table.Load(), ap.failed)
+	// Every load failed: the running config (port 9000 only) is unchanged, and the table
+	// follows it with the new answer for the port it serves (review fix 3). The ports
+	// that are not served count as failed.
+	if !reflect.DeepEqual(ap.Applied(), []int{9000}) || tableOf(9000) != "up 10.0.0.7:80" || len(*table.Load()) != 1 || !ap.failed[9001] || !ap.failed[9002] {
+		t.Fatalf("state after a failed load: applied %v table %v failed %v", ap.Applied(), *table.Load(), ap.failed)
 	}
 	f.failAll = nil
 

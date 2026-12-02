@@ -143,6 +143,10 @@ func trustedForRedirects(t *hostTable) bool {
 	return t != nil && t.panelDomain != "" && !t.keepIP && trusted(t.panelDomain)
 }
 
+// redirect answers 308 to https://host+port with the request's escaped path and raw
+// query. host is always a normalised key or the configured panel domain, never the
+// raw Host header, and the path is appended after the authority, so a path such as
+// "//evil.example" stays a path.
 func redirect(w http.ResponseWriter, r *http.Request, host, port string) {
 	loc := "https://" + host + port + r.URL.EscapedPath()
 	if loc == "https://"+host+port { // an empty path ("OPTIONS *")
@@ -209,7 +213,9 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyh
 	case classLoopback:
 		redirect(w, r, key, h.HTTPSPort)
 	case classAffected:
-		if getOrHead(r) && trustedForRedirects(t) {
+		// Never to the panel domain for /api/ paths (D14); they still get the M2
+		// redirect to https on the same host.
+		if getOrHead(r) && !strings.HasPrefix(r.URL.Path, "/api/") && trustedForRedirects(t) {
 			redirect(w, r, t.panelDomain, h.HTTPSPort)
 		} else {
 			redirect(w, r, key, h.HTTPSPort)

@@ -91,7 +91,13 @@ func uploadedSite(t *testing.T, listed ...string) *site {
 }
 
 func serialServed(s *site, sni string) int64 {
+	// A connection opened at the instant of a load can be closed (Revision 9, accepted):
+	// a few tries, so a loaded machine does not fail the test.
 	c, err := servedCert(s, sni)
+	for i := 0; err != nil && i < 10; i++ {
+		time.Sleep(100 * time.Millisecond)
+		c, err = servedCert(s, sni)
+	}
 	if err != nil {
 		return -1
 	}
@@ -471,3 +477,10 @@ func reflectField(v any, name string) (any, bool) {
 }
 
 var _ = net.IPv4len
+
+func TestSafeIssuerKeepsASmallCharacterSet(t *testing.T) {
+	got := safeIssuer("R3 <b>\"Let's\" & \\ Encrypt‮\n(2026), é/x.y-z_"+strings.Repeat("a", 300), 128)
+	if len(got) > 128 || strings.ContainsAny(got, "<>&\"\\\n‮") || !strings.HasPrefix(got, "R3 bLet's") || !strings.Contains(got, "Encrypt(2026), /x.y-z_") {
+		t.Errorf("%q", got)
+	}
+}

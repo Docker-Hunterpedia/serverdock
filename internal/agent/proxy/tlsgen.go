@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -17,21 +18,29 @@ var ownPlaceholders = []string{upstreamDial}
 // the production directory is the default.
 const stagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
+// errCARoot is the refusal of an unreadable CA root file; its text is the fixed
+// sentence the control plane shows.
+var errCARoot = errors.New("proxy: the CA root file could not be read")
+
 // checkCARoot refuses a missing or unreadable CA root file before anything is
 // generated (V5: the only input that makes a Caddy load fail). "" is fine.
 func checkCARoot(path string) error {
 	if path == "" {
 		return nil
 	}
+	// Stat before open: opening a FIFO would block (the applier holds its lock here).
+	st, err := os.Stat(path)
+	if err != nil {
+		return errCARoot
+	}
+	if !st.Mode().IsRegular() {
+		return errCARoot
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("proxy: the CA root file cannot be read")
+		return errCARoot
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		return fmt.Errorf("proxy: the CA root file is not a regular file")
-	}
+	_ = f.Close()
 	return nil
 }
 
@@ -91,8 +100,9 @@ func (c Config) tlsApp() m {
 		// domain is removed, so the storage clean-up pass stays off (D19).
 		"disable_storage_clean": true,
 	}
-	prod, test, _ := c.TLS.automated()
-	up := c.TLS.uploaded()
+	skip := panelSet(c.Panel.Hosts)
+	prod, test, _ := c.TLS.automated(skip)
+	up := c.TLS.uploaded(skip)
 	if len(prod)+len(test)+len(up) == 0 {
 		return app
 	}

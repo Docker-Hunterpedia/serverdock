@@ -243,7 +243,7 @@ func checkStatic(s *Static) error {
 // automated returns the names of p that may reach the tls app: not paused, valid
 // for a public certificate. A name Caddy would treat as local is left out here
 // whatever the caller did (E3, invariant (c)); the second result lists them.
-func (p TLSPart) automated() (prod, test, left []string) {
+func (p TLSPart) automated(skip map[string]bool) (prod, test, left []string) {
 	up := map[string]bool{}
 	for _, u := range p.Uploaded {
 		up[u] = true
@@ -253,7 +253,7 @@ func (p TLSPart) automated() (prod, test, left []string) {
 			left = append(left, d.Host)
 			continue
 		}
-		if d.Paused || up[d.Host] { // an uploaded name is never sent to a CA (D11)
+		if d.Paused || up[d.Host] || skip[d.Host] { // an uploaded name is never sent to a CA (D11); a panel host never gets a certificate here
 			continue
 		}
 		if d.Test {
@@ -263,7 +263,7 @@ func (p TLSPart) automated() (prod, test, left []string) {
 		}
 	}
 	if p.PanelDomain != "" {
-		if ValidName(p.PanelDomain) == nil {
+		if ValidName(p.PanelDomain) == nil && !skip[p.PanelDomain] {
 			prod = append(prod, p.PanelDomain)
 		} else {
 			left = append(left, p.PanelDomain)
@@ -275,13 +275,37 @@ func (p TLSPart) automated() (prod, test, left []string) {
 }
 
 // uploaded returns the uploaded names that pass the generator's gate, sorted.
-func (p TLSPart) uploaded() []string {
+func (p TLSPart) uploaded(skip map[string]bool) []string {
 	var out []string
 	for _, u := range p.Uploaded {
-		if ValidName(u) == nil {
+		if ValidName(u) == nil && !skip[u] {
 			out = append(out, u)
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// checkPanelHosts refuses a domain, an uploaded name or the panel domain that is one
+// of the --panel-host names: such a name is a panel host (route A, the control plane),
+// never an app domain (D4, D16).
+func (p TLSPart) checkPanelHosts(panelHosts []string) error {
+	set := panelSet(panelHosts)
+	if len(set) == 0 {
+		return nil
+	}
+	for _, d := range p.Domains {
+		if k, ok := domains.NormaliseHost(d.Host); ok && set[k] {
+			return fmt.Errorf("a domain is one of the panel's own names")
+		}
+	}
+	for _, u := range p.Uploaded {
+		if k, ok := domains.NormaliseHost(u); ok && set[k] {
+			return fmt.Errorf("an uploaded name is one of the panel's own names")
+		}
+	}
+	if k, ok := domains.NormaliseHost(p.PanelDomain); ok && p.PanelDomain != "" && set[k] {
+		return fmt.Errorf("the panel domain is one of the panel's own names")
+	}
+	return nil
 }

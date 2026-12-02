@@ -147,7 +147,7 @@ func TestFailedConfigLoadDoesNotBlockDeploySwitch(t *testing.T) {
 	bad.Routes = good.Routes
 	n := f.count()
 	res, err := ap.ApplyDesired(ctx, bad, false)
-	if err != nil || res.ConfigError == "" || res.Loads != 1 || f.count() != n+1 {
+	if err != nil || res.ConfigError == "" || res.Loads != 2 || f.count() != n+2 {
 		t.Fatalf("%v %+v", err, res)
 	}
 	if !strings.Contains(res.ConfigError, "Caddy refused") || strings.Contains(res.ConfigError, "boom") {
@@ -240,8 +240,9 @@ func TestBaseConfigFailureFallsBackToPanelOnly(t *testing.T) {
 	if f.count() != 2 || len(f.loads[1].TLS.Domains) != 0 || ap.BootError() == nil {
 		t.Fatalf("%d loads, boot error %v", f.count(), ap.BootError())
 	}
-	// Every domain "not running" until the first route apply.
-	if hostAnswer("a.example.com") != BodyNotRunning {
+	// The host table follows the committed (panel-only) part: no route B exists, so no
+	// domain is answered by the table until a part with domains loads.
+	if hostAnswer("a.example.com") != "no table" {
 		t.Errorf("a.example.com answers %q", hostAnswer("a.example.com"))
 	}
 	d := domainDesired("10.0.0.2:80", "a.example.com")
@@ -254,11 +255,14 @@ func TestBaseConfigFailureFallsBackToPanelOnly(t *testing.T) {
 	if res.Loads != 1 {
 		t.Errorf("%d loads for the first route apply", res.Loads)
 	}
-	if hostAnswer("a.example.com") != "up 10.0.0.2:80" {
-		t.Errorf("the host table did not follow: %s", hostAnswer("a.example.com"))
+	if hostAnswer("a.example.com") != "no table" {
+		t.Errorf("the host table names a domain the running config does not serve: %s", hostAnswer("a.example.com"))
 	}
 }
 
+// The control plane keeps sending the part with the CA root file that is missing (the
+// file never comes back): public ports still load, the part is not tried on every
+// deploy, and the failure is shown.
 func TestBadACMESettingsAtBootStillServePublicPorts(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeLoad{failTLS: func(c Config) bool { return c.TLS.ACME.CARootFile != "" }}
@@ -269,15 +273,99 @@ func TestBadACMESettingsAtBootStillServePublicPorts(t *testing.T) {
 		t.Fatalf("%v %v", err, ap.BootError())
 	}
 	d := Desired{TLS: ap.base.TLS, Routes: routes(9000, 9001)}
-	// The CA root file is gone, so the precheck refuses the state: the control plane
-	// keeps its last good state; the ports it sends alone still load.
-	if _, err := ap.ApplyDesired(ctx, d, false); !errors.Is(err, ErrBadDesired) {
-		t.Fatalf("%v", err)
-	}
-	d.TLS.ACME.CARootFile = ""
 	res, err := ap.ApplyDesired(ctx, d, false)
-	if err != nil || !reflect.DeepEqual(ap.Applied(), []int{9000, 9001}) {
+	if err != nil || !reflect.DeepEqual(ap.Applied(), []int{9000, 9001}) || res.ConfigError == "" || res.Loads != 1 {
 		t.Fatalf("%v %+v %v", err, res, ap.Applied())
+	}
+	// Deploys and a changed upstream with the same root still missing: no load.
+	n := f.count()
+	for i := 0; i < 3; i++ {
+		d.Routes = []AppRoute{up(9000, "10.0.0.2:8"+string(rune('0'+i))), up(9001, "10.0.0.3:80")}
+		if res, err := ap.ApplyDesired(ctx, d, false); err != nil || res.Loads != 0 || res.ConfigError == "" {
+			t.Fatalf("deploy %d: %v %+v", i, err, res)
+		}
+	}
+	if f.count() != n {
+		t.Errorf("%d loads for deploys", f.count()-n)
+	}
+}
+
+// A CA root file that disappears after the part loaded must not touch deploys: the
+// table-only path never reads the file system (review fix 1).
+func TestDeploySwitchLandsWithTheCARootFileMissing(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "ca.pem")
+	_ = os.WriteFile(root, []byte("x"), 0o600)
+	f := &fakeLoad{}
+	ap := started(t, f, TLSPart{})
+	d := domainDesired("10.0.0.2:80", "good.example.com")
+	d.TLS.ACME.CARootFile = root
+	d.Routes = []AppRoute{up(9000, "10.0.0.2:81")}
+	if _, err := ap.ApplyDesired(ctx, d, false); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(root)
+	n := f.count()
+	d2 := domainDesired("10.0.0.9:80", "good.example.com")
+	d2.TLS.ACME.CARootFile = root
+	d2.Routes = []AppRoute{up(9000, "10.0.0.9:81")}
+	res, err := ap.ApplyDesired(ctx, d2, false)
+	if err != nil || res.Loads != 0 || res.ConfigError != "" || f.count() != n {
+		t.Fatalf("%v %+v %d loads", err, res, f.count()-n)
+	}
+	if tableOf(9000) != "up 10.0.0.9:81" || hostAnswer("good.example.com") != "up 10.0.0.9:80" {
+		t.Errorf("the deploy did not land: %s %s", tableOf(9000), hostAnswer("good.example.com"))
+	}
+	// A real change with the file missing is a failed attempt with no Caddy call: the
+	// committed part keeps serving, the sentence says why, and the next deploy is quiet.
+	d3 := domainDesired("10.0.0.9:80", "good.example.com", "more.example.com")
+	d3.TLS.ACME.CARootFile = root
+	d3.Routes = d2.Routes
+	res, err = ap.ApplyDesired(ctx, d3, false)
+	if err != nil || res.ConfigError != "the CA root file could not be read" || res.Loads != 0 || f.count() != n {
+		t.Fatalf("%v %+v %d loads", err, res, f.count()-n)
+	}
+	if res, err := ap.ApplyDesired(ctx, d3, false); err != nil || res.Loads != 0 || res.ConfigError == "" {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// A new part whose load fails with the committed part's root also unreadable: the
+// error is honest, the tables follow, and the same key never loads again.
+func TestPortChangeWithTheCommittedRootMissingIsNotRetriedOnEveryDeploy(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "ca.pem")
+	_ = os.WriteFile(root, []byte("x"), 0o600)
+	f := &fakeLoad{}
+	ap := started(t, f, TLSPart{})
+	d := domainDesired("10.0.0.2:80", "good.example.com")
+	d.TLS.ACME.CARootFile = root
+	if _, err := ap.ApplyDesired(ctx, d, false); err != nil {
+		t.Fatal(err)
+	}
+	// Make the load of the committed part refuse (what BuildConfig does with a missing
+	// root), then ask for a new port.
+	ap.load = func(c Config) error {
+		f.mu.Lock()
+		f.loads = append(f.loads, c)
+		f.mu.Unlock()
+		return &notLoadedError{errCARoot}
+	}
+	d.Routes = []AppRoute{up(9100, "10.0.0.2:81")}
+	n := f.count()
+	if _, err := ap.ApplyDesired(ctx, d, false); err == nil {
+		t.Fatal("a port change that cannot load must say so")
+	}
+	after := f.count()
+	for i := 0; i < 3; i++ {
+		d.Routes = []AppRoute{up(9100, "10.0.0.7:8"+string(rune('0'+i)))}
+		res, err := ap.ApplyDesired(ctx, d, false)
+		if err != nil || res.Loads != 0 || res.ConfigError == "" {
+			t.Fatalf("deploy %d: %v %+v", i, err, res)
+		}
+	}
+	if f.count() != after {
+		t.Errorf("%d loads on deploys after the failure (%d before it)", f.count()-after, after-n)
 	}
 }
 
@@ -302,9 +390,10 @@ func TestFailedDomainChangeKeepsWorkingDomainsServingInTheLogic(t *testing.T) {
 	if err != nil || res.ConfigError == "" {
 		t.Fatalf("%v %+v", err, res)
 	}
-	// The failed load was the only one: the running config already is the committed
-	// part, so the fallback has nothing to load.
-	if res.Loads != 1 || len(ap.committed.Domains) != 1 || ap.committed.ACME.CARootFile != root {
+	// The failed load and the restore load (Caddy leaves certmagic bound to the failed
+	// config): the running config already is the committed part, so the fallback itself
+	// has nothing to load.
+	if res.Loads != 2 || len(ap.committed.Domains) != 1 || ap.committed.ACME.CARootFile != root {
 		t.Errorf("%+v committed %+v", res, ap.committed)
 	}
 }

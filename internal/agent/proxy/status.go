@@ -50,10 +50,27 @@ func CertStatus(hostNames []string) []HostStatus {
 		if leaf != nil {
 			sum := sha256.Sum256(leaf.Raw)
 			st.NotBefore, st.NotAfter = leaf.NotBefore.UTC(), leaf.NotAfter.UTC()
-			st.Issuer = cleanEventText(leaf.Issuer.CommonName, 128)
+			st.Issuer = safeIssuer(leaf.Issuer.CommonName, 128)
 			st.SHA256 = hex.EncodeToString(sum[:])
 		}
 		out = append(out, st)
 	}
 	return out
+}
+
+// safeIssuer keeps an issuer name to letters, digits, space and a few marks, at most
+// max bytes: the text is a certificate's (untrusted), and a restricted set means JSON
+// escaping can never make the reply longer than the result cap (200 entries of the
+// worst case fit, TestWorstCaseCertStatusAndListFitTheirCaps).
+func safeIssuer(s string, max int) string {
+	out := make([]byte, 0, len(s))
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '.', r == ',', r == '-', r == '_', r == '(', r == ')', r == '\'', r == '/':
+			if len(out) < max {
+				out = append(out, byte(r))
+			}
+		}
+	}
+	return string(out)
 }

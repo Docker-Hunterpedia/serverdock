@@ -24,6 +24,12 @@ import (
 // only (nothing stores it in agent mode).
 var certMap atomic.Pointer[map[string]*tls.Certificate]
 
+// staleUploads are names whose entry in certMap belongs to an earlier life of the
+// domain: a load that committed a part without the name marked it, so switching the
+// domain back to an upload does not serve the old certificate until a new put. A
+// put clears the mark, a drop removes the entry. nil means none.
+var staleUploads atomic.Pointer[map[string]bool]
+
 // panelLeaf is the file-loaded panel certificate: what the manager answers for a
 // listed name that has no upload (a nil answer plus the global deny would fail the
 // handshake, V11).
@@ -41,12 +47,69 @@ var ErrCertRefused = errors.New("proxy: the certificate was refused")
 
 // uploadedPresent reports whether name has an uploaded certificate in the map
 // (expired or not).
-func uploadedPresent(name string) bool {
-	if m := certMap.Load(); m != nil {
-		_, ok := (*m)[name]
-		return ok
+func uploadedPresent(name string) bool { return usableUpload(name) != nil }
+
+// usableUpload is the upload for name, or nil when there is none or it is stale.
+func usableUpload(name string) *tls.Certificate {
+	if st := staleUploads.Load(); st != nil && (*st)[name] {
+		return nil
 	}
-	return false
+	if m := certMap.Load(); m != nil {
+		return (*m)[name]
+	}
+	return nil
+}
+
+// markStaleUploads marks every entry whose name is not in keep (the committed part's
+// uploaded names). Called under no lock of ours except putMu.
+func markStaleUploads(keep []string) {
+	putMu.Lock()
+	defer putMu.Unlock()
+	m := certMap.Load()
+	if m == nil {
+		return
+	}
+	in := map[string]bool{}
+	for _, k := range keep {
+		in[k] = true
+	}
+	next := map[string]bool{}
+	if old := staleUploads.Load(); old != nil {
+		for k := range *old {
+			if _, ok := (*m)[k]; ok {
+				next[k] = true
+			}
+		}
+	}
+	for name := range *m {
+		if !in[name] {
+			next[name] = true
+		}
+	}
+	if len(next) == 0 {
+		staleUploads.Store(nil)
+		return
+	}
+	staleUploads.Store(&next)
+}
+
+// clearStale removes name from the stale set (putMu held).
+func clearStale(name string) {
+	old := staleUploads.Load()
+	if old == nil || !(*old)[name] {
+		return
+	}
+	next := map[string]bool{}
+	for k := range *old {
+		if k != name {
+			next[k] = true
+		}
+	}
+	if len(next) == 0 {
+		staleUploads.Store(nil)
+		return
+	}
+	staleUploads.Store(&next)
 }
 
 // PutCertificate checks structure and safety (the agent's half of D11) and stores
@@ -86,6 +149,7 @@ func PutCertificate(host string, chainPEM, keyPEM []byte) (string, error) {
 	}
 	next[host] = &pair
 	certMap.Store(&next)
+	clearStale(host)
 	return st.SHA256, nil
 }
 
@@ -95,6 +159,7 @@ func DropCertificate(host string) {
 	defer putMu.Unlock()
 	next := cloneCerts()
 	delete(next, host)
+	clearStale(host)
 	if len(next) == 0 {
 		certMap.Store(nil)
 		return
@@ -133,9 +198,4 @@ func ListCertificates() []UploadedCert {
 }
 
 // uploadedCert is the upload for host, or nil (cert_status).
-func uploadedCert(host string) *tls.Certificate {
-	if m := certMap.Load(); m != nil {
-		return (*m)[host]
-	}
-	return nil
-}
+func uploadedCert(host string) *tls.Certificate { return usableUpload(host) }

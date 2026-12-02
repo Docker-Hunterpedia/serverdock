@@ -5,16 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/caddyserver/caddy/v2"
 	"github.com/mholt/acmez/v3/acme"
-	_ "modernc.org/sqlite"
 )
 
 func newEvent(t *testing.T, name string, data map[string]any) caddy.Event {
@@ -75,6 +74,10 @@ func TestEventPayloadDropsCSRAndPaths(t *testing.T) {
 	if s := fmt.Sprintf("%+v", got); strings.Contains(s, secret) || strings.Contains(s, "/data/caddy") {
 		t.Errorf("the event carries a path or a CSR: %s", s)
 	}
+	if got[0].At.IsZero() {
+		t.Error("the event has no time of its own")
+	}
+	got[0].At = time.Time{}
 	if got[0] != (CertEvent{Kind: EventObtained, Identifier: "a.example.com", Renewal: true, Issuer: "acme-v02.api.letsencrypt.org-directory"}) {
 		t.Errorf("%+v", got[0])
 	}
@@ -84,50 +87,39 @@ func TestEventPayloadDropsCSRAndPaths(t *testing.T) {
 	}
 }
 
-// A real SQLite write lock held by another connection: the writer, given the
-// event deadline, gives up in time and the drop is counted.
+// A real SQLite write held by another transaction (internal/store's single writer):
+// the writer, given the event deadline, gives up in time and the drop is counted. No
+// separate busy timeout is needed: the context bounds the wait (review fix 8).
 func TestCertEventWriteGivesUpWithin2s(t *testing.T) {
 	resetSink(t)
-	path := filepath.Join(t.TempDir(), "ev.db")
-	open := func() *sql.DB {
-		db, err := sql.Open("sqlite", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(2)
-		t.Cleanup(func() { db.Close() })
-		return db
-	}
-	holder, writer := open(), open()
-	if _, err := holder.Exec(`CREATE TABLE ev (id TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := holder.Conn(t.Context())
+	db, err := store.Open(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(t.Context(), `BEGIN IMMEDIATE`); err != nil { // the write lock
+	t.Cleanup(func() { db.Close() })
+	if err := db.WriteTx(t.Context(), func(tx *sql.Tx) error { _, err := tx.Exec(`CREATE TABLE ev (id TEXT)`); return err }); err != nil {
 		t.Fatal(err)
 	}
-	defer conn.ExecContext(context.Background(), `ROLLBACK`)
+	release, held := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- db.WriteTx(context.Background(), func(tx *sql.Tx) error { // the write lock
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	defer func() { close(release); <-done }()
 
 	var elapsed time.Duration
 	SetEventWriter(func(ctx context.Context, e CertEvent) error {
 		start := time.Now()
 		defer func() { elapsed = time.Since(start) }()
-		c, err := writer.Conn(ctx)
-		if err != nil {
+		return db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO ev VALUES (?)`, e.Identifier)
 			return err
-		}
-		defer c.Close()
-		// The busy timeout may not outlast what remains of the deadline.
-		dl, _ := ctx.Deadline()
-		if _, err := c.ExecContext(ctx, fmt.Sprintf(`PRAGMA busy_timeout = %d`, max(1, time.Until(dl).Milliseconds()))); err != nil {
-			return err
-		}
-		_, err = c.ExecContext(ctx, `INSERT INTO ev VALUES (?)`, e.Identifier)
-		return err
+		})
 	})
 	deliver(CertEvent{Kind: EventObtained, Identifier: "a.example.com"})
 	if elapsed > EventDeadline+500*time.Millisecond || elapsed < time.Second {

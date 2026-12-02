@@ -102,8 +102,8 @@ var opSpecs = []OpSpec{
 	// Plan 0006 step 5. They touch memory only (no Docker call): a short bound.
 	{Name: OpTLSCertPut, Timeout: certOpTimeout},
 	{Name: OpTLSCertDrop, Timeout: certOpTimeout},
-	{Name: OpTLSCertList, MaxResult: 64 << 10, Timeout: certOpTimeout},
-	{Name: OpCertStatus, MaxResult: 128 << 10, Timeout: certOpTimeout},
+	{Name: OpTLSCertList, MaxResult: 128 << 10, Timeout: certOpTimeout},
+	{Name: OpCertStatus, MaxResult: 192 << 10, Timeout: certOpTimeout},
 }
 
 const (

@@ -641,6 +641,20 @@ func TestIPRedirectsToThePanelDomainOnlyWhileTrusted(t *testing.T) {
 			t.Errorf("http %s: %d %q", host, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
+	// On :80 the same rule: /api/ paths and non-GET methods get the plain redirect to
+	// https on the same host, never to the panel domain.
+	plain := "https://203.0.113.9:" + port
+	if resp, _ := s.plainDo(t, "GET", "203.0.113.9", "/api/v1/x"); resp.StatusCode != 308 || resp.Header.Get("Location") != plain+"/api/v1/x" {
+		t.Errorf("GET /api/ on :80: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	for _, method := range []string{"POST", "PUT", "DELETE"} {
+		if resp, _ := s.plainDo(t, method, "203.0.113.9", "/a/b"); resp.StatusCode != 308 || resp.Header.Get("Location") != plain+"/a/b" {
+			t.Errorf("%s on :80: %d %q", method, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	if resp, _ := s.plainDo(t, "HEAD", "203.0.113.9", "/a/b"); resp.StatusCode != 308 || resp.Header.Get("Location") != want[:len(want)-len("/a/b?x=1")]+"/a/b" {
+		t.Errorf("HEAD on :80: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
 	// Loopback Hosts and /api/ paths are not redirected.
 	for _, host := range []string{"127.0.0.1", "localhost", "[::1]"} {
 		if resp, body := s.tlsDo(t, "localhost", host, "/", nil); resp.StatusCode != 200 || body != "control plane" {

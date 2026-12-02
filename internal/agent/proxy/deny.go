@@ -38,7 +38,8 @@ func (d *Deny) Provision(ctx caddy.Context) error {
 	if !d.Events {
 		return nil
 	}
-	// Exactly once per load: this instance refuses a second subscription.
+	// Exactly once per load comes from Caddy, which provisions a module instance once
+	// per load; this flag only refuses a second call on the same instance.
 	if d.subscribed {
 		return errSecondSubscription
 	}

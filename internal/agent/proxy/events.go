@@ -14,7 +14,10 @@ import (
 	"github.com/mholt/acmez/v3/acme"
 )
 
-// Certificate events (plan 0006 D7). The deny permission subscribes a plain Go handler
+// Certificate events (plan 0006 D7). Departure: the text of an event is cleaned by
+// cleanEventText below, not agent.CleanText (internal/agent imports this package, so
+// it cannot be imported here); the rules are the same (control and format characters
+// dropped, white space folded, cut on a rune boundary). The deny permission subscribes a plain Go handler
 // in its own Provision (server mode, exactly once per load). Events are best
 // effort: no safety rule depends on one arriving. The handler never returns an
 // error (certmagic would turn it into an abort), reads only the fields below and
@@ -42,7 +45,10 @@ type CertEvent struct {
 	Kind       string // EventObtained or EventFailed
 	Identifier string
 	Renewal    bool
-	Issuer     string // the issuer key (obtained) or the first issuer (failed)
+	// At is when Caddy emitted the event (not when we wrote it): a late drain of the
+	// boot buffer must not make an old failure look new.
+	At     time.Time
+	Issuer string // the issuer key (obtained) or the first issuer (failed)
 	// ProblemType and Detail come from an ACME problem (failed): the type URN and
 	// the cleaned detail, at most MaxEventDetail bytes. Both are empty for an error
 	// that is not a problem document.
@@ -50,8 +56,9 @@ type CertEvent struct {
 	Detail      string
 }
 
-// EventWriter records one event. It must give up when ctx ends (the real writer
-// bounds its SQLite busy timeout by what remains of the deadline).
+// EventWriter records one event. It must give up when ctx ends. The SQLite driver
+// interrupts a statement when its context ends, so no separate busy timeout is
+// needed (Revision 7, review fix 8).
 type EventWriter func(ctx context.Context, e CertEvent) error
 
 var errSecondSubscription = errors.New("proxy: the certificate events are already subscribed in this load")
@@ -67,20 +74,39 @@ var sink struct {
 	dropped atomic.Int64
 }
 
-// SetEventWriter wires the writer (server mode) and drains the boot buffer once, in
-// order, in the caller's goroutine; each write has its own deadline. It starts no
-// goroutine. A nil writer unwires.
+// SetEventWriter wires the writer (server mode). The boot buffer is drained first,
+// in order and in the caller's goroutine, under ONE shared deadline of EventDeadline:
+// what does not fit in it is counted as dropped. The writer is published only after
+// the buffer is empty, so an event that arrives meanwhile queues behind the old ones
+// and none overtakes them. It starts no goroutine. A nil writer unwires.
 func SetEventWriter(w EventWriter) {
-	sink.mu.Lock()
-	sink.w = w
-	pending := sink.buf
-	sink.buf = nil
-	sink.mu.Unlock()
 	if w == nil {
+		sink.mu.Lock()
+		sink.w = nil
+		sink.mu.Unlock()
 		return
 	}
-	for _, e := range pending {
-		write(w, e)
+	ctx, cancel := context.WithTimeout(context.Background(), EventDeadline)
+	defer cancel()
+	for {
+		sink.mu.Lock()
+		pending := sink.buf
+		sink.buf = nil
+		if len(pending) == 0 {
+			sink.w = w
+			sink.mu.Unlock()
+			return
+		}
+		sink.mu.Unlock()
+		for _, e := range pending {
+			if ctx.Err() != nil {
+				sink.dropped.Add(1)
+				continue
+			}
+			if err := w(ctx, e); err != nil {
+				sink.dropped.Add(1)
+			}
+		}
 	}
 }
 
@@ -142,6 +168,7 @@ func eventFrom(ev caddy.Event) (CertEvent, bool) {
 	if id == "" {
 		return out, false
 	}
+	out.At = ev.Timestamp()
 	out.Identifier = cleanEventText(id, 253)
 	out.Renewal, _ = ev.Data["renewal"].(bool)
 	switch out.Kind {

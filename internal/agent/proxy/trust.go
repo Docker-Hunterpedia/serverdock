@@ -49,7 +49,10 @@ var trustCache struct {
 	mu    sync.Mutex
 	pool  *x509.CertPool
 	known bool
-	m     map[trustKey]bool
+	// hasRoots is whether pool has any certificate, computed once when the pool is
+	// read (not per miss).
+	hasRoots bool
+	m        map[trustKey]bool
 }
 
 type trustKey struct {
@@ -60,7 +63,7 @@ type trustKey struct {
 // resetTrust drops the cached verdicts and the cached root pool.
 func resetTrust() {
 	trustCache.mu.Lock()
-	trustCache.m, trustCache.pool, trustCache.known = nil, nil, false
+	trustCache.m, trustCache.pool, trustCache.known, trustCache.hasRoots = nil, nil, false, false
 	trustCache.mu.Unlock()
 }
 
@@ -126,13 +129,16 @@ func verified(c certmagic.Certificate, name string) bool {
 		return v
 	}
 	if !trustCache.known {
+		// x509.SystemCertPool caches its result in the standard library; reading it again
+		// is cheap, and the verdicts cached here are cleared on every load anyway.
 		trustCache.pool, _ = systemRoots()
+		trustCache.hasRoots = trustCache.pool != nil && len(trustCache.pool.Subjects()) > 0 //nolint:staticcheck // only to see whether the pool is empty
 		trustCache.known = true
 	}
-	pool := trustCache.pool
+	pool, hasRoots := trustCache.pool, trustCache.hasRoots
 	trustCache.mu.Unlock()
 	ok := false
-	if pool != nil && len(pool.Subjects()) > 0 { //nolint:staticcheck // Subjects is only used to see whether the pool is empty
+	if hasRoots {
 		inter := x509.NewCertPool()
 		for _, der := range c.Certificate.Certificate[1:] {
 			if ic, err := x509.ParseCertificate(der); err == nil {

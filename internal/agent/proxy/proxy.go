@@ -55,6 +55,10 @@ type Config struct {
 	// panel domain, the ACME settings and the uploaded names. Server mode only; it
 	// needs Panel. The zero value adds nothing.
 	TLS TLSPart
+	// KeepIP is the break-glass switch (D14, --panel-keep-ip): it lives in the host
+	// table only, never in the JSON, and Start stores it so it holds before the first
+	// route apply.
+	KeepIP bool
 }
 
 // MaxApps bounds Apps (the service cap of plan 0004).
@@ -160,9 +164,10 @@ func (c Config) validate() error {
 	return nil
 }
 
-// validateTLS checks what BuildConfig itself needs of the domain part: it needs the
-// panel, the ACME settings carry no placeholder, and the CA root file can be read
-// (the one load-time failure the step 1 spike found, V5, is checked first).
+// validateTLS checks what BuildConfig itself needs of the domain part, structure
+// only (no file is touched): it needs the panel and the ACME settings carry no
+// placeholder. The CA root file check (the one load-time failure the step 1 spike
+// found, V5) is precheck, which only a load that is actually attempted makes.
 func (c Config) validateTLS() error {
 	if c.TLS.Empty() && c.TLS.ACME == (ACME{}) {
 		return nil
@@ -176,7 +181,7 @@ func (c Config) validateTLS() error {
 	if len(c.TLS.Domains) > MaxDomains {
 		return fmt.Errorf("proxy: %d domains (at most %d)", len(c.TLS.Domains), MaxDomains)
 	}
-	return checkCARoot(c.TLS.ACME.CARootFile)
+	return nil
 }
 
 func (c Config) validateApps() error {
@@ -270,6 +275,9 @@ func BuildConfig(c Config) ([]byte, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
+	if err := checkCARoot(c.TLS.ACME.CARootFile); err != nil {
+		return nil, err
+	}
 	limits := func(server m) m {
 		// Public-facing limits: slow headers, idle keep-alives and header size.
 		server["automatic_https"] = m{"disable": true}
@@ -361,13 +369,21 @@ var loadAttempts atomic.Int64
 // LoadAttempts is the number of times Load was called in this process (test use).
 func LoadAttempts() int64 { return loadAttempts.Load() }
 
+// notLoadedError marks a refusal before Caddy was called: the running config and
+// certmagic's state are untouched, so no restore load is due (plan 0006 Revision 7,
+// review fixes).
+type notLoadedError struct{ err error }
+
+func (e *notLoadedError) Error() string { return e.err.Error() }
+func (e *notLoadedError) Unwrap() error { return e.err }
+
 // Load builds and applies the config in-process. It can be called again with
 // a changed Config to reload live.
 func Load(c Config) error {
 	loadAttempts.Add(1)
 	b, err := BuildConfig(c)
 	if err != nil {
-		return err
+		return &notLoadedError{err}
 	}
 	return caddy.Load(b, true)
 }
