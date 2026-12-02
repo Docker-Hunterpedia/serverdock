@@ -230,7 +230,7 @@ test.describe('Features', () => {
 
 	test('works today, then Planned items with a text tag and no tick', async ({ page }) => {
 		await page.goto('/features/');
-		await expect(page.getByRole('heading', { name: 'Works today (M1 to M3a)' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Works today (M1 to M3b)' })).toBeVisible();
 		const planned = page.locator('ul.planned li');
 		expect(await planned.count()).toBeGreaterThan(10);
 		for (const li of await planned.all()) await expect(li.locator('.tag')).toHaveText('Planned');
@@ -262,12 +262,12 @@ test.describe('Features', () => {
 		expect(stagesBeforeImage).toBe(true);
 	});
 
-	test('"Built with AI" has the pipeline and the GitHub links, and "What\'s next" starts with M3b', async ({ page }) => {
+	test('"Built with AI" has the pipeline and the GitHub links, and "What\'s next" starts with M4a', async ({ page }) => {
 		await page.goto('/features/');
 		await expect(page.getByRole('heading', { name: 'Built with AI, led by a human' })).toBeVisible();
 		await expect(page.locator('ol.pipeline li')).toHaveCount(8);
 		await expect(page.locator('.gh-links a')).toHaveCount(2);
-		await expect(page.locator('#next-title ~ ol li').first()).toContainText('M3b');
+		await expect(page.locator('#next-title ~ ol li').first()).toContainText('M4a');
 		await expect(page.locator('#next-title ~ p a[href="/roadmap/#status"]')).toHaveCount(1);
 	});
 });

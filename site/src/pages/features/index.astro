@@ -93,7 +93,7 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 ];
 ---
 
-<Base title="Features" description="What ServerDock does today (milestones M1 to M3a) and what is planned, by phase. Pre-release: there is no install script yet." path="/features/">
+<Base title="Features" description={`What ServerDock does today (milestones ${doneRange}) and what is planned, by phase. Pre-release: there is no install script yet.`} path="/features/">
 	<div class="page-head prose">
 		<h1>Features</h1>
 		<p class="lead">ServerDock is pre-release. This page lists what is built and tested today, then what is planned. Nothing planned is shown as available.</p>
@@ -105,7 +105,7 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		<div class="row-split">
 			<div>
 				<h3>Deploy from a container image</h3>
-				<p>Fill in a project, a name and a public image, and ServerDock deploys it as one container. Only public images work for now.</p>
+				<p>Fill in a project, a name and an image, and ServerDock deploys it as one container. Private images work with saved registry credentials, stored encrypted. A service can also have environment variables (plain or secret), volumes, memory and CPU limits, and service-name DNS inside its project.</p>
 			</div>
 			<Screen screen={s.form} eager sizes={sizes} />
 		</div>
