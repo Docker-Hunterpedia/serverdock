@@ -85,6 +85,10 @@ type serverConfig struct {
 	// name a registry on localhost, 127.0.0.0/8 or ::1 (homelab registries; the
 	// integration tests). Link-local and metadata addresses stay refused.
 	AllowLoopbackRegistry bool
+	// BindRoots are the --bind-root directories: the only places a service's bind
+	// mounts may come from (plan 0005, Policy: Bind mounts). None (the default)
+	// means bind mounts are off.
+	BindRoots []string
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -125,7 +129,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Data, "data", "/var/lib/serverdock", "data directory")
 	fs.StringVar(&c.Listen, "listen", ":80", "public listen address (served by the embedded proxy)")
-	var hosts stringList
+	var hosts, bindRoots stringList
 	fs.StringVar(&c.HTTPSListen, "https-listen", ":443", "panel HTTPS listen address (served by the embedded proxy). --listen only redirects to it, using this port as seen inside the process: behind Docker port mapping (for example -p 8443:443) the redirect points at 443")
 	fs.Var(&hosts, "panel-host", "extra DNS name or IP address of the panel, added to its certificate; repeatable")
 	fs.StringVar(&c.ControlSocket, "control-socket", "", "control-plane unix socket (default DATA/run/cp.sock; 0600 inside a 0700 directory)")
@@ -137,12 +141,19 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.DockerSocket, "docker-socket", dockerapi.DefaultSocket, "Docker socket path for the local agent")
 	fs.StringVar(&c.AppSubnet, "app-subnet", "", "subnet of the app network, /24 to /20 (default: the first free /24 in 10.250.0.0/16). Used at first start only; it is never changed afterwards")
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
+	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
 	if fs.NArg() != 0 {
 		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
+	for _, r := range bindRoots {
+		if r == "" || r[0] != '/' {
+			return c, fmt.Errorf("--bind-root %q must be an absolute path", r)
+		}
+	}
+	c.BindRoots = bindRoots
 	c.AgentSANs = sans
 	c.PanelHosts = hosts
 	if err := c.withDefaults(); err != nil {
@@ -452,13 +463,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err != nil {
 		return err
 	}
-	// Bind mounts stay off until --bind-root exists (plan 0005 step 8): with no
-	// roots the hook refuses every source, and it is already the one the agent runs.
-	checkBind, err := bindSourceCheck(nil, cfg.Data, cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket, docker)
+	// Bind mounts are off unless --bind-root names a directory (plan 0005 step 8): with
+	// no roots the rules refuse every source. The agent asks them for one check per
+	// create (Docker's data root is read once), and the control plane uses the same
+	// rules at save and at the check stage.
+	binds, err := bindRules(cfg, docker, log)
 	if err != nil {
 		return err
 	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, checkBind, log)
+	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
 	if err != nil {
 		return err
 	}

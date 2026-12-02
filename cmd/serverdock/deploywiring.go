@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,8 +12,10 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -56,10 +59,10 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 // appSubnet reads the recorded meta.app_subnet on each proxy_apply that carries
 // an upstream (no cache, no timer; it is recorded lazily after start).
 //
-// checkBind is the bind-source hook (policy.BindRules.CheckSource); nil keeps
-// bind mounts off.
-func localOps(docker *dockerapi.Client, instance string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), checkBind func(string) error, log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, CheckBindSource: checkBind, Log: log}
+// bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
+// Docker's data root is read once, not once per mount); nil keeps bind mounts off.
+func localOps(docker *dockerapi.Client, instance string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, Log: log}
 	if applier != nil { // never a typed nil in the interface
 		d.Proxy = applier
 	}
@@ -155,16 +158,21 @@ func panelAddrs(httpsListen string) func() []netip.Addr {
 }
 
 // dockerRootTimeout bounds the Docker call that reads the daemon's data root
-// for one bind-source check.
+// for one create or one save that has bind mounts.
 const dockerRootTimeout = 5 * time.Second
 
-// bindSourceCheck builds the agent's CheckBindSource hook from the bind rules
-// (plan 0005, Policy: Bind mounts). roots are the --bind-root directories; no
-// flag sets them before step 8, so today the list is empty and the hook refuses
-// every bind source ("no bind root is configured"). Docker's data root is read
-// from the daemon on each check (no cache, no timer); while it cannot be read
-// the check refuses.
-func bindSourceCheck(roots []string, dataDir, dockerSocket, controlSocket, debugSocket string, docker *dockerapi.Client) (func(string) error, error) {
+// bindConfig is the policy.BindConfig a server start builds from its flags (plan
+// 0005, Policy: Bind mounts). roots are the --bind-root directories; none means
+// bind mounts are off and every source is refused ("no bind root is configured").
+// The control socket's and the debug socket's directories are denied like the
+// Docker socket's, so a root can never hold a path to the control plane. Docker's
+// data root is read from the daemon (no cache, no timer); while it cannot be read
+// every source is refused.
+func bindConfig(cfg serverConfig, docker *dockerapi.Client) policy.BindConfig {
+	return bindConfigFor(cfg.BindRoots, cfg.Data, cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket, docker)
+}
+
+func bindConfigFor(roots []string, dataDir, dockerSocket, controlSocket, debugSocket string, docker *dockerapi.Client) policy.BindConfig {
 	execDir := ""
 	if exe, err := os.Executable(); err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
@@ -172,7 +180,7 @@ func bindSourceCheck(roots []string, dataDir, dockerSocket, controlSocket, debug
 		}
 		execDir = filepath.Dir(exe)
 	}
-	rules, err := policy.NewBindRules(policy.BindConfig{
+	return policy.BindConfig{
 		Roots: roots, Data: dataDir, DockerSocket: dockerSocket, ControlSocket: controlSocket, DebugSocket: debugSocket, ExecDir: execDir,
 		InContainer: policy.RunningInContainer(policy.OSBindFS()),
 		UID:         uint32(os.Geteuid()), GID: uint32(os.Getegid()),
@@ -185,9 +193,103 @@ func bindSourceCheck(roots []string, dataDir, dockerSocket, controlSocket, debug
 			}
 			return dir
 		},
-	})
+	}
+}
+
+// bindRules builds the rules (a bad root, or any root while ServerDock runs in a
+// container, refuses the start) and logs what is on.
+func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*policy.BindRules, error) {
+	rules, err := policy.NewBindRules(bindConfig(cfg, docker))
 	if err != nil {
 		return nil, err
 	}
-	return rules.CheckSource, nil
+	if !rules.On() {
+		log.Info("bind mounts are off: no --bind-root is configured")
+		return rules, nil
+	}
+	log.Info("bind mounts are on", "roots", rules.Roots())
+	mi, merr := os.Open("/proc/self/mountinfo")
+	if merr == nil {
+		defer mi.Close()
+	}
+	var grp io.Reader
+	if g, err := os.Open("/etc/group"); err == nil {
+		defer g.Close()
+		grp = g
+	}
+	var mir io.Reader
+	if merr == nil {
+		mir = mi
+	}
+	for _, w := range bindRootWarnings(rules.Roots(), mir, grp, uint32(os.Getegid()), currentUserName()) {
+		log.Warn(w)
+	}
+	return rules, nil
+}
+
+// currentUserName is the name of ServerDock's own user, "" when it cannot be read.
+func currentUserName() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.Username
+}
+
+// bindRootWarnings says, for each bind root, what a start should warn about (plan
+// 0005 step 8; these are warnings, not refusals: a refusal would keep bind mounts
+// off on every host whose roots sit on an ordinary mount):
+//   - the root's filesystem is not mounted nosuid,nodev. A container with a
+//     writable bind can leave a setuid file or, with CAP_MKNOD (a default
+//     capability), a device node in its own directory, and Docker applies nosuid and
+//     nodev to a bind only as the mount of the filesystem has them;
+//   - ServerDock's group has other members. The rules accept a directory that
+//     ServerDock's group may write, so every member of that group can write there:
+//     the group must be private to ServerDock.
+//
+// mountinfo and group may be nil (the file could not be opened): that is a warning
+// of its own, never a silent pass.
+func bindRootWarnings(roots []string, mountinfo, group io.Reader, gid uint32, self string) []string {
+	var out []string
+	var table []byte
+	if mountinfo != nil {
+		table, _ = io.ReadAll(io.LimitReader(mountinfo, 4<<20))
+	}
+	for _, root := range roots {
+		if len(table) == 0 {
+			out = append(out, "the mount table could not be read, so ServerDock cannot tell whether the bind root "+root+" is on a nosuid,nodev mount; mount it that way")
+			continue
+		}
+		mf, err := policy.MountOf(bytes.NewReader(table), root)
+		switch {
+		case err != nil:
+			out = append(out, "the mount of the bind root "+root+" could not be found, so ServerDock cannot tell whether it is mounted nosuid,nodev; mount it that way")
+		case !mf.NoSuid || !mf.NoDev:
+			var missing []string
+			if !mf.NoSuid {
+				missing = append(missing, "nosuid")
+			}
+			if !mf.NoDev {
+				missing = append(missing, "nodev")
+			}
+			out = append(out, "the bind root "+root+" is on the filesystem mounted at "+mf.MountPoint+" without "+strings.Join(missing, " and ")+
+				": a container with a writable bind mount can leave a setuid file or a device node there; put the bind root on a nosuid,nodev mount")
+		}
+	}
+	if gid != 0 && len(roots) > 0 {
+		if group == nil {
+			out = append(out, "the group file could not be read, so ServerDock cannot tell whether its group is private to it")
+		} else {
+			var others []string
+			for _, m := range policy.GroupMembers(group, gid) {
+				if m != self {
+					others = append(others, m)
+				}
+			}
+			if len(others) > 0 {
+				out = append(out, "ServerDock's group has other members ("+strings.Join(others, ", ")+"): each can write wherever the bind rules accept ServerDock's group; make the group private to ServerDock")
+			}
+		}
+	}
+	return out
 }

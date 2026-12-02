@@ -655,33 +655,117 @@ func TestProxyApplyRefusesAMalformedOrOutOfPolicyRecordedSubnet(t *testing.T) {
 }
 
 // Bind mounts are off until a bind root exists (step 8), but the hook the agent
-// runs is the policy's from now on: it refuses every source, with its own reason.
+// runs is the policy's: it refuses every source, with its own reason.
 func TestBindSourceCheckIsPluggedAndRefusesWithoutRoots(t *testing.T) {
 	sock, _ := startFakeEngine(t, `[]`)
 	docker := dockerapi.New(sock)
 	defer docker.Close()
 	data := t.TempDir()
-	check, err := bindSourceCheck(nil, data, sock, "", "", docker)
-	if err != nil || check == nil {
-		t.Fatalf("hook: %v %v", check != nil, err)
+	rules, err := policy.NewBindRules(bindConfigFor(nil, data, sock, "", "", docker))
+	if err != nil || rules.On() {
+		t.Fatalf("rules: %v %v", rules, err)
 	}
+	check := rules.Checker()
 	for _, p := range []string{"/srv/data", data, "/", t.TempDir()} {
 		err := check(p)
 		if err == nil || !strings.Contains(err.Error(), "no bind root") {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
-	// A root is judged when the hook is built: DATA itself and a directory other
+	// A root is judged when the rules are built: DATA itself and a directory other
 	// users can write to are refused (the rules are in internal/policy).
-	if _, err := bindSourceCheck([]string{data}, data, sock, "", "", docker); err == nil {
+	if _, err := policy.NewBindRules(bindConfigFor([]string{data}, data, sock, "", "", docker)); err == nil {
 		t.Error("DATA accepted as a bind root")
 	}
 	open := t.TempDir()
 	if err := os.Chmod(open, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bindSourceCheck([]string{open}, data, sock, "", "", docker); err == nil {
+	if _, err := policy.NewBindRules(bindConfigFor([]string{open}, data, sock, "", "", docker)); err == nil {
 		t.Error("a world-writable bind root accepted")
+	}
+}
+
+// The real configuration passes the roots and BOTH sockets into the bind rules, so
+// the refusal of a socket directory (step 4) cannot be dropped by a wiring change.
+func TestBindConfigCarriesTheRootsAndBothSockets(t *testing.T) {
+	sock, _ := startFakeEngine(t, `[]`)
+	docker := dockerapi.New(sock)
+	defer docker.Close()
+	cfg := serverConfig{Data: "/var/lib/sd", DockerSocket: sock, ControlSocket: "/run/sd/cp/c.sock", DebugSocket: "/run/sd/dbg/d.sock", BindRoots: []string{"/srv/a", "/srv/b"}}
+	bc := bindConfig(cfg, docker)
+	if bc.ControlSocket != cfg.ControlSocket || bc.DebugSocket != cfg.DebugSocket || bc.DockerSocket != sock || bc.Data != cfg.Data ||
+		len(bc.Roots) != 2 || bc.Roots[0] != "/srv/a" || bc.Roots[1] != "/srv/b" || bc.DockerRootDir == nil {
+		t.Fatalf("the bind config does not carry the server's configuration: %+v", bc)
+	}
+	// And in a real start: a root that holds the control socket's, or the debug
+	// socket's, directory refuses the start.
+	for name, mod := range map[string]func(c *serverConfig, dir string){
+		"control socket": func(c *serverConfig, dir string) { c.ControlSocket = filepath.Join(dir, "cp", "c.sock") },
+		"debug socket":   func(c *serverConfig, dir string) { c.DebugSocket = filepath.Join(dir, "dbg", "d.sock") },
+	} {
+		dir := sockDir(t)
+		c := serverConfig{Data: newData(t), ControlSocket: shortSock(t), DockerSocket: sock, BindRoots: []string{dir}}
+		mod(&c, dir)
+		if err := os.MkdirAll(filepath.Join(dir, "cp"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		err := runServer(context.Background(), c, quietLog(), func(serverAddrs) { t.Error("the server started with a root that holds a socket directory") })
+		if err == nil || !strings.Contains(err.Error(), "bind root") {
+			t.Errorf("%s: the start was not refused for the bind root: %v", name, err)
+		}
+	}
+}
+
+func TestBindRootFlagIsRepeatableAndAbsolute(t *testing.T) {
+	c, err := parseServerFlags([]string{"--bind-root", "/srv/a", "--bind-root", "/srv/b"}, io.Discard)
+	if err != nil || len(c.BindRoots) != 2 || c.BindRoots[0] != "/srv/a" || c.BindRoots[1] != "/srv/b" {
+		t.Fatalf("%v %v", c.BindRoots, err)
+	}
+	if c, err = parseServerFlags(nil, io.Discard); err != nil || len(c.BindRoots) != 0 {
+		t.Errorf("default: %v %v", c.BindRoots, err)
+	}
+	for _, bad := range []string{"srv/a", "", "./a"} {
+		if _, err := parseServerFlags([]string{"--bind-root", bad}, io.Discard); err == nil {
+			t.Errorf("--bind-root %q accepted", bad)
+		}
+	}
+}
+
+const mountinfoForWarnings = `28 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
+41 28 8:2 / /srv/safe rw,nosuid,nodev,relatime shared:20 - ext4 /dev/sda2 rw
+42 28 8:3 / /srv/nodev rw,nosuid,relatime shared:21 - ext4 /dev/sda3 rw
+`
+
+// A bind root must be on a nosuid,nodev mount, or the start says so; a group with
+// other members is warned about too. Warnings, not refusals.
+func TestBindRootMustBeNosuidNodevOrWarns(t *testing.T) {
+	mi := func() io.Reader { return strings.NewReader(mountinfoForWarnings) }
+	grp := func() io.Reader { return strings.NewReader("serverdock:x:1000:serverdock\nstaff:x:50:alice\n") }
+	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), grp(), 1000, "serverdock"); len(w) != 0 {
+		t.Errorf("a nosuid,nodev root with a private group warned: %v", w)
+	}
+	w := bindRootWarnings([]string{"/srv/nodev/x", "/home/bind", "/srv/safe/y"}, mi(), grp(), 1000, "serverdock")
+	if len(w) != 2 || !strings.Contains(w[0], "/srv/nodev/x") || !strings.Contains(w[0], "nodev") || strings.Contains(w[0], "nosuid and") ||
+		!strings.Contains(w[1], "/home/bind") || !strings.Contains(w[1], "nosuid and nodev") {
+		t.Errorf("warnings: %q", w)
+	}
+	// Another member in ServerDock's group is warned about; ServerDock's own name is not.
+	w = bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("serverdock:x:1000:serverdock,mallory\n"), 1000, "serverdock")
+	if len(w) != 1 || !strings.Contains(w[0], "mallory") || strings.Contains(w[0], "serverdock,") {
+		t.Errorf("group warning: %q", w)
+	}
+	// What cannot be read is a warning, never a silent pass.
+	w = bindRootWarnings([]string{"/srv/safe/bind"}, nil, nil, 1000, "serverdock")
+	if len(w) != 2 || !strings.Contains(w[0], "mount table") || !strings.Contains(w[1], "group file") {
+		t.Errorf("unreadable files: %q", w)
+	}
+	// With no roots, or running as group 0, there is nothing to say.
+	if w := bindRootWarnings(nil, mi(), grp(), 1000, "x"); len(w) != 0 {
+		t.Errorf("no roots: %v", w)
+	}
+	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:a,b\n"), 0, "x"); len(w) != 0 {
+		t.Errorf("group 0: %v", w)
 	}
 }
 

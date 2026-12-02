@@ -55,6 +55,11 @@ type Deps struct {
 	// EvalSymlinks, right before it creates a container. Nil means bind mounts are
 	// off: a create with a bind mount is refused.
 	CheckBindSource func(resolved string) error
+	// BindCheck, if set, takes the place of CheckBindSource: it is called ONCE for
+	// each create that has a bind mount and returns the check for that create, so
+	// whatever the rules need from Docker (the data root) is read once per create
+	// and not once per mount. A nil result refuses every bind source.
+	BindCheck func() func(resolved string) error
 	// Log receives internal errors that are not sent to the control plane.
 	Log *slog.Logger
 

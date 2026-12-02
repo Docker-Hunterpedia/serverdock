@@ -208,6 +208,7 @@ func (h *handlers) checkVolumeMounts(ctx context.Context, spec dockerapi.CreateS
 func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error) {
 	out := make([]dockerapi.Mount, len(in))
 	copy(out, in)
+	var check func(string) error // chosen at the first bind mount: BindCheck runs once per create
 	for i, m := range out {
 		switch m.Type {
 		case policy.MountVolume:
@@ -216,8 +217,16 @@ func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error)
 		default:
 			return nil, opErr(agent.CodePolicy, "a mount must be a volume or a bind")
 		}
-		if h.CheckBindSource == nil {
-			return nil, opErr(agent.CodePolicy, "bind mounts are not enabled on this agent")
+		if check == nil {
+			switch {
+			case h.BindCheck != nil:
+				check = h.BindCheck()
+			case h.CheckBindSource != nil:
+				check = h.CheckBindSource
+			}
+			if check == nil {
+				return nil, opErr(agent.CodePolicy, "bind mounts are not enabled on this agent")
+			}
 		}
 		if err := policy.ValidateBindSourceShape(m.Source); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source refused: %v", err)
@@ -232,7 +241,7 @@ func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error)
 		if err := policy.ValidateBindSourceShape(real); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source refused: %v", err)
 		}
-		if err := h.CheckBindSource(real); err != nil {
+		if err := check(real); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source %q refused: %v", agent.CleanText(m.Source, 64), err)
 		}
 		out[i].Source = real
