@@ -1,6 +1,6 @@
 # Plan 0006 — Phase 1 M4a: domains and automatic HTTPS
 
-**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted. Steps 8 and 9 are implemented in [Revision 9](#revision-9-steps-8-and-9-implemented) (CI results and reviews pending; step 10 is next). Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
+**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted. Steps 10 (panel domain) and 11 (Pebble integration suite) are implemented in [Revision 10](#revision-10-steps-10-and-11-implemented) (CI results and reviews pending; step 12, the first UI step, is next). Steps 8 and 9 are implemented in [Revision 9](#revision-9-steps-8-and-9-implemented) (CI results and reviews pending; step 10 is next). Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
 
 **Author:** planner (AI) · **Date:** 2026-12-01, revised on 2026-12-01 (three times) and 2026-12-02 (Revisions 4 and 5)
 
@@ -21,6 +21,120 @@ This plan is AI-written and not confirmed by the maintainer.
 - **[`docs/security.md`](../security.md) Draft 4:** the A1 row "ACME on-demand abuse"; rules 10 and 12; gaps G5 and G15; SEC6; the accepted risks "public panel domain with phishable sign-in until M4b" and "no out-of-band sign-in notice".
 - **Code at `main` (3aff830):** `internal/agent/proxy/proxy.go`, `app.go`, `applier.go`; `internal/api/routes.go` (the auth routes: `POST /api/v1/setup/enroll`, `/api/v1/setup/complete`, `/api/v1/auth/login`, `/api/v1/auth/2fa`, `/api/v1/auth/reauth`, `/api/v1/auth/logout`); `internal/auth/authactions.go` (`auth.password_change`, `auth.totp_reenroll_begin`, `auth.totp_reenroll_confirm`, `auth.recovery_regenerate`, `auth.sessions_revoke`).
 - **Pinned sources** (module cache, read by `systems` in rounds 1 and 2): Caddy v2.11.9 and certmagic v0.25.6. Facts taken from them are cited with file and line; step 1 re-checks each one in a run.
+
+## Revision 10 (steps 10 and 11 implemented)
+
+2026-12-02. Steps 10 (panel domain) and 11 (integration suite with Pebble) were implemented as one batch on branch `m4a-b5` (from `m4a-b4` at `493146d`; `m4a` was merged in three times, last at `4b01095`). **No plan decision changed.** Departures, findings and open questions are listed below.
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `7e44c0c` | Step 10: `panel.status`, `panel.set_domain`, `panel.set_keep_ip`, `auth.totp_reenrol_dismiss`, `panel.record_keep_ip_flag`, the IP sign-in refusal, the redirect failure rule, the re-secure checklist, `--panel-keep-ip`, OpenAPI, web types, route matrix |
+| `1e41dad`, `2f01a41`, `dc54077` | Step 11: `internal/testpebble`, the agent suite, the control-plane suite, the process-level tests and measurements, the `pebble` CI job, the contact classifier's Pebble wording |
+| `d05d13f`, `e11ae4a`, `ae21aa5` | merges of `m4a` |
+| (this commit) | Plan 0006 Revision 10 |
+
+### What was built
+
+- **Step 10, control plane.** `internal/deploy/panel.go`: `Routes.EvalPanel` (committed domain, `cert_status`, keep-IP, the failure rule from the row), `PanelDomain()` (the domain of the last successfully loaded part, set by `setApplied` and `BootLoaded`), `RefuseSignIn`, `ReenrolledOn`, `DismissChecklist`. `internal/deploy/panelactions.go`: the actions. `internal/domainstore/panel.go`: `GetPanel`, `SetPanelTx`, `ClearPanelTx`. Meta keys `panel_keep_ip`, `panel_keep_ip_flag_last`, `totp_reenrol` (pending, done, dismissed; deleted when the panel domain changes). Any `EvalPanel` that finds a trusted certificate raises the checklist (a `panel.status` read, the sign-in refusal check), keep-IP or not. It clears only in `ReenrolledOn`, called after a successful `auth.totp_reenroll_confirm` with the request's Host: the Host must be the committed panel domain and the certificate trusted at that moment.
+- **Step 10, the API layer.** `api.PanelGuard` (`PanelDomain`, `RefuseSignIn`): the Host allowlist accepts the committed panel domain (and so the Origin rule, which is "https://" + Host); `refuseIPSignIn` runs first in `wrap`, before any credential is read, on the matched route pattern (`POST /api/v1/setup/enroll`, `setup/complete`, `auth/login`, `auth/2fa`, `auth/reauth`) and on `POST /api/v1/actions/{name}` with the same `r.PathValue("name")` the action runner uses, for the four account actions. The affected hosts are every host except the panel domain and loopback; the loopback exemption needs a loopback Host **and** a loopback peer (`limits.PeerAddr`, the single `X-Forwarded-For` value on the marked socket, else `RemoteAddr`). The answer is 403 `sign_in_elsewhere`, "Sign in at https://<panel domain>", built from the configured name only. `actions.Actor.WithHost` and `Def.AuditActor` put the Host into the audit row of `auth.totp_reenroll_confirm`; `auth.ActionDeps.OnReenrolled` is the hook.
+- **Step 10, the agent.** `trustedForRedirects` now applies the D14 failure rule in the agent too: trusted, keep-IP off, and no `cert_failed` of kind unauthorized, dns or connection newer than the later of the last `cert_obtained` this process saw and the `NotBefore` of the served certificate (`trustedNotBefore`). The failure time is the maximum of a seed from the control plane (`PanelSpec.FailedAt`, a table value that is in no hash) and the events this process saw (`noteRedirectEvent`, called in the event handler before delivery).
+- **Step 10, the flag.** `--panel-keep-ip`; `recordKeepIPFlag` runs the system action `panel.record_keep_ip_flag` at start when the value differs from `meta.panel_keep_ip_flag_last`, so a change is one audit row and an unchanged start writes nothing. `DomainConfig.KeepIPFlag` makes `KeepIPState` report source `flag`; the Settings switch cannot turn the flag off (the notice says so).
+- **Step 11.** `internal/testpebble` (test-only, like `internal/testbin`): Pebble and challtestsrv as binaries (`PEBBLE_BIN`, `CHALLTESTSRV_BIN`, `PEBBLE_CERTS`) or as the official images on the host network (`PEBBLE_IMAGE`, `CHALLTESTSRV_IMAGE`), with timestamped log lines so the failed validations per name and the lag are counted. `internal/agent/proxy/pebble11_test.go` (real Caddy), `cmd/serverdock/pebble_integration_test.go` (the whole server in process) and `pebble_proc_test.go` (the real binary: kill -9, the measurements, the Docker restart). The `pebble` job in `.github/workflows/ci.yml`.
+
+### Departures and choices
+
+1. **The panel domain is exempt from the restart budget (step 10 decision, Revision 8 departure 3).** `PanelSpec` has no per-name pause and the panel domain is one admin-set name behind a Sensitive, SessionOnly action, so loads that touch it are human-paced. A failing panel domain can reach Let's Encrypt's hourly limit for that one name after three quick admin loads; the cost is a refusal for the rest of the hour for that name, and the IP panel keeps working (nothing is redirected or refused until the certificate is trusted). `RecordCertEvent` records its errors but never asks for a pause job for a `kind = 'panel'` row (`TestPanelDomainEventsNeverQueueAPause`). `security` and `systems` to confirm.
+2. **`panel.set_domain` and the 200 cap.** The panel row counts in the cap (`checkCaps(tx, 0)`) when it is **new**; a replacement or a clear never adds a row, so it is never refused by the cap (`TestPanelDomainCountsInTheCapButAReplacementIsNeverRefused`).
+3. **The agent applies the failure rule too** (the plan's table field): `Desired.PanelFailedAt` / `TLSPart.PanelFailedAt` / `PanelSpec.FailedAt`. The control plane evaluates the same rule from the database for the sign-in refusal. After a restart of the agent only the seed (from the database) and later events count; events are best effort, as D7 says.
+4. **`domains.list` and `services.*` leave out the panel row** (`appRowsOnly`); it belongs to `panel.status`.
+5. **A refused sign-in is `403 sign_in_elsewhere` with a `sign_in_url` field**; the registry's own errors are unchanged.
+6. **`auth.totp_reenrol_dismiss` lives in `internal/deploy`** (it needs `meta` and `Routes`), registered with the panel actions; `panel.record_keep_ip_flag` is ConsoleOnly with a System reason (mutate, so it is not in the "unattended destructive" list; step 14 adds it to the unattended list).
+7. **The image tag has no "v"**: the registry tag is `2.10.1` (the Git tag is `v2.10.1`). The digests below are of the multi-arch **index**.
+8. **The suite runs Pebble two ways** (images in CI, binaries locally), and the Docker restart test must use binaries (a daemon restart stops containers). The CI step extracts the binaries from the same pinned images.
+9. **`TestRestartHealsContactDefault` runs its body in a child process** (certmagic keeps the first contact it used for the life of the process; it poisoned every later test of the package, which then registered `mailto:default`).
+10. **`TestPebbleImageIssuesOneCertificate` skips unless the images are named** and fails if they are not digest references.
+11. **The real-Caddy `TestBaseConfigFailureFallsBackToPanelOnly` is in `cmd/serverdock`** (the unit-level one with the fake loader keeps its name in `internal/agent/proxy`); it uses the bad e-mail seed.
+12. **The cmd tests ignore certmagic's shared ACME rate-limiter loop in goleak** (`RingBufferRateLimiter.loop`, one per process from the first managed name; V10's "+1").
+
+### Findings
+
+- **F1 (E4, a real gap in the plan's copy).** A contact that the CA refuses leaves a `users/default` folder with no registration. certmagic reads the folder's name as the contact (`mostRecentAccountEmail`, then `loadOrCreateAccount`), so **a restart with no e-mail does not heal it** (reproduced against Pebble: the second start registers `mailto:default` again). A contact e-mail set by the admin does heal it (`am.Email` wins). The copy for `acme_contact_default` says "Restart ServerDock, or set a contact email"; it should say "set a contact email" first. The agent also refuses an e-mail like "default" itself (the Revision 9 validation), so the test poisons the way certmagic does, through `certmagic.DefaultACME.Email`. For `reviewer` and the copy owner; an upstream certmagic issue (step 14) should say it too.
+- **F2.** Pebble's wording for this contact is `contact email "default" is invalid`, which the classifier did not recognise (`acme_other`). `ClassifyProblem` now also matches `email "default"` (`TestContactDefaultRecognisedInPebblesWording`, and the Pebble test asserts the real text classifies as `acme_contact_default`).
+- **F3.** With back-to-back loads the budget can leave a name with fewer validations than the bound (an attempt a later load cancels never validates): 2 or 3, never above 4.
+
+### Tests
+
+Named, step 10: `TestSetPanelDomainIsSensitiveSessionOnly`, `TestAllowlistsFollowTheCommittedConfig` (deploy and API), `TestIPRedirectsOnlyWhileTrustedForRedirects`, `TestRedirectTrustUsesNotBeforeWhenObtainedEventMissed`, `TestReSecureChecklistRaisedWithoutAnEvent`, `TestEveryNonLoopbackLiteralAndPanelHostRedirects`, `TestLoopbackAndAPINeverRedirect`, `TestIPSignInRefusedOnEveryAffectedHost`, `TestIPSignInRefusedEvenWithABearerHeader`, `TestIPSignInRefusalMatchesNormalisedRoutes`, `TestRemoteClientWithLocalhostHostIsNotExempt`, `TestLoopbackPeerAndHostIsExempt`, `TestLogoutAndSessionRevokeStayAllowed`, `TestTokenActionRoutesNotRefused`, `TestIPSignInReopensWhenTheDomainStopsBeingTrusted`, `TestKeepIPSwitchAndFlag`, `TestKeepIPFlagAuditedAtStartWhenItChanges` (cmd), `TestReSecureChecklistRaisedOnTrustedEvenWithKeepIP`, `TestReSecureChecklistClearsOnlyAfterReenrolOnThePanelDomain`, `TestPanelDomainCannotBeAnAppDomainOrAPanelHost`. Extras: `TestRedirectFailureRuleUsesNotBefore`, `TestEventsFeedTheRedirectRule`, `TestPanelHandlerRedirectsOn443Too`, `TestTrustedNotBeforeIsTheNewestTrustedCertificate`, `TestNothingIsTrustedUntilTheDomainIsCommitted`, `TestReSecureChecklistRaisedByTheSignInRefusalCheck`, `TestReSecureChecklistDismissIsAuditedAndSessionOnly`, `TestKeepIPFlagIsRecordedBySystemOnly`, `TestPanelDomainCountsInTheCapButAReplacementIsNeverRefused`, `TestPanelDomainEventsNeverQueueAPause`, `TestPanelStatusShowsTheCertificateStateAndNeverASecret`, `TestSetPanelDomainIsOneLoadAndClearIsOneLoad`, `TestPanelDomainHostIsNeverRefused`, `TestReenrollConfirmAuditRowRecordsTheHostAndTellsTheChecklist`, `TestPanelKeepIPFlagParsesAndIsInTheHelp`, `TestPebbleSuiteIsListedInCI`, the `panel.status` row of the route matrix and the generic matrix rows of the four other actions.
+
+Named, step 11: every name of the step exists: `TestPebbleImageIssuesOneCertificate`, `TestBackToBackLoadsWithTwoFailingNamesStayWithinBudget`, `TestNoEmailWithExistingDefaultAccount`, `TestRestartHealsContactDefault`, `TestPebbleIssuesOverHTTP01`, `TestPebbleIssuesOverTLSALPN01`, `TestIssuanceFailureLeavesAppsAndPanelServing`, `TestDeployDuringIssuanceCausesNoLoad`, `TestDeployWhilePauseRecordedCausesNoLoad`, `TestAddDomainUnderLoadIsOneLoad`, `TestFailingNameAuthorizationsStayUnderTheLimitAcrossReloadsAndBoot`, `TestCertificateSurvivesRestartWithoutReissue`, `TestRemovedAndReaddedDomainReusesTheStoredCert`, `TestTestToProductionServesTheProductionCert`, `TestBootWithAFailingDomainServesTheRest`, `TestPanelDomainServedWithDockerDown`, `TestBaseConfigFailureFallsBackToPanelOnly` (real Caddy), `TestIssuanceOverIPv6Only`, `TestIPPanelAnswersAgainWhenTheDomainCertExpires`, `TestKeepIPFlagKeepsTheIPPanel`, `TestHSTSHeaderOnTheRealPanelDomain`, `TestCertFailureShowsInNeedsAttention`, `TestUploadedCertServedAndReplacedUnderLoad`, `TestKill9DuringIssuanceThenRestart`, `TestKill9WhilePausedStaysPaused`, `TestDockerRestartKeepsDomainsServing` (CI only: it restarts the daemon), `TestConcurrentCertStatusDuringLoadsIsRaceFree`. Measurements: `TestIssuancePeaks`, `TestIdleCPUWithTenFailingNames`, `TestLagAtFiftyFailingNames` (they run with `SD_PEBBLE_MEASURE=1`).
+
+### Mutations (applied by hand, the named tests run, the code restored)
+
+| Mutation | Result |
+|---|---|
+| refusal keyed on the raw escaped path instead of the matched route (a normalised variant gets through) | killed: `TestIPSignInRefusalMatchesNormalisedRoutes`, `TestIPSignInRefusedEvenWithABearerHeader`, `TestIPSignInRefusedOnEveryAffectedHost` |
+| the refusal skipped when an `Authorization` header is present | killed: `TestIPSignInRefusedEvenWithABearerHeader`, `TestIPSignInRefusalMatchesNormalisedRoutes` |
+| a loopback Host exempt whatever the peer | killed: `TestRemoteClientWithLocalhostHostIsNotExempt` (a first version that did not compile was redone and is not counted) |
+| the checklist cleared without checking the Host is the panel domain | killed: `TestReSecureChecklistClearsOnlyAfterReenrolOnThePanelDomain` |
+| keep-IP ignored by trusted-for-redirects | killed: `TestKeepIPSwitchAndFlag`, `TestReSecureChecklistRaisedOnTrustedEvenWithKeepIP` |
+| `NotBefore` left out of the failure basis | killed: `TestRedirectTrustUsesNotBeforeWhenObtainedEventMissed` |
+| the checklist not raised by a read | killed: five `TestReSecureChecklist...` tests |
+| a pause job asked for a panel row | killed: `TestPanelDomainEventsNeverQueueAPause` |
+
+### Local results (linux/amd64, Go 1.27.0)
+
+- Pebble run against the **pinned images** (digests below, host network, `-race`): every agent test listed above passes except the two that skip locally (`TestIssuanceOverIPv6Only`: this machine has no `::1`, the test then skips by design; CI runs it). The control-plane suite and the kill -9 tests pass against the binaries extracted from the same images. `TestDockerRestartKeepsDomainsServing` was **not run** (it restarts the Docker daemon, which is shared here).
+- `gofmt -l .` empty; `go vet ./...` clean; `go test -race -count=1 ./...` after the last merge: every package ok (28) except `cmd/serverdock` `TestServerRecordsTheAppSubnetAtFirstStartOnly` (leftover `serverdock-*` Docker networks on this shared machine, as in Revisions 7 to 9). Without the Pebble variables the Pebble tests skip. `TestDummyHashWithin20PercentOfARealOne` failed once under parallel load earlier (a timing test) and passed in the final full run.
+- `make openapi` and `make web-types` run; `web/src/lib/api-types.ts` changed, so the `screens` check will report stale until the screenshots are refreshed from the CI artifact.
+
+### Pinned images
+
+| Image | Digest of the multi-arch index (tag `2.10.1`) |
+|---|---|
+| `ghcr.io/letsencrypt/pebble` | `sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199` |
+| `ghcr.io/letsencrypt/pebble-challtestsrv` | `sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b` |
+
+Verified two ways: the registry's `Docker-Content-Digest` of the `2.10.1` index (linux/amd64, linux/arm64 and windows entries), and `docker pull` of the tag and of the digest, which print the same digest. The job pins both by digest and `TestPebbleSuiteIsListedInCI` fails on a floating tag.
+
+### Measurements (this machine: 4 cores, linux/amd64; the real binary, one process, Pebble `PEBBLE_VA_NOSLEEP=1`)
+
+| What | Result |
+|---|---|
+| Issuance peak, 1 name | VmHWM 51.1 MB, issued in 2.9 s, 29 goroutines afterwards |
+| Issuance peak, 10 names at once | VmHWM 55.0 MB, 4.8 s |
+| **Issuance peak, 50 names at once** | **VmHWM 60.0 MB** (idle afterwards 58.4 MB), 44.5 s; **under the S2 tripwire of 80 MB**, so no batching decision is due |
+| Idle CPU, 30 s window, no names | 0.01 s (0.03 %) |
+| Idle CPU, 10 healthy names | 0.00 s (0.00 %) |
+| **Idle CPU, 10 failing names** | **0.02 s (0.07 %)**, 48 goroutines (against 28 with 10 healthy names: the two per failing name), RSS 56 MB. One tick is 0.01 s, so this is 2 ticks against 0 to 1 for the baselines: **not measurable above noise at this resolution, and far below the 0.5 % budget; the `Locker` wrapper is not added.** The CI job prints the same numbers (and `SD_PEBBLE_CPU_WINDOW_S` can lengthen the window) for `footprint` to confirm. |
+| Per-load validations, back-to-back loads, 2 failing names | 2 and 3 failed validations per name (boot restart, then a second one cut short by the third load, which paused both); never above the 4 allowed. In the crash-loop test: 2 per name after each of three starts. |
+| **Lag that decides W**, 2 names | last validation 16 ms after the load |
+| **Lag, 50 names** (first restart's second validation) | **42 s** |
+| Lag, 200 names | **169 s (2 min 49 s), extrapolated linearly from 50, not measured**; the limit is 10 min, so **W stays 70 min** (plan estimate was 4 to 7 min) |
+| Goroutines | dumps of the 1, 10 and 50-name runs and of the idle runs are in the test logs (`GOROUTINES(...)` lines): no goroutine of ours beyond the known ones; per failing name `doWithRetry` and `keepLockfileFresh` |
+
+### Footprint
+
+`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/serverdock`. `m4a` at `4b01095`: 56,090,784 bytes, gzip -9 20,239,623. This branch: 56,246,432 bytes (+155,648, +0.28 %), gzip 20,277,785 (+38,162, +0.19 %). Test-only code (`internal/testpebble`, the Pebble images) is not in the binary. No new goroutine, timer, cache or dependency; the agent adds two atomics and one time value.
+
+### Follow-ups
+
+- **Step 12 and 13:** the UI reads `panel.status` (`state`, `message`, `checklist`, `keep_ip_source`); the refused sign-in page reads `sign_in_url` from the 403.
+- **Step 14:** `docs/security.md` (G15, G5's M4 part, the refusal's routes, the accepted risk of the exempt panel budget, `panel.record_keep_ip_flag` in the unattended list); the `acme_contact_default` copy (F1) and the upstream certmagic report; `TestListenersAcceptIPv6`/`TestIssuanceOverIPv6Only` need a CI host with `::1`.
+- **CI:** the new job `pebble` is not a required check; the maintainer decides whether to require it. Screenshots refresh after the CI run.
+
+### Open questions
+
+1. Departure 1 (the panel domain outside the restart budget): accept, or add a `Paused` flag to `PanelSpec`? (`security`, `systems`)
+2. F1: change the copy now, and should the control plane remove a leftover `users/default` folder with no registration? (`reviewer`, `systems`)
+3. The 200-name lag is extrapolated; is a CI run at 200 failing names worth its 3 to 4 minutes? (`footprint`)
+
+### Reviews required
+
+`reviewer`, `security` (required), `systems` (required for step 11) and `footprint` for steps 10 and 11. `accessibility` not due (no UI; the API shape is in the follow-ups).
+
+**CI:** (filled in by the orchestrator)
 
 ## Revision 9, review fixes
 
