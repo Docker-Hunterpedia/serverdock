@@ -37,6 +37,13 @@
 
 **Status:** accepted by the maintainer (2026-12-02, at the plan 0006 step 1 gate, conditional on Revision 5, which this commit adds).
 
+**Implementation status (2026-12-02, plan 0006 step 14):** implemented in M4a on branch `m4a` (PR #35, merge pending); it stays accepted. What the build confirmed and what it added to the decision, in one place:
+- D1, D2, D3 and D12 hold as written (V2, V5, V6, V7, V11, V15 in plan 0006 Revision 4; the Pebble suite of step 11 on the pinned images).
+- The event subscription in `Provision` is built as decided (`TestEventSubscribedOnceDeliveredOnce`, `-race`). The upgrade checklist in [architecture.md](../architecture.md#caddy-upgrade-checklist) says when it must be re-checked.
+- **Three things the implementation needed beyond the text above:** (1) a **catch-all automation policy** (no subjects, the manager, an explicit issuer), kept once any name was tried in the process, because a managed name that matches no policy falls to Caddy's default public issuer and certmagic really contacted Let's Encrypt for it (`TestALeftoverManagedNameIsNeverRenewedOrSentToACA`); (2) a **restore load** after a failed `caddy.Load`, because the failed load leaves certmagic's shared cache options bound to the discarded tls app, so certificate events are dropped (and renewals run under the discarded app's configuration) until the next good load (`TestRenewalsContinueAfterAFailedLoad`); (3) an **upload-wins connection policy** (the uploaded names ask only for a tag no cached certificate has), because a straggling issuance could otherwise shadow an upload (`TestStaleUploadIsNotResurrected`).
+- For up to about 10 ms after a successful load the previous config can still answer a new connection (Caddy's `app.stop`); recorded as an accepted risk in [security.md](../security.md#accepted-risks-phase-1).
+- Three upstream reports are drafted and not posted (plan 0006 Revision 12).
+
 **Context.** The Decision above says "on-demand TLS gated by our DB". M4a (plan 0006) adds app domains, a panel domain, automatic HTTPS and uploaded certificates. Step 1 checked the alternatives against Caddy v2.11.9, certmagic v0.25.6 and Pebble v2.10.1 (plan 0006 Revision 4). On-demand TLS puts an issuance decision on every TLS handshake from the public internet; ServerDock already knows every name it should serve, so that decision can be made once, from the database, at config time.
 
 **Decision.**
