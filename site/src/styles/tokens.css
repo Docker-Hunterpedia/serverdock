@@ -5,24 +5,24 @@
  */
 :root {
 	color-scheme: dark;
-	--bg: #0A0C0F;
-	--surface: #0D1014;
-	--surface-2: #0F1318;
-	--line: #1A1F26; /* decorative only */
-	--line-frame: #1F252D; /* decorative only */
-	--line-2: #2A313B; /* decorative only */
+	--bg: #090D12;
+	--surface: #101720;
+	--surface-2: #141E29;
+	--line: #1D2730; /* decorative only */
+	--line-frame: #25313D; /* decorative only */
+	--line-2: #35424E; /* decorative only */
 	--line-dashed: #3A4350; /* decorative only: the "Not built yet" text carries the meaning */
 	--border: #5B6B80; /* boundaries that matter, at least 3:1 */
 	--text: #E8ECF1;
 	--muted: #A6B0BC;
-	--faint: #7D8896;
-	--accent: #3DDC97;
-	--on-accent: #06110C;
+	--faint: #8A94A1;
+	--accent: #C8F36A;
+	--on-accent: #11170B;
 	--amber: #F5B83D;
 	--focus: #E8ECF1;
 	--accent-ink: var(--accent);
 	--amber-ink: var(--amber);
-	--glow: 0 2.5rem 7.5rem -2.5rem rgb(61 220 151 / 0.25);
+	--glow: 0 2.2rem 6rem rgb(0 0 0 / 0.55), 0 0 0 7px rgb(255 255 255 / 0.015);
 	--font-sans: "Inter", "InterVariable", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	--font-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
 	--fs-hero: clamp(1.75rem, 0.6rem + 6vw, 4.75rem);

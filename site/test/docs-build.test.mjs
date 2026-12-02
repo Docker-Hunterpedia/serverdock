@@ -121,8 +121,11 @@ test('rendering rules: one h1 first, source and edit links, tables in labelled r
 		assert.ok(html.indexOf('<h1') < html.indexOf('class="doc-meta"'), `${f}: the h1 comes first`);
 		assert.match(html, new RegExp(`class="source" href="https://github\\.com/[^"]+/blob/main/${f.replace(/[.]/g, '\\.')}"`), `${f}: source link`);
 		assert.match(html, new RegExp(`class="edit" href="https://github\\.com/[^"]+/edit/main/${f.replace(/[.]/g, '\\.')}"`), `${f}: edit link`);
-		if (/<h[23]\b/.test(html)) assert.match(html, /<nav class="toc" aria-label="On this page">/, `${f}: On this page`);
-		else assert.ok(!html.includes('class="toc"'), `${f}: an empty On this page`);
+		// Scoped to <main>: the footer has h2s ("Product", "Project") on every page, and they are not the doc's headings.
+		const main = /<main\b[\s\S]*<\/main>/.exec(html)?.[0];
+		assert.ok(main, `${f}: has a <main>`);
+		if (/<h[23]\b/.test(main)) assert.match(main, /<nav class="toc" aria-label="On this page">/, `${f}: On this page`);
+		else assert.ok(!main.includes('class="toc"'), `${f}: an empty On this page`);
 		assert.ok(!/<input\b/.test(html), `${f}: no form controls in a doc`);
 		assert.ok(!/<pre(?![^>]*tabindex="0")/.test(html), `${f}: every code block is focusable`);
 		for (const m of html.matchAll(/<div class="table-region" role="region" tabindex="0" aria-labelledby="([^"]+)"/g)) {

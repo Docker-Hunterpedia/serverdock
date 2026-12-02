@@ -31,6 +31,15 @@ const notes: Record<string, string> = {
 };
 const stages = stageList.map((st, i) => ({ name: st.label, note: notes[st.key], state: `step ${i + 1}` }));
 const pipeline = ['Idea', 'Plan', 'Plan review', 'Build', 'Tests', 'Reviews by specialists', 'The maintainer decides', 'Merge'];
+const rows = [
+	{ id: 'deploy', title: 'Deploy from a container image', text: 'Fill in a project, a name and a public image, and ServerDock deploys it as one container. Only public images work for now.', screen: s.form, eager: true },
+	{ id: 'blue-green', title: 'Blue-green deploys', text: 'The new version starts next to the old one. Traffic switches only after the new version passes its health check; if it fails, the old version keeps serving and the deploy rolls back. A deploy of one app does not reload the proxy. Stop-first is available per service for apps that cannot run two versions at once.', screen: s.live, stages: true },
+	{ id: 'state', title: 'Every service shows its true state, including unknown', text: 'The services list says Running when it knows, and Unknown when it does not. It never guesses.', screen: s.services },
+	{ id: 'rollback', title: 'Deploy history with one-click rollback', text: 'Each service keeps its deploy history, and the last 10 deploy logs. A replaced deploy has a Roll back button that runs that deploy\u2019s saved image again.', screen: s.detail },
+	{ id: 'confirm', title: 'Rollback asks for confirmation and names the target deploy', text: 'Before anything runs, a dialog names the deploy you are rolling back to and says what will happen.', screen: s.dialog },
+	{ id: 'phone', title: 'Works on a phone', text: 'The web UI is built for desktop and phone, and is checked at 200% zoom, with forced colours and with a keyboard only.', screen: s.phone },
+];
+const index = [...rows.map((r) => [r.id, r.title]), ['safety', 'Safety and recovery']];
 const sizes = '(min-width: 64rem) 44rem, 100vw';
 const safety = [
 	['First run over HTTPS', 'A setup token, an admin account with TOTP and recovery codes, sessions, and API tokens that must expire.'],
@@ -44,7 +53,7 @@ const safety = [
 // Planned work, by phase, from docs/features.md and docs/roadmap.md. Nothing here is built.
 const planned: { phase: string; id: string; items: string[] }[] = [
 	{
-		phase: 'Phase 1, still to come',
+		phase: 'Phase 1: still to come',
 		id: 'phase-1',
 		items: [
 			'Environment variables and secrets, persistent volumes, private registry credentials and per-app CPU and RAM limits (M3b)',
@@ -94,96 +103,80 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 ---
 
 <Base title="Features" description="What ServerDock does today (milestones M1 to M3a) and what is planned, by phase. Pre-release: there is no install script yet." path="/features/">
-	<div class="page-head prose">
+	<div class="page-head">
 		<h1>Features</h1>
 		<p class="lead">ServerDock is pre-release. This page lists what is built and tested today, then what is planned. Nothing planned is shown as available.</p>
 	</div>
 
-	<section class="section">
-		<h2 id="today-title">Works today ({doneRange})</h2>
+	<section class="section" aria-labelledby="today-title">
+		<header class="section-head">
+			<h2 id="today-title">Works today ({doneRange})</h2>
+			<p class="section-lead">Each feature below is built and tested. The screenshots are real, with demo data.</p>
+		</header>
+		<nav class="jump" aria-label="Features that work today">
+			<ul role="list">
+				{index.map(([id, t]) => <li><a href={`#${id}`}>{t}</a></li>)}
+			</ul>
+		</nav>
 
-		<div class="row-split">
-			<div>
-				<h3>Deploy from a container image</h3>
-				<p>Fill in a project, a name and a public image, and ServerDock deploys it as one container. Only public images work for now.</p>
-			</div>
-			<Screen screen={s.form} eager sizes={sizes} />
+		<div class="feature-rows">
+			{
+				rows.map((r) => (
+					<article class="feature-row" aria-labelledby={r.id}>
+						<div class="feature-text">
+							<h3 id={r.id}>{r.title}</h3>
+							<p>{r.text}</p>
+							{r.stages && <Stages captionId="stages-caption" stages={stages} result="Result: the new version serves traffic and the old one is retired." caption="Example of a blue-green deploy in ServerDock, not a live deploy" />}
+						</div>
+						<Screen screen={r.screen} eager={r.eager} sizes={r.screen.viewport === 'phone' ? undefined : sizes} />
+					</article>
+				))
+			}
 		</div>
+	</section>
 
-		<div class="row-split">
-			<div>
-				<h3>Blue-green deploys</h3>
-				<p>The new version starts next to the old one. Traffic switches only after the new version passes its health check; if it fails, the old version keeps serving and the deploy rolls back. A deploy of one app does not reload the proxy. Stop-first is available per service for apps that cannot run two versions at once.</p>
-				<Stages captionId="stages-caption" stages={stages} result="Result: the new version serves traffic and the old one is retired." caption="Example of a blue-green deploy in ServerDock, not a live deploy" />
-			</div>
-			<Screen screen={s.live} sizes={sizes} />
-		</div>
-
-		<div class="row-split">
-			<div>
-				<h3>Every service shows its true state, including unknown</h3>
-				<p>The services list says Running when it knows, and Unknown when it does not. It never guesses.</p>
-			</div>
-			<Screen screen={s.services} sizes={sizes} />
-		</div>
-
-		<div class="row-split">
-			<div>
-				<h3>Deploy history with one-click rollback</h3>
-				<p>Each service keeps its deploy history, and the last 10 deploy logs. A replaced deploy has a Roll back button that runs that deploy&#8217;s saved image again.</p>
-			</div>
-			<Screen screen={s.detail} sizes={sizes} />
-		</div>
-
-		<div class="row-split">
-			<div>
-				<h3>Rollback asks for confirmation and names the target deploy</h3>
-				<p>Before anything runs, a dialog names the deploy you are rolling back to and says what will happen.</p>
-			</div>
-			<Screen screen={s.dialog} sizes={sizes} />
-		</div>
-
-		<div class="row-split">
-			<div>
-				<h3>Works on a phone</h3>
-				<p>The web UI is built for desktop and phone, and is checked at 200% zoom, with forced colours and with a keyboard only.</p>
-			</div>
-			<Screen screen={s.phone} />
-		</div>
-
-		<h3 class="section">Safety and recovery</h3>
-		<ul class="cards" role="list">
-			{safety.map(([name, text]) => <li><h4>{name}</h4><p>{text}</p></li>)}
+	<section class="section" aria-labelledby="safety">
+		<header class="section-head">
+			<h2 id="safety">Safety and recovery</h2>
+			<p class="section-lead">Also built and tested today.</p>
+		</header>
+		<ul class="card-grid" role="list">
+			{safety.map(([name, text]) => <li class="card"><h3>{name}</h3><p>{text}</p></li>)}
 		</ul>
 	</section>
 
-	<section class="section">
-		<h2 id="planned-title">Planned</h2>
-		<p class="section-lead">These are not built yet. The order is on the <a href="/roadmap/">Roadmap</a>.</p>
-		{
-			planned.map((g) => (
-				<div class="planned-group">
-					<h3 id={`${g.id}-title`}>{g.phase}</h3>
-					<ul class="planned" role="list">
-						{g.items.map((i) => <li><span class="tag">Planned</span> {i}</li>)}
-					</ul>
-				</div>
-			))
-		}
-		<p>The full list is on <a href="/docs/features/">the feature list</a>.</p>
+	<section class="section" aria-labelledby="planned-title">
+		<header class="section-head">
+			<h2 id="planned-title">Planned</h2>
+			<p class="section-lead">None of this is built yet. The order is on the <a href="/roadmap/">Roadmap</a>, and the full list is on <a href="/docs/features/">the feature list</a>.</p>
+		</header>
+		<div class="phases">
+			{
+				planned.map((g) => (
+					<section class="phase-group" aria-labelledby={`${g.id}-title`}>
+						<h3 id={`${g.id}-title`}>{g.phase}</h3>
+						<ul class="planned" role="list">
+							{g.items.map((i) => <li><span class="tag">Planned</span> {i}</li>)}
+						</ul>
+					</section>
+				))
+			}
+		</div>
 	</section>
 
-	<section class="section prose">
-		<h2 id="ai-title">Built with AI, led by a human</h2>
-		<p>AI can build what you ask for, but someone has to lead it and check the work. ServerDock is written by AI agents under one maintainer's direction, and every change follows the same path.</p>
+	<section class="section" aria-labelledby="ai-title">
+		<header class="section-head">
+			<h2 id="ai-title">Built with AI, led by a human</h2>
+			<p class="section-lead">AI can build what you ask for, but someone has to lead it and check the work. ServerDock is written by AI agents under one maintainer&#8217;s direction, and every change follows the same path.</p>
+		</header>
 		<ol class="pipeline" role="list">
 			{pipeline.map((p) => <li>{p}</li>)}
 		</ol>
-		<ul>
-			<li><b>Plans first.</b> Each milestone has a written plan with steps, tests and a memory budget.</li>
-			<li><b>Specialist reviewers.</b> Separate agents review security, distributed-system failure modes, memory footprint and accessibility. A change merges only when the required ones approve.</li>
-			<li><b>Measured, not claimed.</b> Memory and CPU are benchmarked in CI on every change, against published ceilings.</li>
-			<li><b>The maintainer decides.</b> Trade-offs, accepted risks and merges are the maintainer's call, and they are recorded in the plans.</li>
+		<ul class="card-grid card-grid--2" role="list">
+			<li class="card"><h3>Plans first</h3><p>Each milestone has a written plan with steps, tests and a memory budget.</p></li>
+			<li class="card"><h3>Specialist reviewers</h3><p>Separate agents review security, distributed-system failure modes, memory footprint and accessibility. A change merges only when the required ones approve.</p></li>
+			<li class="card"><h3>Measured, not claimed</h3><p>Memory and CPU are benchmarked in CI on every change, against published ceilings.</p></li>
+			<li class="card"><h3>The maintainer decides</h3><p>Trade-offs, accepted risks and merges are the maintainer&#8217;s call, and they are recorded in the plans.</p></li>
 		</ul>
 		<p class="gh-links">
 			The agents and their roles are in
@@ -193,12 +186,16 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		</p>
 	</section>
 
-	<section class="section prose">
-		<h2 id="next-title">What's next</h2>
-		<p>The next steps lead to the early usable version. After that come self-update, git builds, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint.</p>
-		<ol class="milestones" role="list">
-			{NEXT.map((m) => <li><b>{m.id}</b> {m.title}</li>)}
-		</ol>
-		<p>Order and exit checks are on the <a href="/roadmap/#status">project status</a>.</p>
+	<section class="section" aria-labelledby="next-title">
+		<header class="section-head">
+			<h2 id="next-title">What&#8217;s next</h2>
+			<p class="section-lead">The next steps lead to the early usable version. After that come self-update, git builds, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint.</p>
+		</header>
+		<div class="card card--list">
+			<ol class="milestones milestones--cols" role="list">
+				{NEXT.map((m) => <li><b>{m.id}</b> <span>{m.title}</span></li>)}
+			</ol>
+		</div>
+		<a class="link-strong" href="/roadmap/#status">See the project status</a>
 	</section>
 </Base>
