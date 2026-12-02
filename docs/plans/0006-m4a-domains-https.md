@@ -67,7 +67,8 @@ This plan is AI-written and not confirmed by the maintainer.
 | 6 | Overview Try again now: the retry and the refresh of the list are separate; a failed refresh is said as "The list could not be refreshed", not as a failed retry |
 | 7 | This table, and row U above |
 | 8 | `domains.pebble.spec.ts` throws when `SD_PEBBLE_REQUIRED=1` and Pebble is not set up (the `pebble` job sets it) |
-| 9 | See the note under this table |
+| 9 | Console errors in the e2e fixture now name their URL. Not reproduced locally (two runs of the domain specs on desktop, phone-320 and forced-colors with default workers, 126 of 126 each). The only one seen in a full desktop run was `API 502 on deploys.list` in an M3a test (`service-detail.spec.ts:751`, a dialog open at browser Back), which is not a domain page; no console error was ignored |
+| CI evidence | The pacing test failed on every CI project (gaps of 15,709 to 15,760 ms against 15,700) and its 6,000 real round trips (about 45 s of Chromium load) are the likely cause of the "setting up 'server'" and "tearing down server" timeouts of neighbouring tests. Both polling tests now answer inside the page in microtasks and take under a second; the gaps are exact (under 50 ms over 5 s and 15 s) |
 
 ## Revision 11, review fixes
 
