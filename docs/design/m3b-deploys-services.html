@@ -114,11 +114,12 @@ table.env td.val input{min-width:0}
  table.rt:is(.env,.s64) th,table.rt:is(.env,.s64) td{border:0;padding:.25rem 0}
  table.rt:is(.env,.s64) tbody th[scope=row]{font-weight:700;margin:0 0 .25rem}
  table.rt:is(.env,.s64) td{display:block}table.rt:is(.env,.s64) td::before{content:attr(data-label);display:block;color:var(--muted)}
+ table.rt:is(.env,.s64) th[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-weight:400}
  table.rt:is(.env,.s64) td.secret::before,table.rt:is(.env,.s64) td.acts-c::before{display:none}
  table.rt:is(.env,.s64) .acts{flex-direction:row}
 }
 @media (min-width:64rem){
- table.env th[scope=row]{width:9.5rem}table.env th.c-secret,table.env td.secret{width:5.5rem}
+ table.env th[scope=row],table.env td.namecell{width:9.5rem}table.env th.c-secret,table.env td.secret{width:5.5rem}
  table.env td.acts-c{width:6.5rem}table.env .acts{flex-direction:column;align-items:stretch}
  table.env .chk{padding:0}
 }
@@ -135,6 +136,14 @@ table.env td.val input{min-width:0}
 .dlg ul.vols{margin:0 0 .75rem;padding-left:1.25rem}
 .dlg .actions{margin-top:1rem}
 .focusnote{font-size:.875rem;color:var(--muted);margin:.5rem 0 0}
+a.docs{display:inline-flex;align-items:center;min-height:2.75rem}
+table.rt th a{display:inline-flex;align-items:center;min-height:var(--target);min-width:var(--target)}
+.showfocus{outline:var(--focus-width) solid var(--focus);outline-offset:2px}
+button.danger-button.primary-danger,.danger-confirm{background:var(--bg);color:var(--text);border:2px solid var(--danger);font-weight:700}
+.tw{overflow-x:auto;max-inline-size:100%}.tw:focus-visible{outline-offset:-2px}
+.cue{margin:0 0 .25rem;color:var(--muted);font-size:.875rem;display:none}
+@media (min-width:48rem) and (max-width:63.99rem){table.rt.wide{min-width:46rem}.cue{display:block}}
+@media (max-width:47.99rem){.tw{overflow:visible}}
 /* ---- mockup furniture (not part of the app) ---- */
 .mockbar{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between;padding:.5rem 1rem;background:var(--surface);border-bottom:2px solid var(--accent);font-size:.9375rem}
 .mockbar p{margin:0}
@@ -157,6 +166,7 @@ sync();b.addEventListener('click',function(){document.documentElement.dataset.th
 <nav id="main-nav" class="nav" aria-label="Main"><span class="brand side-brand">ServerDock</span>
 <ul><li><a href="#">Overview</a></li><li><a href="#" aria-current="page">Services</a></li><li><a href="#">Settings</a></li><li><button type="button" class="signout">Sign out</button></li></ul></nav>
 <main id="main" tabindex="-1">
+<div role="status" class="sr" id="live"></div>
 <h1>Deploy detail and Services list</h1><div class="intro"><p class="note">Plan 0005 step 14, UI item 6: Deploy detail (env version, limits, mounts, failed with oom) and the Services list with its Memory column.</p></div><section class="state" aria-labelledby="st15"><p class="cap" id="st15">State: <b>Deploy detail: failed with oom (What happened, This deploy, Stages)</b></p>
 <h1>shop/api #13 <span style="font-size:1rem;margin-left:.5rem;white-space:nowrap"><span aria-hidden="true">▲</span> Failed</span></h1><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / Deploys / #13</p>
 <section aria-labelledby="w-h" class="block"><h2 id="w-h">What happened</h2><dl class="kv"><dt>Result</dt><dd><span aria-hidden="true">▲</span> Failed</dd><dt>Your app</dt><dd><span aria-hidden="true">●</span> Safe: the previous version (deploy #12) is still running.</dd><dt>New container</dt><dd>Removed.</dd><dt>Reason</dt><dd>A process ran out of memory during the health check (memory limit 256 MB). Raise the limit under Settings › Resources, or find out why the app uses so much memory.</dd></dl></section>
@@ -167,7 +177,7 @@ sync();b.addEventListener('click',function(){document.documentElement.dataset.th
 <h1>shop/api #3 <span style="font-size:1rem;margin-left:.5rem;white-space:nowrap"><span aria-hidden="true">✓</span> Succeeded</span></h1><section aria-labelledby="o-h" class="block"><h2 id="o-h">This deploy</h2><dl class="kv"><dt>Image</dt><dd><code>ghcr.io/example/api:1.0.0</code></dd><dt>Environment</dt><dd>None: this deploy was made before ServerDock kept variables.</dd><dt>Memory limit</dt><dd>No limit</dd><dt>CPU limit</dt><dd>No limit</dd><dt>Mounts</dt><dd>None</dd></dl></section>
 </section>
 <section class="state" aria-labelledby="st17"><p class="cap" id="st17">State: <b>Services list: Memory column and the state word</b></p>
-<section aria-labelledby="sl-h"><h2 id="sl-h"><span class="sr">Project</span> shop</h2><table class="rt s64"><caption>Services in shop</caption><thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Image</th><th scope="col">Memory</th><th scope="col">Live</th><th scope="col">Address</th><th scope="col">Last deploy</th></tr></thead><tbody><tr><th scope="row"><a href="#">api</a></th><td data-label="State"><span class="nowrap" style="font-weight:600"><span aria-hidden="true">●</span> Running</span></td><td data-label="Image"><code>ghcr.io/example/api:1.4.2</code></td><td data-label="Memory">256 MB limit</td><td data-label="Live">#12</td><td data-label="Address"><code>http://203.0.113.7:8080</code></td><td data-label="Last deploy">#13 <span class="nowrap"><span aria-hidden="true">▲</span> Failed</span></td></tr><tr><th scope="row"><a href="#">db</a></th><td data-label="State"><span class="nowrap" style="font-weight:600"><span aria-hidden="true">●</span> Running</span></td><td data-label="Image"><code>postgres:17</code></td><td data-label="Memory">No limit</td><td data-label="Live">#2</td><td data-label="Address">Not exposed</td><td data-label="Last deploy">#2 <span class="nowrap"><span aria-hidden="true">✓</span> Succeeded</span></td></tr><tr><th scope="row"><a href="#">worker</a></th><td data-label="State"><span class="nowrap" style="font-weight:600"><span aria-hidden="true">▲</span> Exited</span></td><td data-label="Image"><code>ghcr.io/example/worker:1.4.2</code></td><td data-label="Memory">128 MB limit<br><span class="nowrap"><span aria-hidden="true">▲</span> ran out of memory 14:02 UTC</span></td><td data-label="Live">#7</td><td data-label="Address">Not exposed</td><td data-label="Last deploy">#8 <span class="nowrap"><span aria-hidden="true">✓</span> Succeeded</span></td></tr></tbody></table></section>
+<section aria-labelledby="sl-h"><h2 id="sl-h"><span class="sr">Project</span> shop</h2><p class="cue" id="sl-cue">Scroll sideways for more columns</p><div class="tw" tabindex="0" role="group" aria-labelledby="sl-cap" aria-describedby="sl-cue"><table class="rt wide"><caption id="sl-cap">Services in shop</caption><thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Image</th><th scope="col">Memory</th><th scope="col">Live</th><th scope="col">Address</th><th scope="col">Last deploy</th></tr></thead><tbody><tr><th scope="row"><a href="#">api</a></th><td data-label="State"><span class="nowrap" style="font-weight:600"><span aria-hidden="true">●</span> Running</span></td><td data-label="Image"><code>ghcr.io/example/api:1.4.2</code></td><td data-label="Memory">256 MB limit</td><td data-label="Live">#12</td><td data-label="Address"><code>http://203.0.113.7:8080</code></td><td data-label="Last deploy">#13 <span class="nowrap"><span aria-hidden="true">▲</span> Failed</span></td></tr><tr><th scope="row"><a href="#">db</a></th><td data-label="State"><span class="nowrap" style="font-weight:600"><span aria-hidden="true">●</span> Running</span></td><td data-label="Image"><code>postgres:17</code></td><td data-label="Memory">No limit</td><td data-label="Live">#2</td><td data-label="Address">Not exposed</td><td data-label="Last deploy">#2 <span class="nowrap"><span aria-hidden="true">✓</span> Succeeded</span></td></tr><tr><th scope="row"><a href="#">worker</a></th><td data-label="State"><span class="nowrap" style="font-weight:600"><span aria-hidden="true">▲</span> Exited</span></td><td data-label="Image"><code>ghcr.io/example/worker:1.4.2</code></td><td data-label="Memory">128 MB limit<br><span class="nowrap"><span aria-hidden="true">▲</span> ran out of memory 14:02 UTC</span></td><td data-label="Live">#7</td><td data-label="Address">Not exposed</td><td data-label="Last deploy">#8 <span class="nowrap"><span aria-hidden="true">✓</span> Succeeded</span></td></tr></tbody></table></div></section>
 </section>
 </main>
 <footer class="foot"><p>ServerDock itself · 41 MB RAM · 0.4% CPU · v0.3.0-dev</p></footer>
