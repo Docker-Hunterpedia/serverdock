@@ -51,6 +51,19 @@ func IsNetworkMissing(err error) bool {
 	return errors.As(err, &oe) && oe.Code == agent.CodeNotFound && oe.Msg == MsgNetworkMissing
 }
 
+// MsgProjectNetworkMissing is the message of the not_found error container_create
+// returns when the container is to join a project network that does not exist (the
+// agent inspects it first, so the answer never depends on Docker's error text: a
+// 404 from a create also means a missing image). The control plane then runs
+// project_network_ensure and creates once more.
+const MsgProjectNetworkMissing = "the project network does not exist"
+
+// IsProjectNetworkMissing reports whether err is that error.
+func IsProjectNetworkMissing(err error) bool {
+	var oe *agent.OpError
+	return errors.As(err, &oe) && oe.Code == agent.CodeNotFound && oe.Msg == MsgProjectNetworkMissing
+}
+
 func bad(op string, why string) error { return fmt.Errorf("%w: %s: %s", ErrBadReply, op, why) }
 
 // call runs op and decodes its result into dst.

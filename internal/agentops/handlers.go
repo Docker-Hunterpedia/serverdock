@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -453,6 +454,13 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	if err := StaticAddr(n, ip); err != nil {
 		return nil, opErr(agent.CodePolicy, "%v", err)
 	}
+	// A second endpoint is the project network: the agent inspects it first (as it does
+	// the app network) and requires it to be this install's, for the container's own
+	// project, and internal. Nothing is trusted by its name.
+	projectNet, err := h.checkProjectEndpoint(ctx, a.Spec)
+	if err != nil {
+		return nil, err
+	}
 	// An image with serverdock.* labels would merge them into the container
 	// (making it fail the ownership rule, so it could never be removed).
 	img, err := h.Docker.ImageInspect(ctx, a.ImageID)
@@ -499,6 +507,13 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 		// The client's error carries the check's text with every env value
 		// removed (in every encoded form); never use `refused` itself.
 		return nil, opErr(agent.CodePolicy, "create refused: %s", strings.TrimPrefix(err.Error(), "dockerapi: create refused: "))
+	case errors.Is(err, dockerapi.ErrNotFound) && projectNet != "":
+		// The network was there a moment ago. A 404 may be the image's or the network's
+		// own: ask again, and only a network that is really gone gets the distinct answer.
+		if _, ierr := h.Docker.NetworkInspect(ctx, projectNet); errors.Is(ierr, dockerapi.ErrNotFound) {
+			return nil, opErr(agent.CodeNotFound, MsgProjectNetworkMissing)
+		}
+		return nil, h.fail(agent.OpContainerCreate, err)
 	case !errors.Is(err, dockerapi.ErrConflict):
 		return nil, h.fail(agent.OpContainerCreate, err)
 	}
@@ -929,4 +944,48 @@ func reason(err error) string {
 		return "cancelled"
 	}
 	return "request failed"
+}
+
+// checkProjectEndpoint inspects the project network a create joins, if it names
+// one: the endpoint key (other than the app network) must be exactly this
+// install's name for the container's own serverdock.project label, and the
+// network must exist, carry managed=1, this install's instance label and that
+// project, and be internal. It returns the network's name ("" when the create has
+// only the app network). Anything else about the endpoints is the create check's.
+func (h *handlers) checkProjectEndpoint(ctx context.Context, spec dockerapi.CreateSpec) (string, error) {
+	var name string
+	for k := range spec.NetworkingConfig.EndpointsConfig {
+		if k == h.network {
+			continue
+		}
+		if name != "" {
+			return "", opErr(agent.CodePolicy, "a container may join the app network and one project network only")
+		}
+		name = k
+	}
+	if name == "" {
+		return "", nil
+	}
+	project, ok := policy.ParseProjectNetworkName(h.Instance, name)
+	if !ok {
+		return "", opErr(agent.CodePolicy, "the second network must be this install's project network (%s-p<project>)", NetworkName(h.Instance))
+	}
+	ps := strconv.FormatInt(project, 10)
+	if spec.Labels[LabelProject] != ps {
+		return "", opErr(agent.CodePolicy, "the project network is not the container's own project's")
+	}
+	n, err := h.Docker.NetworkInspect(ctx, name)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return "", opErr(agent.CodeNotFound, MsgProjectNetworkMissing)
+	}
+	if err != nil {
+		return "", h.fail(agent.OpContainerCreate, err)
+	}
+	if n.Labels[LabelManaged] != "1" || n.Labels[LabelInstance] != h.Instance || n.Labels[LabelProject] != ps {
+		return "", opErr(agent.CodeRefusedUnowned, "the project network is not this install's network for project %s", ps)
+	}
+	if !n.Internal {
+		return "", opErr(agent.CodeRefusedUnowned, "the project network is not internal")
+	}
+	return name, nil
 }
