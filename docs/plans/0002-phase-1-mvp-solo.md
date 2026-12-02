@@ -354,6 +354,7 @@ Full step plan in **Part B**.
 ## M3b — Service configuration
 
 - **Goal:** env vars and secrets, private registries, persistent volumes, service DNS, resource limits.
+- **Status (2026-12-02):** implemented by [plan 0005](0005-m3b-service-configuration.md) steps 1 to 15 on PR #15 (not merged). The measurements, the RC result and the open reviews are in [Revision 11](0005-m3b-service-configuration.md#revision-11-step-15-record-and-close).
 - **Roadmap items:** env vars & secrets (encrypted, audited reveal); private registry credentials; persistent volumes; per-project network with service DNS; per-app CPU/RAM limits; deploy context variables; Docker RC in CI; Docker version-change warning.
 - **Packages:** `internal/deploy`, `internal/secretbox`, `internal/agent/dockerapi` (networks, volumes, `X-Registry-Auth`), `internal/store`, `web/`, CI integration matrix.
 - **Key decisions:**
