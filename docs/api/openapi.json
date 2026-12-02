@@ -1233,8 +1233,16 @@
                     "description": "when the process ran out of memory (UTC)",
                     "type": "string"
                   },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
                   "memory_mb": {
-                    "description": "the memory limit of the live version; absent when it had none",
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
                   }
                 },
@@ -1841,8 +1849,16 @@
                 "description": "when the process ran out of memory (UTC)",
                 "type": "string"
               },
+              "deploy": {
+                "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                "type": "integer"
+              },
+              "live": {
+                "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                "type": "boolean"
+              },
               "memory_mb": {
-                "description": "the memory limit of the live version; absent when it had none",
+                "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                 "type": "integer"
               }
             },
@@ -2116,8 +2132,16 @@
                       "description": "when the process ran out of memory (UTC)",
                       "type": "string"
                     },
+                    "deploy": {
+                      "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                      "type": "integer"
+                    },
+                    "live": {
+                      "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                      "type": "boolean"
+                    },
                     "memory_mb": {
-                      "description": "the memory limit of the live version; absent when it had none",
+                      "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                       "type": "integer"
                     }
                   },
@@ -2524,8 +2548,16 @@
                     "description": "when the process ran out of memory (UTC)",
                     "type": "string"
                   },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
                   "memory_mb": {
-                    "description": "the memory limit of the live version; absent when it had none",
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
                   }
                 },
@@ -2912,8 +2944,16 @@
                     "description": "when the process ran out of memory (UTC)",
                     "type": "string"
                   },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
                   "memory_mb": {
-                    "description": "the memory limit of the live version; absent when it had none",
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
                   }
                 },
@@ -3068,8 +3108,11 @@
             ]
           },
           "no_new_privileges": {
-            "description": "set no-new-privileges: a process in the container cannot gain more rights than it started with (setuid programs stop working)",
-            "type": "boolean"
+            "description": "REQUIRED, true or false: set no-new-privileges, so a process in the container cannot gain more rights than it started with (setuid programs stop working). A request without it is refused, so the option is never turned off by leaving it out",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
@@ -3077,8 +3120,7 @@
           }
         },
         "required": [
-          "service",
-          "no_new_privileges"
+          "service"
         ],
         "type": "object"
       },
@@ -3260,8 +3302,16 @@
                     "description": "when the process ran out of memory (UTC)",
                     "type": "string"
                   },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
                   "memory_mb": {
-                    "description": "the memory limit of the live version; absent when it had none",
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
                   }
                 },
@@ -3594,8 +3644,16 @@
                     "description": "when the process ran out of memory (UTC)",
                     "type": "string"
                   },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
                   "memory_mb": {
-                    "description": "the memory limit of the live version; absent when it had none",
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
                   }
                 },
@@ -3957,8 +4015,16 @@
                     "description": "when the process ran out of memory (UTC)",
                     "type": "string"
                   },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
                   "memory_mb": {
-                    "description": "the memory limit of the live version; absent when it had none",
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
                   }
                 },
@@ -4351,8 +4417,16 @@
                     "description": "when the process ran out of memory (UTC)",
                     "type": "string"
                   },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
                   "memory_mb": {
-                    "description": "the memory limit of the live version; absent when it had none",
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
                   }
                 },

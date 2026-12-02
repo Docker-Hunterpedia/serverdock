@@ -23,10 +23,12 @@ const (
 
 // SetResourcesIn is the complete resource settings of a service.
 type SetResourcesIn struct {
-	Service         string `json:"service" doc:"<project>/<service>"`
-	MemoryMB        *int   `json:"memory_mb,omitempty" doc:"memory limit in MB, at least 32 and at most the host's memory (the container gets no swap beyond it); omit for no limit"`
-	CPUsMilli       *int   `json:"cpus_milli,omitempty" doc:"CPU limit in thousandths of a CPU: at least 50, in steps of 50, at most the host's CPUs x 1000 (500 is half a CPU); omit for no limit"`
-	NoNewPrivileges bool   `json:"no_new_privileges" doc:"set no-new-privileges: a process in the container cannot gain more rights than it started with (setuid programs stop working)"`
+	Service   string `json:"service" doc:"<project>/<service>"`
+	MemoryMB  *int   `json:"memory_mb,omitempty" doc:"memory limit in MB, at least 32 and at most the host's memory (the container gets no swap beyond it); omit for no limit"`
+	CPUsMilli *int   `json:"cpus_milli,omitempty" doc:"CPU limit in thousandths of a CPU: at least 50, in steps of 50, at most the host's CPUs x 1000 (500 is half a CPU); omit for no limit"`
+	// A pointer, so that an absent field is refused: the request is the complete set, and a
+	// request that leaves it out must not turn a security option off without saying so.
+	NoNewPrivileges *bool `json:"no_new_privileges" doc:"REQUIRED, true or false: set no-new-privileges, so a process in the container cannot gain more rights than it started with (setuid programs stop working). A request without it is refused, so the option is never turned off by leaving it out"`
 }
 
 // Validate implements actions.Validator: the shape, with no host totals (those are
@@ -34,6 +36,9 @@ type SetResourcesIn struct {
 func (in SetResourcesIn) Validate() error {
 	if _, _, err := splitRef(in.Service); err != nil {
 		return err
+	}
+	if in.NoNewPrivileges == nil {
+		return errors.New("no_new_privileges is required: send true or false (the request is the complete set, and leaving it out must not turn it off)")
 	}
 	if in.MemoryMB != nil {
 		if *in.MemoryMB > maxMemoryMB {
@@ -86,7 +91,7 @@ func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceC
 		cpu = sql.NullInt64{Int64: int64(*in.CPUsMilli), Valid: true}
 	}
 	nnp := 0
-	if in.NoNewPrivileges {
+	if *in.NoNewPrivileges {
 		nnp = 1
 	}
 	var id int64

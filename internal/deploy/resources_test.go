@@ -2,7 +2,9 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +46,9 @@ func (c *cfgRig) hostFake() *fakeFacts { return c.host.(*fakeFacts) }
 
 func (c *cfgRig) setResources(in m) (ServiceChangeOut, error) {
 	c.t.Helper()
+	if _, ok := in["no_new_privileges"]; !ok { // required by the action; most tests do not care
+		in["no_new_privileges"] = false
+	}
 	out, err := c.invoke(adminTok, "services.set_resources", in)
 	if err != nil {
 		return ServiceChangeOut{}, err
@@ -105,7 +110,7 @@ func TestLimitsRefusedAboveTheHost(t *testing.T) {
 		g := newSvcRig(t)
 		open(t, g.r)
 		g.create("shop", "api", nil)
-		if _, err := callAs[ServiceChangeOut](g, adminActor(), "services.set_resources", m{"service": "shop/api", "memory_mb": 64}); !errors.Is(err, actions.ErrUnavailable) {
+		if _, err := callAs[ServiceChangeOut](g, adminActor(), "services.set_resources", m{"service": "shop/api", "memory_mb": 64, "no_new_privileges": false}); !errors.Is(err, actions.ErrUnavailable) {
 			t.Errorf("%v", err)
 		}
 		if _, err := callAs[ServiceChangeOut](g, adminActor(), "services.set_resources", m{"service": "shop/api", "no_new_privileges": true}); err != nil {
@@ -279,13 +284,13 @@ func TestNoNewPrivilegesSwitch(t *testing.T) {
 // set_resources is an admin action (a write token is refused) and an audited mutate.
 func TestSetResourcesNeedsAdminAndIsAudited(t *testing.T) {
 	c := newCfgRig(t)
-	if _, err := c.invoke(rigWrite, "services.set_resources", m{"service": "p/web", "memory_mb": 64}); err == nil {
+	if _, err := c.invoke(rigWrite, "services.set_resources", m{"service": "p/web", "memory_mb": 64, "no_new_privileges": false}); err == nil {
 		t.Error("a write token set limits")
 	}
-	if _, err := c.invoke(rigRead, "services.set_resources", m{"service": "p/web", "memory_mb": 64}); err == nil {
+	if _, err := c.invoke(rigRead, "services.set_resources", m{"service": "p/web", "memory_mb": 64, "no_new_privileges": false}); err == nil {
 		t.Error("a read token set limits")
 	}
-	if _, err := c.invoke(adminTok, "services.set_resources", m{"service": "p/web", "memory_mb": 64}); err != nil {
+	if _, err := c.invoke(adminTok, "services.set_resources", m{"service": "p/web", "memory_mb": 64, "no_new_privileges": false}); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -405,4 +410,132 @@ func TestOOMDuringTheHealthGateNamesTheLimit(t *testing.T) {
 			t.Fatalf("%s %+v", s, g.row(d))
 		}
 	})
+}
+
+// The request is the complete set, so no_new_privileges must be said: leaving it out is
+// refused (it would otherwise read as false and quietly turn the option off), and so is
+// null. Nothing is saved by a refused request.
+func TestSetResourcesRefusesAMissingNoNewPrivileges(t *testing.T) {
+	c := newCfgRig(t)
+	if _, err := c.setResources(m{"service": "p/web", "no_new_privileges": true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string]m{
+		"absent": {"service": "p/web", "memory_mb": 64},
+		"null":   {"service": "p/web", "no_new_privileges": nil},
+		"empty":  {"service": "p/web"},
+	} {
+		raw, _ := json.Marshal(in)
+		_, err := c.reg.Invoke(context.Background(), adminTok, "services.set_resources", raw, actions.Options{})
+		if !errors.Is(err, actions.ErrInvalidInput) || !strings.Contains(fmt.Sprint(err), "no_new_privileges is required") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if o := c.getService(); !o.NoNewPrivileges || o.MemoryMB != 0 {
+		t.Errorf("a refused request changed the service: %+v", o)
+	}
+	if _, err := c.setResources(m{"service": "p/web", "no_new_privileges": false}); err != nil || c.getService().NoNewPrivileges {
+		t.Errorf("an explicit false must turn it off: %v", err)
+	}
+}
+
+// onInspect runs hook(n, id) before the n-th inspect of each container (per id) is
+// answered, so a test can make Docker restart a container, or the oom event arrive, at
+// an exact look: 1 is the runner's confirm, 2 the first look of the health gate.
+func onInspect(g *rrig, hook func(n int, id string)) {
+	counts := map[string]int{}
+	var mu sync.Mutex
+	g.ops.inspectFn = func(_ context.Context, id string) (agentops.ContainerState, error, bool) {
+		mu.Lock()
+		counts[id]++
+		n := counts[id]
+		mu.Unlock()
+		hook(n, id)
+		return agentops.ContainerState{}, nil, false
+	}
+}
+
+func bumpRestarts(g *rrig, id string) {
+	g.ops.mu.Lock()
+	if c := g.ops.cs[id]; c != nil {
+		c.restarts++
+	}
+	g.ops.mu.Unlock()
+}
+
+func gateSnap(s *Snapshot) { s.V, s.MemoryMB, s.Health.TimeoutS = SnapshotVersion, 256, 600 }
+
+// A restart between the runner's confirm and the gate's first look counts: the baseline
+// is taken at confirm. (Taking it at the first look would forgive exactly that restart.)
+func TestRestartBetweenConfirmAndTheFirstGateLookCounts(t *testing.T) {
+	g, tr := oomRig(t)
+	onInspect(g, func(n int, id string) {
+		if n == 2 {
+			tr.Note(agentops.Event{Action: "oom", ID: id, Service: "1"})
+			bumpRestarts(g, id)
+		}
+	})
+	g.start(false)
+	d, job := g.deploy(g.svc, gateSnap)
+	g.wait(job)
+	if r := g.row(d); r.code != CodeOOM || !strings.Contains(r.reason, "256 MB") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// The restart is seen by the gate before the oom event has crossed the pipe: the gate
+// waits one interval and decides on the next look, so a slow event is still an oom, and
+// one that never comes is a crash.
+func TestOOMEventArrivingAfterTheRestartIsSeenStillCountsAsOOM(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event bool
+		code  string
+	}{{"the event arrives one look late", true, CodeOOM}, {"no event ever", false, CodeExited}} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, tr := oomRig(t)
+			onInspect(g, func(n int, id string) {
+				switch n {
+				case 3:
+					bumpRestarts(g, id) // the gate sees the count grow here, with no event yet
+				case 4:
+					if tc.event {
+						tr.Note(agentops.Event{Action: "oom", ID: id, Service: "1"})
+					}
+				}
+			})
+			g.start(false)
+			d, job := g.deploy(g.svc, gateSnap)
+			g.wait(job)
+			if r := g.row(d); r.code != tc.code {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+// The second look right before the switch keeps the baseline of the first: a restart
+// after the gate passed fails the deploy before traffic moves (it used to be forgotten).
+func TestRestartAfterTheGateFailsBeforeTheSwitch(t *testing.T) {
+	g, tr := oomRig(t)
+	g.ops.healthFn = func(context.Context, agentops.HealthArgs) (agentops.HealthResult, error) {
+		return agentops.HealthResult{OK: true}, nil
+	}
+	var cid string
+	onInspect(g, func(n int, id string) {
+		if n == 1 {
+			cid = id
+		}
+		if n == 3 && id == cid { // 1 confirm, 2 the gate (passes: 1 pass needed), 3 ensureTracked
+			tr.Note(agentops.Event{Action: "oom", ID: id, Service: "1"})
+			bumpRestarts(g, id)
+		}
+	})
+	g.start(false)
+	d, job := g.deploy(g.svc, func(s *Snapshot) { s.V, s.MemoryMB = SnapshotVersion, 128 })
+	g.wait(job)
+	r := g.row(d)
+	if r.code != CodeOOM || !strings.Contains(r.reason, "before switching traffic") || !strings.Contains(r.reason, "128 MB") || r.appSafe != AppSafeYes {
+		t.Fatalf("%+v", r)
+	}
 }

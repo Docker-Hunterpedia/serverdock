@@ -41,7 +41,7 @@ CI runs only the jobs your change needs (`.github/scripts/ci-scope.sh` and `benc
 | The committed screenshots (`site/public/screens/`) | The web app, its end-to-end tests and the screenshot check |
 | Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/api/` or `web/dist/` | Everything |
 
-The **Docker RC** job (`integration-rc`: the integration tests against the newest Engine on Docker's `test` channel, usually a release candidate) is separate and never a required check. It runs nightly, on release branches (`release/**`, and pull requests into them), and on pull requests that change `internal/agent/dockerapi`, `internal/agentops`, `.github/workflows/ci.yml` or `.github/scripts/docker-rc-needed.sh` (the script decides; `docker-rc-needed_test.sh` tests it). A red RC job does not fail the run; it is read at release time (see the release checklist below).
+The **Docker RC** job (`integration-rc`: the integration tests against the newest Engine on Docker's `test` channel, usually a release candidate) is separate and never a required check. It runs nightly, on release branches (`release/**`, and pull requests into them), and on pull requests that change `internal/agent/dockerapi`, `internal/agentops`, `.github/workflows/ci.yml` or `.github/scripts/docker-rc-needed.sh` (the script decides; `docker-rc-needed_test.sh` tests it). The label `ci:full` (add it, then push or re-run) runs it too. A red RC job does not fail the run; it is read at release time (see the release checklist below).
 
 The public website has its own workflow, `site.yml`, which runs only for `site/` and published docs. To run everything on a PR anyway, add the label `ci:full`, then push or re-run the workflow. Pushes to `main` use the same scope; the nightly run checks everything.
 
@@ -50,6 +50,7 @@ The public website has its own workflow, `site.yml`, which runs only for `site/`
 The maintainer ticks these in the release pull request. CI cannot do them.
 
 - [ ] **Docker RC.** The `integration-rc` job of `ci.yml` (the newest Engine on Docker's `test` channel; its summary names the version, and says so when that build is older than the runner's stable engine) is green on the release branch, **or** the PR carries a written note naming the Docker bug that breaks it (with a link to the Docker issue) and what ServerDock does about it. The job is never a required check, so a red one does not stop a merge: this line is where it is read.
+- [ ] **RC on the release branch's last push.** If the last push to the release branch skipped the RC job (a docs-only push turns the whole Go scope off, and the RC with it), run the workflow by hand with `workflow_dispatch` on that branch and read the result.
 
 ## Sign your commits (DCO)
 

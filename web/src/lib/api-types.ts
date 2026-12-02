@@ -1244,7 +1244,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -1438,7 +1442,11 @@ export interface components {
             oom?: {
                 /** @description when the process ran out of memory (UTC) */
                 at: string;
-                /** @description the memory limit of the live version; absent when it had none */
+                /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                deploy?: number;
+                /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                live?: boolean;
+                /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                 memory_mb?: number;
             } | null;
             /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -1528,7 +1536,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -1660,7 +1672,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -1787,7 +1803,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -1832,8 +1852,8 @@ export interface components {
             cpus_milli?: number | null;
             /** @description memory limit in MB, at least 32 and at most the host's memory (the container gets no swap beyond it); omit for no limit */
             memory_mb?: number | null;
-            /** @description set no-new-privileges: a process in the container cannot gain more rights than it started with (setuid programs stop working) */
-            no_new_privileges: boolean;
+            /** @description REQUIRED, true or false: set no-new-privileges, so a process in the container cannot gain more rights than it started with (setuid programs stop working). A request without it is refused, so the option is never turned off by leaving it out */
+            no_new_privileges?: boolean | null;
             /** @description <project>/<service> */
             service: string;
         };
@@ -1900,7 +1920,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -2009,7 +2033,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -2128,7 +2156,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
@@ -2251,7 +2283,11 @@ export interface components {
                 oom?: {
                     /** @description when the process ran out of memory (UTC) */
                     at: string;
-                    /** @description the memory limit of the live version; absent when it had none */
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */

@@ -215,7 +215,9 @@ type ServiceOut struct {
 // container restarted.
 type OOMOut struct {
 	At       string `json:"at" doc:"when the process ran out of memory (UTC)"`
-	MemoryMB int    `json:"memory_mb,omitempty" doc:"the memory limit of the live version; absent when it had none"`
+	Deploy   int    `json:"deploy,omitempty" doc:"the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit"`
+	Live     bool   `json:"live,omitempty" doc:"that deploy is the service's live version (false: a candidate or an older version)"`
+	MemoryMB int    `json:"memory_mb,omitempty" doc:"the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set"`
 }
 
 // LastDeployOut is the newest deploy of a service, enough for a list row and the
@@ -658,10 +660,12 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.active_deploy_id, d.number, d.ip, s.needs_attention, s.created_at, s.updated_at,
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
-	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded')`
+	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
+	s.last_oom_deploy_id, od.number, od.snapshot_json`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
+	LEFT JOIN deploys od ON od.id = s.last_oom_deploy_id AND od.service_id = s.id
 	LEFT JOIN deploys ld ON ld.id = (SELECT x.id FROM deploys x WHERE x.service_id = s.id ORDER BY x.number DESC LIMIT 1)`
 
 // svcRow is a service row.
@@ -690,6 +694,9 @@ type svcRow struct {
 	// lastOOM is services.last_oom_at; lastOK is when the service's newest succeeded
 	// deploy finished (the OOM entry hides after it).
 	lastOOM, lastOK sql.NullString
+	// oomDeploy is the deploy whose container was killed, with its number and snapshot.
+	oomDeploy, oomNumber sql.NullInt64
+	oomSnap              sql.NullString
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -707,7 +714,7 @@ func scanService(s rowScanner) (svcRow, error) {
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK)
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap)
 	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
@@ -776,7 +783,7 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 	if r.lastOOM.Valid {
 		o.LastOOMAt = r.lastOOM.String
 		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {
-			o.OOM = &OOMOut{At: at.UTC().Format(timeLayout), MemoryMB: liveMemoryMB(r.activeSnap)}
+			o.OOM = oomOut(r, at)
 		}
 	}
 	if r.last.number.Valid {
@@ -795,18 +802,23 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 	return o
 }
 
-// liveMemoryMB is the memory limit the live version runs with (its snapshot's), 0 when
-// it has none or nothing can be read: the OOM happened to that container, whatever the
-// limit says now.
-func liveMemoryMB(active sql.NullString) int {
-	if !active.Valid {
-		return 0
+// oomOut names the killed container's deploy: its number, whether it is the live version,
+// and the memory limit ITS snapshot carried. When the event named no deploy (or the deploy
+// is gone, or its snapshot cannot be read) nothing is claimed about the limit: Deploy is 0
+// and MemoryMB is 0, and a reader must not take that for "no limit".
+func oomOut(r svcRow, at time.Time) *OOMOut {
+	o := &OOMOut{At: at.UTC().Format(timeLayout)}
+	if !r.oomDeploy.Valid || !r.oomNumber.Valid || !r.oomSnap.Valid {
+		return o
 	}
-	snap, err := ParseSnapshot(active.String)
+	snap, err := ParseSnapshot(r.oomSnap.String)
 	if err != nil {
-		return 0
+		return o
 	}
-	return snap.MemoryMB
+	o.Deploy = int(r.oomNumber.Int64)
+	o.MemoryMB = snap.MemoryMB
+	o.Live = r.activeDeploy.Valid && r.activeDeploy.Int64 == r.oomDeploy.Int64
+	return o
 }
 
 // pendingChanges compares the service's configuration now with the live deploy's
