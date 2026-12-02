@@ -243,17 +243,24 @@ func (a *Applier) Stop() error {
 	return nil
 }
 
+// noteNames makes the catch-all sticky once a part with automated or uploaded names has
+// been tried or committed in this process (Config.KeepAutomation).
+func (a *Applier) noteNames(p TLSPart) {
+	if a.sticky {
+		return
+	}
+	skip := panelSet(a.panelHostList())
+	prod, test, _ := p.automated(skip)
+	a.sticky = len(prod)+len(test)+len(p.uploaded(skip)) > 0
+}
+
 // commit records a successful load (or a table-only swap): what Caddy serves
 // now and the ports that could not be bound, and stores the table for exactly
 // those routes. It is the only place the table is written, so the table and the
 // running config cannot diverge, whatever point a load sequence stops at.
 func (a *Applier) commit(applied []AppRoute, failed []int) {
 	a.committed, a.committedHash = a.cur, a.cur.Hash()
-	if !a.sticky {
-		skip := panelSet(a.panelHostList())
-		prod, test, _ := a.cur.automated(skip)
-		a.sticky = len(prod)+len(test)+len(a.cur.uploaded(skip)) > 0
-	}
+	a.noteNames(a.cur)
 	a.applied = applied
 	a.failed = map[int]bool{}
 	for _, p := range failed {
@@ -270,6 +277,10 @@ func (a *Applier) commit(applied []AppRoute, failed []int) {
 // the trust cache of D6. A refusal before Caddy was called leaves everything as it
 // was; any other failure marks the restore load due.
 func (a *Applier) try(routes []AppRoute, tls TLSPart) error {
+	// Sticky from the moment a part with names is TRIED, not only committed: a fallback
+	// after a failed first load must carry the catch-all and the deny permission too, or a
+	// name whose issuance the failed load started would meet Caddy's default policy.
+	a.noteNames(tls)
 	cfg := a.base
 	cfg.Apps = routes
 	cfg.TLS = tls

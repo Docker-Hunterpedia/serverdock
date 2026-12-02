@@ -681,6 +681,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			ProxyLogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 			DataDir:       cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Proxy: cfg.Proxy,
 		}, log, func() {
+			// Start worked (this callback only runs then): tell the domain part whether the
+			// base part is what the proxy serves, or Start fell back to the panel alone.
+			// Before panelUp opens, so no route apply sees a stale applied set.
+			if cfg.Proxy && applier != nil {
+				bootLoaded(applier, routes, log)
+			}
 			close(panelUp)
 			if ready != nil {
 				ready(addrs)
