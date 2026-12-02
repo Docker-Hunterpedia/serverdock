@@ -1102,6 +1102,7 @@ Claude-Session: https://claude.ai/code/session_0166T69mEirJYooPfftGrgGd
 CI (filled in by the orchestrator, 2026-12-02):
 
 - **Pull-request CI on the final head `f369736`** (after merging `main`, which had moved: site redesign #36 and the `ws` 8.23.1 pin #37; this branch's 8.23.0 override was superseded by main's pin): run 46843146445 (`ci`) and 46843146891 (`site`). Every check passed (`lint-test`, `integration`, `integration-rc`, `e2e-ui` 1 to 3, `e2e-docker`, `e2e` shards, `web`, `build` amd64 and arm64, `screens`, `screens-hash`, `site`) except `bench-gate`, which fails on a draft PR by design. PR #15 had a merge conflict with `main` from `6e211d7` on, so no pull-request run started between `6e211d7` and `f369736`; the conflict is resolved in `f369736`.
+- **Then `226ae03`** (a test-only fix: `TestAResyncRequestMadeWhileTheStreamIsDownIsKept` waits for the request, because `onDone` can land just after `wait` returns; it failed 1 in 300 under `-race`, and 400 of 400 pass after the fix; it showed up in the M4a branch's `integration` job): run 46851592293 (`ci`) and 46851592292 (`site`), every check green except `bench-gate` (draft).
 - **Full bench on the final code, `workflow_dispatch` at `2d9ea43`: run 46836498744, conclusion success, `bench-gate` passed.** No product code changed after `2d9ea43` (the later commits are docs, a code comment in `dockerapi.go`, the site and the merge of `main`'s site changes). Median of per-run medians, 3 runs each:
 
   | Scenario | `2d9ea43` | runs | `257865e` (run 46807738439) | Limit |
