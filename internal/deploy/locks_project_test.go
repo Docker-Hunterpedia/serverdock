@@ -114,11 +114,13 @@ func TestProjectLockWaitEndsWithTheContext(t *testing.T) {
 	// A writer that gave up lets readers queued behind it go on.
 	rd := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _, _ = l.Lock(ctx, 8); close(rd) }()
+	// Take the reader first: a writer that ran first would hold project 8
+	// and this RLock on a background context would wait forever.
 	h8, err := l.RLock(context.Background(), 8)
 	if err != nil {
 		t.Fatal(err)
 	}
+	go func() { _, _ = l.Lock(ctx, 8); close(rd) }()
 	time.Sleep(20 * time.Millisecond) // the writer waits for h8
 	var third atomic.Bool
 	go func() {
