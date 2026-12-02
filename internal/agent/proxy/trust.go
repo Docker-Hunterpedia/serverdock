@@ -19,7 +19,17 @@ import (
 // (race-checked in the step 1 spike, V7).
 
 // matchingCerts is the lookup; tests replace it.
-var matchingCerts = func(name string) []certmagic.Certificate { return caddytls.AllMatchingCertificates(name) }
+var matchingCerts = func(name string) (certs []certmagic.Certificate) {
+	// caddytls keeps its certificate cache in a package variable that is nil until the
+	// tls app has been provisioned (before the first load, after Stop): the lookup then
+	// panics. Nothing is cached then, so the answer is "none".
+	defer func() {
+		if recover() != nil {
+			certs = nil
+		}
+	}()
+	return caddytls.AllMatchingCertificates(name)
+}
 
 // now is the clock of this file's checks; tests replace it.
 var now = time.Now

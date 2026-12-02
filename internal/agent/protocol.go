@@ -40,6 +40,11 @@ const (
 	OpVolumeRemove         = "volume_remove"
 	OpProjectNetworkEnsure = "project_network_ensure"
 	OpNetworkRemove        = "network_remove"
+	// Plan 0006 step 5: uploaded certificates and certificate state. Local-only.
+	OpTLSCertPut  = "tls_cert_put"
+	OpTLSCertDrop = "tls_cert_drop"
+	OpTLSCertList = "tls_cert_list"
+	OpCertStatus  = "cert_status"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -94,6 +99,11 @@ var opSpecs = []OpSpec{
 	{Name: OpVolumeRemove, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)
 	{Name: OpProjectNetworkEnsure, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
 	{Name: OpNetworkRemove, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
+	// Plan 0006 step 5. They touch memory only (no Docker call): a short bound.
+	{Name: OpTLSCertPut, Timeout: certOpTimeout},
+	{Name: OpTLSCertDrop, Timeout: certOpTimeout},
+	{Name: OpTLSCertList, MaxResult: 64 << 10, Timeout: certOpTimeout},
+	{Name: OpCertStatus, MaxResult: 128 << 10, Timeout: certOpTimeout},
 }
 
 const (
@@ -102,6 +112,8 @@ const (
 	// MaxPullProgressLines bounds the progress lines of one image_pull (the
 	// agent sends at most two a second, so this is far above a real pull).
 	MaxPullProgressLines = 20000
+	// certOpTimeout bounds the certificate ops (parsing at most 48 KiB of PEM).
+	certOpTimeout = 10 * time.Second
 	// shortOpTimeout covers an op that makes a few short Docker calls (each is
 	// bounded at 30 s by the Docker client).
 	shortOpTimeout = 45 * time.Second

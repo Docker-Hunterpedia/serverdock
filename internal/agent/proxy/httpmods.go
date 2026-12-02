@@ -52,6 +52,7 @@ func registerDomainModules() {
 		caddy.RegisterModule(HTTPHandler{})
 		caddy.RegisterModule(PanelHandler{})
 		caddy.RegisterModule(Deny{})
+		caddy.RegisterModule(Manager{})
 	})
 }
 

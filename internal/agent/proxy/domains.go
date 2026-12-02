@@ -244,12 +244,16 @@ func checkStatic(s *Static) error {
 // for a public certificate. A name Caddy would treat as local is left out here
 // whatever the caller did (E3, invariant (c)); the second result lists them.
 func (p TLSPart) automated() (prod, test, left []string) {
+	up := map[string]bool{}
+	for _, u := range p.Uploaded {
+		up[u] = true
+	}
 	for _, d := range p.Domains {
 		if ValidName(d.Host) != nil {
 			left = append(left, d.Host)
 			continue
 		}
-		if d.Paused {
+		if d.Paused || up[d.Host] { // an uploaded name is never sent to a CA (D11)
 			continue
 		}
 		if d.Test {
@@ -268,4 +272,16 @@ func (p TLSPart) automated() (prod, test, left []string) {
 	sort.Strings(prod)
 	sort.Strings(test)
 	return prod, test, left
+}
+
+// uploaded returns the uploaded names that pass the generator's gate, sorted.
+func (p TLSPart) uploaded() []string {
+	var out []string
+	for _, u := range p.Uploaded {
+		if ValidName(u) == nil {
+			out = append(out, u)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

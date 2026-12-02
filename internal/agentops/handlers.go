@@ -140,6 +140,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpVolumeRemove:         h.volumeRemove,
 		agent.OpProjectNetworkEnsure: h.projectNetworkEnsure,
 		agent.OpNetworkRemove:        h.networkRemove,
+
+		agent.OpTLSCertPut:  h.certPut,
+		agent.OpTLSCertDrop: h.certDrop,
+		agent.OpTLSCertList: h.certList,
+		agent.OpCertStatus:  h.certStatus,
 	}, nil
 }
 

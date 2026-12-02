@@ -19,6 +19,8 @@ type Deny struct {
 	// Events asks Provision to subscribe the certificate-event handler (server
 	// mode; the remote agent never emits this module).
 	Events bool `json:"events,omitempty"`
+
+	subscribed bool
 }
 
 const denyModuleName = "serverdock_deny"
@@ -36,6 +38,11 @@ func (d *Deny) Provision(ctx caddy.Context) error {
 	if !d.Events {
 		return nil
 	}
+	// Exactly once per load: this instance refuses a second subscription.
+	if d.subscribed {
+		return errSecondSubscription
+	}
+	d.subscribed = true
 	return subscribeEvents(ctx)
 }
 

@@ -7,7 +7,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"fmt"
 	"math/big"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -62,3 +64,19 @@ func (p *testPKI) cert(t *testing.T, name string, valid time.Duration) certmagic
 	leaf, _ := x509.ParseCertificate(der)
 	return certmagic.Certificate{Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}, Names: []string{name}}
 }
+
+type (
+	certmagic_Certificate = certmagic.Certificate
+	x509_CertPool         = x509.CertPool
+)
+
+func structFields(v any) []string {
+	t := reflect.TypeOf(v)
+	var out []string
+	for i := 0; i < t.NumField(); i++ {
+		out = append(out, t.Field(i).Name)
+	}
+	return out
+}
+
+func formatStatus(s []HostStatus) string { return fmt.Sprintf("%+v", s) }

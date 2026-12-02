@@ -51,7 +51,7 @@ func newSite(t *testing.T, tlsPart TLSPart, edit func(*Config)) *site {
 	t.Cleanup(cp.Close)
 	s.app = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "app:"+r.Host) }))
 	t.Cleanup(s.app.Close)
-	dir := t.TempDir()
+	dir := lateTempDir(t)
 	leaf, err := pki.EnsurePanelLeaf(pki.PanelOptions{Dir: filepath.Join(dir, "pki")})
 	if err != nil {
 		t.Fatal(err)
@@ -589,4 +589,24 @@ func TestS4BurstHostIsAPanelHost(t *testing.T) {
 			t.Errorf("%s: %d %q", host, resp.StatusCode, body)
 		}
 	}
+}
+
+// lateTempDir is t.TempDir for a directory Caddy may still write to for a moment after
+// Stop returns (certmagic's storage setup is asynchronous): the removal is retried
+// instead of failing the test on "directory not empty".
+func lateTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sdproxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 40; i++ {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+	return dir
 }

@@ -92,17 +92,25 @@ func (c Config) tlsApp() m {
 		"disable_storage_clean": true,
 	}
 	prod, test, _ := c.TLS.automated()
-	if len(prod)+len(test) == 0 {
+	up := c.TLS.uploaded()
+	if len(prod)+len(test)+len(up) == 0 {
 		return app
 	}
-	automate := append(append([]string{}, prod...), test...)
-	certs["automate"] = automate
+	if automate := append(append([]string{}, prod...), test...); len(automate) > 0 {
+		certs["automate"] = automate
+	}
 	var policies []m
 	if len(prod) > 0 {
 		policies = append(policies, m{"subjects": prod, "issuers": []m{c.acmeIssuer(false)}})
 	}
 	if len(test) > 0 {
 		policies = append(policies, m{"subjects": test, "issuers": []m{c.acmeIssuer(true)}})
+	}
+	if len(up) > 0 {
+		// D12: the uploaded names are served by the manager from an in-memory map. The
+		// explicit issuer is never used: the names are not in automate and the global
+		// permission refuses every on-demand request.
+		policies = append(policies, m{"subjects": up, "get_certificate": []m{{"via": managerVia}}, "issuers": []m{c.acmeIssuer(false)}})
 	}
 	app["automation"] = m{
 		"policies": policies,

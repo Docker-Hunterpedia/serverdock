@@ -9,6 +9,7 @@
 package agentops
 
 import (
+	"fmt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -380,4 +381,66 @@ type ProjectNetworkResult struct {
 // NetworkRemoveArgs is the network_remove request: a project network by name.
 type NetworkRemoveArgs struct {
 	Name string `json:"name"`
+}
+
+// Uploaded certificates and certificate state (plan 0006 D13). All four ops are
+// local-only.
+
+// CertPutArgs is the tls_cert_put request. KeyPEM is a secret: it is never echoed,
+// logged or returned, and the type prints without it.
+type CertPutArgs struct {
+	Host     string `json:"host"`
+	ChainPEM string `json:"chain_pem"`
+	KeyPEM   string `json:"key_pem"`
+}
+
+// String, GoString and Format keep the key out of any log line or error that prints
+// the arguments.
+func (a CertPutArgs) String() string   { return "tls_cert_put " + a.Host }
+func (a CertPutArgs) GoString() string { return a.String() }
+func (a CertPutArgs) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte(a.String()))
+}
+
+// CertPutResult is the tls_cert_put result: the SHA-256 of the leaf (hex).
+type CertPutResult struct {
+	SHA256 string `json:"sha256"`
+}
+
+// CertDropArgs is the tls_cert_drop request.
+type CertDropArgs struct {
+	Host string `json:"host"`
+}
+
+// CertListed is one tls_cert_list entry.
+type CertListed struct {
+	Host   string `json:"host"`
+	SHA256 string `json:"sha256"`
+}
+
+// CertListResult is the tls_cert_list result: the boot comparison.
+type CertListResult struct {
+	Certs []CertListed `json:"certs"`
+}
+
+// CertStatusArgs is the cert_status request (at most MaxDomains hosts).
+type CertStatusArgs struct {
+	Hosts []string `json:"hosts"`
+}
+
+// HostCertStatus is one cert_status entry: public data only.
+type HostCertStatus struct {
+	Host      string `json:"host"`
+	Source    string `json:"source"` // "upload", "managed" or "none"
+	Present   bool   `json:"present"`
+	Trusted   bool   `json:"trusted"`
+	NotBefore string `json:"not_before,omitempty"` // RFC 3339, UTC
+	NotAfter  string `json:"not_after,omitempty"`
+	Issuer    string `json:"issuer,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+}
+
+// CertStatusResult is the cert_status result.
+type CertStatusResult struct {
+	Hosts []HostCertStatus `json:"hosts"`
 }

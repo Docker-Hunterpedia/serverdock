@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -94,6 +95,7 @@ func (a *Applier) Start() error {
 	a.loads = 0
 	a.cur = a.base.TLS
 	a.attemptedHash = a.base.TLS.Hash()
+	a.rememberPanelLeaf() // before the first load: the manager answers with it
 	err := a.try(nil, a.base.TLS)
 	if err != nil && !a.base.TLS.Empty() || err != nil && a.base.TLS.ACME != (ACME{}) {
 		a.bootErr = err
@@ -106,7 +108,6 @@ func (a *Applier) Start() error {
 		return err
 	}
 	a.started = true
-	a.rememberPanelLeaf()
 	a.commit(nil, nil)
 	a.swapHosts(Desired{TLS: a.base.TLS})
 	return nil
@@ -125,6 +126,13 @@ func (a *Applier) BootError() error {
 func (a *Applier) rememberPanelLeaf() {
 	if a.base.Panel == nil {
 		return
+	}
+	// The manager answers a listed name that has no upload with the panel leaf.
+	if pair, err := tls.LoadX509KeyPair(a.base.Panel.CertFile, a.base.Panel.CertFile); err == nil {
+		if leaf, err := x509.ParseCertificate(pair.Certificate[0]); err == nil {
+			pair.Leaf = leaf
+			panelLeaf.Store(&pair)
+		}
 	}
 	data, err := os.ReadFile(a.base.Panel.CertFile)
 	if err != nil {
