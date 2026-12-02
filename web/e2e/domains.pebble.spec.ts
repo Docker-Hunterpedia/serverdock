@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { chromium, expect, test, type Page } from '@playwright/test';
 import { DOCKER_SOCKET, freePort, startServer, totp, PASSWORD, type TestServer, type Admin } from './server';
 import { pebbleAvailable, startConnectProxy, startPebble, type Pebble } from './pebble';
 import { seedService } from './seed';
-import { expectNoAxeViolations } from './fixtures';
+import { expectNoAxeViolations, expireStepUp } from './fixtures';
+import { connect } from 'node:tls';
 
 // Plan 0006 steps 12 and 13 against a real ACME CA: add a domain and see it become Secure; set the panel
 // domain with step-up and land on it; the IP redirects once the domain is trusted and not for loopback; the
@@ -82,7 +84,14 @@ test('add a domain and see it become Secure; no requests once it is', async ({ b
 		await expect(page.getByRole('status').first()).toContainText("shop.example.com: Secure. Let's Encrypt issued the certificate.");
 		await expectNoAxeViolations(page, 'Domains, Secure after Pebble');
 		// Served on its name, with a certificate Pebble issued.
-		await page.goto('https://shop.example.com/healthz').catch(() => {});
+		// The proxy serves the name with the certificate Pebble issued: a TLS handshake for it succeeds against Pebble's root.
+		await new Promise<void>((res, rej) => {
+			const sock = connect({ host: '127.0.0.1', port: r.sp, servername: 'shop.example.com', ca: readFileSync(r.pebble.issuanceRoot) }, () => {
+				sock.end();
+				res();
+			});
+			sock.on('error', rej);
+		});
 		const seen: string[] = [];
 		page.on('request', (q) => q.url().includes('/api/') && seen.push(q.url()));
 		await page.goto(`${origin}/services/shop/api/domains`);
@@ -103,13 +112,14 @@ test('set the panel domain with step-up and land on it; the IP redirects, loopba
 		await page.context().addCookies((await (await import('./server')).signInWithRecoveryCode(server, admin.recoveryCodes[0])).cookies);
 		await page.goto(`${origin}/settings/panel`);
 		await page.locator('#f-panel').fill('panel.example.com');
+		expireStepUp(server);
 		await page.getByRole('button', { name: 'Save panel domain' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Use panel.example.com' }).click();
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-		if (await step.isVisible({ timeout: 3000 }).catch(() => false)) {
-			await step.getByLabel('Code from your authenticator').fill(totp(admin.secret, Date.now() + 30_000));
-			await step.getByRole('button', { name: 'Use panel.example.com' }).click();
-		}
+		await expect(step).toBeVisible(); // the panel address needs a fresh code, every time
+		await expect(step.getByLabel('Code from your authenticator')).toBeFocused();
+		await step.getByLabel('Code from your authenticator').fill(totp(admin.secret, Date.now() + 30_000));
+		await step.getByRole('button', { name: 'Use panel.example.com' }).click();
 		await expect(page.getByRole('status').first()).toContainText('ServerDock is getting a certificate for panel.example.com', { timeout: 60_000 });
 		await expect(page.getByRole('status').first()).toContainText('now has a trusted certificate', { timeout: 150_000 });
 		const open = page.getByRole('link', { name: 'Open the panel at https://panel.example.com' });
@@ -139,18 +149,19 @@ test('set the panel domain with step-up and land on it; the IP redirects, loopba
 		await page.goto('https://panel.example.com/settings/security');
 		await expect(page.getByTestId('checklist')).toBeVisible();
 		await expectNoAxeViolations(page, 'Security checklist on the domain');
+		expireStepUp(server);
 		await page.getByRole('button', { name: 'Replace authenticator…' }).click();
 		const code = async () => {
 			const d = page.getByRole('dialog', { name: 'Confirm it is you' });
-			if (await d.isVisible({ timeout: 2000 }).catch(() => false)) {
-				await d.getByLabel('Code from your authenticator').fill(totp(admin.secret, Date.now() + 60_000));
-				await d.getByRole('button', { name: 'Confirm' }).click();
-			}
+			await expect(d).toBeVisible();
+			await d.getByLabel('Code from your authenticator').fill(totp(admin.secret, Date.now() + 60_000));
+			await d.getByRole('button', { name: 'Confirm' }).click();
 		};
 		await code();
 		const key = (await page.locator('#re-key').innerText()).replace(/\s/g, '');
 		await page.getByLabel('Code from the new authenticator').fill(totp(key));
 		await page.getByRole('button', { name: 'Replace authenticator…' }).last().click();
+		expireStepUp(server);
 		await page.getByRole('dialog').getByRole('button', { name: 'Replace authenticator and sign out' }).click();
 		await code();
 		await expect(page).toHaveURL(/signed-out|login/, { timeout: 30_000 });

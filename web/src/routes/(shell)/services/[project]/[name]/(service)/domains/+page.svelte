@@ -27,7 +27,16 @@
 	];
 
 	watch.announce = (t) => ctx.say(t);
-	watch.fail = (m) => void ctx.alert(m);
+	// A failed first load focuses the alert; a failed poll never moves focus (the alert is set in place).
+	watch.fail = (m, focus) => {
+		if (focus) void ctx.alert(m);
+		else {
+			ctx.status = '';
+			ctx.error = m;
+			ctx.links = [];
+		}
+	};
+	watch.onStopped = () => ctx.say('Not checking any more. A domain is still setting up. Use Refresh to check again.');
 	ctx.extraRefresh = () => void watch.refresh(true);
 	onDestroy(() => {
 		watch.destroy();
@@ -72,17 +81,18 @@
 		<a class="button" href="{domainsPath(ref)}/new">Add domain</a>
 	</div>
 
-	{#if watch.stopped}
-		<p class="note" data-testid="polling-stopped">Not checking any more. A domain is still setting up, so the list may be out of date.</p>
-		<div class="toolbar"><button type="button" onclick={() => watch.refresh(true)}>Refresh</button></div>
-	{/if}
 	{#if watch.loadError && watch.list}
-		<p class="note" data-testid="domains-unknown"><span aria-hidden="true">◌</span> Status unknown: could not load the domains again. What is shown may be out of date. Use Refresh to try again.</p>
+		<p class="note" data-testid="domains-unknown"><span aria-hidden="true">◌</span> Status unknown: could not check again. What is shown may be out of date.</p>
+	{:else if watch.stopped}
+		<p class="note" data-testid="polling-stopped">Not checking any more. A domain is still setting up, so the list may be out of date.</p>
+	{/if}
+	{#if watch.stopped || (watch.loadError && watch.list)}
+		<div class="toolbar"><button type="button" onclick={() => watch.refresh(true)}>Refresh</button></div>
 	{/if}
 
 	{#if !watch.list}
 		{#if watch.loadError}
-			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the domains. Use Refresh to try again.</p>
+			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the domains. <button type="button" onclick={() => watch.refresh(true)}>Try again</button></p>
 		{:else}
 			<p class="note">Loading the domains…</p>
 		{/if}

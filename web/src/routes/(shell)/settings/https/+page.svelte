@@ -41,8 +41,10 @@
 		await stop(prefix + mutationMessage(e));
 	}
 
-	onMount(async () => {
+	async function loadAll() {
+		ctrl?.abort();
 		ctrl = new AbortController();
+		error = null;
 		try {
 			const [a, l] = await Promise.all([getAcme(ctrl.signal), listDomains(undefined, ctrl.signal)]);
 			info = a;
@@ -52,10 +54,12 @@
 			if (e instanceof DOMException && e.name === 'AbortError') return;
 			await handle(e, 'Could not load the HTTPS settings. ');
 		}
-	});
+	}
+	onMount(() => void loadAll());
 	onDestroy(() => ctrl?.abort());
 
 	const contactProblem = $derived(list?.domains.find((d) => d.code === 'acme_contact_default')?.message);
+	let lookupError = $state('');
 	const authority = $derived(info?.ca === 'custom' ? 'Custom' : info?.ca === 'internal' ? 'Internal test authority' : "Let's Encrypt (production)");
 
 	async function save(e: SubmitEvent) {
@@ -90,7 +94,12 @@
 	async function findAddresses(e: SubmitEvent) {
 		e.preventDefault();
 		const n = lookup.trim().toLowerCase();
-		if (!n || looking) return;
+		if (looking) return;
+		lookupError = '';
+		if (!n) {
+			lookupError = 'Enter a domain name such as shop.example.com.';
+			return void (await stop('Enter a domain name first, then check its DNS.', [{ id: 'f-lookup', text: `Domain name to check: ${lookupError}` }]));
+		}
 		looking = true;
 		status = `Checking DNS for ${n}…`;
 		try {
@@ -121,7 +130,7 @@
 <Alerts {error} {links} {status} bind:this={alerts} />
 
 {#if !info}
-	{#if !error}<p class="note">Loading…</p>{/if}
+	{#if !error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={loadAll}>Try again</button></div>{/if}
 {:else}
 	{#if list?.no_roots}
 		<section aria-labelledby="nr-h" class="block">
@@ -171,7 +180,7 @@
 			<p class="hint">ServerDock learns its public addresses when it checks a domain. Enter a domain name to look them up; nothing is changed.</p>
 		{/if}
 		<form novalidate onsubmit={findAddresses} class="lookup">
-			<Field id="f-lookup" label="Domain name to check" bind:value={lookup} autocomplete="off" hint="For example shop.example.com." />
+			<Field id="f-lookup" label="Domain name to check" bind:value={lookup} autocomplete="off" error={lookupError} hint="For example shop.example.com." />
 			<div class="actions"><button type="submit" aria-disabled={looking ? 'true' : undefined}>Check DNS</button></div>
 		</form>
 		{#if looked}<DnsResult result={looked} />{/if}

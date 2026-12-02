@@ -62,7 +62,11 @@
 			status = '';
 			password = ''; // passwords are never kept after a failure; the username is
 			if (!(err instanceof ApiError)) throw err;
-			if (err.code === 'sign_in_elsewhere') elsewhere = { url: err.signInUrl };
+			if (err.code === 'sign_in_elsewhere') {
+				elsewhere = { url: err.signInUrl };
+				await tick();
+				document.getElementById('elsewhere-h')?.focus();
+			}
 			else if (err.code === 'network') await fail(NETWORK_MESSAGE);
 			else if (err.code === 'rate_limited') countdown.start(err.retryAfter ?? 60);
 			else if (err.code === 'busy' || err.code === 'audit_unavailable') await fail('The server is busy. Try again in a moment. Nothing was changed.');
@@ -81,7 +85,7 @@
 
 {#if elsewhere}
 	<section class="banner" data-testid="sign-in-elsewhere" aria-labelledby="elsewhere-h">
-		<h2 id="elsewhere-h">We did not sign you in</h2>
+		<h2 id="elsewhere-h" tabindex="-1">The panel's secure address</h2>
 		<p>We did not sign you in. Sign in at the panel's secure address.</p>
 		<p>{#if elsewhere.url}<a class="button" href={elsewhere.url}>Sign in at {elsewhere.url}</a>{:else}Sign in at the panel's domain.{/if}</p>
 		<p class="hint">Signing in on the IP address is switched off while the secure address works. You can still sign in on this server itself, for example through an SSH tunnel to https://localhost.</p>

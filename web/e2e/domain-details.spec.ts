@@ -191,6 +191,11 @@ test.describe('Upload certificate (real server)', () => {
 		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(0);
 		await step.getByRole('button', { name: 'Cancel' }).click();
 		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(0);
+		// A cancelled step-up empties the key box too, and says so.
+		await expect(keyBox).toHaveValue('');
+		await expect(status(page)).toContainText('The private key box was emptied for safety');
+		await expectNoText(page, body(key), 'after a cancelled step-up');
+		await keyBox.fill(key);
 		await page.getByRole('button', { name: 'Upload certificate' }).click();
 		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 		await step.getByRole('button', { name: 'Upload certificate' }).click();
@@ -221,7 +226,7 @@ test.describe('Upload certificate (real server)', () => {
 		await expect(page.getByLabel('Certificate chain (PEM)', { exact: true })).toHaveValue(chain);
 		await expect(page.getByRole('button', { name: 'Choose file for Certificate chain (PEM)' })).toHaveAccessibleDescription(/^Chosen: origin-cert\.pem, \d+\.\d KiB$/);
 		await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue(key);
-		await expectNoText(page, body(key), 'in storage while typing (the box itself holds it)').catch(() => {});
+		await expect(page.getByLabel('Certificate chain (PEM)', { exact: true })).toHaveValue(chain);
 		expireStepUp(server);
 		await page.getByRole('button', { name: 'Upload certificate' }).click();
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
@@ -238,12 +243,12 @@ test.describe('Upload certificate (real server)', () => {
 		await page.goto(`${server.baseURL}${DETAIL('cdn.example.com')}/certificate`);
 		await page.getByLabel('Certificate chain (PEM)', { exact: true }).fill(chain);
 		await page.getByLabel('Private key (PEM)', { exact: true }).fill(key);
+		expireStepUp(server);
 		await page.getByRole('button', { name: 'Upload certificate' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Confirm it is you' });
-		if (await dlg.isVisible().catch(() => false)) {
-			await dlg.getByLabel('Code from your authenticator').fill(nextCode(admin));
-			await dlg.getByRole('button', { name: 'Upload certificate' }).click();
-		}
+		await expect(dlg).toBeVisible();
+		await dlg.getByLabel('Code from your authenticator').fill(nextCode(admin));
+		await dlg.getByRole('button', { name: 'Upload certificate' }).click();
 		const alert = page.getByRole('alert').filter({ hasText: 'The certificate was not uploaded' });
 		await expect(alert).toBeFocused({ timeout: 30_000 });
 		await expect(alert).toContainText("doesn't cover cdn.example.com");

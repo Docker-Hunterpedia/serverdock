@@ -6,7 +6,8 @@
 	import ResponsiveTable from '../../lib/ResponsiveTable.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 	import { absolute } from '../../lib/time';
-	import { ApiError, Cancelled, runAction } from '../../lib/api';
+	import { ApiError, Cancelled, runAction, signedOutReason } from '../../lib/api';
+	import { goto } from '$app/navigation';
 	import { domainPath, isPausedName, isSettingUp, listDomains, panelStatus, retryAvailable, splitHeading, stateMark, type Domain, type DomainList, type PanelStatus } from '../../lib/domains';
 	import {
 		DOCS_URL,
@@ -206,25 +207,35 @@
 			const m = splitHeading(p.message.heading);
 			out.push({ key: 'panel', symbol: m.symbol, text: `${p.domain} (the panel's own certificate): ${m.word}. ${p.message.happened.trim()} The IP address keeps working.`, href: '/settings/panel', hrefText: 'Open Panel address' });
 		}
-		if (p.checklist?.pending) out.push({ key: 'checklist', symbol: '◆', text: `Your sign-in: Your sign-in was set up over a self-signed connection, which someone on the network could have watched. Set it up again at https://${p.checklist.domain}.`, href: '/settings/security', hrefText: 'Open the checklist' });
+		if (p.checklist?.pending) out.push({ key: 'checklist', symbol: '◆', text: `Your sign-in was set up over a self-signed connection, which someone on the network could have watched. Set it up again at https://${p.checklist.domain}.`, href: '/settings/security', hrefText: 'Open the checklist' });
 		if (p.domain && p.trusted && p.keep_ip) out.push({ key: 'keepip', symbol: '◇', text: 'Panel on the IP address: The IP address still opens the panel, because "Keep the panel working on the IP address" is on. Turn it off to send it to the domain.', href: '/settings/panel', hrefText: 'Open Panel address' });
 		return out;
 	});
 	const anyExtra = $derived(domainEntries.length > 0 || !!proxyProblem || panelEntries.length > 0);
 
+	let retryBusy = $state(false);
 	async function retryNow(d: Domain) {
+		if (retryBusy) return;
+		retryBusy = true;
 		try {
 			const out = await runAction<{ applied: boolean; notice?: string }>('domains.retry', { name: d.name });
 			dlist = await listDomains();
+			error = null;
 			status = '';
 			await tick();
 			status = out.applied ? `Trying again for ${d.name}.` : (out.notice ?? `Saved, but not applied yet for ${d.name}.`);
+			// The button may be gone now: focus goes to the section's heading.
+			await tick();
+			attentionHeading?.focus();
 		} catch (e) {
+			if (e instanceof ApiError && e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 			if (e instanceof Cancelled) return;
 			status = '';
 			error = e instanceof ApiError ? e.message : 'Could not try again.';
 			await tick();
 			alerts?.focus();
+		} finally {
+			retryBusy = false;
 		}
 	}
 
@@ -304,7 +315,7 @@
 						<span aria-hidden="true">{e.symbol}</span> {e.text}
 						<a href={domainPath(d.service, d.name)}>Open details<span class="sr"> for {d.name}</span></a>
 						{#if e.replace && (d.state === 'expired' || d.code === 'byo_expiring' || d.code === 'cert_key_lost')} · <a href="{domainPath(d.service, d.name)}/certificate">Replace certificate<span class="sr"> for {d.name}</span></a>{/if}
-						{#if isPausedName(d) && retryAvailable(d)} <button type="button" onclick={() => retryNow(d)}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
+						{#if isPausedName(d) && retryAvailable(d)} <button type="button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
 					</li>
 				{/each}
 			</ul>
@@ -346,7 +357,7 @@
 			{#if attention.length === 0 && !dockerChanged && !anyExtra}
 				<p class="note">Nothing needs attention.</p>
 			{/if}
-			{#if attention.length > 0}
+			{#if attention.length > 0 || dockerChanged}
 				<ul class="attention" data-testid="needs-attention">
 					{#if dockerChanged && docker}
 						<li data-testid="docker-changed">

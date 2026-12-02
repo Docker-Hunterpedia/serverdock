@@ -17,8 +17,10 @@
 		el?: HTMLTextAreaElement;
 		/** Called with a message when a file could not be used (too big, unreadable). */
 		onproblem?: (message: string) => void;
+		/** Called with "Chosen: name, size" once a file was read; the page says it. */
+		onchosen?: (text: string) => void;
 	};
-	let { id, label, hint, value = $bindable(), rows = 8, error, maxBytes, el = $bindable(), onproblem }: Props = $props();
+	let { id, label, hint, value = $bindable(), rows = 8, error, maxBytes, el = $bindable(), onproblem, onchosen }: Props = $props();
 	let input: HTMLInputElement | undefined = $state();
 	let chosen = $state('');
 	const describedBy = $derived([`${id}-hint`, error ? `${id}-error` : ''].filter(Boolean).join(' '));
@@ -39,6 +41,7 @@
 			try {
 				value = await f.text();
 				chosen = `Chosen: ${f.name}, ${kib(f.size)}`;
+				onchosen?.(`${label}: file chosen, ${f.name}, ${kib(f.size)}.`);
 			} catch {
 				chosen = '';
 				onproblem?.(`${f.name} could not be read.`);

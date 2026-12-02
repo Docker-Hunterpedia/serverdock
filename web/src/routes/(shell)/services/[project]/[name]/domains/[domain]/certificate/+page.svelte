@@ -118,13 +118,15 @@
 			await tick();
 			doneHeading?.focus();
 		} catch (err) {
+			// Whatever happened, the key text goes before anything else is said or thrown.
+			wipeKey();
 			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was uploaded.';
+				keyError = 'Add the private key again.';
+				status = 'Cancelled. Nothing was uploaded. The private key box was emptied for safety: add the key again.';
 				return;
 			}
 			if (!(err instanceof ApiError)) throw err;
 			// A failed submit: the key box is emptied whatever went wrong; the chain stays.
-			wipeKey();
 			if (err.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(err.code)}`));
 			keyError = 'Add the private key again.';
 			const again = { id: 'f-key', text: 'Private key: add the private key again. The box was emptied for safety.' };
@@ -145,6 +147,15 @@
 		} finally {
 			busy = false;
 		}
+	}
+
+	/** A chosen file is said once in the page's status region (its name and size, never its content). */
+	async function chosen(text: string) {
+		summary = null;
+		links = [];
+		status = '';
+		await tick();
+		status = text;
 	}
 
 	function problem(msg: string) {
@@ -202,6 +213,7 @@
 			rows={8}
 			maxBytes={MAX_CHAIN}
 			onproblem={problem}
+			onchosen={chosen}
 		/>
 		<PemField
 			id="f-key"
@@ -214,6 +226,7 @@
 			rows={6}
 			maxBytes={MAX_KEY}
 			onproblem={problem}
+			onchosen={chosen}
 		/>
 		<div class="actions">
 			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Uploading…' : replacing ? 'Replace certificate' : 'Upload certificate'}</button>

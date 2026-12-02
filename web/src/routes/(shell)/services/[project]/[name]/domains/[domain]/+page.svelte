@@ -85,8 +85,23 @@
 		await alert(prefix + mutationMessage(e), l);
 	}
 
-	watch.announce = (t) => void say(t);
-	watch.fail = (m) => void alert(m);
+	/** A poll's line goes to the status region only: it never clears an alert that is standing. */
+	async function speak(text: string) {
+		status = '';
+		await tick();
+		status = text;
+	}
+	watch.announce = (t) => void speak(t);
+	// A failed first load focuses the alert; a failed poll never moves focus.
+	watch.fail = (m, focus) => {
+		if (focus) void alert(m);
+		else {
+			status = '';
+			error = m;
+			links = [];
+		}
+	};
+	watch.onStopped = () => void speak('Not checking any more. This domain is still setting up. Use Refresh to check again.');
 	onMount(() => setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb)));
 	onDestroy(() => {
 		watch.destroy();
@@ -263,10 +278,11 @@
 		{/if}
 	{:else}
 		{#if watch.loadError}
-			<p class="note" data-testid="domains-unknown"><span aria-hidden="true">◌</span> Status unknown: could not load the domain again. What is shown may be out of date.</p>
-		{/if}
-		{#if watch.stopped}
+			<p class="note" data-testid="domains-unknown"><span aria-hidden="true">◌</span> Status unknown: could not check again. What is shown may be out of date.</p>
+		{:else if watch.stopped}
 			<p class="note" data-testid="polling-stopped">Not checking any more. This domain is still setting up, so what is shown may be out of date.</p>
+		{/if}
+		{#if watch.stopped || watch.loadError}
 			<div class="toolbar"><button type="button" onclick={() => watch.refresh(true)}>Refresh</button></div>
 		{/if}
 
@@ -296,7 +312,7 @@
 			{#if !upload}
 				<div class="sw">
 					<label class="chk">
-						<input type="checkbox" role="switch" id="test-switch" checked={testOn} disabled={testApplying} aria-describedby="test-switch-h" onchange={toggleTest} />
+						<input type="checkbox" role="switch" id="test-switch" checked={testOn} aria-disabled={testApplying ? 'true' : undefined} aria-describedby="test-switch-h" onchange={toggleTest} onclick={(e) => { if (testApplying) e.preventDefault(); }} />
 						Use test certificates <span aria-hidden="true" class="onoff">: {testOn ? 'On' : 'Off'}</span>
 						{#if testApplying}<span class="applying">Applying…</span>{/if}
 					</label>

@@ -52,6 +52,35 @@ This plan is AI-written and not confirmed by the maintainer.
 | F3 | footprint 3 | The tripwire is worded as "50 names measured 61 MB; 200 not measured, about 80 MB extrapolated (about 0.13 MB per name)" in the budget table |
 | F4 | footprint 4 | The measurement step of the `pebble` job runs on the nightly schedule and `workflow_dispatch` only (it takes about 10 minutes); the functional suites run on every change |
 
+## Revision 11, review fixes
+
+2026-12-02. One round for the four reviews of steps 12 and 13 (`reviewer` REVISE, `accessibility` REVISE, `security` APPROVE with three lows, `footprint` APPROVE). `m4a` (1f0709a) was merged first. Every departure of Revision 11 was accepted. Letters are the coordinator's list.
+
+| Item | What changed |
+|---|---|
+| A | Overview: the Needs attention list shows when only the Docker version change is there (`attention.length > 0 \|\| dockerChanged`); the whole `E2E_SET=ui` desktop suite was run |
+| B | Panel address: focus to `#f-panel` when the form opens, to Change panel domain on Cancel, to the Panel domain heading after Save and Clear |
+| C | Refused sign-in: focus to the notice heading; the repeated sentence is gone (the heading is "The panel's secure address") |
+| D | HTTPS: an empty "Domain name to check" gives a field error and a summary link |
+| E | A failed poll never moves focus (an alert is set in place, the last state stays, "Status unknown: could not check again…", a Refresh button, polling halts); only a failed first load focuses the alert and offers "Try again" (Domains list, details, Panel address, HTTPS) |
+| F | A tab that was hidden during the first load loads when it becomes visible (`Poller`) |
+| G | Keep-IP switch: `preventDefault()` when the flag is set or a change is applying |
+| H | Test-certificates switch: `aria-disabled` and a click guard while applying (not `disabled`) |
+| I | `StepUpDialog.finish()` clears the typed code first |
+| J | Upload: the key is wiped on a cancelled step-up (and says so) and before any rethrow |
+| K | "Not checking any more. … Use Refresh to check again." is said once in the status region on all three pages; a poll's line on the details page no longer clears a standing error |
+| L | Overview Try again now: busy flag with `aria-disabled`, focus to the heading, 401 to Signed-out; the Proxy entry still has no control |
+| M | `PemField` `onchosen`: the page says "<box>: file chosen, name, size" once |
+| N | Dismiss checklist step-up button is "Dismiss the checklist"; New service routes a server error to Domain only on a `domain:` prefix (so "that domain is already added" is in the summary only); the Overview checklist copy no longer repeats "Your sign-in" |
+| O, P | Idle checks use the page clock; the pacing test records the page time of each poll and asserts the 5 s and 15 s gaps and the 10-minute end |
+| Q | The Pebble spec calls `expireStepUp` and asserts the dialog every time; the conditional in the refused-upload test is an assertion |
+| R | The Pebble spec makes a Node TLS handshake with SNI `shop.example.com` against Pebble's root |
+| S | The `.catch` on an assertion is gone |
+| T | `TestSPADomainPagesFallBackToIndex` asserts HTML, `Cache-Control: no-store` (what the handler chain sends, not `no-cache`) and a CSP, and that `/api/...` with a dotted name is still the JSON 404 |
+| U | `pebble` job: the Go suites and the numbers step run only on `go == 'true'`; the UI step uses the `web-build` artifact when the `web` job ran and builds when it did not. **Not done: the Playwright browser cache** (it needs a pinned `actions/cache` commit that could not be verified from this session) |
+| V | The panel page and `DomainWatch` share one `Poller` (pacing, visibility, stop) |
+| W | The size record above |
+
 ## Revision 11 (steps 12 and 13 implemented)
 
 2026-12-02. Steps 12 (Service > Domains, Domain details, Upload certificate, New service domain) and 13 (Settings > HTTPS, Settings > Panel address, the re-secure checklist, Overview, Services list, the refused IP sign-in page) were built on branch `m4a-ui` (from `m4a-mockups` at `0958920`), against the "M4a mockups" build spec in `docs/design/README.md`. **No plan decision changed.** `m4a` was merged in three times; the last merge brought in the M3b UI (see departure 1).
@@ -107,7 +136,7 @@ Commands (this machine, `E2E_CHROMIUM=/opt/pw-browsers/chromium_headless_shell`,
 
 ### JS size (gzip, per route node; `npm run build`)
 
-Before (`m4a-ui` at `0958920`, no M3b UI): total 115.6 KB, first load 41.7 KB. After (with the M3b UI merged): **total 176.4 KB, first load 42.7 KB** (budget 250 KB). Per route, after: Domains list 2.7 KB, Add domain 3.5, Domain details 5.2, Upload 4.4, Settings HTTPS 3.1, Settings Panel address 5.1, Overview 6.8 (was 3.7), Services list 3.3 (was 2.3), Security 8.0 (was 7.2), New service 5.9 (was 5.0), service layout 5.2 (was 4.9). Shared chunks are the same; no new dependency.
+Baseline `m4a` (with the M3b UI, before this work): total 144.1 KB, first load 42.1 KB. After: **total 177.1 KB, first load 42.7 KB** (budget 250 KB), so this diff adds +33.0 KB total (+32.3 KB at the first version of Revision 11) and +0.6 KB first load. (The first measurement compared against a tree without the M3b UI and so counted M3b's share as ours.) Per route, first version: Domains list 2.7 KB, Add domain 3.5, Domain details 5.2, Upload 4.4, Settings HTTPS 3.1, Panel address 5.1; touched routes Overview 6.8, Services list 3.3, Security 8.0, New service 5.9. Go binary (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags spa -trimpath -ldflags='-s -w'`): 56,930,464 B at `m4a` to 57,061,536 B (+131,072 B). No new dependency.
 
 ### Follow-ups
 

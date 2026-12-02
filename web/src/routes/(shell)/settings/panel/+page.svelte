@@ -15,7 +15,7 @@
 	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
-	import { pollDelay } from '../../../../lib/domainwatch.svelte';
+	import { Poller } from '../../../../lib/domainwatch.svelte';
 	import { checkDomain, checkFailure, dnsAnnouncement, panelStatus, recordsHint, rememberAddrs, type DnsCheck, type KeepIPSet, type PanelSet, type PanelStatus } from '../../../../lib/domains';
 	import { mutationMessage } from '../../../../lib/services';
 
@@ -29,19 +29,21 @@
 	let busy = $state(false);
 	let checking = $state(false);
 	let result: DnsCheck | undefined = $state();
-	let stopped = $state(false);
+	let stale = $state(false); // a poll failed: what is shown may be out of date
 	let keepOn = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let stepWhy = '';
 	let stepVerb = 'Confirm';
-	let timer: ReturnType<typeof setTimeout> | undefined;
 	let ctrl: AbortController | undefined;
-	let since = Date.now();
-	let visible = true;
 	let destroyed = false;
-	let sayTrusted = '';
+	const poller = new Poller(
+		(a) => load(a),
+		() => settingUp,
+		() => !st,
+		() => void speak('Not checking any more. The domain is still setting up. Use Refresh to check again.')
+	);
 
 	const setUp = $derived(!!st?.domain);
 	const trusted = $derived(!!st?.trusted);
@@ -72,8 +74,15 @@
 		await stop(prefix + mutationMessage(e));
 	}
 
+	/** A line for the status region that never clears a standing alert (polls use it). */
+	async function speak(t: string) {
+		status = '';
+		await tick();
+		status = t;
+	}
+
 	async function load(announce: boolean) {
-		clear();
+		poller.clear();
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
@@ -81,60 +90,63 @@
 			if (c !== ctrl || destroyed) return;
 			const was = st;
 			st = out;
+			stale = false;
 			keepOn = out.keep_ip;
-			if (announce && was && !was.trusted && out.trusted && out.domain) await say(`${out.domain} now has a trusted certificate.`);
-			else if (announce && was && was.state !== out.state && out.domain) await say(`${out.domain}: ${out.message ? out.message.heading.replace(/^\S+\s+/, '') : out.state}.`);
+			if (announce && was && !was.trusted && out.trusted && out.domain) await speak(`${out.domain} now has a trusted certificate.`);
+			else if (announce && was && was.state !== out.state && out.domain) await speak(`${out.domain}: ${out.message ? out.message.heading.replace(/^\S+\s+/, '') : out.state}.`);
 		} catch (e) {
-			if (c !== ctrl) return;
+			if (c !== ctrl || destroyed) return;
 			if (e instanceof DOMException && e.name === 'AbortError') return;
-			await fail(e, 'Could not load the panel address. ');
+			if (!st) return void (await fail(e, 'Could not load the panel address. '));
+			// A failed poll: keep the last state, say it may be out of date, move no focus, and stop polling.
+			if (e instanceof ApiError && e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
+			if (!stale) {
+				stale = true;
+				status = '';
+				error = 'Status unknown: could not check again. What is shown may be out of date.';
+				links = [];
+			}
+			poller.halt();
 			return;
 		}
-		schedule();
-	}
-	function clear() {
-		if (timer !== undefined) clearTimeout(timer);
-		timer = undefined;
-	}
-	function schedule() {
-		clear();
-		if (destroyed || !visible || !settingUp) return;
-		const w = pollDelay(Date.now() - since);
-		if (w === undefined) {
-			stopped = true;
-			return;
-		}
-		timer = setTimeout(() => void load(true), w);
+		poller.schedule();
 	}
 	function restart() {
-		since = Date.now();
-		stopped = false;
+		poller.restart();
 		return load(false);
-	}
-	function onVis() {
-		const v = document.visibilityState !== 'hidden';
-		if (v === visible) return;
-		visible = v;
-		if (!v) {
-			clear();
-			ctrl?.abort();
-		} else if (settingUp && !stopped) void load(true);
 	}
 
 	onMount(() => {
 		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
-		document.addEventListener('visibilitychange', onVis);
-		visible = document.visibilityState !== 'hidden';
+		poller.start();
 		void load(false);
 	});
 	onDestroy(() => {
 		destroyed = true;
-		clear();
+		poller.destroy();
 		ctrl?.abort();
 		setStepUpHandler(undefined);
-		if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
 	});
 	beforeNavigate(() => confirm?.close());
+
+	async function openForm() {
+		editing = true;
+		domain = st?.domain ?? '';
+		result = undefined;
+		await tick();
+		document.getElementById('f-panel')?.focus();
+	}
+	async function cancelForm() {
+		editing = false;
+		result = undefined;
+		domainError = '';
+		await tick();
+		document.getElementById('change-btn')?.focus();
+	}
+	async function focusHeading() {
+		await tick();
+		document.getElementById('panel-domain-h')?.focus();
+	}
 
 	async function checkDns() {
 		const n = (showForm ? domain : (st?.domain ?? '')).trim().toLowerCase();
@@ -194,6 +206,7 @@
 			domain = '';
 			await restart();
 			await say(out.applied ? `Saved. ServerDock is getting a certificate for ${n}. The IP address keeps working until it arrives.` : `Saved. ${out.notice ?? ''}`.trim());
+			await focusHeading();
 		} catch (err) {
 			if (err instanceof ApiError && (err.status === 400 || err.status === 409)) {
 				domainError = err.message;
@@ -223,6 +236,7 @@
 			editing = false;
 			await load(false);
 			await say(`The panel no longer uses ${n}.`);
+			await focusHeading();
 		} catch (err) {
 			await fail(err, 'The panel domain was not changed: ');
 		} finally {
@@ -274,7 +288,7 @@
 <Alerts {error} {links} {status} bind:this={alerts} />
 
 {#if !st}
-	{#if !error}<p class="note">Loading…</p>{/if}
+	{#if !error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => load(false)}>Try again</button></div>{/if}
 {:else}
 	{#if st.config_error}<DomainMessage message={{ code: 'proxy_config_failed', heading: '▲ Proxy configuration not applied', happened: `The proxy couldn't apply the latest configuration: ${st.config_error}. Apps keep serving with the previous configuration; new domains and changes wait.`, todo: 'Fix the cause, then press Try again.' }} />{/if}
 	<section aria-labelledby="access-h" class="block">
@@ -294,14 +308,18 @@
 			</dl>
 			{#if st.message && st.state !== 'secure'}<DomainMessage message={st.message} />{/if}
 			{#if st.no_roots}<p class="hint"><span aria-hidden="true">◌</span> This server has no system CA certificates, so ServerDock can't confirm the certificate is trusted.</p>{/if}
-			{#if stopped}
+			{#if stale}
+				<p class="note" data-testid="domains-unknown"><span aria-hidden="true">◌</span> Status unknown: could not check again. What is shown may be out of date.</p>
+			{:else if poller.stopped}
 				<p class="note" data-testid="polling-stopped">Not checking any more. The domain is still setting up, so this may be out of date.</p>
+			{/if}
+			{#if stale || poller.stopped}
 				<div class="actions"><button type="button" onclick={restart}>Refresh</button></div>
 			{/if}
 			{#if !showForm}
 				<div class="actions">
 					{#if !trusted}<button type="button" onclick={checkDns} aria-disabled={checking ? 'true' : undefined}>Check DNS</button>{/if}
-					<button type="button" onclick={() => { editing = true; domain = st?.domain ?? ''; result = undefined; }}>Change panel domain</button>
+					<button type="button" id="change-btn" onclick={openForm}>Change panel domain</button>
 					<button type="button" onclick={clearDomain} aria-disabled={busy ? 'true' : undefined}>Clear panel domain</button>
 				</div>
 				{#if result}<div class="result"><DnsResult {result} /></div>{/if}
@@ -326,7 +344,7 @@
 				<p class="banner"><strong>Before you save.</strong> Your first visit to the domain needs a new sign-in, because sign-in sessions belong to one address. Once the domain works, signing in on the IP address is switched off, except over an SSH tunnel.</p>
 				<div class="actions">
 					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save panel domain</button>
-					{#if setUp}<button type="button" onclick={() => { editing = false; result = undefined; domainError = ''; }}>Cancel</button>{/if}
+					{#if setUp}<button type="button" onclick={cancelForm}>Cancel</button>{/if}
 				</div>
 			</form>
 		{/if}
@@ -335,7 +353,7 @@
 	<section aria-labelledby="keep-h" class="block">
 		<h2 id="keep-h">Keep the panel working on the IP address</h2>
 		<label class="chk">
-			<input type="checkbox" role="switch" id="keep-switch" checked={keepOn} aria-disabled={flag || busy ? 'true' : undefined} aria-describedby="keep-h2" onchange={toggleKeep} onclick={(e) => { if (flag) e.preventDefault(); }} />
+			<input type="checkbox" role="switch" id="keep-switch" checked={keepOn} aria-disabled={flag || busy ? 'true' : undefined} aria-describedby="keep-h2" onchange={toggleKeep} onclick={(e) => { if (flag || busy) e.preventDefault(); }} />
 			Keep the panel working on the IP address <span aria-hidden="true" class="onoff">: {keepOn ? 'On' : 'Off'}{flag ? ' (set by the server flag)' : ''}</span>
 		</label>
 		<p class="hint" id="keep-h2">

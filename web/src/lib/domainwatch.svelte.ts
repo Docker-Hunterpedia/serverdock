@@ -23,6 +23,75 @@ export function pollDelay(elapsedMs: number): number | undefined {
 	return elapsedMs < FAST_FOR_MS ? POLL_FAST_MS : POLL_SLOW_MS;
 }
 
+/**
+ * The pacing shared by the Domains pages and the Panel address page: one timer (the wait before the
+ * next load), only while `want()` says something is setting up and the page is visible; 5 s, then 15 s,
+ * at most 10 minutes (`stopped`, said once through `onStopped`). A page that became visible loads at once
+ * when it has nothing yet (a tab hidden during the first load) or when something is setting up.
+ */
+export class Poller {
+	stopped = $state(false);
+	private timer: ReturnType<typeof setTimeout> | undefined;
+	private since = 0;
+	private visible = true;
+	private destroyed = false;
+	constructor(
+		private run: (announce: boolean) => Promise<void>,
+		private want: () => boolean,
+		private empty: () => boolean,
+		private onStopped?: () => void
+	) {}
+	isVisible = () => this.visible;
+	isDestroyed = () => this.destroyed;
+
+	private onVisibility = () => {
+		const v = document.visibilityState !== 'hidden';
+		if (v === this.visible || this.destroyed) return;
+		this.visible = v;
+		if (!v) return void this.clear();
+		if (this.empty() || (this.want() && !this.stopped)) void this.run(!this.empty());
+	};
+	start() {
+		this.destroyed = false;
+		this.since = Date.now();
+		this.stopped = false;
+		this.visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+		document.addEventListener('visibilitychange', this.onVisibility);
+	}
+	/** The page goes away: no timer, no listener. */
+	destroy() {
+		this.destroyed = true;
+		this.clear();
+		document.removeEventListener('visibilitychange', this.onVisibility);
+	}
+	clear() {
+		if (this.timer !== undefined) clearTimeout(this.timer);
+		this.timer = undefined;
+	}
+	/** The 10 minutes start again (Refresh, or a change made on the page). */
+	restart() {
+		this.since = Date.now();
+		this.stopped = false;
+	}
+	/** A load failed after the page had data: stop, so polling does not go on silently. */
+	halt() {
+		this.clear();
+		this.stopped = true;
+	}
+	/** Called after every load: sets the next timer when it is wanted. */
+	schedule() {
+		this.clear();
+		if (this.destroyed || !this.visible || !this.want() || this.stopped) return;
+		const wait = pollDelay(Date.now() - this.since);
+		if (wait === undefined) {
+			this.stopped = true;
+			this.onStopped?.();
+			return;
+		}
+		this.timer = setTimeout(() => void this.run(true), wait);
+	}
+}
+
 export class DomainWatch {
 	/** The service the list is for ("project/name"); empty for every domain. */
 	service = '';
@@ -32,20 +101,28 @@ export class DomainWatch {
 	loading = $state(true);
 	/** The last load failed: the page keeps the last good list but says its state is unknown. */
 	loadError: string | null = $state(null);
-	/** Polling gave up after 10 minutes while a domain was still setting up. */
-	stopped = $state(false);
 	/** Set by the page: speaks one line in the page's status region. */
 	announce: ((text: string) => void) | undefined;
-	/** Set by the page: the failure goes to the page's alert (focus moves there). */
-	fail: ((msg: string) => void) | undefined;
+	/**
+	 * Set by the page: a failure goes to the page's alert. `focus` is true only for a failed first load; a failed
+	 * poll never moves focus (the page keeps the last list and says it may be out of date).
+	 */
+	fail: ((msg: string, focus: boolean) => void) | undefined;
+	/** Set by the page: polling gave up after 10 minutes while a domain was still setting up. */
+	onStopped: (() => void) | undefined;
 
-	private timer: ReturnType<typeof setTimeout> | undefined;
 	private ctrl: AbortController | undefined;
-	private since = 0;
-	private visible = true;
-	private destroyed = false;
 	private known = new Map<string, string>();
+	private poller = new Poller(
+		(a) => this.load(a),
+		() => this.settingUp,
+		() => !this.list,
+		() => this.onStopped?.()
+	);
 
+	get stopped(): boolean {
+		return this.poller.stopped;
+	}
 	get domains(): Domain[] {
 		return this.list?.domains ?? [];
 	}
@@ -53,65 +130,37 @@ export class DomainWatch {
 		return this.domains.some(isSettingUp);
 	}
 
-	private onVisibility = () => {
-		const v = document.visibilityState !== 'hidden';
-		if (v === this.visible || this.destroyed) return;
-		this.visible = v;
-		if (!v) {
-			this.clear();
-			this.ctrl?.abort();
-			return;
-		}
-		// Visible again: ask once now (what changed while hidden is announced), then carry on.
-		if (this.settingUp && !this.stopped) void this.load(true);
-	};
-
 	open(service: string) {
 		this.service = service;
-		this.destroyed = false;
-		this.since = Date.now();
-		this.stopped = false;
 		this.known = new Map();
-		this.visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-		document.addEventListener('visibilitychange', this.onVisibility);
+		this.list = undefined;
+		this.loadError = null;
+		this.poller.start();
 		void this.load(false);
 	}
-
 	destroy() {
-		this.destroyed = true;
-		this.clear();
 		this.ctrl?.abort();
-		document.removeEventListener('visibilitychange', this.onVisibility);
+		this.poller.destroy();
 	}
-
-	private clear() {
-		if (this.timer !== undefined) clearTimeout(this.timer);
-		this.timer = undefined;
-	}
-
 	/** Loads the list now (Refresh, or after an action); the 10 minutes start again. */
 	async refresh(announce = false) {
-		this.since = Date.now();
-		this.stopped = false;
+		this.poller.restart();
 		await this.load(announce);
 	}
-
-	/** A change was made on this page: ask again now and keep watching for 10 minutes. */
 	async changed() {
 		await this.refresh(false);
 	}
 
 	private async load(announceChanges: boolean) {
-		this.clear();
+		this.poller.clear();
 		this.ctrl?.abort();
 		const c = (this.ctrl = new AbortController());
 		this.loading = true;
 		try {
 			const out = await listDomains(this.service || undefined, c.signal);
-			if (c !== this.ctrl || this.destroyed) return;
+			if (c !== this.ctrl || this.poller.isDestroyed()) return;
 			this.loadError = null;
 			this.list = out;
-			// One line per domain whose state changed since the last list this page had.
 			const lines: string[] = [];
 			for (const d of out.domains) {
 				const key = `${d.state}/${d.code ?? ''}`;
@@ -121,7 +170,7 @@ export class DomainWatch {
 			}
 			if (lines.length) this.announce?.(lines.join(' '));
 		} catch (e) {
-			if (c !== this.ctrl || this.destroyed) return;
+			if (c !== this.ctrl || this.poller.isDestroyed()) return;
 			if (e instanceof ApiError && e.status === 401) {
 				await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 				return;
@@ -129,23 +178,15 @@ export class DomainWatch {
 			const msg = await loadErrorMessage(e);
 			if (msg === undefined) return;
 			const first = this.loadError === null;
+			const hadList = !!this.list;
 			this.loadError = msg;
-			if (first) this.fail?.(msg); // one alert for the first failure, not one per poll
+			if (first) this.fail?.(msg, !hadList);
+			if (hadList) this.poller.halt(); // the page offers Refresh
+			return;
 		} finally {
 			if (c === this.ctrl) this.loading = false;
 		}
-		if (c === this.ctrl) this.schedule();
-	}
-
-	private schedule() {
-		this.clear();
-		if (this.destroyed || !this.visible || !this.settingUp) return;
-		const wait = pollDelay(Date.now() - this.since);
-		if (wait === undefined) {
-			this.stopped = true;
-			return;
-		}
-		this.timer = setTimeout(() => void this.load(true), wait);
+		if (c === this.ctrl) this.poller.schedule();
 	}
 }
 

@@ -122,9 +122,28 @@ func TestSPADomainPagesFallBackToIndex(t *testing.T) {
 		"/settings/security.png":                                  404,
 		"/_app/immutable/missing.js":                              404,
 	} {
-		if rec := serve(t, h, path, nil); rec.Code != want {
+		rec := serve(t, h, path, nil)
+		if rec.Code != want {
 			t.Errorf("%s: %d, want %d", path, rec.Code, want)
+			continue
 		}
+		if want == 200 {
+			// The same headers as any SPA page: HTML, never cached, with the CSP.
+			if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+				t.Errorf("%s: Content-Type %q", path, ct)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("%s: Cache-Control %q, want no-store", path, cc)
+			}
+			if rec.Header().Get("Content-Security-Policy") == "" {
+				t.Errorf("%s: no Content-Security-Policy", path)
+			}
+		}
+	}
+	// A dotted name under the API prefix is still the JSON 404, never the page.
+	rec := serve(t, h, "/api/v1/services/shop/api/domains/shop.example.com", nil)
+	if rec.Code != 404 || !strings.Contains(rec.Header().Get("Content-Type"), "application/json") {
+		t.Errorf("the API path answered %d %q, want the JSON 404", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
 

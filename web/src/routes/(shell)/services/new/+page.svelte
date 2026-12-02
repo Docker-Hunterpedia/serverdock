@@ -154,7 +154,7 @@
 		if (m.startsWith('project:')) return 'project';
 		if (m.startsWith('name:') || m.startsWith('service ') && m.includes('already exists')) return 'name';
 		if (m.startsWith('image_ref:')) return 'image';
-		if (m.startsWith('domain:') || m.includes('domain')) return 'domain';
+		if (m.startsWith('domain:')) return 'domain';
 		if (m.startsWith('health.path')) return 'healthPath';
 		if (m.includes('public port') || m.startsWith('public_port') || m.startsWith('port ') && m.includes('already used')) return 'publicPort';
 		if (m.includes('container port') || m.startsWith('container_port')) return 'containerPort';

@@ -195,7 +195,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 		await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));
 		await step.getByLabel('Code from your authenticator').fill('123456');
-		await step.getByRole('button', { name: 'Confirm' }).click();
+		await step.getByRole('button', { name: 'Dismiss the checklist' }).click();
 		await expect(page.getByTestId('checklist')).toHaveCount(0);
 		await expect(status(page)).toContainText('The checklist was dismissed.');
 	});
@@ -218,6 +218,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		);
 		await mockAction(page, 'panel.status', { ...PANEL_IDLE, domain: 'panel.example.com', state: 'needs_action', code: 'acme_connection', message: ACME_CONN, keep_ip: true, trusted: false, checklist: CHECK });
 		const reqs = countApiRequests(page);
+		await page.clock.install();
 		await page.goto(`${server.baseURL}/`);
 		const dom = page.getByTestId('domain-attention');
 		await expect(dom).toBeVisible();
@@ -234,7 +235,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(page.getByTestId('setting-up')).toContainText('new.example.com is setting up HTTPS');
 		await expectNoAxeViolations(page, 'Overview, every kind');
 		reqs.reset();
-		await page.waitForTimeout(3000);
+		await page.clock.runFor(60_000);
 		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]); // a domain setting up sends nothing from the Overview
 	});
 
@@ -261,6 +262,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		const box = page.getByTestId('sign-in-elsewhere');
 		await expect(box).toContainText("We did not sign you in. Sign in at the panel's secure address.");
+		await expect(box.getByRole('heading')).toBeFocused();
 		await expect(box.getByRole('link', { name: 'Sign in at https://panel.example.com' })).toHaveAttribute('href', 'https://panel.example.com');
 		await expect(box).toContainText('through an SSH tunnel to https://localhost');
 		await expect(page.getByRole('alert').filter({ hasText: /./ })).toHaveCount(0);
@@ -279,11 +281,11 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.getByLabel('Port your app listens on (optional)')).toHaveAttribute('aria-invalid', 'true');
 		await page.getByLabel('Port your app listens on (optional)').fill('80');
-		await mockAction(page, 'services.create', refusal('conflict', 'that domain is already added'), 409);
+		await mockAction(page, 'services.create', refusal('conflict', 'domain: shop.example.com is already used by the service worker'), 409);
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.getByRole('alert')).toBeFocused();
 		await expect(f).toHaveAttribute('aria-invalid', 'true');
-		await expect(f).toHaveAccessibleDescription(/already added/);
+		await expect(f).toHaveAccessibleDescription(/already used by the service worker/);
 		await expectNoAxeViolations(page, 'New service, domain error');
 	});
 });

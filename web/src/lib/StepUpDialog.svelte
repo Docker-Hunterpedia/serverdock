@@ -46,6 +46,7 @@
 		return new Promise((r) => (resolve = r));
 	}
 	function finish(ok: boolean) {
+		code = ''; // a used or abandoned code is never kept
 		const r = resolve;
 		resolve = undefined;
 		if (dialog?.open) dialog.close();

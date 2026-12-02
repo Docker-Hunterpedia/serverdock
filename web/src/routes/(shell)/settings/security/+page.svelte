@@ -50,6 +50,7 @@
 	let alerts: Alerts | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
+	let stepUpVerb = 'Confirm';
 
 	// ---- loading ---------------------------------------------------------------
 	async function fail(msg: string, l: { id: string; text: string }[] = []) {
@@ -82,7 +83,7 @@
 	}
 	const AUDIT_WARNING = 'The change went through, but its audit record could not be written. Check the server disk and logs.';
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask());
+		setStepUpHandler(() => stepUp!.ask('', stepUpVerb));
 		setAuditHandler(() => {
 			unrecorded = true;
 			void fail(AUDIT_WARNING);
@@ -226,7 +227,9 @@
 		if (!ok) return;
 		begin();
 		try {
+			stepUpVerb = 'Dismiss the checklist';
 			await withStepUp(() => runAction('auth.totp_reenrol_dismiss'));
+			stepUpVerb = 'Confirm';
 			panel = await panelStatus().catch(() => undefined);
 			status = 'The checklist was dismissed.';
 			await tick();
