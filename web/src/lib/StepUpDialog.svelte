@@ -15,6 +15,7 @@
 	let busy = $state(false);
 	let status = $state('');
 	let reason = $state('');
+	let verb = $state('Confirm');
 	// Countdown steps go only to the status region (never into `error`); the red error
 	// goes away when the wait ends.
 	const countdown = new Countdown((m) => {
@@ -32,9 +33,10 @@
 	onMount(trackOpener);
 	let resolve: ((ok: boolean) => void) | undefined;
 
-	/** `why` names what the code is for, e.g. "to delete shop/api". */
-	export function ask(why = ''): Promise<boolean> {
+	/** `why` names what the code is for, e.g. "to delete shop/api"; `action` names the confirm button after what it does (default "Confirm"). */
+	export function ask(why = '', action = 'Confirm'): Promise<boolean> {
 		reason = why;
+		verb = action;
 		code = '';
 		error = '';
 		status = '';
@@ -74,9 +76,10 @@
 			await reauth(c);
 			finish(true);
 		} catch (err) {
-			code = '';
+			// The typed code stays (a slip of one digit is corrected, not retyped); the field is selected so typing replaces it.
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
+				code = '';
 				finish(false);
 				// Too many wrong step-up codes end the session; any other 401 is the usual reason.
 				await goto(`/signed-out?reason=${err.code === 'revoked' ? 'step_up' : signedOutReason(err.code)}`);
@@ -85,6 +88,7 @@
 			if (err.code === 'rate_limited') {
 				countdown.start(err.retryAfter ?? 60);
 				field?.focus();
+				field?.select();
 				return;
 			}
 			if (err.code === 'invalid_code') error = `That code is wrong.${err.failuresLeft !== undefined ? ` ${err.failuresLeft} ${err.failuresLeft === 1 ? 'try' : 'tries'} left before you are signed out.` : ''}`;
@@ -92,6 +96,7 @@
 			else if (err.code === 'network') error = NETWORK_MESSAGE;
 			else error = err.message;
 			field?.focus();
+			field?.select();
 			// Focus is already on the field, so also say the error where it is announced.
 			if (error) void say(error);
 		} finally {
@@ -110,7 +115,7 @@
 		<Field id="stepup-code" label="Code from your authenticator" bind:value={code} bind:el={field} inputmode="numeric" autocomplete="one-time-code" maxlength={7} {error} />
 		<div class="actions">
 			<button type="button" onclick={() => finish(false)}>Cancel</button>
-			<button type="submit" class="primary" aria-disabled={busy || countdown.active}>Confirm</button>
+			<button type="submit" class="primary" aria-disabled={busy || countdown.active}>{verb}</button>
 		</div>
 	</form>
 </dialog>

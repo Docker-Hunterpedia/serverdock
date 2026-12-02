@@ -73,7 +73,8 @@
 
 	const svc = $derived(ctx.service);
 	const live = $derived(ctx.live);
-	const onSettings = $derived(page.route.id?.endsWith('/settings') ?? false);
+	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/domains') ? 'domains' : 'deploys');
+	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'domains' ? 'Domains' : 'Deploys');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const noLive = 'The service has no live version yet. Deploy it first.';
 
@@ -175,7 +176,7 @@
 </script>
 
 <svelte:head>
-	<title>{ctx.notFound ? 'Service not found' : `${onSettings ? 'Settings' : 'Deploys'} · ${ctx.name} · ${ctx.project}`} · ServerDock</title>
+	<title>{ctx.notFound ? 'Service not found' : `${sectionTitle} · ${ctx.name} · ${ctx.project}`} · ServerDock</title>
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
@@ -193,7 +194,11 @@
 		<button type="button" class="primary" onclick={deploy} aria-disabled={!svc || ctx.busy ? 'true' : undefined}>Deploy</button>
 		<button type="button" onclick={() => (!live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Redeploy</button>
 		<button type="button" onclick={() => (!live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Restart</button>
-		<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
+		<button type="button" onclick={() => {
+			if (ctx.loading) return;
+			void ctx.load(true);
+			ctx.extraRefresh?.();
+		}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
 	</div>
 	{#if svc && !live}<p id="no-live" class="hint">Redeploy and Restart need a live version. {noLive}</p>{/if}
 
@@ -276,8 +281,9 @@
 
 		<nav aria-label="Service sections" class="subnav">
 			<ul>
-				<li><a href={servicePath(svc)} aria-current={onSettings ? undefined : 'page'}>Deploys</a></li>
-				<li><a href="{servicePath(svc)}/settings" aria-current={onSettings ? 'page' : undefined}>Settings</a></li>
+				<li><a href={servicePath(svc)} aria-current={section === 'deploys' ? 'page' : undefined}>Deploys</a></li>
+				<li><a href="{servicePath(svc)}/domains" aria-current={section === 'domains' ? 'page' : undefined}>Domains</a></li>
+				<li><a href="{servicePath(svc)}/settings" aria-current={section === 'settings' ? 'page' : undefined}>Settings</a></li>
 			</ul>
 		</nav>
 

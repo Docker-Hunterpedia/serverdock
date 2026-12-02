@@ -26,6 +26,8 @@ export class ServiceCtx {
 	busy = $state(false);
 	/** Set by the layout: moves focus to the alert region. */
 	focusAlert: (() => void) | undefined;
+	/** Set by a sub-page that has its own data (Domains): the toolbar's Refresh asks it to reload too. */
+	extraRefresh: (() => void) | undefined;
 	private ctrl: AbortController | undefined;
 
 	get ref() {

@@ -11,7 +11,7 @@
 		hint?: string;
 		error?: string;
 		autocomplete?: HTMLInputAttributes['autocomplete'];
-		inputmode?: 'numeric' | 'text';
+		inputmode?: 'numeric' | 'text' | 'decimal';
 		maxlength?: number;
 		readonly?: boolean;
 		/** id of a <datalist> of suggestions. */
