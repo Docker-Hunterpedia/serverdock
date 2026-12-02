@@ -1327,6 +1327,16 @@ func TestAResyncRequestMadeWhileTheStreamIsDownIsKept(t *testing.T) {
 	g.start(false)
 	_, job := g.deploy(g.svc)
 	g.wait(job)
+	// onDone runs just after the job's state is final, so the request can land a moment after
+	// wait returns: wait for it. While the stream is down nothing can take it, so seeing it
+	// here (and still there a moment later) is what "kept" means.
+	g.until("the request is recorded while the stream is down", func() bool {
+		g.rec.svcMu.Lock()
+		defer g.rec.svcMu.Unlock()
+		_, ok := g.rec.svcWant[g.svc]
+		return ok
+	})
+	time.Sleep(50 * time.Millisecond)
 	g.rec.svcMu.Lock()
 	_, kept := g.rec.svcWant[g.svc]
 	g.rec.svcMu.Unlock()
