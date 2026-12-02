@@ -952,11 +952,12 @@ func TestRetryableErrorAfterCancelIsNotRequeued(t *testing.T) {
 	ctx := context.Background()
 	var runs atomic.Int32
 	var id int64
-	s, _ := start(t, e, func(context.Context, Job) error {
+	s, _ := start(t, e, func(_ context.Context, j Job) error {
 		runs.Add(1)
 		// The flag is set in the database only (as a supersede from another
-		// process would); the runner then fails with a transient error.
-		if _, err := e.js.cancel(ctx, id, "superseded"); err != nil {
+		// process would); the runner then fails with a transient error. The job's own
+		// id is used: the test goroutine writes `id` after Enqueue, concurrently.
+		if _, err := e.js.cancel(ctx, j.ID, "superseded"); err != nil {
 			t.Error(err)
 		}
 		return Retryable(errors.New("503"))

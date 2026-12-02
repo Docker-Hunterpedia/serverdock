@@ -435,9 +435,6 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 		join()
 		return false, ctx.Err()
 	}
-	// The engine's version and the host's totals, read once per connection. A failure is
-	// logged by Observe and never fails this connection.
-	rc.cfg.Engine.Observe(cctx)
 	first := !rc.loaded.Load()
 	markSynced := func() {
 		rc.synced.Store(true)
@@ -467,6 +464,10 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 		return false, err
 	}
 	rc.up.Store(true)
+	// The engine's version and the host's totals, read once per connection, AFTER the first
+	// resync: the start gate and the routes never wait for it. A failure is logged by
+	// Observe and never fails this connection (Facts and Status read again on demand).
+	rc.cfg.Engine.Observe(cctx)
 	for {
 		select {
 		case <-rc.q.wake:

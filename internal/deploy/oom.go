@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -43,9 +44,16 @@ type OOMTracker struct {
 	now func() time.Time
 
 	mu      sync.Mutex
-	seen    []string            // container ids an oom event was seen for, oldest first (at most maxOOMSeen)
-	last    map[int64]time.Time // service -> when its last write was decided (the coalescing timestamp)
-	pending map[int64]time.Time // service -> the event's time, written by the next Flush
+	seen    []string             // container ids an oom event was seen for, oldest first (at most maxOOMSeen)
+	last    map[int64]time.Time  // service -> when its last write was decided (the coalescing timestamp)
+	pending map[int64]oomPending // service -> the event's time and deploy, written by the next Flush
+}
+
+// oomPending is an event waiting for the next Flush: when it happened and which deploy's
+// container was killed (0: the event carried no deploy).
+type oomPending struct {
+	at     time.Time
+	deploy int64
 }
 
 // NewOOMTracker returns a tracker; now may be nil (time.Now).
@@ -53,7 +61,7 @@ func NewOOMTracker(now func() time.Time) *OOMTracker {
 	if now == nil {
 		now = time.Now
 	}
-	return &OOMTracker{now: now, last: map[int64]time.Time{}, pending: map[int64]time.Time{}}
+	return &OOMTracker{now: now, last: map[int64]time.Time{}, pending: map[int64]oomPending{}}
 }
 
 // Note records an oom event. It never blocks on anything but its own mutex, so it may
@@ -67,7 +75,7 @@ func (t *OOMTracker) Note(e agentops.Event) {
 	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if e.ID != "" {
+	if e.ID != "" && !slices.Contains(t.seen, e.ID) { // a container killed in a loop is one entry
 		t.seen = append(t.seen, e.ID)
 		if len(t.seen) > maxOOMSeen {
 			t.seen = append(t.seen[:0], t.seen[len(t.seen)-maxOOMSeen:]...)
@@ -80,7 +88,15 @@ func (t *OOMTracker) Note(e agentops.Event) {
 		return // coalesced: the service's last_oom_at was written (or is about to be) within the minute
 	}
 	if _, ok := t.last[svc]; !ok && len(t.last) >= maxOOMServices {
-		return
+		// Full: an entry older than the coalescing window no longer coalesces anything.
+		for k, at := range t.last {
+			if now.Sub(at) >= oomWriteEvery {
+				delete(t.last, k)
+			}
+		}
+		if len(t.last) >= maxOOMServices {
+			return
+		}
 	}
 	t.last[svc] = now
 	when := now
@@ -89,7 +105,8 @@ func (t *OOMTracker) Note(e agentops.Event) {
 			when = et
 		}
 	}
-	t.pending[svc] = when
+	dep, _ := strconv.ParseInt(e.Deploy, 10, 64)
+	t.pending[svc] = oomPending{at: when, deploy: max(dep, 0)}
 }
 
 // Seen reports whether an oom event arrived for the container (a full id).
@@ -143,14 +160,16 @@ func (t *OOMTracker) Flush(ctx context.Context, db *store.Store, log *slog.Logge
 		return
 	}
 	todo := t.pending
-	t.pending = map[int64]time.Time{}
+	t.pending = map[int64]oomPending{}
 	t.mu.Unlock()
 
 	var gone []int64
 	err := db.WriteTx(ctx, func(tx *sql.Tx) error {
 		gone = gone[:0]
-		for svc, at := range todo {
-			res, err := tx.ExecContext(ctx, `UPDATE services SET last_oom_at = ? WHERE id = ?`, at.UTC().Format(timeLayout), svc)
+		for svc, p := range todo {
+			// The deploy is kept only if it is this service's (the id came from a label).
+			res, err := tx.ExecContext(ctx, `UPDATE services SET last_oom_at = ?,
+				last_oom_deploy_id = (SELECT id FROM deploys WHERE id = ? AND service_id = ?) WHERE id = ?`, p.at.UTC().Format(timeLayout), p.deploy, svc, svc)
 			if err != nil {
 				return err
 			}
@@ -163,9 +182,9 @@ func (t *OOMTracker) Flush(ctx context.Context, db *store.Store, log *slog.Logge
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err != nil {
-		for svc := range todo {
-			delete(t.last, svc)
-		}
+		// Put the events back, unless a newer one for the service arrived meanwhile: the next
+		// Flush writes them. Their coalescing timestamps stay, so a retry is not a second write.
+		t.requeueLocked(todo)
 		if log != nil && ctx.Err() == nil {
 			log.Warn("an out-of-memory event could not be recorded", "err", err.Error())
 		}
@@ -173,6 +192,16 @@ func (t *OOMTracker) Flush(ctx context.Context, db *store.Store, log *slog.Logge
 	}
 	for _, svc := range gone {
 		delete(t.last, svc)
+	}
+}
+
+// requeueLocked puts a batch whose write failed back, unless a newer event for the same
+// service arrived meanwhile (the newer one wins). The caller holds t.mu.
+func (t *OOMTracker) requeueLocked(todo map[int64]oomPending) {
+	for svc, p := range todo {
+		if _, newer := t.pending[svc]; !newer {
+			t.pending[svc] = p
+		}
 	}
 }
 

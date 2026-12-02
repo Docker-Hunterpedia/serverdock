@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -52,6 +51,9 @@ type Engine struct {
 	mu    sync.Mutex
 	facts dockerapi.HostFacts
 	known bool
+	// stale: the last read at a connection failed, so what is kept may describe an engine
+	// that was replaced. Facts and Status read again on demand while it is set (no timer).
+	stale bool
 	// What has been logged, so a reconnect does not repeat a line: the version a
 	// pre-28 warning was written for, and the one a change was written for.
 	warnedPre28, loggedChange string
@@ -77,6 +79,9 @@ func (e *Engine) Observe(ctx context.Context) {
 	}
 	f, err := e.read(ctx)
 	if err != nil {
+		e.mu.Lock()
+		e.stale = true
+		e.mu.Unlock()
 		if ctx.Err() == nil {
 			e.cfg.Log.Warn("the Docker engine's version and host facts could not be read", "err", err.Error())
 		}
@@ -93,7 +98,7 @@ func (e *Engine) read(ctx context.Context) (dockerapi.HostFacts, error) {
 		return dockerapi.HostFacts{}, err
 	}
 	e.mu.Lock()
-	e.facts, e.known = f, true
+	e.facts, e.known, e.stale = f, true, false
 	e.mu.Unlock()
 	return f, nil
 }
@@ -155,35 +160,57 @@ func (e *Engine) acknowledged(ctx context.Context) (v string, ok bool, err error
 	return v, err == nil, err
 }
 
-// Facts is what the engine facts are now: the last read, or, when none worked yet
-// (Docker was down at start), one read made now. It is what set_resources and the
-// check stage use for the host's totals.
+// refresh reads once, on demand, when nothing was read yet or the last read at a
+// connection failed (stale). It reports whether the facts are current; a failure keeps
+// the last facts. No timer: a request or a job asks.
+func (e *Engine) refresh(ctx context.Context) (current bool) {
+	e.mu.Lock()
+	need := !e.known || e.stale
+	e.mu.Unlock()
+	if !need {
+		return true
+	}
+	f, err := e.read(ctx)
+	if err != nil {
+		return false
+	}
+	e.noted(ctx, f)
+	return true
+}
+
+// Facts is what the engine facts are now: the last read, re-read once first when none
+// worked yet or the last one failed. It is what set_resources and the check stage use for
+// the host's totals. A failed re-read falls back to the last facts (the host's memory and
+// CPUs do not change under a running daemon); with none at all it is an error.
 func (e *Engine) Facts(ctx context.Context) (dockerapi.HostFacts, error) {
 	if e == nil {
 		return dockerapi.HostFacts{}, errors.New("the host's totals are not available on this server")
 	}
+	e.refresh(ctx)
 	e.mu.Lock()
 	f, ok := e.facts, e.known
 	e.mu.Unlock()
-	if ok {
-		return f, nil
+	if !ok {
+		return dockerapi.HostFacts{}, errors.New("the host's totals are not known and Docker did not answer")
 	}
-	f, err := e.read(ctx)
-	if err != nil {
-		return dockerapi.HostFacts{}, fmt.Errorf("the host's totals are not known and Docker did not answer: %w", err)
-	}
-	e.noted(ctx, f)
 	return f, nil
 }
 
-// Status implements actions.EngineSource.
-func (e *Engine) Status(ctx context.Context) (actions.EngineStatus, error) {
+// Status implements actions.EngineSource. live is the version the caller just read from
+// Docker ("" if it could not): when the facts kept are older than that (a failed read at
+// the last connection that could not be repeated now), the flags describe live, never an
+// engine that is no longer there, so what the screen shows and what an ack names agree.
+func (e *Engine) Status(ctx context.Context, live string) (actions.EngineStatus, error) {
 	if e == nil {
 		return actions.EngineStatus{}, nil
 	}
+	e.refresh(ctx)
 	e.mu.Lock()
 	f, known := e.facts, e.known
 	e.mu.Unlock()
+	if live != "" && (!known || f.Version != live) {
+		f.Version, known = live, true // the totals (zero when nothing was ever read) stay as kept
+	}
 	if !known {
 		return actions.EngineStatus{}, nil
 	}
@@ -198,10 +225,11 @@ func (e *Engine) Status(ctx context.Context) (actions.EngineStatus, error) {
 	}, nil
 }
 
-// Ack implements actions.EngineSource. The version must be the engine's current one:
-// an admin acknowledges what they were shown, never a change that came after.
-func (e *Engine) Ack(ctx context.Context, version string) (actions.EngineStatus, error) {
-	st, err := e.Status(ctx)
+// Ack implements actions.EngineSource. The version must be the engine's current one
+// (live, when the caller has it): an admin acknowledges what they were shown, never a
+// change that came after.
+func (e *Engine) Ack(ctx context.Context, live, version string) (actions.EngineStatus, error) {
+	st, err := e.Status(ctx, live)
 	if err != nil {
 		return actions.EngineStatus{}, err
 	}

@@ -65,11 +65,14 @@ type SystemInfo struct {
 // (*deploy.Engine): the facts it read when the events stream last connected, and
 // the version an admin acknowledged.
 type EngineSource interface {
-	// Status is what is known now. Known is false until the first read worked.
-	Status(ctx context.Context) (EngineStatus, error)
+	// Status is what is known now. live is the engine version the caller just read from
+	// Docker ("" if it could not): the flags always describe the engine in use, so what
+	// is shown and what an ack names agree. Known is false until a read worked.
+	Status(ctx context.Context, live string) (EngineStatus, error)
 	// Ack records version as acknowledged. It refuses (a conflict) when version is not the
-	// one the engine has now, so an admin never acknowledges a change they have not seen.
-	Ack(ctx context.Context, version string) (EngineStatus, error)
+	// one the engine has now (live, when given), so an admin never acknowledges a change
+	// they have not seen.
+	Ack(ctx context.Context, live, version string) (EngineStatus, error)
 }
 
 // EngineStatus is the engine as ServerDock last read it.
@@ -169,16 +172,16 @@ func RegisterBuiltins(r *Registry, d Deps) {
 				out.Available, out.Engine, out.API = true, engine, api
 			}
 			if d.Engine != nil {
-				st, err := d.Engine.Status(ctx)
+				st, err := d.Engine.Status(ctx, out.Engine)
 				if err != nil {
 					return out, err
 				}
 				if st.Known {
+					// The flags describe st.Version, which is the version shown (the live one when
+					// Docker answers); with no Docker it is the last version read.
+					out.Engine = st.Version
 					out.Acknowledged, out.Pre28, out.Unrecognised, out.Changed = st.Acknowledged, st.Pre28, st.Unrecognised, st.Changed
 					out.MemTotalMB, out.NCPU = st.MemTotalMB, st.NCPU
-					if out.Engine == "" {
-						out.Engine = st.Version // the last version read, while Docker does not answer
-					}
 				}
 			}
 			return out, nil
@@ -189,7 +192,13 @@ func RegisterBuiltins(r *Registry, d Deps) {
 			Name: "system.docker_ack", Summary: "Acknowledge the Docker engine's current version, which clears the \"engine version changed\" entry. The version must be the one system.docker shows now.",
 			Risk: RiskMutate, Scope: ScopeAdmin, Target: func(DockerAckIn) string { return "docker_engine" },
 			Execute: func(ctx context.Context, _ Call, in DockerAckIn) (DockerAckOut, error) {
-				st, err := d.Engine.Ack(ctx, in.Version)
+				live := ""
+				if d.Docker != nil {
+					if v, _, err := d.Docker.Info(ctx); err == nil {
+						live = v
+					}
+				}
+				st, err := d.Engine.Ack(ctx, live, in.Version)
 				if err != nil {
 					return DockerAckOut{}, err
 				}

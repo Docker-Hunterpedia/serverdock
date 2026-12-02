@@ -114,10 +114,16 @@ export function attentionOf(s: Service): Attention[] {
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
 	if (s.route_error) out.push({ symbol: '▲', text: `Route problem: ${s.route_error}` });
 	// The server decides when this shows: until the next successful deploy, or for 24 hours.
-	// It claims nothing about a restart.
+	// It names the limit of the deploy whose container was killed (never the live one's), and
+	// claims nothing about a restart. With no deploy it says nothing about a limit.
 	if (s.oom) {
-		const limit = s.oom.memory_mb ? `memory limit ${s.oom.memory_mb} MB` : 'no memory limit';
-		out.push({ symbol: '▲', text: `A process in ${s.service} ran out of memory at ${absolute(s.oom.at)} (${limit}).` });
+		const at = absolute(s.oom.at);
+		let detail = '';
+		if (s.oom.deploy) {
+			const limit = s.oom.memory_mb ? `memory limit ${s.oom.memory_mb} MB` : 'no memory limit';
+			detail = ` (${s.oom.live ? 'the live version' : `deploy #${s.oom.deploy}, not the live version`}, ${limit})`;
+		}
+		out.push({ symbol: '▲', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
 	}
 	switch (s.needs_attention) {
 		case 'delete_interrupted':

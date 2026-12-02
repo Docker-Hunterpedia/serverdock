@@ -236,9 +236,9 @@ func TestOOMEntryHiddenAfterADeployOr24h(t *testing.T) {
 		t.Fatalf("no oom yet: %+v", o)
 	}
 	// 11:00 today: shown, with the limit of the live version.
-	mustExec(t, g.st, `UPDATE services SET last_oom_at = '2026-11-22T11:00:00.000Z' WHERE id = ?`, svc)
+	mustExec(t, g.st, `UPDATE services SET last_oom_at = '2026-11-22T11:00:00.000Z', last_oom_deploy_id = ? WHERE id = ?`, live, svc)
 	o := g.get("shop/api")
-	if o.OOM == nil || o.OOM.At != "2026-11-22T11:00:00.000Z" || o.OOM.MemoryMB != 256 || o.LastOOMAt == "" {
+	if o.OOM == nil || o.OOM.At != "2026-11-22T11:00:00.000Z" || o.OOM.MemoryMB != 256 || o.OOM.Deploy != 1 || !o.OOM.Live || o.LastOOMAt == "" {
 		t.Fatalf("a recent oom after the live deploy: %+v", o.OOM)
 	}
 	// A deploy that succeeded BEFORE the oom does not hide it; one after it does.
@@ -293,5 +293,151 @@ func TestOOMEntryRule(t *testing.T) {
 		if _, got := OOMEntry(tc.oom, tc.ok, now); got != tc.show {
 			t.Errorf("%s: %v, want %v", name, got, tc.show)
 		}
+	}
+}
+
+// The entry names the limit of the deploy whose container was killed, never the live
+// version's: a candidate that ran out of memory under its own (smaller) limit, an older
+// blue-green container that kept running after the switch, and an event that named no
+// deploy at all.
+func TestOOMEntryNamesTheKilledDeploysLimit(t *testing.T) {
+	g := newSvcRig(t)
+	open(t, g.r)
+	g.create("shop", "api", nil)
+	var svc int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'api'`).Scan(&svc); err != nil {
+		t.Fatal(err)
+	}
+	withMem := func(mb int) string {
+		raw, _ := snapWith(func(s *Snapshot) { s.MemoryMB = mb }).Marshal()
+		return string(raw)
+	}
+	old := addDeployWithSnap(t, g.st, svc, 1, "succeeded", "10.250.0.2", withMem(128))
+	live := addDeployWithSnap(t, g.st, svc, 2, "succeeded", "10.250.0.3", withMem(512))
+	cand := addDeployWithSnap(t, g.st, svc, 3, "running", "10.250.0.4", withMem(64))
+	for _, d := range []int64{old, live} {
+		mustExec(t, g.st, `UPDATE deploys SET finished_at = '2026-11-22T08:00:00.000Z' WHERE id = ?`, d)
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = ?, last_oom_at = '2026-11-22T11:00:00.000Z' WHERE id = ?`, live, svc)
+	for name, tc := range map[string]struct {
+		deploy       any
+		num, mb      int
+		liveVersion  bool
+		wantDeployed bool
+	}{
+		"the live version":                          {live, 2, 512, true, true},
+		"a candidate, not live, with its own limit": {cand, 3, 64, false, true},
+		"the old blue-green container":              {old, 1, 128, false, true},
+		"an event with no deploy":                   {nil, 0, 0, false, false},
+	} {
+		mustExec(t, g.st, `UPDATE services SET last_oom_deploy_id = ? WHERE id = ?`, tc.deploy, svc)
+		o := g.get("shop/api").OOM
+		if o == nil || o.Deploy != tc.num || o.MemoryMB != tc.mb || o.Live != tc.liveVersion {
+			t.Errorf("%s: %+v, want deploy %d, %d MB, live %v", name, o, tc.num, tc.mb, tc.liveVersion)
+		}
+	}
+	// A deploy of ANOTHER service is never read: the join checks the service.
+	g.create("shop", "other", nil)
+	var other int64
+	_ = g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'other'`).Scan(&other)
+	foreign := addDeployWithSnap(t, g.st, other, 1, "succeeded", "10.250.0.9", withMem(32))
+	mustExec(t, g.st, `UPDATE services SET last_oom_deploy_id = ? WHERE id = ?`, foreign, svc)
+	if o := g.get("shop/api").OOM; o == nil || o.Deploy != 0 || o.MemoryMB != 0 {
+		t.Errorf("another service's deploy was read: %+v", o)
+	}
+	// The deploy's pruning leaves the entry without a limit, not with the live one's.
+	mustExec(t, g.st, `UPDATE services SET last_oom_deploy_id = ? WHERE id = ?`, cand, svc)
+	mustExec(t, g.st, `DELETE FROM deploys WHERE id = ?`, cand)
+	if o := g.get("shop/api").OOM; o == nil || o.Deploy != 0 || o.MemoryMB != 0 {
+		t.Errorf("after the deploy was deleted: %+v", o)
+	}
+}
+
+// The event's deploy label is kept (the service's own deploys only), and the write that
+// fails is put back for the next flush instead of being dropped.
+func TestOOMFlushKeepsTheDeployAndRequeuesAFailedWrite(t *testing.T) {
+	st := openStore(t)
+	a, b := addService(t, st, "a"), addService(t, st, "b")
+	da := addDeploy(t, st, a, 1, "succeeded", "10.250.0.2")
+	db := addDeploy(t, st, b, 1, "succeeded", "10.250.0.3")
+	clk := &tclock{t: time.Date(2026, 12, 1, 14, 2, 10, 0, time.UTC)}
+	tr := NewOOMTracker(clk.now)
+	ctx := context.Background()
+	ev := func(svc, dep int64) agentops.Event {
+		e := oomEv(svc, strings.Repeat("a", 64))
+		e.Deploy = strconv.FormatInt(dep, 10)
+		return e
+	}
+	tr.Note(ev(a, da))
+	tr.Note(ev(b, da)) // a label naming another service's deploy
+	tr.Flush(ctx, st, quietLog)
+	var got, other *int64
+	if err := st.R.QueryRow(`SELECT last_oom_deploy_id FROM services WHERE id = ?`, a).Scan(&got); err != nil || got == nil || *got != da {
+		t.Errorf("service a: %v %v", got, err)
+	}
+	if err := st.R.QueryRow(`SELECT last_oom_deploy_id FROM services WHERE id = ?`, b).Scan(&other); err != nil || other != nil {
+		t.Errorf("service b kept a deploy of another service: %v %v", other, err)
+	}
+	_ = db
+	// A write that fails (the table is locked out by a trigger) is requeued, not dropped.
+	clk.add(2 * time.Minute)
+	mustExec(t, st, `CREATE TRIGGER oom_block BEFORE UPDATE OF last_oom_at ON services BEGIN SELECT RAISE(ABORT, 'blocked'); END`)
+	tr.Note(ev(a, da))
+	tr.Flush(ctx, st, quietLog)
+	var at string
+	_ = st.R.QueryRow(`SELECT last_oom_at FROM services WHERE id = ?`, a).Scan(&at)
+	if at != "2026-12-01T14:02:10.000Z" {
+		t.Fatalf("the blocked write went through: %q", at)
+	}
+	mustExec(t, st, `DROP TRIGGER oom_block`)
+	tr.Flush(ctx, st, quietLog) // no new event: the requeued one is written
+	_ = st.R.QueryRow(`SELECT last_oom_at FROM services WHERE id = ?`, a).Scan(&at)
+	if at != "2026-12-01T14:04:10.000Z" {
+		t.Errorf("the failed write was dropped: last_oom_at %q", at)
+	}
+	// A newer event that arrived while the failed batch was out wins over the requeued one.
+	clk.add(2 * time.Minute)
+	old := map[int64]oomPending{a: {at: clk.now().Add(-time.Hour), deploy: da}}
+	tr.mu.Lock()
+	tr.pending = map[int64]oomPending{a: {at: clk.now(), deploy: da}}
+	tr.requeueLocked(old)
+	p := tr.pending[a]
+	tr.mu.Unlock()
+	if !p.at.Equal(clk.now()) {
+		t.Errorf("the requeued event replaced a newer one: %v", p.at)
+	}
+}
+
+// A container killed in a loop is one id in the ring (it must not push out the id of a
+// candidate that a gate is still asking about), and a full service map drops the entries
+// that no longer coalesce anything instead of ignoring every new service.
+func TestOOMRingDedupsAndAFullMapPrunesOldEntries(t *testing.T) {
+	clk := &tclock{t: time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)}
+	tr := NewOOMTracker(clk.now)
+	for i := 0; i < 500; i++ {
+		tr.Note(oomEv(1, strings.Repeat("c", 64)))
+	}
+	if len(tr.seen) != 1 {
+		t.Errorf("%d ids for one container", len(tr.seen))
+	}
+	tr.Note(oomEv(2, strings.Repeat("d", 64)))
+	for i := 0; i < 5*maxOOMSeen; i++ {
+		tr.Note(agentops.Event{Action: "oom", ID: fmt.Sprintf("%064d", i%3)}) // three ids, again and again
+	}
+	if len(tr.seen) != 5 || !tr.Seen(strings.Repeat("c", 64)) {
+		t.Errorf("ring %d ids, the early ones lost", len(tr.seen))
+	}
+	tr = NewOOMTracker(clk.now)
+	for i := 1; i <= maxOOMServices; i++ {
+		tr.Note(oomEv(int64(i), "s"))
+	}
+	tr.Note(oomEv(maxOOMServices+1, "s"))
+	if tr.Tracked() != maxOOMServices {
+		t.Fatalf("a full map took a new service inside the window: %d", tr.Tracked())
+	}
+	clk.add(2 * oomWriteEvery)
+	tr.Note(oomEv(maxOOMServices+1, "s"))
+	if tr.Tracked() != 1 {
+		t.Errorf("after the window the old entries stay: %d tracked, want 1", tr.Tracked())
 	}
 }

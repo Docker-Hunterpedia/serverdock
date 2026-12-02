@@ -322,7 +322,8 @@ type versionFacts struct{ Version, APIVersion string }
 type infoFacts struct {
 	MemTotal      int64
 	NCPU          int
-	DockerRootDir string
+	DockerRootDir string // cleaned, for display (HostFacts)
+	rawRoot       string // as Docker sent it: the path itself, for the bind rules
 }
 
 // readInfo reads /info: memory, CPUs and the data root.
@@ -339,6 +340,7 @@ func (c *Client) readInfo(ctx context.Context) (infoFacts, error) {
 		return infoFacts{}, fmt.Errorf("dockerapi: info: %w", err)
 	}
 	i.MemTotal, i.NCPU = max(i.MemTotal, 0), max(i.NCPU, 0)
+	i.rawRoot = i.DockerRootDir
 	i.DockerRootDir = agent.CleanText(i.DockerRootDir, 512)
 	return i, nil
 }
@@ -450,7 +452,9 @@ func (c *Client) DataRoot(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return i.DockerRootDir, nil
+	// The RAW path, never the cleaned one: cleaning removes characters, so the cleaned text
+	// can name a different directory than the daemon's, and the bind rules judge this path.
+	return i.rawRoot, nil
 }
 
 // HostFacts is what the control plane keeps about the Docker host (in memory):
@@ -474,6 +478,11 @@ func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
 	i, err := c.readInfo(ctx)
 	if err != nil {
 		return HostFacts{}, err
+	}
+	// A daemon that reports no memory or no CPUs (or a reply that is not /info) is a failed
+	// read: a total of 0 would make every limit look too large, or be taken for a real host.
+	if i.MemTotal <= 0 || i.NCPU <= 0 {
+		return HostFacts{}, errors.New("dockerapi: info: the daemon reported no memory or no CPUs")
 	}
 	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir}, nil
 }

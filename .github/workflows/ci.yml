@@ -653,6 +653,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # this job runs sudo apt and a replaced engine: it neither reads nor writes the shared Go cache
       - name: replace the runner's Docker with the newest Engine on the test channel
         run: |
           set -euo pipefail
@@ -674,6 +675,12 @@ jobs:
           # 2. Docker's apt source, the test channel, with the key pinned by fingerprint.
           sudo rm -f /etc/apt/sources.list.d/docker*.list /etc/apt/sources.list.d/docker*.sources
           curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$RUNNER_TEMP/docker.asc"
+          # Exactly one public key in the file, and it is the pinned one: apt would trust every
+          # key in a file named by signed-by, so a second key must never ride along.
+          pubs=$(gpg --show-keys --with-colons "$RUNNER_TEMP/docker.asc" | grep -c '^pub:' || true)
+          if [ "$pubs" != 1 ]; then
+            echo "Docker's apt key file holds $pubs public keys, not exactly 1"; exit 1
+          fi
           fpr=$(gpg --show-keys --with-colons "$RUNNER_TEMP/docker.asc" | awk -F: '$1 == "fpr" && !seen {print $10; seen = 1}')
           if [ "$fpr" != "$DOCKER_APT_KEY_FPR" ]; then
             echo "Docker's apt key has fingerprint $fpr, not the pinned $DOCKER_APT_KEY_FPR"; exit 1

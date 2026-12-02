@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -68,6 +69,7 @@ func newEngineRig(t *testing.T, version string) *engineRig {
 }
 
 func (g *engineRig) setVersion(v string) { g.mu.Lock(); g.facts.Version = v; g.mu.Unlock() }
+func (g *engineRig) nReads() int         { g.mu.Lock(); defer g.mu.Unlock(); return g.reads }
 func (g *engineRig) setErr(err error)    { g.mu.Lock(); g.err = err; g.mu.Unlock() }
 
 func (g *engineRig) meta() (string, bool) {
@@ -78,7 +80,7 @@ func (g *engineRig) meta() (string, bool) {
 
 func (g *engineRig) status() actions.EngineStatus {
 	g.t.Helper()
-	st, err := g.e.Status(context.Background())
+	st, err := g.e.Status(context.Background(), "")
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -89,9 +91,11 @@ func (g *engineRig) status() actions.EngineStatus {
 // nothing to acknowledge.
 func TestFirstRunRecordsTheEngineSilently(t *testing.T) {
 	g := newEngineRig(t, "29.9.3")
+	g.setErr(errors.New("docker is down"))
 	if st := g.status(); st.Known {
 		t.Fatalf("known before any read: %+v", st)
 	}
+	g.setErr(nil)
 	if _, ok := g.meta(); ok {
 		t.Fatal("recorded before any read")
 	}
@@ -146,21 +150,21 @@ func TestEngineChangeRaisesNeedsAttentionUntilAcknowledged(t *testing.T) {
 	}
 	// An acknowledgement of anything but the version shown is a conflict and changes nothing.
 	for _, v := range []string{"29.9.3", "30.0.0", ""} {
-		if _, err := g.e.Ack(ctx, v); !errors.Is(err, actions.ErrConflict) {
+		if _, err := g.e.Ack(ctx, "", v); !errors.Is(err, actions.ErrConflict) {
 			t.Errorf("Ack(%q): %v", v, err)
 		}
 	}
 	if v, _ := g.meta(); v != "29.9.3" || !g.status().Changed {
 		t.Fatalf("a refused ack changed the state: %q", v)
 	}
-	if st, err := g.e.Ack(ctx, "29.10.0"); err != nil || st.Changed || st.Acknowledged != "29.10.0" {
+	if st, err := g.e.Ack(ctx, "", "29.10.0"); err != nil || st.Changed || st.Acknowledged != "29.10.0" {
 		t.Fatalf("%+v %v", st, err)
 	}
 	if v, _ := g.meta(); v != "29.10.0" || g.status().Changed {
 		t.Errorf("after the ack: %q %+v", v, g.status())
 	}
 	// Acknowledging again is harmless, and the engine changing back is a change again.
-	if _, err := g.e.Ack(ctx, "29.10.0"); err != nil {
+	if _, err := g.e.Ack(ctx, "", "29.10.0"); err != nil {
 		t.Error(err)
 	}
 	g.setVersion("29.9.3")
@@ -170,7 +174,8 @@ func TestEngineChangeRaisesNeedsAttentionUntilAcknowledged(t *testing.T) {
 	}
 	// With nothing read yet an ack is a 503, not a guess.
 	fresh := newEngineRig(t, "29.9.3")
-	if _, err := fresh.e.Ack(ctx, "29.9.3"); !errors.Is(err, actions.ErrUnavailable) {
+	fresh.setErr(errors.New("docker is down"))
+	if _, err := fresh.e.Ack(ctx, "", "29.9.3"); !errors.Is(err, actions.ErrUnavailable) {
 		t.Errorf("ack before any read: %v", err)
 	}
 }
@@ -195,23 +200,27 @@ func TestEngineChangeSeenAfterADaemonRestart(t *testing.T) {
 	})
 	g.run()
 	g.waitUp()
+	// The read follows the first resync (and the up flag): wait for it.
+	g.until("the first read", func() bool { return rig.nReads() >= 1 })
+	time.Sleep(20 * time.Millisecond) // let Observe record it (a status call before that would read on demand)
 	if st := rig.status(); !st.Known || st.Changed || st.Version != "29.9.3" {
 		t.Fatalf("after the first connect: %+v", st)
 	}
-	if rig.reads != 1 {
-		t.Errorf("%d reads on the first connect, want 1", rig.reads)
+	if rig.nReads() != 1 {
+		t.Errorf("%d reads on the first connect, want 1", rig.nReads())
 	}
 	// The daemon is upgraded and restarted: the stream ends, the watcher reconnects.
 	rig.setVersion("29.10.0")
 	g.rops.drop(errors.New("the daemon restarted"))
 	g.until("the second stream", func() bool { return g.rops.nStreams() == 2 })
 	g.waitUp()
+	g.until("the second read", func() bool { rig.mu.Lock(); defer rig.mu.Unlock(); return rig.reads >= 2 })
 	st := rig.status()
 	if !st.Changed || st.Version != "29.10.0" || st.Acknowledged != "29.9.3" {
 		t.Fatalf("after the reconnect: %+v", st)
 	}
-	if rig.reads != 2 {
-		t.Errorf("%d reads after one reconnect, want 2 (one per connection, no timer)", rig.reads)
+	if rig.nReads() != 2 {
+		t.Errorf("%d reads after one reconnect, want 2 (one per connection, no timer)", rig.nReads())
 	}
 }
 
@@ -278,6 +287,7 @@ func TestFailedInfoNeverFailsTheResync(t *testing.T) {
 	_, id := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
 	g.run()
 	g.waitUp() // up: the resync finished although the read failed
+	g.until("the failure is logged", func() bool { return rig.log.count("WARN", "could not be read") >= 1 })
 	if g.gates.Load() != 1 {
 		t.Errorf("the start gate opened %d times", g.gates.Load())
 	}
@@ -330,14 +340,20 @@ func engineRegistry(t *testing.T, g *engineRig) *actions.Registry {
 		t.Fatal(err)
 	}
 	reg := actions.New(al, log)
-	actions.RegisterBuiltins(reg, actions.Deps{Version: "test", Audit: al, Docker: fakeInfo{}, Engine: g.e, DB: g.st.R})
+	actions.RegisterBuiltins(reg, actions.Deps{Version: "test", Audit: al, Docker: fakeInfo{g: g}, Engine: g.e, DB: g.st.R})
 	return reg
 }
 
-type fakeInfo struct{ err error }
+// fakeInfo is the live /version: always the engine the rig's daemon is now.
+type fakeInfo struct {
+	g   *engineRig
+	err error
+}
 
 func (f fakeInfo) Info(context.Context) (string, string, error) {
-	return "29.10.0", "1.54", f.err
+	f.g.mu.Lock()
+	defer f.g.mu.Unlock()
+	return f.g.facts.Version, "1.54", f.err
 }
 
 // Acknowledging is an admin action, and an audited one: an intent and an outcome.
@@ -389,14 +405,14 @@ func TestAckIsAdminAndAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	bare := actions.New(al, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	actions.RegisterBuiltins(bare, actions.Deps{Version: "test", Docker: fakeInfo{}})
+	actions.RegisterBuiltins(bare, actions.Deps{Version: "test", Docker: fakeInfo{g: g}})
 	if _, ok := bare.Lookup("system.docker_ack"); ok {
 		t.Error("system.docker_ack is registered with no engine source")
 	}
 }
 
-// system.docker adds what ServerDock remembers to the live answer, and still
-// answers when Docker does not (the last facts, available false).
+// system.docker adds what ServerDock remembers to the live answer, and the flags always
+// describe the version it shows; with Docker down it still answers from the last facts.
 func TestSystemDockerShowsWhatIsRemembered(t *testing.T) {
 	g := newEngineRig(t, "27.5.1")
 	ctx := context.Background()
@@ -408,17 +424,21 @@ func TestSystemDockerShowsWhatIsRemembered(t *testing.T) {
 		}
 		return res.Out.(actions.DockerInfo)
 	}
-	if o := call(); !o.Available || o.Engine != "29.10.0" || o.Pre28 || o.Changed || o.MemTotalMB != 0 || o.Acknowledged != "" {
+	// No read has worked: the live version is shown, with its own flags (27.5.1 is old),
+	// nothing acknowledged and no totals.
+	g.setErr(errors.New("/info did not answer"))
+	if o := call(); !o.Available || o.Engine != "27.5.1" || !o.Pre28 || o.Changed || o.Acknowledged != "" || o.MemTotalMB != 0 {
 		t.Errorf("before any read: %+v", o)
 	}
+	g.setErr(nil)
 	g.e.Observe(ctx)
 	o := call()
-	if !o.Available || !o.Pre28 || o.Changed || o.Acknowledged != "27.5.1" || o.MemTotalMB != 2048 || o.NCPU != 4 || o.Unrecognised {
+	if !o.Available || o.Engine != "27.5.1" || !o.Pre28 || o.Changed || o.Acknowledged != "27.5.1" || o.MemTotalMB != 2048 || o.NCPU != 4 || o.Unrecognised {
 		t.Errorf("%+v", o)
 	}
 	g.setVersion("weird")
 	g.e.Observe(ctx)
-	if o := call(); o.Pre28 || !o.Unrecognised || !o.Changed {
+	if o := call(); o.Pre28 || !o.Unrecognised || !o.Changed || o.Engine != "weird" {
 		t.Errorf("an unrecognised version: %+v", o)
 	}
 	// Docker down: not available, the remembered engine and flags still show.
@@ -428,7 +448,7 @@ func TestSystemDockerShowsWhatIsRemembered(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg2 := actions.New(al, log)
-	actions.RegisterBuiltins(reg2, actions.Deps{Version: "test", Docker: fakeInfo{err: errors.New("no socket")}, Engine: g.e})
+	actions.RegisterBuiltins(reg2, actions.Deps{Version: "test", Docker: fakeInfo{g: g, err: errors.New("no socket")}, Engine: g.e})
 	res, err := reg2.Invoke(ctx, readTok, "system.docker", []byte(`{}`), actions.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -436,4 +456,106 @@ func TestSystemDockerShowsWhatIsRemembered(t *testing.T) {
 	if d := res.Out.(actions.DockerInfo); d.Available || d.Error == "" || d.Engine != "weird" || d.NCPU != 4 {
 		t.Errorf("%+v", d)
 	}
+}
+
+// The engine was upgraded from 27.5.1 to 29.10.0 and the read at the reconnect failed
+// (/info did not answer): the screen must not show 27.5.1's warning next to the new
+// version, an ack must name what is shown, and the next call reads again on demand.
+func TestStaleFactsNeverDescribeAReplacedEngine(t *testing.T) {
+	g := newEngineRig(t, "27.5.1")
+	ctx := context.Background()
+	reg := engineRegistry(t, g)
+	g.e.Observe(ctx) // 27.5.1, acknowledged
+	g.setVersion("29.10.0")
+	g.setErr(errors.New("/info did not answer"))
+	g.e.Observe(ctx) // fails: the facts kept are 27.5.1's, and they are marked stale
+	readsAfterFailure := g.reads
+	res, err := reg.Invoke(ctx, readTok, "system.docker", []byte(`{}`), actions.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := res.Out.(actions.DockerInfo)
+	if o.Engine != "29.10.0" || o.Pre28 || !o.Changed || o.Acknowledged != "27.5.1" {
+		t.Fatalf("flags of the old engine next to the new one: %+v", o)
+	}
+	if g.reads <= readsAfterFailure {
+		t.Error("the stale facts were not read again on demand")
+	}
+	// An ack of what was shown works, one of the old version is a conflict.
+	if _, err := reg.Invoke(ctx, adminTok, "system.docker_ack", []byte(`{"version":"27.5.1"}`), actions.Options{}); !errors.Is(err, actions.ErrConflict) {
+		t.Errorf("ack of the replaced engine: %v", err)
+	}
+	if _, err := reg.Invoke(ctx, adminTok, "system.docker_ack", []byte(`{"version":"29.10.0"}`), actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := g.meta(); v != "29.10.0" {
+		t.Errorf("meta %q", v)
+	}
+	// /info answers again: the next call reads once, clears the stale flag and reads no more.
+	g.setErr(nil)
+	if f, err := g.e.Facts(ctx); err != nil || f.Version != "29.10.0" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	reads := g.reads
+	for i := 0; i < 3; i++ {
+		if _, err := g.e.Facts(ctx); err != nil {
+			t.Fatal(err)
+		}
+		g.e.Status(ctx, "29.10.0")
+	}
+	if g.reads != reads {
+		t.Errorf("%d more reads after the facts were current again", g.reads-reads)
+	}
+	// While stale and still failing, Facts keeps answering with the last totals.
+	g.setErr(errors.New("down again"))
+	g.e.Observe(ctx)
+	if f, err := g.e.Facts(ctx); err != nil || f.MemTotal != 2<<30 {
+		t.Errorf("the last totals were lost: %+v %v", f, err)
+	}
+}
+
+// A read of the engine facts that hangs (Docker answers the events stream and nothing
+// else) delays neither the start gate nor the first route apply: the read comes after
+// the first resync.
+func TestBlockedFactsReadNeverDelaysTheStartGate(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 4)
+	var once sync.Once
+	g := newRecRig(t, func(r *recRig, c *ReconcilerConfig) {
+		c.Engine = NewEngine(EngineConfig{DB: r.st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Read: func(ctx context.Context) (dockerapi.HostFacts, error) {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return dockerapi.HostFacts{Version: "29.9.3", MemTotal: 1 << 30, NCPU: 2}, nil
+		}})
+	})
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	_, id := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.run()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the facts were never read")
+	}
+	// The reader is blocked: the gate is open and the state is loaded all the same.
+	// Well inside the 12 s bound of the read itself: the gate does not wait for it.
+	deadline := time.Now().Add(3 * time.Second)
+	for g.gates.Load() != 1 || !g.rec.synced.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("the start gate waited for the facts read")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if c, ok := g.routes.State().Get(id); !ok || c.State != StateRunning {
+		t.Errorf("the state map: %+v %v", c, ok)
+	}
+	select {
+	case <-g.rec.Synced():
+	default:
+		t.Error("the first resync had not finished")
+	}
+	once.Do(func() { close(release) })
+	g.waitUp()
 }
