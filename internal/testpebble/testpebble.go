@@ -87,17 +87,31 @@ func Images() (pebbleImg, chalImg string) {
 	return
 }
 
+// Required is true when the run must not skip a Pebble test (SD_PEBBLE_REQUIRED=1, set by
+// the pebble CI job): a missing image, binary or certificate directory then fails the
+// test instead of letting the job pass with nothing run.
+func Required() bool { return os.Getenv("SD_PEBBLE_REQUIRED") == "1" }
+
+// SkipOrFail skips the test, or fails it when Pebble is required.
+func SkipOrFail(t testing.TB, msg string) {
+	t.Helper()
+	if Required() {
+		t.Fatalf("required by SD_PEBBLE_REQUIRED=1, but: %s", msg)
+	}
+	t.Skip(msg)
+}
+
 func Need(t testing.TB) (pebbleBin, chalBin, certs string) {
 	t.Helper()
 	pebbleBin, chalBin, certs = os.Getenv("PEBBLE_BIN"), os.Getenv("CHALLTESTSRV_BIN"), os.Getenv("PEBBLE_CERTS")
 	if img, _ := Images(); img != "" {
 		if certs == "" {
-			t.Skip("Pebble images are set but PEBBLE_CERTS is not (the test root, pebble.minica.pem)")
+			SkipOrFail(t, "Pebble images are set but PEBBLE_CERTS is not (the test root, pebble.minica.pem)")
 		}
 		return
 	}
 	if pebbleBin == "" || chalBin == "" || certs == "" {
-		t.Skip("Pebble is not available: set PEBBLE_BIN, CHALLTESTSRV_BIN and PEBBLE_CERTS, or PEBBLE_IMAGE, CHALLTESTSRV_IMAGE and PEBBLE_CERTS (the pebble CI job does)")
+		SkipOrFail(t, "Pebble is not available: set PEBBLE_BIN, CHALLTESTSRV_BIN and PEBBLE_CERTS, or PEBBLE_IMAGE, CHALLTESTSRV_IMAGE and PEBBLE_CERTS (the pebble CI job does)")
 	}
 	return
 }

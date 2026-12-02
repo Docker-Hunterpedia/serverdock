@@ -105,7 +105,13 @@ type domainRoutes struct {
 	appliedPaused map[string]bool
 	appliedPanel  string // the panel domain of the last successfully loaded part
 	dropFailed    map[string]string
-	putFailed     map[string]string
+
+	// The panel domain's last answer from the agent (cert_status), so the sign-in refusal
+	// check does not ask on every request. Guarded by pmu, never by mu (setApplied calls
+	// invalidatePanel with mu held).
+	pmu       sync.Mutex
+	pcache    panelCache
+	putFailed map[string]string
 }
 
 // SetDomains turns the domain part on. It is called once, before the routes are used.
@@ -154,6 +160,9 @@ func (p domainPart) tlsKey() string {
 	b.WriteString("\n#")
 	if p.panel != nil {
 		b.WriteString(p.panel.Domain)
+		if p.panel.Paused {
+			b.WriteString("|paused")
+		}
 	}
 	b.WriteString("\n#")
 	if p.acme != nil {
@@ -205,11 +214,19 @@ func (p domainPart) autoNames() []string {
 			out = append(out, d.Host)
 		}
 	}
+	// The panel domain is budgeted like an app name (D10a): an automatic name with no
+	// certificate that is not paused already.
+	if p.panel != nil && p.panel.Domain != "" && !p.panel.Paused {
+		out = append(out, p.panel.Domain)
+	}
 	sort.Strings(out)
 	return out
 }
 
 func (p *domainPart) setPaused(name string) {
+	if p.panel != nil && p.panel.Domain == name {
+		p.panel.Paused = true
+	}
 	for i := range p.specs {
 		if p.specs[i].Host == name {
 			p.specs[i].Paused = true
@@ -323,9 +340,13 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 	}
 	keep := d.cfg.KeepIP != nil && d.cfg.KeepIP(ctx)
 	if panelDomain != "" || keep {
-		p.panel = &agentops.PanelSpec{Domain: panelDomain, KeepIP: keep}
-		if hasPanel && failureCode(prow.CertErrorCode) && !prow.ErrAt().IsZero() {
-			p.panel.FailedAt = prow.ErrAt().UTC().Format(time.RFC3339Nano) // seeds the agent's redirect rule only
+		p.panel = &agentops.PanelSpec{Domain: panelDomain, KeepIP: keep, Paused: hasPanel && prow.AcmePaused && prow.CertSource == domainstore.SourceACME}
+		if hasPanel {
+			// The last failure that stops the redirect, kept apart from the row's last error
+			// (a later rate limit must not erase it); seeds the agent's rule only.
+			if t, ferr := d.cfg.Store.PanelRedirectFailedAt(ctx); ferr == nil && !t.IsZero() {
+				p.panel.FailedAt = t.UTC().Format(time.RFC3339Nano)
+			}
 		}
 	}
 	return p, nil
@@ -367,6 +388,9 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	if err != nil {
 		return proxy.TLSPart{}, false, err
 	}
+	if p.panel != nil && r.dom.bootPaused[p.panel.Domain] {
+		p.panel.Paused = true // the budget failed: the panel name stays out of automation too, in memory only
+	}
 	for i := range p.specs {
 		if r.dom.bootPaused[p.specs[i].Host] { // the budget failed: certless names stay out of the base part, in memory only
 			p.specs[i].Paused = true
@@ -381,7 +405,7 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	}
 	keep := false
 	if p.panel != nil {
-		out.PanelDomain, keep = p.panel.Domain, p.panel.KeepIP
+		out.PanelDomain, keep, out.PanelPaused = p.panel.Domain, p.panel.KeepIP, p.panel.Paused
 		if t, err := time.Parse(time.RFC3339Nano, p.panel.FailedAt); err == nil {
 			out.PanelFailedAt = t
 		}
@@ -512,11 +536,18 @@ func (d *domainRoutes) setApplied(p domainPart) {
 			paused[s.Host] = true
 		}
 	}
-	d.applied, d.appliedPaused = names, paused
 	d.appliedPanel = ""
 	if p.panel != nil {
 		d.appliedPanel = p.panel.Domain
+		if p.panel.Domain != "" {
+			names[p.panel.Domain] = true
+			if p.panel.Paused {
+				paused[p.panel.Domain] = true
+			}
+		}
 	}
+	d.applied, d.appliedPaused = names, paused
+	d.invalidatePanel() // a load is what changes the verdict of the panel domain
 }
 
 // scheduleResume queues the single domains_resume job at the earliest paused_until.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
@@ -12,6 +13,21 @@ import (
 // service, always an automatic production certificate. A name is never edited: a new
 // name is a new row, the old one is deleted. acme_restart_log is keyed by name, so
 // neither step touches it.
+
+// MetaPanelRedirectFailedAt is the meta key of the panel domain's last failure that stops
+// the redirect (a cert_failed of kind unauthorized, dns or connection, D14). It is written
+// by RecordCertEvent, read by the control plane's rule and the agent's seed, and cleared by
+// a cert_obtained and by any change of the panel domain.
+const MetaPanelRedirectFailedAt = "panel_redirect_failed_at"
+
+// PanelRedirectFailedAt is that time, or the zero time.
+func (s *Store) PanelRedirectFailedAt(ctx context.Context) (time.Time, error) {
+	var v sql.NullString
+	if err := s.DB.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaPanelRedirectFailedAt).Scan(&v); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, err
+	}
+	return parseT(v.String), nil
+}
 
 // GetPanel returns the panel domain row, if there is one.
 func (s *Store) GetPanel(ctx context.Context) (Domain, bool, error) {
@@ -49,6 +65,10 @@ func (s *Store) SetPanelTx(ctx context.Context, tx *sql.Tx, raw string, panelHos
 			return Domain{}, false, err
 		}
 	}
+	// A new panel domain starts with no recorded failure.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, MetaPanelRedirectFailedAt); err != nil {
+		return Domain{}, false, err
+	}
 	stamp := s.stamp()
 	res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at)
 		VALUES (?, 'panel', NULL, 'acme', 0, ?, ?)`, n.ASCII, stamp, stamp)
@@ -73,5 +93,8 @@ func (s *Store) ClearPanelTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, MetaPanelRedirectFailedAt); err != nil {
+		return false, err
+	}
 	return n > 0, nil
 }

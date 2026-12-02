@@ -123,6 +123,9 @@ func (a *Applier) Start() error {
 	a.cur = a.base.TLS
 	a.attemptedHash = a.base.TLS.Hash()
 	a.rememberPanelLeaf() // before the first load: the manager answers with it
+	if a.base.TLS.ACME.Email == "" {
+		healEmptyDefaultAccounts(a.base.DataDir) // F1: an empty users/default folder would be read as the contact "default"
+	}
 	hasPart := !a.base.TLS.Empty() || a.base.TLS.ACME != (ACME{})
 	var err error
 	if verr := a.validatePart(a.base.TLS); verr != nil {
@@ -231,6 +234,12 @@ func (a *Applier) swapHosts(d Desired) {
 	}
 	t := newHostTable(ds, c.PanelDomain, d.KeepIP)
 	t.failedAt = d.PanelFailedAt
+	// What this process saw belongs to the panel domain it saw it for: another domain
+	// (either direction) starts clean.
+	if old := hosts.Load(); (old == nil && c.PanelDomain != "") || (old != nil && old.panelDomain != c.PanelDomain) {
+		panelObtained.Store(0)
+		panelFailed.Store(0)
+	}
 	hosts.Store(t)
 }
 
@@ -771,6 +780,9 @@ func mergePaused(committed TLSPart, paused map[string]bool) TLSPart {
 		return committed
 	}
 	out := committed
+	if committed.PanelDomain != "" && paused[committed.PanelDomain] {
+		out.PanelPaused = true
+	}
 	out.Domains = append([]Domain(nil), committed.Domains...)
 	for i := range out.Domains {
 		if paused[out.Domains[i].Host] {
@@ -782,6 +794,9 @@ func mergePaused(committed TLSPart, paused map[string]bool) TLSPart {
 
 func pausedSet(p TLSPart) map[string]bool {
 	var out map[string]bool
+	if p.PanelPaused && p.PanelDomain != "" {
+		out = map[string]bool{p.PanelDomain: true}
+	}
 	for _, d := range p.Domains {
 		if d.Paused {
 			if out == nil {

@@ -67,7 +67,7 @@ var rows = sync.OnceValue(func() map[string]row {
 		"acme_identifier_paused": {"▲ Let's Encrypt paused this name", "After many failed attempts, Let's Encrypt stopped accepting requests for <name> from this server's account. ServerDock won't retry on its own.",
 			"Fix the problem, then unpause the name at Let's Encrypt using the link from its message (shown as text): <portal>. Then press Try again now."},
 		"acme_contact_default": {"▲ Contact email problem", "Let's Encrypt rejected the account contact default. This can happen on a first start with several domains and no contact email.",
-			"Restart ServerDock, or set a contact email in Settings > HTTPS."},
+			"Set a contact email in Settings > HTTPS. A restart alone may not clear it."},
 		"acme_no_result": {"▲ No result yet", "Let's Encrypt hasn't finished after 15 minutes and ServerDock has no error to show.",
 			"Check DNS below. ServerDock keeps retrying automatically."},
 		"acme_rejected": {"▲ Let's Encrypt won't issue for this name", "<detail>",

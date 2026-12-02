@@ -152,7 +152,10 @@ func trustedForRedirects(t *hostTable) bool {
 	if !ok {
 		return false
 	}
-	basis := nb
+	// Let's Encrypt back-dates NotBefore by about an hour, and a name that has a certificate
+	// is never restarted, so no failure of this issuance series can come in the hour after
+	// NotBefore: the basis is NotBefore + that hour (plan 0006 Revision 10, review fixes).
+	basis := nb.Add(notBeforeSlack)
 	if o := panelObtained.Load(); o > basis.UnixNano() {
 		basis = time.Unix(0, o)
 	}
@@ -162,6 +165,9 @@ func trustedForRedirects(t *hostTable) bool {
 	}
 	return !failed.After(basis)
 }
+
+// notBeforeSlack is the back-dating Let's Encrypt applies to NotBefore.
+const notBeforeSlack = time.Hour
 
 // The newest certificate events this process saw for the panel domain (unix
 // nanoseconds, 0 = none). Written by noteRedirectEvent only.

@@ -66,6 +66,7 @@ func (h *handlers) domainPart(a ApplyArgs) (proxy.TLSPart, bool, error) {
 			}
 		}
 		p.PanelDomain, keepIP = a.Panel.Domain, a.Panel.KeepIP
+		p.PanelPaused = a.Panel.Paused && a.Panel.Domain != ""
 		if a.Panel.FailedAt != "" {
 			t, err := time.Parse(time.RFC3339Nano, a.Panel.FailedAt)
 			if err != nil {

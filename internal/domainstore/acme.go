@@ -288,7 +288,7 @@ func (s *Store) PauseEligible(ctx context.Context, present map[string]bool) ([]s
 	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		out = nil
 		rows, err := tx.QueryContext(ctx, `SELECT name, cert_fail_times, cert_error_code, cert_retry_after, cert_obtained_at, acme_le_paused
-			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0`)
+			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0 AND kind = 'app'`)
 		if err != nil {
 			return err
 		}
@@ -509,6 +509,9 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 			// A certificate resets the streak, the failures and the errors (D10a).
 			_, err := tx.ExecContext(ctx, `UPDATE domains SET cert_obtained_at = ?, cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL,
 				cert_retry_after = NULL, cert_fail_times = '[]', acme_pause_streak = 0, acme_le_paused = 0 WHERE name = ?`, fmtT(at), key)
+			if err == nil && kind == KindPanel {
+				_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, MetaPanelRedirectFailedAt)
+			}
 			return err
 		}
 		p := domains.ClassifyProblem(ev.ProblemType, ev.Detail)
@@ -541,6 +544,16 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 		}
 		// The panel domain is never paused (plan 0006 step 10, departure 1): no pause job
 		// is asked for it, only its error is recorded.
+		// The panel domain's redirect rule (D14) needs the last failure of kind unauthorized,
+		// dns or connection to survive a later error of another kind (a rate limit): it is
+		// kept apart from the row's last error, until a certificate is obtained or the
+		// panel domain changes.
+		if kind == KindPanel && (p.Code == domains.CodeUnauthorized || p.Code == domains.CodeDNS || p.Code == domains.CodeConnection) {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value
+				WHERE excluded.value > meta.value`, MetaPanelRedirectFailedAt, fmtT(at)); err != nil {
+				return err
+			}
+		}
 		if paused == 0 && kind != KindPanel {
 			rl := p.Code == domains.CodeRateLimited && p.RetryAfter.After(now)
 			out.WantPause = p.LEPaused || rl || len(recent(fails, now, FailureWindow)) >= FailureLimit
