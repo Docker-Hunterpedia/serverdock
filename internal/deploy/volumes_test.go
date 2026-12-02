@@ -507,3 +507,72 @@ func TestServiceOutCarriesTheDNSNameAndVolumes(t *testing.T) {
 		t.Errorf("list: %+v", list.Services)
 	}
 }
+
+// QM3b-11: for a service that has a bind mount, changing what runs in it (set_source, an
+// image change through update) needs a signed-in user with fresh two-factor
+// confirmation and denies every token; a service without a bind mount is unchanged.
+func TestImageChangesOfAServiceWithABindMountNeedFreshTwoFactor(t *testing.T) {
+	g := newVolRig(t)
+	open(t, g.r)
+	g.create("shop", "api", nil)
+	g.create("shop", "plain", nil)
+	if _, err := g.set("shop/api", bind("/srv/bind/a", "/a", true)); err != nil {
+		t.Fatal(err)
+	}
+	stale := actions.UserActor("1", actions.ScopeAdmin, g.clk.Now().Add(-time.Minute)) // the actions' own clock (a fixed one in this rig)
+	fresh := adminActor()
+	type call struct {
+		action string
+		in     m
+	}
+	calls := map[string]call{
+		"set_source":        {"services.set_source", m{"service": "shop/api", "image_ref": "ghcr.io/acme/api:1"}},
+		"update, a new tag": {"services.update", m{"service": "shop/api", "image_ref": "nginx:1.28"}},
+	}
+	for name, c := range calls {
+		for who, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "mcp": actions.MCPActor("1")} {
+			_, err := callAs[ServiceChangeOut](g.svcRig, a, c.action, c.in)
+			var de *actions.DeniedError
+			if !errors.Is(err, actions.ErrDenied) || (errors.As(err, &de) && de.Code == "mfa_required") {
+				t.Errorf("%s as %s: %v (a token cannot answer a two-factor prompt: the denial must not ask for one)", name, who, err)
+			}
+		}
+		_, err := callAs[ServiceChangeOut](g.svcRig, stale, c.action, c.in)
+		var de *actions.DeniedError
+		if !errors.As(err, &de) || de.Code != "mfa_required" {
+			t.Errorf("%s with a stale session: %v", name, err)
+		}
+		if got := g.get("shop/api"); got.ImageRef != "nginx:1.27" {
+			t.Errorf("%s: a refused call changed the image to %s", name, got.ImageRef)
+		}
+	}
+	// Fresh two-factor: both go through.
+	if _, err := callAs[ServiceChangeOut](g.svcRig, fresh, "services.update", m{"service": "shop/api", "image_ref": "nginx:1.28"}); err != nil {
+		t.Errorf("update with fresh two-factor: %v", err)
+	}
+	if _, err := callAs[ServiceChangeOut](g.svcRig, fresh, "services.set_source", m{"service": "shop/api", "image_ref": "ghcr.io/acme/api:1"}); err != nil {
+		t.Errorf("set_source with fresh two-factor: %v", err)
+	}
+	// Other changes to the same service (a health check, no new image) need nothing new.
+	if _, err := callAs[ServiceChangeOut](g.svcRig, writeTok, "services.update", m{"service": "shop/api", "strategy": "stop_first"}); err != nil {
+		t.Errorf("a write token changing the strategy: %v", err)
+	}
+	// A service with no bind mount: the same calls work for an admin token, as before.
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_source", m{"service": "shop/plain", "image_ref": "ghcr.io/acme/api:1"}); err != nil {
+		t.Errorf("set_source on a service with no bind mount: %v", err)
+	}
+	// Detaching the bind frees the service again.
+	if _, err := g.set("shop/api"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_source", m{"service": "shop/api", "image_ref": "ghcr.io/acme/other:1"}); err != nil {
+		t.Errorf("after the bind was detached: %v", err)
+	}
+	// A volume (not a bind) never triggers it.
+	if _, err := g.set("shop/plain", vol("data", "/data", false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_source", m{"service": "shop/plain", "image_ref": "ghcr.io/acme/third:1"}); err != nil {
+		t.Errorf("a named volume triggered the bind gate: %v", err)
+	}
+}

@@ -449,6 +449,13 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	if err := tokenRules(r.imageRef, r.publicPort, r.containerPort, f.envID); err != nil {
 		return DeployOut{}, err
 	}
+	// QM3b-11: a rollback to another repository is an image swap; for a service with a
+	// bind mount it needs fresh two-factor confirmation and no token.
+	if !policy.SameRepository(snap.ImageRef, r.imageRef) {
+		if err := d.bindGate(ctx, d.DB.R, c, r.id); err != nil {
+			return DeployOut{}, err
+		}
+	}
 	// The variables of the target must still exist (only the newest versions are kept).
 	envKept := func(ctx context.Context, q rowQuerier) error {
 		if snap.EnvVersionID == 0 {

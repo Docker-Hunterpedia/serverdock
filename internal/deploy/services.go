@@ -596,8 +596,8 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
-			return d.setSource(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
+			return d.setSource(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[PublicPortIn, ServiceChangeOut]{
@@ -1088,6 +1088,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 			if !policy.SameRepository(cur.imageRef, pull) {
 				return actions.InvalidInput("changing the image repository needs services.set_source")
 			}
+			if pull != cur.imageRef { // an image change (a new tag or digest): QM3b-11
+				if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
+					return err
+				}
+			}
 			image = pull
 		}
 		cport := cur.containerPort
@@ -1138,7 +1143,7 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
 }
 
-func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceChangeOut, error) {
+func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
 	pull, err := d.checkImage(in.ImageRef)
 	if err != nil {
 		return ServiceChangeOut{}, err
@@ -1147,6 +1152,9 @@ func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceCha
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
+			return err
+		}
+		if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
 			return err
 		}
 		id = cur.id

@@ -378,3 +378,32 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 	}
 	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
+
+// BindGateMessage is why an image change of a service with a bind mount is refused.
+const BindGateMessage = "this service has a bind mount, so changing what runs in it (the image's repository or registry, or a rollback to another repository) needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+
+// bindGate is QM3b-11 (plan 0005, accepted by the maintainer): for a service that has a
+// bind mount, an action that changes WHAT runs there (services.set_source, an image
+// change through services.update, and a services.rollback to a deploy of another
+// repository) needs a signed-in user with fresh two-factor confirmation and denies
+// every token and MCP client, because swapping the image is the easiest way to read the
+// host files the bind exposes. It is a check inside the action (the action's own flag
+// is fixed per action, and the same actions need none for a service without a bind).
+// A refusal is a denial the caller sees as such (403, or "mfa_required" so the
+// page asks for the code), and the action's intent and outcome rows record it.
+func (d *svcDeps) bindGate(ctx context.Context, q queryer, c actions.Call, service int64) error {
+	var n int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_volumes WHERE service_id = ? AND kind = 'bind' AND detached_at IS NULL`, service).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if c.Actor.Kind() != actions.KindUser {
+		return &actions.DeniedError{Reason: BindGateMessage}
+	}
+	if !c.Actor.MFAFreshUntil().After(d.Now()) {
+		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + BindGateMessage, Code: "mfa_required"}
+	}
+	return nil
+}

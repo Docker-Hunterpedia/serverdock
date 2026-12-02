@@ -1,10 +1,13 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -297,5 +300,42 @@ func TestRollbackRerunsTheOverlapCheck(t *testing.T) {
 	c.wait(out.Job)
 	if r := c.row(d); r.status != StatusSucceeded {
 		t.Fatalf("after the blocker went: %+v", r)
+	}
+}
+
+// QM3b-11 for a rollback: to a deploy of ANOTHER repository, a service with a bind mount
+// needs a signed-in user with fresh two-factor confirmation; a rollback within the same
+// repository is not affected.
+func TestRollbackToAnotherRepositoryOfAServiceWithABindMountNeedsFreshTwoFactor(t *testing.T) {
+	c := newMountRig(t)
+	c.addBind("/srv/bind/x", "/x", true)
+	other := snapWith(func(s *Snapshot) { s.ImageRef = "ghcr.io/acme/other:1"; s.ImageID = testImageID })
+	c.fixture(1, other, false)
+	c.fixture(2, snapWith(func(s *Snapshot) { s.ImageID = testImageID }), true) // nginx:1, live
+	same := snapWith(func(s *Snapshot) { s.ImageRef = "nginx:0.9"; s.ImageID = testImageID })
+	c.fixture(3, same, false)
+	in := m{"service": "p/web", "to": 1}
+	adminToken := actions.TokenActor("3", actions.ScopeAdmin)
+	_, err0 := c.invoke(adminToken, "services.rollback", in)
+	var de0 *actions.DeniedError
+	if !errors.Is(err0, actions.ErrDenied) || (errors.As(err0, &de0) && de0.Code == "mfa_required") {
+		t.Errorf("an admin token: %v (the denial must not ask for two-factor)", err0)
+	}
+	stale := c.adminSession("sess-stale", time.Now().Add(-time.Minute))
+	_, err := c.invoke(stale, "services.rollback", in)
+	var de *actions.DeniedError
+	if !errors.As(err, &de) || de.Code != "mfa_required" {
+		t.Errorf("a stale session: %v", err)
+	}
+	if n := c.rows(`SELECT COUNT(*) FROM jobs`); n != 0 {
+		t.Errorf("a refused rollback queued %d jobs", n)
+	}
+	fresh := c.adminSession("sess-fresh", time.Now().Add(time.Hour))
+	if _, err := c.invoke(fresh, "services.rollback", in); err != nil {
+		t.Errorf("fresh two-factor: %v", err)
+	}
+	// Within the repository (nginx:1 to nginx:0.9) a write token may still roll back.
+	if _, err := c.invoke(rigWrite, "services.rollback", m{"service": "p/web", "to": 3}); err != nil {
+		t.Errorf("a rollback within the repository: %v", err)
 	}
 }
