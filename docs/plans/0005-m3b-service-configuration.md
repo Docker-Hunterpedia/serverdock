@@ -766,7 +766,13 @@ CI: (filled in by the orchestrator)
 | **L**: flaky tests | Recorded in Revision 8's open questions, including `TestAResyncRequestMadeWhileTheStreamIsDownIsKept` (flaky at `2febe79` too). Nothing was skipped or loosened. |
 
 ### Results (local, Linux amd64, Docker 29.9.3, go1.27.0)
-RESULTS2_PLACEHOLDER
+At the head of the round (Docker 29.9.3, local `registry:2`, the test app image):
+- `gofmt -l`, `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags testhooks ./...`: clean.
+- `go test -race -tags testhooks -count=1 ./internal/deploy`: **ok** (148 s).
+- `go test -race -count=1 ./internal/policy ./internal/agentops ./cmd/serverdock ./internal/jobs ./internal/store ./internal/api ./internal/actions`: **all ok**.
+- `go test -race -tags integration -count=1 ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/...`: **ok, ok, ok** (54 s, 16 s, 302 s). `go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock`: **ok** (63 s; all four suites).
+- `make openapi` and `make web-types` run; `npm run check`, `npm run check:e2e` and `npm run build` pass (41.7 KB first load, 115.6 KB total gzip). The screenshots are stale again (OpenAPI changed): refresh them from the CI artifact.
+- **Mutations re-applied and failing the tests:** the `bindGate` dropped from `services.deploy`; the project lock taken at the delete's start (`TestSlowVolumeRemovalDoesNotBlockASiblingsDeploy` deadlocks and fails by timeout); the re-ensure made retryable; the real-path refusal dropped at save, at the check stage and in the agent; the socket's real directory not denied; `MarkUnknown` back; the own-network test of the range reset removed; the five-minute window moved.
 
 CI: (filled in by the orchestrator)
 
