@@ -5,14 +5,15 @@ package deploy
 // The lock-order checker (plan 0004 step 10) exists only in a testhooks build. In
 // the shipped build these are empty functions the compiler removes.
 
-// lockKind ranks the three locks of the deadlock rule: service lock, then
-// allocation lock, then route lock. They are only ever taken in that order.
+// lockKind ranks the four locks of the deadlock rule: project lock, then service
+// lock, then allocation lock, then route lock. They are only ever taken in that order.
 type lockKind int
 
 const (
-	lockService lockKind = 1
-	lockAlloc   lockKind = 2
-	lockRoute   lockKind = 3
+	lockProject lockKind = 1
+	lockService lockKind = 2
+	lockAlloc   lockKind = 3
+	lockRoute   lockKind = 4
 )
 
 func lockTaken(lockKind, any, int64)    {}

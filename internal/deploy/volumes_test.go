@@ -488,3 +488,22 @@ func TestOverlapSeesQueuedAndRunningDeploysAndKeptContainers(t *testing.T) {
 		t.Error("an unreadable recorded deploy did not refuse the save")
 	}
 }
+
+// services.get names the DNS name of a service (its service name) and lists its volumes;
+// services.list shows the same for each.
+func TestServiceOutCarriesTheDNSNameAndVolumes(t *testing.T) {
+	g := newVolRig(t)
+	open(t, g.r)
+	g.create("shop", "api", nil)
+	if _, err := g.set("shop/api", vol("data", "/data", true)); err != nil {
+		t.Fatal(err)
+	}
+	got := g.get("shop/api")
+	if got.DNSName != "api" || len(got.Volumes) != 1 || got.Volumes[0] != (VolumeOut{Kind: "volume", Name: "data", Target: "/data", ReadOnly: true}) {
+		t.Errorf("get: %+v", got)
+	}
+	list := must[ServicesOut](g.svcRig, "services.list", m{})
+	if len(list.Services) != 1 || list.Services[0].DNSName != "api" || len(list.Services[0].Volumes) != 1 {
+		t.Errorf("list: %+v", list.Services)
+	}
+}

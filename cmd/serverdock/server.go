@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -89,6 +90,9 @@ type serverConfig struct {
 	// mounts may come from (plan 0005, Policy: Bind mounts). None (the default)
 	// means bind mounts are off.
 	BindRoots []string
+	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
+	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
+	ProjectPool string
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -142,11 +146,17 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.AppSubnet, "app-subnet", "", "subnet of the app network, /24 to /20 (default: the first free /24 in 10.250.0.0/16). Used at first start only; it is never changed afterwards")
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
 	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
+	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
 	if fs.NArg() != 0 {
 		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	if c.ProjectPool != "" {
+		if _, err := deploy.ParseProjectPool(c.ProjectPool); err != nil {
+			return c, fmt.Errorf("--project-pool %q: %w", c.ProjectPool, err)
+		}
 	}
 	for _, r := range bindRoots {
 		if r == "" || r[0] != '/' {
@@ -529,7 +539,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
 		DB: st, Routes: routes, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
 	// The one-time system invoker belongs to the deploy runner: it runs each job as
 	// the actor that queued it (never as the system).
@@ -537,17 +547,30 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	locks := &deploy.ServiceLocks{}
+	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
+	// the runner ensures it and joins each container to it at create, and the resync
+	// removes a network whose project is gone. The runner and the reconciler share the
+	// one project lock.
+	pool := netip.Prefix{}
+	if cfg.ProjectPool != "" {
+		if pool, err = deploy.ParseProjectPool(cfg.ProjectPool); err != nil {
+			return fmt.Errorf("--project-pool: %w", err)
+		}
+	}
+	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log})
+	projectLocks := &deploy.ProjectLocks{}
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
 	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
-		ServiceSecrets: secrets.ForService, Box: box, Log: log})
+		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
 		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
 		DeleteSignal: sched.DeleteSignal, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
-		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box})
+		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
+		Projects: projects, ProjectLocks: projectLocks, Binds: binds})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
 	srv := api.New(api.Config{

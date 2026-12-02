@@ -283,6 +283,8 @@ func validInput(name string) string {
 		return `{"service":"p/x","image_ref":"nginx"}`
 	case "services.set_public_port":
 		return `{"service":"p/x","public_port":9000}`
+	case "services.set_volumes":
+		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	}
 	return `{}`
 }

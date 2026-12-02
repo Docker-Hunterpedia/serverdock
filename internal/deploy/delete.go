@@ -205,6 +205,24 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 		return RunDeleteOut{}, errors.New("the job has no service")
 	}
 	out := RunDeleteOut{Service: p.Target}
+	// The project's lock comes first, exclusive (lock order: project, service, allocator,
+	// route): while it is held no deploy of the project is between its network ensure and
+	// its container create, so the network is never removed under one. The project of a
+	// service never changes; a service that is already gone (a delete run again) has no
+	// project to lock, and its network is left to the resync rule.
+	var project int64
+	if r.cfg.Projects != nil {
+		if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, p.Service).Scan(&project); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, errors.New("the service could not be read")
+		}
+		if project != 0 {
+			unlockP, err := r.cfg.ProjectLocks.Lock(ctx, project)
+			if err != nil {
+				return out, context.Cause(ctx)
+			}
+			defer unlockP()
+		}
+	}
 	unlock, err := r.cfg.Locks.Lock(ctx, p.Service)
 	if err != nil {
 		return out, context.Cause(ctx)
@@ -314,8 +332,14 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 	// 3. The rows, as the mutate of ApplyRoutes: the route entry goes with them. Not a
 	// retry of other services' failed ports (a failed port is not this delete's).
 	if exists {
+		seam("delete:before_rows")
 		dctx, dcancel := step(SwitchBound + ApplyBound)
-		err = r.cfg.Routes.DeleteRoutes(dctx, p.Service, func() error { return r.deleteRows(dctx, p.Service) })
+		var projectGone bool
+		err = r.cfg.Routes.DeleteRoutes(dctx, p.Service, func() error {
+			var derr error
+			projectGone, derr = r.deleteRows(dctx, p.Service)
+			return derr
+		})
 		dcancel()
 		var me *MutateError
 		switch {
@@ -326,6 +350,13 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 			// Deleted, and the route already showed only a static page; the proxy did
 			// not confirm the final list (Routes is marked stale: services.get says so).
 			r.cfg.Log.Warn("the proxy did not confirm the routes after a service delete", "service", p.Service, "err", err.Error())
+		}
+		// The project's row went with its last service (decided in the same transaction as
+		// the delete): its network goes now, after the commit, with the project's exclusive
+		// lock still held.
+		if projectGone && r.cfg.Projects != nil {
+			seam("delete:before_network_remove")
+			r.removeProjectNetwork(ctx, project)
 		}
 	}
 	r.cfg.Tracker.State().ClearDeleteFailed(p.Service)
@@ -340,9 +371,12 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 }
 
 // deleteRows deletes the service (its deploys and stages go with it) and, when it
-// was the last one, its project. One transaction.
-func (r *Runner) deleteRows(ctx context.Context, service int64) error {
-	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+// was the last one, its project. One transaction. It reports whether the project row
+// was deleted, decided inside that transaction: a service created in the same project
+// meanwhile keeps the row, and then the network stays.
+func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone bool, err error) {
+	err = r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		projectGone = false
 		var project int64
 		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&project); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -353,9 +387,36 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
-		return err
+		res, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		projectGone = n == 1
+		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+	return projectGone, nil
+}
+
+// removeProjectNetwork removes the network of a project whose row was just deleted,
+// never forced. The caller holds the project's exclusive lock, so a not_found counts
+// as done. A network that cannot be removed (a container of the project still exists
+// in some state, or an endpoint of something else is connected) is left in place and
+// logged: it is not this delete's failure, and the resync rule tries again when its
+// owner is gone.
+func (r *Runner) removeProjectNetwork(ctx context.Context, project int64) {
+	rctx, cancel := context.WithTimeout(ctx, RemoveBound)
+	defer cancel()
+	err := r.cfg.Projects.Remove(rctx, project)
+	switch {
+	case err == nil, agentops.IsCode(err, agent.CodeNotFound):
+		r.cfg.Log.Info("a project's network was removed with its last service", "project", project)
+	default:
+		r.cfg.Log.Warn("a project's network was left in place after its last service was deleted", "project", project, "err", agent.CleanText(err.Error(), 200))
+	}
 }
 
 // setAttention records needs_attention on a service, best effort.

@@ -91,6 +91,14 @@ type RunnerConfig struct {
 	// Registries, if set, checks each pull's registry addresses and builds its
 	// credential header (*RegistryResolver). Nil keeps the M3a behaviour.
 	Registries PullAuther
+	// Projects, if set, gives every project its own internal network (plan 0005 step 9): the
+	// check stage ensures it and the container joins it at create with its service name
+	// as the alias. Nil keeps the M3a behaviour (only the app network).
+	Projects *ProjectNets
+	// ProjectLocks is the per-project lock (see locks.go): a deploy holds it shared until
+	// its container is created, a delete and reconciler.remove_network hold it exclusively.
+	// It must be the one the Reconciler is given. Nil means the Runner makes its own.
+	ProjectLocks *ProjectLocks
 	// Binds are the bind rules (*policy.BindRules): the control plane's second check of
 	// the snapshot's bind sources. Nil, or no bind root, means bind mounts are off and
 	// a deploy that records one fails with the reason.
@@ -164,6 +172,9 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	// M3a behaviour) keeps the nil hooks.
 	if cfg.Box != nil && (cfg.Secrets == nil || cfg.ServiceSecrets == nil || cfg.Registries == nil) {
 		panic("deploy: NewRunner with a Box needs Secrets, ServiceSecrets and Registries")
+	}
+	if cfg.ProjectLocks == nil {
+		cfg.ProjectLocks = &ProjectLocks{}
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)

@@ -235,7 +235,42 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 		}
 		p.finish(id)
 	}
+	rc.removeOrphanNetworks(ctx)
 	return true, nil
+}
+
+// removeOrphanNetworks is the resync rule for project networks (plan 0005 step 9): a
+// network with this install's label whose project has no row is removed, without force,
+// through reconciler.remove_network, under that project's lock taken with TryLock (a
+// project a deploy or a delete is using is skipped; the next resync looks again). The
+// networks are listed BEFORE the project rows are read, so a project created during the
+// pass is never an orphan, and if the rows cannot be read the rule is skipped.
+func (rc *Reconciler) removeOrphanNetworks(ctx context.Context) {
+	if rc.cfg.Projects == nil {
+		return
+	}
+	orphans, err := rc.cfg.Projects.OrphanNetworks(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			rc.cfg.Log.Warn("project networks could not be checked for orphans; the rule is skipped", "err", agent.CleanText(err.Error(), 200))
+		}
+		return
+	}
+	for _, project := range orphans {
+		if ctx.Err() != nil {
+			return
+		}
+		unlock, ok := rc.cfg.ProjectLocks.TryLock(project)
+		if !ok {
+			rc.cfg.Log.Debug("a deploy or a delete is using the project's lock; its orphan network is left for the next resync", "project", project)
+			continue
+		}
+		raw, _ := json.Marshal(RemoveNetworkIn{Project: project})
+		if _, err := rc.cfg.Act.Invoke(ctx, ActionRemoveNetwork, raw, actions.Options{}); err != nil {
+			rc.cfg.Log.Warn("an orphan project network could not be removed; the next resync tries again", "project", project, "err", agent.CleanText(err.Error(), 200))
+		}
+		unlock()
+	}
 }
 
 // serviceResync is the resync of one service after a job for it finished. The lock is

@@ -90,6 +90,16 @@ type fakeOps struct {
 	volEnsureFn  func(name string) error
 	volRemoveFn  func(name string) error
 	volRemoveSeq []string // the volume_remove calls, in order
+
+	// Project networks (plan 0005 step 9): pnets are the ones that exist (name -> subnet).
+	// A create that joins a project network that is not in it answers the agent's
+	// "the project network does not exist".
+	pnets          map[string]string
+	pnetEnsureFn   func(name, subnet string, project int64) error
+	pnetRemoveFn   func(name string) error
+	pnetEnsureSeq  []string // "<name> <subnet>" of each project_network_ensure
+	pnetRemoveSeq  []string // the network_remove calls, in order
+	pnetOrderCalls []string // every project_network_ensure and network_remove and create, in order (the lock tests read it)
 }
 
 func newFakeOps() *fakeOps {
@@ -172,6 +182,16 @@ func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockera
 		return agentops.CreateResult{}, &agent.OpError{Code: agent.CodeNotFound, Msg: agentops.MsgNetworkMissing}
 	}
 	f.mu.Lock()
+	f.pnetOrderCalls = append(f.pnetOrderCalls, "create")
+	for k := range spec.NetworkingConfig.EndpointsConfig {
+		if k == spec.HostConfig.NetworkMode {
+			continue
+		}
+		if _, ok := f.pnets[k]; !ok {
+			f.mu.Unlock()
+			return agentops.CreateResult{}, &agent.OpError{Code: agent.CodeNotFound, Msg: agentops.MsgProjectNetworkMissing}
+		}
+	}
 	f.labelsSeen = append(f.labelsSeen, spec.Labels)
 	f.specs = append(f.specs, spec)
 	f.mu.Unlock()
@@ -421,6 +441,67 @@ func (f *fakeOps) VolumeRemove(ctx context.Context, name string, service int64) 
 		return &agent.OpError{Code: agent.CodeConflict, Msg: "volume is in use"}
 	}
 	delete(f.vols, name)
+	return nil
+}
+
+// ProjectNetworkEnsure is project_network_ensure: the network exists afterwards (with the
+// subnet asked for) unless a hook says no.
+func (f *fakeOps) ProjectNetworkEnsure(ctx context.Context, name, subnet string, project int64) (agentops.ProjectNetworkResult, error) {
+	f.rec(ctx, "project_network_ensure", name)
+	if err := dead(ctx); err != nil {
+		return agentops.ProjectNetworkResult{}, err
+	}
+	f.mu.Lock()
+	fn := f.pnetEnsureFn
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(name, subnet, project); err != nil {
+			return agentops.ProjectNetworkResult{}, err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pnets == nil {
+		f.pnets = map[string]string{}
+	}
+	f.pnets[name] = subnet
+	f.pnetEnsureSeq = append(f.pnetEnsureSeq, name+" "+subnet)
+	f.pnetOrderCalls = append(f.pnetOrderCalls, "ensure")
+	return agentops.ProjectNetworkResult{ID: "net-" + name}, nil
+}
+
+// NetworkRemove is network_remove: not found when the network does not exist, a conflict
+// while any container of the project exists (in any state), as the real agent does.
+func (f *fakeOps) NetworkRemove(ctx context.Context, name string) error {
+	f.rec(ctx, "network_remove", name)
+	if err := dead(ctx); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	fn := f.pnetRemoveFn
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(name); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pnetRemoveSeq = append(f.pnetRemoveSeq, name)
+	f.pnetOrderCalls = append(f.pnetOrderCalls, "remove")
+	subnet, ok := f.pnets[name]
+	_ = subnet
+	if !ok {
+		return &agent.OpError{Code: agent.CodeNotFound, Msg: "no such network"}
+	}
+	if project, pok := policy.ParseProjectNetworkName(instance, name); pok {
+		for _, c := range f.cs {
+			if c.labels[agentops.LabelProject] == strconv.FormatInt(project, 10) {
+				return &agent.OpError{Code: agent.CodeConflict, Msg: "the project still has containers; its network is kept"}
+			}
+		}
+	}
+	delete(f.pnets, name)
 	return nil
 }
 

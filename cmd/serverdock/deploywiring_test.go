@@ -919,3 +919,38 @@ func TestServerRedactsAndChecksRegistriesInARealDeploy(t *testing.T) {
 		t.Errorf("the private registry: %q %q (%d pulls)", code, reason, fe.pulls.Load())
 	}
 }
+
+// --project-pool is validated at start (a /16 to /25 in private space); the default is
+// empty (the first free /25 of 10.250.0.0/16).
+func TestProjectPoolFlagIsValidated(t *testing.T) {
+	c, err := parseServerFlags([]string{"--project-pool", "10.99.0.0/16"}, io.Discard)
+	if err != nil || c.ProjectPool != "10.99.0.0/16" {
+		t.Fatalf("%q %v", c.ProjectPool, err)
+	}
+	if c, err = parseServerFlags(nil, io.Discard); err != nil || c.ProjectPool != "" {
+		t.Errorf("default: %q %v", c.ProjectPool, err)
+	}
+	for _, bad := range []string{"10.99.0.0/8", "10.99.0.0/26", "8.8.0.0/16", "nonsense", "10.99.0.1/16"} {
+		if _, err := parseServerFlags([]string{"--project-pool", bad}, io.Discard); err == nil {
+			t.Errorf("--project-pool %q accepted", bad)
+		}
+	}
+}
+
+// The server registers the orphan-network action for the reconciler only: it is in the
+// registry (the system invoker runs it), console-only, listed with its reason, and REST
+// has no route for it.
+func TestServerRegistersTheOrphanNetworkActionForTheSystemOnly(t *testing.T) {
+	sock, _ := startFakeEngine(t, `[]`)
+	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t), DockerSocket: sock})
+	defer stop()
+	info, ok := addrs.reg.Lookup(deploy.ActionRemoveNetwork)
+	if !ok || !info.ConsoleOnly || info.System == "" || info.Risk != actions.RiskDestructive {
+		t.Fatalf("%+v %v", info, ok)
+	}
+	for _, a := range []actions.Actor{actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), actions.TokenActor("1", actions.ScopeAdmin), actions.MCPActor("1")} {
+		if _, err := addrs.reg.Invoke(context.Background(), a, deploy.ActionRemoveNetwork, []byte(`{"project":5}`), actions.Options{Confirm: "project:5"}); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%v: %v", a, err)
+		}
+	}
+}

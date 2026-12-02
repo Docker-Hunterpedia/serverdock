@@ -124,3 +124,51 @@ func (rn *run) ensureVolume(ctx context.Context, short, docker string) *failure 
 	}
 	return &failure{code: CodeDocker, msg: "Docker could not prepare the volume " + short + ": " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 }
+
+// ensureProjectNetwork gives the project its /25 (first use) and makes sure its
+// network exists (plan 0005 step 9). A refusal that concerns this project's network
+// fails only this project's deploys; Docker not answering is retried. The caller
+// holds the shared project lock.
+func (rn *run) ensureProjectNetwork(ctx context.Context) *failure {
+	pn := rn.r.cfg.Projects
+	if pn == nil {
+		return nil
+	}
+	_, err := pn.Ensure(ctx, rn.svc.projectID)
+	rn.op(ctx, err)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return rn.ctxFailure(ctx)
+	}
+	return rn.projectNetFailure(err)
+}
+
+func (rn *run) projectNetFailure(err error) *failure {
+	var de *Error
+	if errors.As(err, &de) {
+		switch de.Code {
+		case CodeDocker:
+			return &failure{code: CodeDocker, msg: agent.CleanText(de.Msg, 400), retry: rn.canRetry()}
+		case CodeProjectNet:
+			return &failure{code: CodeNetwork, msg: agent.CleanText(de.Msg, 400)}
+		}
+	}
+	var oe *agent.OpError
+	if errors.As(err, &oe) {
+		switch oe.Code {
+		case agent.CodeConflict, agent.CodeRefusedUnowned, agent.CodePolicy, agent.CodeInvalid:
+			return &failure{code: CodeNetwork, msg: "the project's network can't be used: " + rn.opText(err, "refused") +
+				". Deploys of this project are refused until it is fixed; running apps are not affected"}
+		}
+	}
+	if isDockerTrouble(err) {
+		return &failure{code: CodeDocker, msg: "the project's network could not be prepared: " + rn.opText(err, "Docker did not answer"), retry: rn.canRetry()}
+	}
+	var ae *agent.OpError
+	if !errors.As(err, &ae) {
+		return rn.dbFailure(context.Background(), err)
+	}
+	return &failure{code: CodeDocker, msg: "the project's network could not be prepared: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
+}

@@ -187,6 +187,17 @@ type run struct {
 	rdLoaded     bool
 	rdFailed     bool
 	create       agentops.CreateArgs
+
+	// unlockProject releases the shared project lock (nil: not held, or already released).
+	unlockProject func()
+}
+
+// releaseProject lets go of the shared project lock; calling it again does nothing.
+func (rn *run) releaseProject() {
+	if rn.unlockProject != nil {
+		rn.unlockProject()
+		rn.unlockProject = nil
+	}
 }
 
 func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (out RunDeployOut, err error) {
@@ -203,6 +214,18 @@ func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (ou
 	rn := &run{r: r, job: j, attempt: j.Attempt, jobCtx: ctx}
 	if err := rn.load(ctx); err != nil {
 		return RunDeployOut{}, err
+	}
+	// The project's lock comes first (lock order: project, service, allocator, route),
+	// shared: it is held until this deploy's container is created, so the project's
+	// network that the check stage ensures and the create joins is never removed in
+	// between (a service delete and reconciler.remove_network take it exclusively).
+	if r.cfg.Projects != nil {
+		u, err := r.cfg.ProjectLocks.RLock(ctx, rn.svc.projectID)
+		if err != nil {
+			return RunDeployOut{}, rn.finish(rn.ctxFailure(ctx))
+		}
+		rn.unlockProject = u
+		defer rn.releaseProject()
 	}
 	unlock, err := r.cfg.Locks.Lock(ctx, rn.svc.id)
 	if err != nil {
@@ -762,6 +785,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	if f := rn.networkReady(ctx); f != nil {
 		return f
 	}
+	if f := rn.ensureProjectNetwork(ctx); f != nil {
+		return f
+	}
 	info, err := rn.r.cfg.Ops.ImageInspect(ctx, rn.imageID, true)
 	rn.op(ctx, err)
 	if err != nil {
@@ -808,7 +834,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
 		DeployID: rn.deploy, Attempt: rn.attempt, ImageID: rn.imageID, IP: rn.ip, ContainerPort: rn.snap.ContainerPort,
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
-		Instance: rn.r.cfg.Instance, Env: env, Mounts: mounts,
+		Instance: rn.r.cfg.Instance, Env: env, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 	})
 	if err != nil {
@@ -930,6 +956,7 @@ func (rn *run) start(ctx context.Context) *failure {
 	ops := rn.r.cfg.Ops
 	var res agentops.CreateResult
 	var err error
+	projectTried := false
 	for try := 0; ; try++ {
 		rn.createSent = true
 		res, err = ops.ContainerCreate(ctx, rn.create.Name, rn.create.Spec, rn.create.IP, rn.create.ImageID)
@@ -943,8 +970,21 @@ func (rn *run) start(ctx context.Context) *failure {
 				continue
 			}
 		}
+		// The agent inspected the project network and it is gone (a prune, or someone
+		// removed it since the check stage): ensure it again, once, and create once more.
+		// The shared project lock is still held, so ServerDock itself did not remove it.
+		if agentops.IsProjectNetworkMissing(err) && rn.r.cfg.Projects != nil && !projectTried && ctx.Err() == nil {
+			projectTried = true
+			if f := rn.ensureProjectNetwork(ctx); f != nil {
+				return f
+			}
+			continue
+		}
 		return rn.createFailure(ctx, err)
 	}
+	// The container exists: from here a network that is removed would be refused by the
+	// agent (a project's network is never removed while one of its containers exists).
+	rn.releaseProject()
 	rn.cid = res.ID
 	if err := ops.ContainerStart(ctx, rn.cid); err != nil {
 		rn.op(ctx, err)
