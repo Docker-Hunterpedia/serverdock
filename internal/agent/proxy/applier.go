@@ -631,9 +631,14 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			// The restore never waits for a later apply: the load calls take no context,
-			// so skipping it saves nothing, and "a route-table apply never loads" stays
-			// literally true.
+			// The restore never waits for a later apply, so "a route-table apply never loads"
+			// stays literally true. The restore takes no context and is bounded by Caddy's
+			// grace period (10 s), so shutdown can wait up to about 10 s longer. A failed
+			// domain-part failure is recorded as the fallback path records it, so the next
+			// apply of the same state loads nothing.
+			if cfgFail != nil {
+				a.attemptedHash, a.tlsFailed, a.cfgErr = h, true, cfgFail
+			}
 			a.restoreIfDue(ctx)
 			return Result{Loads: a.loads}, err
 		}
