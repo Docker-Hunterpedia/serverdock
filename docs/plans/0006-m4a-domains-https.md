@@ -1,6 +1,6 @@
 # Plan 0006 — Phase 1 M4a: domains and automatic HTTPS
 
-**Status:** **APPROVED (2026-12-02). Steps 12 and 13 (the UI) are implemented in [Revision 11](#revision-11-steps-12-and-13-implemented) (CI results and reviews pending; step 14 is next). Step 1 gate passed; the steps 10 and 11 review fixes are in [Revision 10, review fixes](#revision-10-review-fixes); ADR 0004 addendum B accepted. Steps 10 (panel domain) and 11 (Pebble integration suite) are implemented in [Revision 10](#revision-10-steps-10-and-11-implemented) (CI results and reviews pending; step 12, the first UI step, is next). Steps 8 and 9 are implemented in [Revision 9](#revision-9-steps-8-and-9-implemented) (CI results and reviews pending; step 10 is next). Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
+**Status:** **APPROVED (2026-12-02). Step 14 (record and close) is in [Revision 12](#revision-12-step-14-record-and-close): M4a is implemented, not merged and not ready to release (the manual real-domain check is BLOCKED; release numbers and CI are open). Steps 12 and 13 (the UI) are implemented in [Revision 11](#revision-11-steps-12-and-13-implemented) (CI results and reviews pending; step 14 is next). Step 1 gate passed; the steps 10 and 11 review fixes are in [Revision 10, review fixes](#revision-10-review-fixes); ADR 0004 addendum B accepted. Steps 10 (panel domain) and 11 (Pebble integration suite) are implemented in [Revision 10](#revision-10-steps-10-and-11-implemented) (CI results and reviews pending; step 12, the first UI step, is next). Steps 8 and 9 are implemented in [Revision 9](#revision-9-steps-8-and-9-implemented) (CI results and reviews pending; step 10 is next). Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
 
 **Author:** planner (AI) · **Date:** 2026-12-01, revised on 2026-12-01 (three times) and 2026-12-02 (Revisions 4 and 5)
 
@@ -1197,6 +1197,350 @@ Run on 2026-12-02 against Caddy v2.11.9, certmagic v0.25.6 and Pebble v2.10.1 (b
    - **D19 and step 8**: lock files are 0644 in a 0700 directory (V13).
    - **Entry gate item 4 and step 1**: the findings are Revision 4, not Revision 3 (only these two references were edited).
 4. The step 11 and 4 test lists gain: the subscription `-race` test (E1), the placeholder and brace refusals (E2), the generator refusal (E3).
+
+## Revision 12 (step 14 record and close)
+
+2026-12-02. Step 14 ("Record and close") on branch `m4a-close`, created from local `m4a` at `dd0012b`. **No plan decision changed.** This revision does not include the UI branch's re-review fixes (Revision 11, `m4a-ui`); it touches no file under `web/` or `.github/`. M4a is **implemented and not merged** (PR #35); it is not "built" until it merges, and **it is not ready to release** (see "Still open").
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `ba6c175` | the paused-identifier fixture and its tests, the `SD_PEBBLE_LAG_NAMES` test parameter, the `tlsgen.go` and `problem.go` comments |
+| `249b8eb` | `docs/security.md` (Draft 6), `docs/architecture.md`, ADR 0004 status, plan 0002, roadmap, research 05, the M4a screen-reader checklist, CHANGELOG |
+| `838f149` | the site: M3b done, the features page, `home.spec.ts` |
+| (this commit) | Plan 0006 Revision 12 and the Status line |
+
+### What was done
+
+| Step 14 item | Where | Done |
+|---|---|---|
+| `docs/security.md` | header (Draft 6), trust-boundary rows for `:80` and `:443`, row 93, the A2 row, rule 12, G5 and G15, a new "M4a surface" section, "Added by M4a" accepted risks, the unattended list, a new "M4a close-out status" | Row 93 is **Built** with its tests; rule 12 is rewritten per D1 (explicit names, global deny; the old "gated by our DB" wording is retired); G15 is **closed** and G5's M4 part is **built**, both with test names; the accepted risks are below; the unattended list now holds `domains.record_cert_event`, `domains.pause_acme`, `domains.resume_acme` and `panel.record_keep_ip_flag` (all four are system-only mutates, so the destructive count stays three; `TestEveryUnattendedDestructiveActionIsListedInTheThreatModel` still passes) |
+| Accepted risks (every "accepted risk" and "for step 14" note in this plan) | `docs/security.md` "Added by M4a" | secure_delete and the write-ahead log (Revision 6 review fixes, item 7); the SNI white-space matcher gap; a paused panel domain (availability); routes not read by the on-link checks (Revision 9 review fixes, item 2; the brief said Revision 6, it is Revision 9); **I1** (Revision 10 review fixes, item 16); the ~10 ms window of the previous config (Revision 10 review fixes, item 19, worded as the brief gave it); the restart budget committed before a load and "Try again now" refused up to 70 minutes; production tried straight after a staging success (outside the hard bound, 8 in an hour); trusted names restarted by every load and no minimum interval between loads; E4 `mailto:default`; best-effort events; an expired upload served; an Origin certificate does not hide the origin; Cloudflare addresses as client IPs; the plain-HTTP "being set up" page; no view of a cloud firewall; an IP session keeps read access; `DATA/caddy` unsealed and stored certificates of removed names; a restore without `DATA/caddy`; the diagnostics' resolver limits. **Superseded, written as such:** "the old managed certificate may be served for a moment" (Revision 7 review fixes, item 16) and "the panel domain is exempt from the budget" (reversed by Revision 10 review fixes, item 2) |
+| ADR 0004 addendum B status | `docs/decisions/0004-embedded-caddy.md` | It was already accepted; an "Implementation status" paragraph records what the build confirmed and the three things it added (the catch-all policy, the restore load, the upload-wins policy) and the 10 ms window |
+| `docs/architecture.md` | the Proxy row (the "on-demand" wording), the control-socket section, new "Domains and HTTPS (M4a)" with "The proxy shape", "What reloads the proxy" (the invariant and the table), "Storage and backup" and "Caddy upgrade checklist"; the scheduler row and the SPA timers in Background work | The four checklist items are as the plan lists them: the provisioning order with the subscription `-race` test (`TestEventSubscribedOnceDeliveredOnce`); the catch-all policy with `TestALeftoverManagedNameIsNeverRenewedOrSentToACA`; whether the restore load is still needed; `TestLagAtFiftyFailingNames` when certmagic's limiter changes |
+| The `disable_storage_clean` comment | `internal/agent/proxy/tlsgen.go` (comment only) | **The comment is in `tlsgen.go`, not `proxy.go`** (it moved when step 4 split the tls app out). The old "manages no certificates" reasoning is gone; it says why storage is kept on purpose |
+| Plan 0002, the roadmap, research 05, the screen-reader checklist, the `SD_FQDN` release note | `docs/plans/0002-phase-1-mvp-solo.md`, `docs/roadmap.md`, `docs/research/05-phase0-measurements.md`, `docs/accessibility/m4a-screen-reader-checklist.md` (new), `CHANGELOG.md` | The `SD_FQDN` note is the first bullet of a new "Upgrade notes (M4a)" with the other user-visible changes. The checklist is new (the M3a file is for M3a) and its result is PENDING |
+| M3b done flip | `site/src/data/status.json`, `docs/roadmap.md`, plan 0002, `site/src/pages/features/index.astro`, `site/e2e/home.spec.ts` | M3b is "done"; the roadmap says "built in M3b" and "merged by PR #15"; the M3b boxes that are fully M3b's are ticked; M4a stays "next" and is worded "implemented in M4a (PR #35, merge pending)", never "built in M4a". The features page says private images work with saved registry credentials stored encrypted and that Docker Hub private images are not verified with real credentials; the M3b "Planned" line moved into "Works today" as a "Service settings" paragraph; `Works today (M1 to M3b)` and "What's next" starts with M4a |
+| Page weight | `site/budgets.json` | `/docs/security/` was measured with `node site/scripts/page-weight.mjs site/dist` after `npm run build`. **The first measurement with the full text was 80,173 B gzip, over the 79,000 B exception.** The text was then cut (test-name lists shortened, the unattended and accepted-risk text condensed, the later-plan hand-offs left to this plan) until it fits, and nothing the step requires was dropped. **Now 78,311 B: 689 B under the exception, so the page is at its ceiling.** `html_kb` is unchanged (not raised), and `site/budgets.json` is not edited (its reason text still quotes the M3b measurement of 68,366 B). **No more text can be added to `docs/security.md` without a split**; the roadmap item "Split the public /docs/security/ page before M5" is now urgent, and `footprint` should sign off on the headroom. `/docs/architecture/` is 33.4 KB (no named budget, inside the default) |
+| The Let's Encrypt sample | `internal/domains/testdata/paused_identifier.txt` and `paused_identifier_staging.txt` | See "The paused-identifier sample" |
+| The 200-name lag | `cmd/serverdock/pebble_proc_test.go` (a test parameter) | See "The 200-name lag" |
+| Upstream reports | this revision | Three drafts below; **nothing was posted** |
+| The manual real-domain check | this revision | **BLOCKED**, checklist below |
+| Squash-merge message | this revision | Below |
+
+### The paused-identifier sample
+
+**Result: a citable sample was found and the allowlist host is confirmed for production. Staging uses another host, which is not on the allowlist.** Retrieved 2026-12-02.
+
+- **Boulder** (`letsencrypt/boulder`, `main` at `9459cb5d6f37a296c13ccc5e778ebdcfe49699d3` by `git ls-remote`; `probs/probs.go`, `wfe2/wfe.go` and `unpause/unpause.go` were fetched from that commit and compared with the first fetch: identical): the problem type is `rateLimited` (HTTP 429), the detail is "Your account is temporarily prevented from requesting certificates for %s and possibly others. Please visit: %s%s?jwt=%s" with the names joined by ", ", and the path is `/sfe/v1/unpause`. The host is Boulder's configuration, not its source.
+- **Real error texts in the Let's Encrypt community forum** (user-pasted logs, so not our own capture): production `https://portal.letsencrypt.org/sfe/v1/unpause?jwt=...` in topics 252008 (certbot, 2026-10-09), 245721, 245487, 242105 (from a capture of the HTTP 429) and 235381; the type with the first sentence on production in topic 244505 (lego, 2026-01-12); several names in one message in topic 252369; **staging** `https://portal-staging.letsencrypt.org/sfe/v1/unpause?jwt=...` with the full line and the type in topic 243245 (2025-11-22). Let's Encrypt's own description is at `https://letsencrypt.org/docs/rate-limits/` ("an error containing a link to our Self-Service Portal"; it does not print the host).
+- **What changed:** `paused_identifier.txt` now carries this text (domains and token replaced; it keeps the multi-name form) with every source and the Boulder commit in its header; the test no longer demands the word "synthetic" and now demands the sources, the commit and the date. A second fixture, `paused_identifier_staging.txt`, and `TestLetsEncryptStagingPauseIsAnOrdinaryRateLimitToday` pin that a staging pause is an ordinary rate limit today. The comment on `pausedPortalHosts` in `internal/domains/problem.go` was updated (comment only). Tests run: `go test ./internal/domains` and the `internal/deploy` tests that name the paused identifier.
+- **What it does not prove:** the JSON bytes of a response were not seen (the shape is Boulder's source); the posts are users' pastes. Several 2026 posts report "Invalid unpause URL" for a truncated or expired link, which is why the portal address is shown as text only.
+- **Release gate:** by the plan's own standard (Boulder's source or Let's Encrypt's published text) this item is met. **The maintainer confirms that reading** (open question 1) and decides about the staging host.
+- **`acme_contact_default` (Revision 9, review fix 18)** still rests on the hand-written fixture `testdata/problems/contact_default.json`; Pebble's real text for it is recorded (`contact email "default" is invalid`), Let's Encrypt's is not. Not confirmed; the classifier matches `@default` and `mailto:default` besides Pebble's wording.
+
+### The 200-name lag
+
+One run on 2026-12-02: `SD_PEBBLE_MEASURE=1 SD_PEBBLE_LAG_NAMES=200 go test -count=1 -v -timeout 40m -run '^TestLagAtFiftyFailingNames$' ./cmd/serverdock`, with Pebble and challtestsrv built from the module cache (`spike/m4a/README.md`) and no `-race` (as the CI measurement step). The only change needed was a test parameter (deviation 3); no product code changed.
+
+**The test did not complete, so its own number does not exist.** It waits until every name has two failed validations, and 9 of the 200 names never logged a failed attempt (lag051, lag110, lag135, lag140, lag166, lag179, lag184, lag186, lag196). I stopped the run at 20 minutes (SIGTERM; its own wait would have ended at 25). The figures below come from the test's own log: certmagic's `will retry` line is one name's first failed attempt (its TLS-ALPN-01 and then its HTTP-01 validation), measured from the first log line, which is within about a second of the start.
+
+| 191 of 200 names, first failed attempt after the start | Time |
+|---|---|
+| 25 % | 43 s |
+| median | 93 s |
+| 75 % | 142 s |
+| 90 % | 163 s |
+| **last** | **223 s (3 min 43 s)** |
+
+- That is 0.86 names a second, against 1.19 a second at 50 names (42 s): **about 1.4 times slower per name than the linear estimate**, and 223 s for 191 names where Revision 10's estimate for 200 was 169 s (linear) or about 190 s (plus 12 %). Extending the rate to the last 9 names gives about 233 s. **W = 70 minutes still holds** (the limit is 10 minutes).
+- **A finding the 50-name run could not show.** Two loads cancelled in-flight attempts: one at about 3 minutes (200 attempts ended with `job failed ... context canceled`) and one at about 5 minutes (79 more). The first is most likely the install-wide pause job (debounced 2 minutes after the first qualifying failure, then the route lock and the scheduler). At 200 names the first restart's queue behind certmagic's limiter (about 4 minutes) outlasts that debounce, so the pause load restarts names that were still waiting, and the restart budget (it counts restarts, not validations; Revision 10 F3) can pause a name before it was ever tried. The nine names are probably that case. **This is an inference:** the test's data directory is removed at the end, so I did not inspect the rows. It never exceeds the 4-validation bound (fewer validations, not more). Open question 5.
+- The default (50 names) and the CI measurement step are unchanged. A 200-name run can only pass if the test tolerates names that were paused untried; that change is not made.
+
+### The manual real-domain check: BLOCKED (for the maintainer)
+
+Not run: the build environment has no real domain, no public IP and no 1 GB VPS. **It is required for the exit** (plan 0002, M4a). The exact checklist from this plan's test plan (on the maintainer's Hetzner test host or a 1 GB VPS):
+
+- a real name with test certificates, then production (two loads); ● Secure;
+- an AAAA record pointing elsewhere: `dns_aaaa_elsewhere`;
+- a name behind Cloudflare's proxy with automatic HTTPS and Full (strict), with "Always Use HTTPS" on and off; a name with an uploaded Origin certificate; proxy off: `byo_origin_not_proxied`; record which Cloudflare settings changed the outcome;
+- the panel domain: IP redirect, refused IP sign-in, SSH-tunnel sign-in still working, HSTS, the checklist; `--panel-keep-ip` and restart;
+- firewall 80 and 443 at the provider: `acme_connection`, then ⏸ Paused, then Try again now after opening them;
+- idle VmRSS with 0 and 3 domains in research 05.
+
+Besides the checklist, three things only a real host can show: IPv6 ingress and issuance (`TestListenersAcceptIPv6` and `TestIssuanceOverIPv6Only` run only where `::1` exists; this kernel has none), the Docker daemon restart test, and what Cloudflare really does to HTTP-01 (plan D18 is community anecdote until then).
+
+### Upstream reports (drafts; nothing is posted)
+
+For the maintainer to decide whether, where and in what words. They name no project, path or person. The reproductions were run here against Caddy v2.11.9 and certmagic v0.25.6 (Go 1.27.0, linux/amd64) inside a module that pins those versions; a standalone module needs `go mod tidy`.
+
+**Report 1: Caddy, a data race between the events app's `Start` and certmagic's `Emit`**
+
+- **Title:** `caddyevents`: `App.Start` applies subscriptions while the tls app's goroutines already call `Emit` and `ShouldEmit` (data race, "concurrent map read and map write" possible).
+- **Versions:** Caddy v2.11.9, certmagic v0.25.6, Go 1.27.0, linux/amd64 (the first sighting was darwin/arm64, Go 1.27.4).
+- **What happens:** `caddy.go` `run` starts apps in map-iteration order (L446 to L447). `caddyevents.(*App).Start` (`app.go` L146 to L150) calls `Subscribe`, which writes `app.subscriptions` (L168 to L185). The tls app provisions its certmagic jobs earlier, and those goroutines call `Emit` (`app.go` L230, L240) and `ShouldEmit` (L208), which read the same map and the module info with no lock. When the tls app starts before the events app, the race detector reports it. In a production build the same accesses can overlap in the first milliseconds after a load and end in `fatal error: concurrent map read and map write`.
+- **Reproduction (no CA, no network):** one file, `go test -race -count=1`, in a module that requires Caddy v2.11.9. It loads a config with an events subscription (config-driven, as the docs describe), the tls app with two `automate` names and an ACME issuer whose directory is closed (`https://127.0.0.1:9/directory`), sleeps 100 ms and stops, 60 times. Result here: **2 of 25 runs** (each run is 60 loads) printed `WARNING: DATA RACE`. Run 2 printed two reports: a read in `caddyevents.(*App).ShouldEmit` (`app.go:208`) and in `(*App).Emit` (`app.go:230`), reached from `caddytls.(*TLS).onEvent` (`tls.go` L1088) and certmagic's `obtainCert`, against `Previous write ... (*App).Subscribe app.go:182`, from `(*App).Start app.go:148` and `caddy.go:447`. Run 4 printed one related report: `Emit` (`app.go:240`) copies the `*TLS` value (`CaddyModule`) while `TLS.Start` (`tls.go:498`) writes `storageCleanTicker` (`tls.go:964`). With the `internal` issuer instead of ACME it did not report in 60 loads, so the ACME failure path (an event soon after start) is what exposes it. The earlier spike, with a local Pebble CA, saw it in about 1 of 3 runs (5 of about 15).
+- **Workaround that held (25 loads, `-race`, 0 reports):** subscribe from a module's `Provision` (`ctx.App("events")`, then `app.On(...)`), which runs before any app starts.
+- **Suggestion:** build the subscription map during `Provision` (the subscriptions are known from config), or guard `subscriptions` with an `RWMutex`, or start the events app before the others.
+
+```go
+package repro
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/caddyserver/caddy/v2"
+	_ "github.com/caddyserver/caddy/v2/modules/caddyevents"
+	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	_ "github.com/caddyserver/caddy/v2/modules/caddypki"
+	_ "github.com/caddyserver/caddy/v2/modules/caddytls"
+	_ "github.com/caddyserver/caddy/v2/modules/filestorage"
+)
+
+func init() { caddy.RegisterModule(handler{}) }
+
+type handler struct{}
+
+func (handler) CaddyModule() caddy.ModuleInfo {
+	return caddy.ModuleInfo{ID: "events.handlers.repro", New: func() caddy.Module { return new(handler) }}
+}
+
+var delivered atomic.Int64
+var obtained atomic.Int64
+
+func (handler) Handle(_ context.Context, e caddy.Event) error {
+	delivered.Add(1)
+	if e.Name() == "cert_obtained" {
+		obtained.Add(1)
+	}
+	return nil
+}
+
+func TestSubscriptionRacesWithTheTLSApp(t *testing.T) {
+	for i := 0; i < 60; i++ {
+		cfg := fmt.Sprintf(`{
+		  "admin": {"disabled": true},
+		  "storage": {"module": "file_system", "root": %q},
+		  "apps": {
+		    "events": {"subscriptions": [{"events": ["cert_obtaining", "cert_failed"], "handlers": [{"handler": "repro"}]}]},
+		    "pki": {"certificate_authorities": {"local": {"install_trust": false}}},
+		    "tls": {
+		      "certificates": {"automate": ["a%d.example.com", "b%d.example.com"]},
+		      "automation": {"policies": [{"issuers": [{"module": "acme", "ca": "https://127.0.0.1:9/directory"}]}]}
+		    }
+		  }
+		}`, filepath.Join(t.TempDir(), "s"), i, i)
+		if err := caddy.Load([]byte(cfg), true); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		if err := caddy.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("events delivered: %d", delivered.Load())
+}
+```
+
+**Report 2: certmagic, the `default` account folder is read back as a contact e-mail**
+
+- **Title:** `mostRecentAccountEmail` returns the pseudo-name `default` (`emptyEmail`), so an account with no e-mail is later registered as `mailto:default`, which CAs reject, and a restart does not heal it.
+- **Versions:** certmagic v0.25.6 (Caddy v2.11.9 uses it unchanged), Pebble v2.10.1.
+- **What happens:** with no e-mail configured, `storageKeyUserPrefix` stores the account under `users/default` (`account.go` L343 to L347, `const emptyEmail = "default"` at L474). `setEmail` (L229 to L262) then asks `mostRecentAccountEmail` (L385 to L430) for the newest folder under `users/`; it takes `path.Base` of it as an e-mail, and `getPrimaryContact(account)` becomes the contact. For a second account-less name on a fresh start, or after a registration that the CA refused, the newest folder is `default`, so the next registration asks for the contact `mailto:default` (Let's Encrypt: `Contact emails @default are forbidden`; Pebble: `contact email "default" is invalid`). certmagic keeps the poisoned e-mail for the life of the process, and a restart with no e-mail repeats it, because the refused registration leaves a `users/default` folder behind.
+- **Reproduction:** not a minimal standalone test (the path needs an ACME server). Reproduced against Pebble in ServerDock's process-level test: the CA refuses a contact, the process is killed, a start with no e-mail registers `mailto:default` again, and a start with a real e-mail (`am.Email` wins) heals it. A second sighting, once in a long run with two failing names on fresh storage, was not reproduced in 32 targeted runs.
+- **Suggestion:** treat the `emptyEmail` folder as "no e-mail" in `mostRecentAccountEmail` (skip it, or return `"", false` for it) and never put `emptyEmail` into a `mailto:` contact.
+
+**Report 3: Caddy, a failed `caddy.Load` leaves certmagic's shared cache options bound to the discarded tls app**
+
+- **Title:** after a `caddy.Load` that fails after provisioning, the shared certificate cache keeps options (`GetConfigForCert`) that point at the discarded tls app, so certificate events are dropped until the next good load.
+- **Versions:** Caddy v2.11.9, certmagic v0.25.6, Go 1.27.0.
+- **What happens:** `caddytls.(*TLS).Provision` calls `certCache.SetOptions(cacheOpts)` on the process-wide `certCache` (`tls.go` L218 to L224); the options carry closures over the new app. `caddy.go` undoes only `certmagic.Default.Storage` when a load fails (L435 and L505 to L513). The discarded app's `Cleanup` (`tls.go` L531) never makes the cache point back to the running app, and the running app's own configs are not restored. Afterwards, maintenance still renews (the certificate file is rewritten) but under the discarded app's configuration, and `Emit` skips handlers because that app's context is cancelled, so `cert_obtained` and `cert_failed` never arrive until a later good load.
+- **Reproduction:** one file next to the one above (same handler, `go test -count=1`, about 50 s). A config with an `internal` issuer (`lifetime` 10 s, `renew_interval` 500 ms) and one name is loaded. Then a config that adds a second HTTP server bound to an address already in use, so `caddy.Load` fails after provisioning. Result here: **good config: certificate file rewritten 2 times in 15 s, `cert_obtained` events 2; after the failed load: file rewritten 2 times, events 0; after the next good load: file rewritten 2 times, events 2.** (ServerDock's own wording "renewals stop" was a reading of the source; the measurement is that renewals continue and events stop.)
+- **ServerDock's workaround:** after a failed load, one restore load of the last good config; the real-Caddy test is `TestRenewalsContinueAfterAFailedLoad`. Re-check on every Caddy upgrade whether it is still needed.
+- **Suggestion:** on a failed load, restore the cache options of the running app (or make `SetOptions` happen only after the load can no longer fail).
+
+```go
+package repro
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/caddyserver/caddy/v2"
+)
+
+// After a failed caddy.Load, certificate events stop. The certificate file's modification
+// time shows renewals; the handler of the first file counts cert_obtained events.
+// With a 10 s lifetime and a 500 ms renew interval renewals come every few seconds.
+func TestEventsStopAfterAFailedLoad(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "s")
+	crt := filepath.Join(root, "certificates", "local", "a.example.com", "a.example.com.crt")
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	cfg := func(extra string) []byte {
+		return []byte(fmt.Sprintf(`{
+		  "admin": {"disabled": true},
+		  "storage": {"module": "file_system", "root": %q},
+		  "apps": {
+		    "events": {"subscriptions": [{"events": ["cert_obtained"], "handlers": [{"handler": "repro"}]}]},
+		    "pki": {"certificate_authorities": {"local": {"install_trust": false}}},
+		    "http": {"servers": {"a": {"listen": ["127.0.0.1:0"]}%s}},
+		    "tls": {
+		      "certificates": {"automate": ["a.example.com"]},
+		      "automation": {"renew_interval": "500ms", "policies": [{"issuers": [{"module": "internal", "lifetime": "10s"}]}]}
+		    }
+		  }
+		}`, root, extra))
+	}
+	mtime := func() time.Time {
+		fi, err := os.Stat(crt)
+		if err != nil {
+			return time.Time{}
+		}
+		return fi.ModTime()
+	}
+	changes := func(d time.Duration) (files, events int64) {
+		n, last, ev := int64(0), mtime(), obtained.Load()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+			if m := mtime(); !m.Equal(last) {
+				n++
+				last = m
+			}
+		}
+		return n, obtained.Load() - ev
+	}
+	if err := caddy.Load(cfg(""), true); err != nil {
+		t.Fatal(err)
+	}
+	defer caddy.Stop()
+	time.Sleep(3 * time.Second)
+	f, e := changes(15 * time.Second)
+	t.Logf("15 s with the good config:             certificate file rewritten %d times, cert_obtained events %d", f, e)
+	bad := fmt.Sprintf(`, "b": {"listen": [%q]}`, held.Addr().String()) // cannot bind: the load fails after provisioning
+	if err := caddy.Load(cfg(bad), true); err == nil {
+		t.Fatal("the load was expected to fail")
+	}
+	f, e = changes(15 * time.Second)
+	t.Logf("15 s after the failed load:           certificate file rewritten %d times, cert_obtained events %d", f, e)
+	if err := caddy.Load(cfg(""), true); err != nil {
+		t.Fatal(err)
+	}
+	f, e = changes(15 * time.Second)
+	t.Logf("15 s after the next good load:        certificate file rewritten %d times, cert_obtained events %d", f, e)
+}
+```
+
+(The second file uses the `handler`, `delivered` and `obtained` declarations of the first.)
+
+### Tests run
+
+- `gofmt -l .` empty; `go vet ./...` clean.
+- `go test -count=1 ./internal/domains ./internal/actions ./internal/agent/proxy`: ok (the proxy package 41 s); `go test -race -count=1 ./internal/domains`: ok; `TestAdminResetIsListedAsAnUnattendedDestructiveAction` (`cmd/serverdock`), `TestReconcilerActionsAreSystemOnlyAndListed` (`internal/deploy`), `internal/testpebble` (`TestPebbleSuiteIsListedInCI`): ok. **The full `go test -race ./...` was not re-run:** this branch changes comments, test data and one test parameter; the last full run is Revision 10's.
+- `TestLagAtFiftyFailingNames` skips without the Pebble variables; with them and `SD_PEBBLE_LAG_NAMES=5` it passes (4.5 s); with 200 names see "The 200-name lag".
+- **Site:** `cd site && npm ci --ignore-scripts && npm run build && npm test`: 194 of 194 pass (this includes the `status.json` against `roadmap.md` checks: "built in M3b" is present and "built in M4a" is absent); `npm run gates`: every gate ok. Playwright on desktop with a temporary config that spreads the real one and sets `use.launchOptions.executablePath` to `/opt/pw-browsers/chromium_headless_shell` (deleted afterwards): `home.spec.ts` and `docs.spec.ts` 69 passed, 2 skipped (the 400 % zoom and forced-colours tests that skip on this project); `axe.spec.ts`, `structure.spec.ts` and `design.spec.ts` 201 passed, 59 skipped (project-specific).
+- **Links:** a scratch checker (not committed) over the changed docs: every relative link and anchor resolves, and every `Test...` and `Fuzz...` name written in backticks exists in the code, except two names in `docs/security.md` that were already there at `dd0012b` (deviation 7). The link to this revision resolves because this section exists.
+- **The upstream reproductions** were run in a temporary package of this module (removed, not committed): the events race printed `DATA RACE` in 2 of 25 runs of 60 loads; the failed-load check printed 2, 2 and 2 certificate rewrites and 2, 0 and 2 `cert_obtained` events.
+- **Not run here:** Pebble tests other than the lag one, `govulncheck`, the `-tags integration` suites, the full S4 bench, WebKit and the other seven Playwright projects (CI runs them), the manual real-domain check.
+
+### Deviations
+
+1. **The `disable_storage_clean` comment is in `tlsgen.go`, not `proxy.go`.** The brief named `proxy.go`; it has no such comment (step 4 moved it).
+2. **Two comments and two fixtures outside the brief's file list:** the comment on `pausedPortalHosts` in `internal/domains/problem.go` (it still said "step 14 must confirm"), the new staging fixture and its test, and the test parameter below. All are comments, test data or test code.
+3. **`TestLagAtFiftyFailingNames` gained `SD_PEBBLE_LAG_NAMES`** (default 50, at most 200; the services follow the count, the wait grows with it; with 200 it logs `measured_at_200=yes` and does not extrapolate). Nothing else in the test changed, and the `extrapolated_to_200=` log line is as before for any other count.
+4. **A new file, `docs/accessibility/m4a-screen-reader-checklist.md`.** The brief says "the screen-reader checklist (docs/accessibility/)"; the existing file is M3a's, so M4a gets its own. It does not copy the live-region strings (they are pinned by `web/e2e/*.spec.ts`, and `m4a-ui` is still changing them).
+5. **Revision 12 is placed before "Entry gate", not at the top of the plan,** so a merge with the UI branch's new section stays clean; the Status line is the one shared edit.
+6. **`FuzzCertPut`**, named in step 5, does not exist: `FuzzCertUpload` feeds both the validator and `CheckStructure`, which is what `tls_cert_put` calls. The security text names the seven fuzz targets that do exist.
+7. **Two test names in `docs/security.md` are not in the code** (`TestContainerListAndPortsResultCaps`, `TestSecretPathsCoverEverySecretFile`): they are in the file at `dd0012b`, from M3a and M3b, not from this change. Not touched.
+8. **The M3b roadmap boxes:** the box "Keep logs of the last N deploys ... deploy context variables" stays open (build progress is M5, `SD_COMMIT` is M5), and "IPv6 support ... Docker RC in CI" stays open (IPv6 is M4a). The three boxes that are entirely M3a plus M3b are ticked.
+9. **The CHANGELOG "Upgrade notes (M4a)" describes the change as pending merge** and says the real-domain check has not been run.
+10. **The 200-name run did not complete** (the test waits for something that cannot happen at 200 names); the number is from its log, and the test was not changed beyond the parameter.
+11. **"Renewals stop after a failed load" is not what I measured.** The plan's step 14 text and Revision 7 (review fix 2) say renewals stop; a standalone Caddy shows the certificate still being rewritten while `cert_obtained` events stop (report 3). `docs/architecture.md` and the ADR say what was measured; the plan text is left as written. The product sentence `certificate renewal is stopped until the proxy configuration loads` (`internal/agent/proxy`, pinned by `TestRestoreFailureSaysRenewalIsStopped`) was not touched (open question 6).
+12. **`docs/security.md` was cut to fit its page budget** after the first full text came to 80,173 B (see Page weight); the closing hand-offs now point at this plan instead of repeating it.
+
+### Open questions
+
+1. **For the maintainer, the paused-identifier sample:** is "Boulder's source plus many real production error texts" enough to lift the release block that Revision 8 set? And should `portal-staging.letsencrypt.org` join the allowlist? Today a staging pause (which certmagic's staging-first retries can meet) shows as an ordinary rate limit with the cleaned text, which is safe but less specific.
+2. **For `security`:** departure 2 of Revision 11 (the SPA fallback `isDomainRoute`) and this revision's security text.
+3. **For the maintainer:** which of the three upstream drafts to post, and under what account.
+4. **For the maintainer:** Revision 11's open questions (the status region in the step-up dialog; where the server addresses come from) are for the UI branch and are not answered here.
+5. **For `systems`:** at about 100 failing names or more, the first restart's queue behind certmagic's limiter outlasts the pause job's 2-minute debounce, so the pause load cancels names that were still waiting and the budget can pause them untried (see the 200-name run). Safe for Let's Encrypt (fewer validations), but the lag W was reasoned about does not describe those names. Should the debounce wait until the first restart's queue has drained, or is "paused untried, resumed in an hour" acceptable?
+6. **For `reviewer` and `systems`:** the restore-failure sentence says renewal is stopped; the measurement says events stop and renewals continue under the discarded app's configuration. Reword the product text, or measure a renewal that really stops (for example when the failed config changes the issuer)?
+7. **For `footprint`:** `/docs/security/` has 689 B of headroom; the split before M5 is now the next change to that page (roadmap item). Is the stale reason text in `site/budgets.json` to be updated with the new measurement when the page is split?
+
+### Squash-merge message (for PR #35)
+
+```
+M4a: domains, automatic HTTPS, uploaded certificates and the panel domain (plan 0006)
+
+Adds domains for services and for the panel itself, with automatic Let's
+Encrypt certificates for the names an admin lists (and nothing else),
+certificates you upload (Cloudflare Origin recognised by signature), per-domain
+diagnostics, and the screens for them. A failed or paused domain never takes a
+running app or the panel down.
+
+What is in it
+- Explicit names only: every on-demand path is denied; a catch-all policy
+  keeps a leftover name away from Caddy's default issuer (rule 12, ADR 0004
+  addendum B).
+- A restart budget keeps each name under Let's Encrypt's failed-validation
+  limit; failing names are paused and resumed by two jobs on the existing
+  scheduler timer; Let's Encrypt's own pause is a separate state.
+- Uploaded certificates: strict validation, sealed keys, an in-memory map in
+  the proxy, the key never in the config, logs or audit rows.
+- The panel domain: IP redirect and refused IP sign-in only while its
+  certificate is trusted, HSTS without includeSubDomains or preload, the
+  re-secure checklist (G15 closed, G5's M4 part built), --panel-keep-ip.
+- Diagnostics on demand (netpolicy), ACME settings and flags, IPv6 ingress,
+  SD_FQDN, schema 6 (migration 0006), and a Pebble integration suite in CI.
+- Docs: threat model Draft 6, architecture (proxy shape, reload table, Caddy
+  upgrade checklist), a screen-reader checklist.
+
+Not done, and why it matters
+- The manual real-domain check has NOT been run (no real domain or VPS in the
+  build environment). It is required for the exit. Cloudflare behaviour,
+  IPv6 on real hosts and the Docker restart test are unproven outside CI.
+- The maintainer's screen-reader pass for the new screens is pending.
+- Release numbers (full S4 and S2 medians) come from the dispatched bench run:
+  (the orchestrator fills these in from the dispatched bench run before the merge).
+- Three upstream reports are drafted and not posted.
+- The Let's Encrypt paused-identifier text is confirmed against Boulder's
+  source and real error texts, not recorded by us; the staging portal host is
+  not on the allowlist (a staging pause is an ordinary rate limit).
+- Known, accepted and written down: a new connection can be answered by the
+  previous config for up to about 10 ms after a load; retired keys stay in the
+  write-ahead log until a checkpoint; managed keys in DATA/caddy are unsealed.
+
+Upgrade notes are in CHANGELOG.md (SD_FQDN is now set; keep DATA/caddy with
+your backups; the IP sign-in is refused once the panel domain is trusted).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0166T69mEirJYooPfftGrgGd
+```
+
+### CI
+
+**CI:** (filled in by the orchestrator)
+
+### Release numbers
+
+**Release numbers:** (filled in by the orchestrator from the dispatched full bench)
+
+### Reviews required
+
+`reviewer`, `security` (required), `systems`, `footprint` (page weight, the Background work text, the budget text) and `accessibility` (the new checklist; no UI change in this step), as step 14 says.
 
 ## Entry gate
 
