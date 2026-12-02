@@ -71,7 +71,11 @@ func TestChallengeAnsweredOnTheHTTPSServer(t *testing.T) {
 	needPebble(t)
 	httpsPort := freePort(t)
 	redirectHits := new(atomic.Int64)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// A wildcard listener, like every other listener the Pebble tests give Pebble: Pebble
+	// resolves the AAAA record (::1, challtestsrv's default) before the A record and dials
+	// only the FIRST address, with no fall-back to IPv4 (pebble va.go fetchHTTP). On a host
+	// with ::1 (the CI runner) a listener on 127.0.0.1 alone is never reached.
+	ln, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +88,11 @@ func TestChallengeAnsweredOnTheHTTPSServer(t *testing.T) {
 	t.Cleanup(func() { srv.Close() })
 	closedTLS := freePort(t)
 	p := startPebble(t, pebbleOpts{httpPort: ln.Addr().(*net.TCPAddr).Port, tlsPort: closedTLS})
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("Pebble log:\n%s", p.Log())
+		}
+	})
 	tl := TLSPart{Domains: []Domain{{Host: name, Static: NotRunning()}}, ACME: ACME{Directory: p.dirURL, CARootFile: p.root}}
 	s := newSite(t, tl, func(c *Config) {
 		c.Listen, c.Panel.Listen = ":"+strconv.Itoa(freePort(t)), ":"+strconv.Itoa(httpsPort)

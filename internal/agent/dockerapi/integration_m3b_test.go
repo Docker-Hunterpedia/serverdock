@@ -49,7 +49,7 @@ func dockerTry(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// pickSubnet25 returns a /25 in 10.250.0.0/16 that overlaps no Docker network (the
+// pickSubnet25 returns a /25 in 10.250.100-139.0 (this package's range, see pickSubnet) that overlaps no Docker network (the
 // shared pickSubnet compares /24 strings only, so it can pick a /25 that an
 // earlier network of the same test already holds).
 func pickSubnet25(t *testing.T) string {
@@ -66,7 +66,7 @@ func pickSubnet25(t *testing.T) string {
 	for i := 0; i < 200; i++ {
 		b := make([]byte, 2)
 		_, _ = rand.Read(b)
-		cand := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 250, 100 + b[0]%100, (b[1] % 2) * 128}), 25)
+		cand := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 250, 100 + b[0]%40, (b[1] % 2) * 128}), 25)
 		free := true
 		for _, u := range used {
 			free = free && !u.Overlaps(cand)

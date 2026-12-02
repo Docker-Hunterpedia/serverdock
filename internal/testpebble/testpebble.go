@@ -156,11 +156,15 @@ func Start(t testing.TB, o Opts) *Pebble {
 		MgmtURL: fmt.Sprintf("https://localhost:%d", mgmt)}
 	args := []string{"-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "",
 		"-dnsserver", fmt.Sprintf("127.0.0.1:%d", dns), "-management", p.ChalMgm}
-	if ln, err := net.Listen("tcp6", "[::1]:0"); err != nil {
+	// SD_PEBBLE_KEEP_IPV6=1 keeps the default AAAA answer (::1) even on a host with no IPv6,
+	// to reproduce what a CI runner with ::1 does: Pebble resolves AAAA first and dials ONLY
+	// the first address (va.go fetchHTTP, no fall-back to IPv4), so an IPv4-only listener fails.
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err == nil {
+		ln.Close()
+	} else if os.Getenv("SD_PEBBLE_KEEP_IPV6") != "1" {
 		// No IPv6 on this host: do not hand Pebble a default AAAA record (::1) it cannot reach.
 		args = append(args, "-defaultIPv6", "")
-	} else {
-		ln.Close()
 	}
 	var cs, pb *exec.Cmd
 	var names []string // containers to remove at the end
