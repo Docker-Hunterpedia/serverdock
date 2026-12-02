@@ -764,8 +764,14 @@ func TestBindRootMustBeNosuidNodevOrWarns(t *testing.T) {
 	if w := bindRootWarnings(nil, mi(), grp(), 1000, "x"); len(w) != 0 {
 		t.Errorf("no roots: %v", w)
 	}
-	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:a,b\n"), 0, "x"); len(w) != 0 {
+	// Running as group 0 has no "other members of our group" to say; root's group having
+	// members other than root is said (the rules trust group 0 like root).
+	w = bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:root,mallory\n"), 0, "x")
+	if len(w) != 1 || !strings.Contains(w[0], "gid 0") || !strings.Contains(w[0], "mallory") || !strings.Contains(w[0], "(mallory)") {
 		t.Errorf("group 0: %v", w)
+	}
+	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:root\nserverdock:x:1000:\n"), 1000, "serverdock"); len(w) != 0 {
+		t.Errorf("a clean root group warned: %v", w)
 	}
 }
 

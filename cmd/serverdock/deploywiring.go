@@ -276,18 +276,31 @@ func bindRootWarnings(roots []string, mountinfo, group io.Reader, gid uint32, se
 				": a container with a writable bind mount can leave a setuid file or a device node there; put the bind root on a nosuid,nodev mount")
 		}
 	}
-	if gid != 0 && len(roots) > 0 {
+	if len(roots) > 0 {
 		if group == nil {
-			out = append(out, "the group file could not be read, so ServerDock cannot tell whether its group is private to it")
+			out = append(out, "the group file could not be read, so ServerDock cannot tell whether its group (and root's group) is private")
 		} else {
+			table, _ := io.ReadAll(io.LimitReader(group, 4<<20))
 			var others []string
-			for _, m := range policy.GroupMembers(group, gid) {
-				if m != self {
-					others = append(others, m)
+			if gid != 0 {
+				for _, m := range policy.GroupMembers(bytes.NewReader(table), gid) {
+					if m != self {
+						others = append(others, m)
+					}
 				}
 			}
 			if len(others) > 0 {
 				out = append(out, "ServerDock's group has other members ("+strings.Join(others, ", ")+"): each can write wherever the bind rules accept ServerDock's group; make the group private to ServerDock")
+			}
+			// The rules also trust group 0 (root's group) on every directory.
+			var rootGroup []string
+			for _, m := range policy.GroupMembers(bytes.NewReader(table), 0) {
+				if m != "root" {
+					rootGroup = append(rootGroup, m)
+				}
+			}
+			if len(rootGroup) > 0 {
+				out = append(out, "root's group (gid 0) lists other members ("+strings.Join(rootGroup, ", ")+"): the bind rules trust group 0 like root, so each can write where they accept it; remove them from that group")
 			}
 		}
 	}
