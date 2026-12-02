@@ -47,7 +47,6 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		phase: 'Phase 1, still to come',
 		id: 'phase-1',
 		items: [
-			'Environment variables and secrets, persistent volumes, private registry credentials and per-app CPU and RAM limits (M3b)',
 			'Domains with automatic HTTPS and clear diagnostics (M4a)',
 			'Install script, lifecycle commands and signed releases (M7a), which makes the early usable version',
 			'Self-update with rollback, and a backup of ServerDock’s own state (M7b)',
@@ -105,7 +104,7 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		<div class="row-split">
 			<div>
 				<h3>Deploy from a container image</h3>
-				<p>Fill in a project, a name and a public image, and ServerDock deploys it as one container. Private registry credentials come with M3b.</p>
+				<p>Fill in a project, a name and an image, and ServerDock deploys it as one container. A private image works with registry credentials you save in Settings: the password is stored encrypted and sent only to its own registry. Private images on Docker Hub are not verified with real Docker Hub credentials yet; the login itself is tested against a private registry that requires one.</p>
 			</div>
 			<Screen screen={s.form} eager sizes={sizes} />
 		</div>
@@ -149,6 +148,11 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 				<p>The web UI is built for desktop and phone, and is checked at 200% zoom, with forced colours and with a keyboard only.</p>
 			</div>
 			<Screen screen={s.phone} />
+		</div>
+
+		<div class="prose">
+			<h3>Service settings</h3>
+			<p>Each service can have environment variables, and a secret value is stored encrypted, hidden in the page, and shown only to an admin with a fresh two-factor code. A deploy keeps the variables it ran with, so a rollback restores them. Named volumes keep data between deploys; a service with a writable volume deploys stop-first, with a maintenance page, so two versions never write at once. Services in a project reach each other by service name on a private network, and a service can have a memory limit, a CPU limit and a no-new-privileges switch. Out-of-memory kills are reported. Volumes are not backed up yet: use them for data you can lose or back up yourself.</p>
 		</div>
 
 		<h3 class="section">Safety and recovery</h3>
