@@ -957,7 +957,7 @@ No Go code changed except the test app image (one 10-line script in `testdata`).
 ### Reviews required for steps 13 and 14
 `reviewer`; `accessibility` (required: every screen, the live regions, focus moves, Replace and Reveal, the forced radio, the leave dialog); `security` (required for step 13: no secret value before Reveal, in history state or storage; the reveal path and its step-up; the paste refusal; the clipboard use); `systems` and `footprint` not required (no background work; sizes above).
 
-CI: (filled in by the orchestrator)
+CI: steps 13–14 and their review fixes are green on draft PR #15 at `d3f4ed7` (run 46815866109): `lint-test`, `integration`, `integration-rc`, `e2e-docker`, `e2e-ui` 1–3 (all 8 Playwright projects, webkit included), `e2e`, `web`, `build` amd64/arm64 and `screens` pass; `bench-gate` fails on a draft by design. Screenshots refreshed from runs 46807666551 and 46813126614. Reviews: `reviewer` APPROVED, `accessibility` APPROVE, `security` APPROVE after the fix round; the orchestrator then made `system.docker`'s `bind_warnings` admin-only (security re-review N-L1, `efed8dc`). Two CI-only fixes on the way: `TestFailingAppDoesNotAffectAnother` takes three distinct ports (`9ae0fa9`), and the browser install is one plain step with apt network timeouts and a 40-minute e2e-ui job limit (`d3f4ed7`; an earlier bounded-retry attempt failed against a slow apt mirror).
 
 ## Revision 10, review fixes
 
