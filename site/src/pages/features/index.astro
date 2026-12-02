@@ -105,7 +105,7 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		<div class="row-split">
 			<div>
 				<h3>Deploy from a container image</h3>
-				<p>Fill in a project, a name and an image, and ServerDock deploys it as one container. Private images work with saved registry credentials, stored encrypted. A service can also have environment variables (plain or secret), volumes, memory and CPU limits, and service-name DNS inside its project.</p>
+				<p>Fill in a project, a name and a public image, and ServerDock deploys it as one container. Private registry credentials come with M3b.</p>
 			</div>
 			<Screen screen={s.form} eager sizes={sizes} />
 		</div>

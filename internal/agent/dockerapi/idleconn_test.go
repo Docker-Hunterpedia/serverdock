@@ -28,6 +28,9 @@ func TestIdleLimitDoesNotBreakConcurrentPosts(t *testing.T) {
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
+		// The handler MUST stay bodyless (204): Go puts the connection back in the idle pool
+		// before it delivers a bodyless response, and that window is what this test exercises.
+		// With a body the test passes without testing anything.
 		w.WriteHeader(http.StatusNoContent)
 	})}
 	go func() { _ = srv.Serve(ln) }()
