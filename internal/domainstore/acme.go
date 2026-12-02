@@ -608,3 +608,38 @@ func (s *Store) ClearObtained(ctx context.Context) error {
 		return err
 	})
 }
+
+// SyncCA records which certificate authority the stored certificates come from (cur is
+// the directory and issuer flags, "dir|issuer"; no record counts as Let's Encrypt
+// production, "|"). When it differs from the last start's, every obtained mark is
+// forgotten and the new value is recorded in the same write transaction, so a crash
+// between the two cannot leave the marks cleared and the record stale, or the other way
+// round. A record that cannot be read counts as a change: spending restart budget again
+// is the safe direction. It reports whether the marks were cleared.
+func (s *Store) SyncCA(ctx context.Context, cur string) (bool, error) {
+	const key = "acme_ca_seen"
+	changed := false
+	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var seen sql.NullString
+		prev := "|"
+		if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&seen); err == nil {
+			prev = seen.String
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			prev = "?" // unreadable: treat as changed
+		}
+		if prev == cur {
+			if !seen.Valid { // first record under the default CA
+				_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)`, key, cur)
+				return err
+			}
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE domains SET cert_obtained_at = NULL WHERE cert_source = 'acme'`); err != nil {
+			return err
+		}
+		changed = true
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, cur)
+		return err
+	})
+	return changed && err == nil, err
+}

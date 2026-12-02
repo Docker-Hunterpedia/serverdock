@@ -51,7 +51,7 @@ func TestEveryCopyRowIsComplete(t *testing.T) {
 	// is the one state that says nothing on purpose).
 	for _, c := range []string{CodeConnection, CodeUnauthorized, CodeDNS, CodeRateLimited, CodeRejected, CodeContactDefault, CodeIdentifierPause, CodeOther,
 		CodeTestCert, CodeNotPublic, CodeNoRoots, CodePaused, CodeNoResult, CodeConfigFailed, CodeBYOWaiting, CodeBYOExpiring, CodeBYOExpired, CodeKeyLost, CodePutRefused,
-		"dns_ok", "dns_reaches", "dns_none", "dns_nxdomain", "dns_elsewhere", "dns_aaaa_elsewhere", "dns_cloudflare", "dns_unknown", "reach_unknown", "caa_blocks",
+		"dns_ok", "dns_private", "dns_reaches", "dns_none", "dns_nxdomain", "dns_elsewhere", "dns_aaaa_elsewhere", "dns_cloudflare", "dns_unknown", "reach_unknown", "caa_blocks",
 		"byo_origin_not_proxied", "served_mismatch"} {
 		if _, ok := CopyFor(c, nil); !ok {
 			t.Errorf("no copy for %s", c)
@@ -158,5 +158,49 @@ func TestCopyTableHasNoMarkup(t *testing.T) {
 		if bad.MatchString(m.Heading + m.Happened + m.ToDo) {
 			t.Errorf("%s: %+v", c, m)
 		}
+	}
+}
+
+// A CA's HTML error page (Boulder answers some failures with one) is a value like any
+// other: its angle brackets stay, nothing in it becomes "(unknown)", and it is not
+// scanned for places again.
+func TestCopyKeepsAngleBracketsInValues(t *testing.T) {
+	page := "<html><head><title>404 Not Found</title></head><body><center><h1>404 Not Found</h1></center><hr><center>nginx</center></body></html> <name> <addr>"
+	m, ok := CopyFor("acme_other", Args{"detail": page, "name": "app.example.com"})
+	if !ok || m.Happened != page {
+		t.Errorf("%q", m.Happened)
+	}
+	if strings.Contains(m.Happened, "(unknown)") {
+		t.Error("a value was rewritten")
+	}
+	m, _ = CopyFor("acme_rejected", Args{"detail": page})
+	if m.Happened != page {
+		t.Errorf("%q", m.Happened)
+	}
+	// A place with no value is still "(unknown)", and the one next to a value is not
+	// confused by it.
+	m, _ = CopyFor("dns_ok", Args{"name": "<addr>"})
+	if m.Happened != "<addr> points to (unknown), which is this server." {
+		t.Errorf("%q", m.Happened)
+	}
+}
+
+func TestStripTokensMasksTheContactAndKeepsTheDefaultMarker(t *testing.T) {
+	in := "invalid contact mailto:private.person@example.org (private.person@example.org) jwt=eyJabc.def and mailto:default plus @default"
+	out := StripTokens(in)
+	for _, bad := range []string{"private.person", "example.org", "eyJabc"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%q still in %q", bad, out)
+		}
+	}
+	if !strings.Contains(out, "mailto:default") || !strings.Contains(out, "@default") {
+		t.Errorf("the default-contact marker was lost: %q", out)
+	}
+	if p := ClassifyProblem("urn:ietf:params:acme:error:invalidContact", StripTokens("Error creating new account :: invalid contact domain. Contact emails @default are forbidden")); p.Code != CodeContactDefault {
+		t.Errorf("%s", p.Code)
+	}
+	// The bare word is not enough.
+	if p := ClassifyProblem("urn:ietf:params:acme:error:invalidContact", "the default policy forbids contact emails at example.org"); p.Code == CodeContactDefault {
+		t.Error("the word default alone was taken for the default contact")
 	}
 }

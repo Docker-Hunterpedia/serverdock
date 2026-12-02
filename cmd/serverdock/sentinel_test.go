@@ -247,6 +247,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 	var records []recorded
 	var sentHeaders []string
 	var S sentinels
+	var SM sentinels // the ACME contact e-mail: the database holds it by design (meta), so only responses, logs and audit rows are scanned for it
 	var SP sentinels // the argon2 hashes: the database stores them, so only responses, logs and audit rows are scanned for these
 	snaps := map[string]map[string][]byte{}
 	snap := func(label string) { snaps[label] = snapDB(t, data) }
@@ -383,6 +384,15 @@ func TestSecretsNeverLeak(t *testing.T) {
 	tc.do("POST", "/api/v1/actions/tokens.create", map[string]any{"name": "x", "scope": "read"}, map[string]string{"Authorization": "Bearer " + tok1}, al())
 	c.do("POST", "/api/v1/actions/tokens.list", map[string]string{}, nil, al())
 	snap("after tokens")
+
+	// ---- the ACME contact e-mail (plan 0006 step 8): in the database and in acme.get for
+	// an admin, nowhere else ----
+	const contact = "sentinel.contact.person@example.org"
+	SM.str("ACME contact e-mail", contact)
+	if code, r := c.do("POST", "/api/v1/actions/acme.set", map[string]string{"email": contact}, nil, al()); code != 200 && code != 503 {
+		t.Fatalf("acme.set: %d %v", code, r)
+	}
+	c.do("POST", "/api/v1/actions/acme.get", map[string]string{}, nil, al(contact))
 
 	// ---- recovery codes regenerated ----
 	var rec2 []string
@@ -548,12 +558,15 @@ func TestSecretsNeverLeak(t *testing.T) {
 		}
 		report("response "+r.what, S.find(r.text, allowed))
 		report("response "+r.what+" (PHC)", SP.find(r.text, allowed))
+		report("response "+r.what+" (e-mail)", SM.find(r.text, allowed))
 	}
 	report("the OpenAPI document", S.find(openapi, nil))
 	report("the OpenAPI document (PHC)", SP.find(openapi, nil))
+	report("the OpenAPI document (e-mail)", SM.find(openapi, nil))
 	// 2. Server and Caddy logs (DEBUG) and the reset's output.
 	report("the server and Caddy logs at DEBUG", S.find([]byte(logs), nil))
 	report("the server and Caddy logs at DEBUG (PHC)", SP.find([]byte(logs), nil))
+	report("the server and Caddy logs at DEBUG (e-mail)", SM.find([]byte(logs), nil))
 	report("the admin reset output", S.find([]byte(res.Stdout+res.Stderr), nil))
 	report("the admin reset output (PHC)", SP.find([]byte(res.Stdout+res.Stderr), nil))
 	if !strings.Contains(logs, `"level":"debug"`) {
@@ -618,6 +631,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 	}
 	report("the audit log", S.find([]byte(auditText.String()), nil))
 	report("the audit log (PHC)", SP.find([]byte(auditText.String()), nil))
+	report("the audit log (e-mail)", SM.find([]byte(auditText.String()), nil))
 
 	// ---- the sentinels did flow where they were meant to ----
 	meant := map[string][]string{"enrol": {seed2B32, eid2}, "token": {tok1}, "recovery codes": {rec1[0], rec2[0]}, "session": {sess1, sess4}}

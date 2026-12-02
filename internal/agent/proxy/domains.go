@@ -148,8 +148,10 @@ func ValidateACME(a ACME) error {
 			return fmt.Errorf("the ACME directory must be an https URL")
 		}
 	}
-	if len(a.Email) > 254 || strings.ContainsAny(a.Email, "\r\n") {
-		return fmt.Errorf("the ACME e-mail is not valid")
+	if a.Email != "" {
+		if _, err := domains.CheckEmail(a.Email); err != nil {
+			return fmt.Errorf("the ACME e-mail is not valid")
+		}
 	}
 	if a.CARootFile != "" && !strings.HasPrefix(a.CARootFile, "/") {
 		return fmt.Errorf("the CA root file must be an absolute path")

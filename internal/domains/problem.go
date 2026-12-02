@@ -52,7 +52,24 @@ const (
 // StripTokens removes the value of every `jwt=` parameter in CA text: the unpause link
 // carries a token that would let its reader unpause the account, and it must never
 // reach a row, an audit entry or a log (plan 0006 Revision 8, review fix 7).
-func StripTokens(s string) string { return jwtRe().ReplaceAllString(s, "jwt=...") }
+//
+// It also masks the contact e-mail: a CA's rejection can quote the address (a mailto: URL
+// or a plain addr-spec), and that text is stored where a read token can see it (security
+// review L2). The literal contact "default" of certmagic's unnamed account is kept, since
+// it is what tells the two apart.
+func StripTokens(s string) string {
+	s = jwtRe().ReplaceAllString(s, "jwt=...")
+	s = mailtoRe().ReplaceAllStringFunc(s, func(m string) string {
+		if strings.EqualFold(m, "mailto:default") {
+			return m
+		}
+		return "mailto:..."
+	})
+	return addrRe().ReplaceAllString(s, "...@...")
+}
+
+var mailtoRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)mailto:[^\s,;"'<>()]*`) })
+var addrRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+`) })
 
 // CutText cuts s to at most max bytes on a rune boundary.
 func CutText(s string, max int) string {
@@ -114,7 +131,7 @@ func ClassifyProblem(problemType, detail string) Problem {
 	case problemRejected, problemCAA:
 		p.Code = CodeRejected
 	case problemContact:
-		if strings.Contains(strings.ToLower(detail), "mailto:default") || strings.Contains(strings.ToLower(detail), "default") {
+		if low := strings.ToLower(detail); strings.Contains(low, "mailto:default") || strings.Contains(low, "@default") {
 			p.Code = CodeContactDefault
 		}
 	case problemRateLimited:

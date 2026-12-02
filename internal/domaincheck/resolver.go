@@ -37,7 +37,9 @@ type Resolver interface {
 // SystemResolver asks the resolvers listed in a resolv.conf file with miekg/dns (the
 // standard library cannot tell NXDOMAIN from "no data" and cannot read CAA). It
 // does not read /etc/hosts and does not apply search domains: a certificate authority
-// does neither either.
+// does neither either. Limits: names that only nsswitch knows (mDNS, a local daemon)
+// are not seen, the options of resolv.conf (timeout, attempts, rotate) are ignored, and
+// at most three servers are asked, each for at most one second, in order.
 type SystemResolver struct {
 	// Path is the resolv.conf file; empty means /etc/resolv.conf.
 	Path string
@@ -86,9 +88,9 @@ func (r SystemResolver) exchange(ctx context.Context, name string, qtype uint16)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		in, _, err := (&dns.Client{Net: "udp", Timeout: 2 * time.Second}).ExchangeContext(ctx, m, s)
+		in, _, err := (&dns.Client{Net: "udp", Timeout: time.Second}).ExchangeContext(ctx, m, s)
 		if err == nil && in.Truncated {
-			in, _, err = (&dns.Client{Net: "tcp", Timeout: 2 * time.Second}).ExchangeContext(ctx, m, s)
+			in, _, err = (&dns.Client{Net: "tcp", Timeout: time.Second}).ExchangeContext(ctx, m, s)
 		}
 		if err != nil {
 			last = err

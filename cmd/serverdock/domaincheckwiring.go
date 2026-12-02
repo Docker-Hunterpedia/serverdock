@@ -21,9 +21,12 @@ import (
 // The server's side of domains.check (plan 0006 step 9): what the check needs to know
 // about this host, read just before each check.
 
+// hostInterfacePrefixes is replaced by a test.
+var hostInterfacePrefixes = policy.HostInterfacePrefixes
+
 // networkLister is the part of the Docker client the check needs.
 type networkLister interface {
-	NetworkSubnets(ctx context.Context) ([]dockerapi.NetworkSubnet, error)
+	NetworkSubnetsAllFamilies(ctx context.Context) ([]dockerapi.NetworkSubnet, error)
 }
 
 // checkEnv reads this host's own addresses and every local network a probe must never
@@ -37,6 +40,12 @@ func checkEnv(st *store.Store, docker networkLister) func(ctx context.Context) (
 			return domaincheck.Env{}, err
 		}
 		env := domaincheck.Env{Policy: netpolicy.Policy{Own: own}, Complete: true}
+		// The on-link network of every interface, public ones included.
+		if pfx, err := hostInterfacePrefixes(); err != nil {
+			env.Complete = false
+		} else {
+			env.Policy.Nets = append(env.Policy.Nets, pfx...)
+		}
 		add := func(s string) {
 			if p, err := netip.ParsePrefix(s); err == nil {
 				env.Policy.Nets = append(env.Policy.Nets, p.Masked())
@@ -66,15 +75,14 @@ func checkEnv(st *store.Store, docker networkLister) func(ctx context.Context) (
 			env.Complete = false
 			return env, nil
 		}
-		nets, err := docker.NetworkSubnets(ctx)
+		nets, err := docker.NetworkSubnetsAllFamilies(ctx)
 		if err != nil {
 			env.Complete = false
 			return env, nil
 		}
 		for _, n := range nets {
-			for _, p := range n.Subnets {
-				env.Policy.Nets = append(env.Policy.Nets, p)
-			}
+			env.Policy.Nets = append(env.Policy.Nets, n.Subnets...)
+			env.Policy.Nets = append(env.Policy.Nets, n.Subnets6...)
 		}
 		return env, nil
 	}

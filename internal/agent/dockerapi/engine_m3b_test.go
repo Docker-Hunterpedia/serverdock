@@ -404,6 +404,22 @@ func TestNetworkSubnetsReturnsOurLabelsOnly(t *testing.T) {
 	}
 }
 
+// NetworkSubnets stays IPv4-only (subnet choice depends on it); the all-families variant
+// also returns the IPv6 IPAM subnets, which the domain check must never probe into.
+func TestNetworkSubnetsAllFamiliesAddsIPv6(t *testing.T) {
+	body := `[{"Id":"n1","Name":"a","IPAM":{"Config":[{"Subnet":"10.250.0.0/25"},{"Subnet":"2a00:1450:4001:1234::/64"},{"Subnet":"not a prefix"}]}}]`
+	c, _ := startEngine(t, reply(200, body))
+	v4, err := c.NetworkSubnets(context.Background())
+	if err != nil || len(v4) != 1 || len(v4[0].Subnets) != 1 || len(v4[0].Subnets6) != 0 {
+		t.Fatalf("%+v %v", v4, err)
+	}
+	c2, _ := startEngine(t, reply(200, body))
+	all, err := c2.NetworkSubnetsAllFamilies(context.Background())
+	if err != nil || len(all) != 1 || len(all[0].Subnets) != 1 || len(all[0].Subnets6) != 1 || all[0].Subnets6[0].String() != "2a00:1450:4001:1234::/64" {
+		t.Fatalf("%+v %v", all, err)
+	}
+}
+
 func TestNetworkEnsureRefusesNatUnprotected(t *testing.T) {
 	ctx := context.Background()
 	ours := map[string]string{"serverdock.instance": "abc"}

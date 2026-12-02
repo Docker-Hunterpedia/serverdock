@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -18,7 +19,7 @@ type fakeNets struct {
 	err  error
 }
 
-func (f fakeNets) NetworkSubnets(context.Context) ([]dockerapi.NetworkSubnet, error) {
+func (f fakeNets) NetworkSubnetsAllFamilies(context.Context) ([]dockerapi.NetworkSubnet, error) {
 	return f.nets, f.err
 }
 
@@ -40,14 +41,28 @@ func TestCheckEnvReadsEveryLocalNetwork(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	docker := fakeNets{nets: []dockerapi.NetworkSubnet{{Name: "bridge", Subnets: []netip.Prefix{netip.MustParsePrefix("1.1.1.0/24")}}, {Name: "other", Subnets: []netip.Prefix{netip.MustParsePrefix("8.8.0.0/16")}}}}
+	docker := fakeNets{nets: []dockerapi.NetworkSubnet{{Name: "bridge", Subnets: []netip.Prefix{netip.MustParsePrefix("1.1.1.0/24")}}, {Name: "other", Subnets: []netip.Prefix{netip.MustParsePrefix("8.8.0.0/16")}},
+		{Name: "v6", Subnets6: []netip.Prefix{netip.MustParsePrefix("2a00:1450:4001::/48")}}}}
 	env, err := checkEnv(st, docker)(ctx)
 	if err != nil || !env.Complete || len(env.Policy.Own) == 0 {
 		t.Fatalf("%+v %v", env, err)
 	}
-	for _, a := range []string{"93.184.216.34", "64.233.160.130", "1.1.1.1", "8.8.8.8"} {
+	for _, a := range []string{"93.184.216.34", "64.233.160.130", "1.1.1.1", "8.8.8.8", "2a00:1450:4001::7"} {
 		if env.Policy.Check(netip.MustParseAddr(a)) == nil {
 			t.Errorf("%s is dialable though a local network holds it", a)
+		}
+	}
+	if env.Policy.Check(netip.MustParseAddr("2a00:1450:4002::7")) != nil {
+		t.Error("an IPv6 address outside every local network is refused")
+	}
+	// Every interface's on-link network is refused too, public ones included.
+	pfx, err := policy.HostInterfacePrefixes()
+	if err != nil || len(pfx) == 0 {
+		t.Fatalf("%v %v", pfx, err)
+	}
+	for _, p := range pfx {
+		if !p.Addr().IsLoopback() && env.Policy.Check(p.Addr()) == nil {
+			t.Errorf("the host's own network %s is dialable", p)
 		}
 	}
 	if env.Policy.Check(netip.MustParseAddr("64.233.160.5")) != nil || env.Policy.Check(netip.MustParseAddr("9.9.9.9")) != nil {
@@ -98,5 +113,37 @@ func TestDomainCheckerSkipsCAAForACustomDirectory(t *testing.T) {
 		if c := domainChecker(serverConfig{HTTPSListen: ":443", ACME: a}, st, nil); c.CAIssuer != "" {
 			t.Errorf("%+v checks CAA", a)
 		}
+	}
+}
+
+// The on-link network of an interface is refused whole, public ones included: a neighbour
+// in the same public /24 is not an address to send a request to.
+func TestCheckEnvRefusesTheOnLinkNetworkOfEveryInterface(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, newData(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	old := hostInterfacePrefixes
+	hostInterfacePrefixes = func() ([]netip.Prefix, error) {
+		return []netip.Prefix{netip.MustParsePrefix("1.1.1.0/24"), netip.MustParsePrefix("2a00:1450:4001::/64")}, nil
+	}
+	defer func() { hostInterfacePrefixes = old }()
+	env, err := checkEnv(st, fakeNets{})(ctx)
+	if err != nil || !env.Complete {
+		t.Fatalf("%+v %v", env, err)
+	}
+	for _, a := range []string{"1.1.1.9", "2a00:1450:4001::99"} {
+		if env.Policy.Check(netip.MustParseAddr(a)) == nil {
+			t.Errorf("%s, a neighbour on an interface's network, is dialable", a)
+		}
+	}
+	if env.Policy.Check(netip.MustParseAddr("1.1.2.9")) != nil {
+		t.Error("an address outside it is refused")
+	}
+	hostInterfacePrefixes = func() ([]netip.Prefix, error) { return nil, errors.New("no interfaces") }
+	if env, _ = checkEnv(st, fakeNets{})(ctx); env.Complete {
+		t.Error("an unreadable interface list counted as a complete view")
 	}
 }

@@ -249,3 +249,29 @@ func TestDomainMessageCarriesTheCopyOfTheCode(t *testing.T) {
 		t.Errorf("%+v %+v", l.Domains[0], m)
 	}
 }
+
+// "ServerDock tries again at <time>" is paused_until (here the 4 h back-off), never the
+// CA's one-hour Retry-After; the rate-limit row is the one that shows the CA's time.
+func TestPausedMessageUsesPausedUntilNotRetryAfter(t *testing.T) {
+	g := newDomRig(t)
+	g.add("app.example.com")
+	d := g.domain("app.example.com")
+	now := g.clock()
+	d.PausedUntil = now.Add(4 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+	d.CertRetryAfter = now.Add(time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+	d.AcmePauseStreak = 2
+	o := DomainOut{Name: d.Name, Code: domains.CodePaused}
+	m := domainMessage(o, d, domains.State{Kind: domains.StatePaused, Code: domains.CodePaused}, "")
+	want4h := now.Add(4 * time.Hour).UTC().Format(copyTime)
+	if m == nil || !strings.Contains(m.ToDo, "tries again at "+want4h) || strings.Contains(m.ToDo, now.Add(time.Hour).UTC().Format(copyTime)) {
+		t.Errorf("%+v (want %s)", m, want4h)
+	}
+	if !strings.Contains(m.Happened, "paused this name 2 times in a row") {
+		t.Errorf("%+v", m)
+	}
+	o.Code = domains.CodeRateLimited
+	m = domainMessage(o, d, domains.State{Kind: domains.StatePaused, Code: domains.CodeRateLimited}, "")
+	if m == nil || !strings.Contains(m.Happened, now.Add(time.Hour).UTC().Format(copyTime)) {
+		t.Errorf("the rate-limit row does not show the CA's time: %+v", m)
+	}
+}

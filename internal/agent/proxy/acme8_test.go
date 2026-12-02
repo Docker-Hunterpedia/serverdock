@@ -253,3 +253,19 @@ func TestCaddyStorageIsASecretPathWithPrivateModes(t *testing.T) {
 		t.Errorf("%d directories and %d files walked: the test saw too little", dirs, files)
 	}
 }
+
+// ValidateACME applies the strict e-mail of D9 as well, so the agent's decode is no
+// looser than acme.set (security review L3).
+func TestValidateACMERefusesALooseEmail(t *testing.T) {
+	for _, bad := range []string{"a@example.org,b@example.org", "Ops <a@example.org>", "a b@example.org", "ü@example.org", "a@example.org?x=1", "a@localhost"} {
+		if err := ValidateACME(ACME{Email: bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if err := ValidateACME(ACME{Email: "ops@example.org"}); err != nil {
+		t.Error(err)
+	}
+	if err := ValidateACME(ACME{}); err != nil {
+		t.Error(err)
+	}
+}

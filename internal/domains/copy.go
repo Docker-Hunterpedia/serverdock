@@ -40,12 +40,14 @@ var rows = sync.OnceValue(func() map[string]row {
 			"At your DNS provider, add an A record for <name> pointing to <ipv4> (and an AAAA record pointing to <ipv6> if you use IPv6). New records can take from a few minutes to an hour to show up."},
 		"dns_nxdomain": {"▲ Name doesn't exist", "DNS says <name> does not exist.",
 			"Check the spelling, and that the domain is registered and its name servers are set."},
-		"dns_elsewhere": {"▲ Points to another server", "<name> points to <addr>, which is not this server, and a test request to it didn't arrive here.",
-			"Change the A record to <ipv4>."},
+		"dns_elsewhere": {"▲ Points to another server", "<name> points to <addr>, which is not this server, and a test request to it didn't arrive here (another server answered).",
+			"Change the A record to <ipv4>. If a load balancer or CDN of yours is meant to sit in front of this server, that is fine, as long as it passes this name's requests on ports 80 and 443 through to this server."},
 		"dns_aaaa_elsewhere": {"▲ IPv6 address is wrong", "The A record is right, but the AAAA record points to <addr6>, which doesn't reach this server. Let's Encrypt tries IPv6 first, so the certificate will fail.",
 			"Fix the AAAA record to <ipv6>, or delete it."},
 		"dns_cloudflare": {"◇ Behind Cloudflare's proxy", "Requests for <name> go to Cloudflare first (orange cloud).",
 			"This works with automatic HTTPS or an Origin certificate. In Cloudflare, set SSL/TLS to Full (strict) once the certificate here is ready. If issuing fails, check that no Cloudflare WAF, bot or cache rule blocks /.well-known/acme-challenge/. Your app sees Cloudflare's addresses as visitor IPs."},
+		"dns_private": {"▲ Points to a private address", "<name> points to <addr>, which is a private or special address on this server. Let's Encrypt can't reach it from the internet.",
+			"Point the record at this server's public address: <ipv4> (and <ipv6> for IPv6), or delete the record if it is not meant for this server."},
 		"dns_unknown": {"◌ Couldn't check DNS", "This server couldn't look up <name> (<cause>).",
 			"Try again. If it keeps failing, check this server's DNS settings."},
 		"reach_unknown": {"◌ Couldn't confirm", "<name> points to <addr>, and ServerDock couldn't confirm it reaches this server. <why>",
@@ -98,7 +100,7 @@ var rows = sync.OnceValue(func() map[string]row {
 })
 
 const (
-	reachPrivate = "It's a private or special address that isn't this server's; ServerDock doesn't test those."
+	reachPrivate = "It's a private or special address, or one on a network this server is directly connected to, and it isn't this server's; ServerDock doesn't test those."
 	reachPublic  = "Some routers don't let a server reach its own public address."
 )
 
@@ -124,8 +126,11 @@ func CopyFor(code string, a Args) (Message, bool) {
 	switch code {
 	case "reach_unknown":
 		why := reachPublic
-		if a["private"] != "" {
+		switch {
+		case a["private"] != "":
 			why = reachPrivate
+		case a["notsent"] != "":
+			why = "ServerDock didn't send a test request this time (" + a["notsent"] + ")."
 		}
 		happened = strings.ReplaceAll(happened, "<why>", why)
 	case "acme_rate_limited":
@@ -146,15 +151,16 @@ func CopyFor(code string, a Args) (Message, bool) {
 			heading = "▲ Expires in <n> days"
 		}
 	}
+	// One pass over the template: a place with a value gets it, one without becomes
+	// "(unknown)". A value is never read again, so angle brackets inside it (a CA's HTML
+	// error page, say) stay as they are.
 	fill := func(s string) string {
-		if len(a) > 0 {
-			var kv []string
-			for k, v := range a {
-				kv = append(kv, "<"+k+">", v)
+		return placeholderRe().ReplaceAllStringFunc(s, func(m string) string {
+			if v, ok := a[m[1:len(m)-1]]; ok {
+				return v
 			}
-			s = strings.NewReplacer(kv...).Replace(s)
-		}
-		return placeholderRe().ReplaceAllString(s, "(unknown)")
+			return "(unknown)"
+		})
 	}
 	return Message{Code: code, Heading: fill(heading), Happened: fill(happened), ToDo: fill(todo)}, true
 }
