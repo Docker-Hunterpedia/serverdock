@@ -32,6 +32,7 @@ const (
 
 // checkGate holds the limiters. They allocate on first use and prune on use: no timer.
 type checkGate struct {
+	mu   sync.Mutex // makes "look, then take" one step, so concurrent callers cannot overspend
 	once sync.Once
 	cred *limits.Keyed
 	all  *limits.Keyed
@@ -50,6 +51,8 @@ func (g *checkGate) init(d *svcDeps) {
 // refusal takes nothing (the install bucket is looked at before the credential's is
 // spent). The returned function gives the slot back.
 func (g *checkGate) admit(credential string) (release func(), err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if blocked, _ := g.all.Blocked(checkInstallKey); blocked {
 		return nil, actions.RateLimited("domain checks are limited to %d a minute on this server; try again in a moment", checkPerInstallPerMinute)
 	}

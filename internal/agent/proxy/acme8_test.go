@@ -5,9 +5,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 )
 
 // Plan 0006 step 8: the certificate authority settings in the generated config, and
@@ -183,7 +186,11 @@ func TestCaddyStorageIsASecretPathWithPrivateModes(t *testing.T) {
 	s := newSite(t, TLSPart{PanelDomain: "panel.example.com", ACME: ACME{Issuer: IssuerInternal}}, nil)
 	s.apply(t, Desired{TLS: TLSPart{PanelDomain: "panel.example.com", ACME: ACME{Issuer: IssuerInternal},
 		Domains: []Domain{{Host: "app.example.com", Upstream: hostPort(s.app)}}}})
+	// The storage the proxy uses is the directory the secret-path list names.
 	root := filepath.Join(s.cfg.DataDir, "caddy")
+	if !slices.Contains(datadir.SecretPaths(), "caddy/") {
+		t.Errorf("DATA/caddy/ is not a secret path: %v", datadir.SecretPaths())
+	}
 	deadline := time.Now().Add(20 * time.Second)
 	var keys int
 	for time.Now().Before(deadline) {

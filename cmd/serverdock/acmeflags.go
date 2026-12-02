@@ -22,9 +22,9 @@ const (
 	acmeCARootHelp = "PEM file of CA roots to trust for --acme-directory only (an absolute path to a readable file; needs --acme-directory)"
 )
 
-// hiddenFlags are flags that exist for tests and the bench and are left out of the
+// hiddenFlag reports flags that exist for tests and the bench and are left out of the
 // usage text.
-var hiddenFlags = map[string]bool{"tls-issuer": true}
+func hiddenFlag(name string) bool { return name == "tls-issuer" }
 
 // acmeFlags is what the three flags carry, fixed for the life of the process.
 type acmeFlags struct {
@@ -100,7 +100,7 @@ func clipFlag(s string) string {
 func printUsage(fs *flag.FlagSet, w io.Writer) {
 	fmt.Fprintf(w, "Usage of %s:\n", fs.Name())
 	fs.VisitAll(func(f *flag.Flag) {
-		if hiddenFlags[f.Name] {
+		if hiddenFlag(f.Name) {
 			return
 		}
 		name, usage := flag.UnquoteUsage(f)

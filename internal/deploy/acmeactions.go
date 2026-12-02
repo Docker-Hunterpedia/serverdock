@@ -30,7 +30,8 @@ type ACMEOut struct {
 
 // ACMESetIn is the input of acme.set. The e-mail is not secret, but it is personal
 // data: the audit row and the logs never hold it (sd:"secret" redacts it), and only
-// acme.get shows it, to an admin.
+// acme.get shows it, to an admin. acme.set stays an admin action only while this is the
+// whole input: it must become Sensitive if it ever gains a directory or issuer field (D9).
 type ACMESetIn struct {
 	Email string `json:"email,omitempty" sd:"secret" doc:"one plain e-mail address; omit or leave empty to clear it"`
 }
