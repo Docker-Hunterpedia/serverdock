@@ -1,6 +1,6 @@
 # Plan 0006 — Phase 1 M4a: domains and automatic HTTPS
 
-**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted. Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved; step 8 is next.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
+**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted. Steps 8 and 9 are implemented in [Revision 9](#revision-9-steps-8-and-9-implemented) (CI results and reviews pending; step 10 is next). Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
 
 **Author:** planner (AI) · **Date:** 2026-12-01, revised on 2026-12-01 (three times) and 2026-12-02 (Revisions 4 and 5)
 
@@ -21,6 +21,91 @@ This plan is AI-written and not confirmed by the maintainer.
 - **[`docs/security.md`](../security.md) Draft 4:** the A1 row "ACME on-demand abuse"; rules 10 and 12; gaps G5 and G15; SEC6; the accepted risks "public panel domain with phishable sign-in until M4b" and "no out-of-band sign-in notice".
 - **Code at `main` (3aff830):** `internal/agent/proxy/proxy.go`, `app.go`, `applier.go`; `internal/api/routes.go` (the auth routes: `POST /api/v1/setup/enroll`, `/api/v1/setup/complete`, `/api/v1/auth/login`, `/api/v1/auth/2fa`, `/api/v1/auth/reauth`, `/api/v1/auth/logout`); `internal/auth/authactions.go` (`auth.password_change`, `auth.totp_reenroll_begin`, `auth.totp_reenroll_confirm`, `auth.recovery_regenerate`, `auth.sessions_revoke`).
 - **Pinned sources** (module cache, read by `systems` in rounds 1 and 2): Caddy v2.11.9 and certmagic v0.25.6. Facts taken from them are cited with file and line; step 1 re-checks each one in a run.
+
+## Revision 9 (steps 8 and 9 implemented)
+
+2026-12-02. Steps 8 (ACME settings and flags) and 9 (diagnostics and `internal/netpolicy`) were implemented as one batch on branch `m4a-b4` (from `m4a` at `d215779`; the steps 6 and 7 review fixes, `m4a` at `b1b8cce`, were merged in at `acf8992`). **No plan decision changed.** Departures are listed below.
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `a22d8e5` | Step 8: `acme.get`/`acme.set`, `domains.CheckEmail`, the flags, `caddy/` in `SecretPaths`, route matrix, OpenAPI, web types |
+| `31503b2` | Step 9: `internal/netpolicy`, `internal/domaincheck`, `domains.check`, the copy table, `actions.RateLimited` (429) |
+| `b9fe7a7` | `nopkginit` covers both new packages; the check gate is atomic; the storage test names the secret path |
+| `acf8992` | merge of `m4a`; `syncACMEDirectory` calls `Store.ClearObtained` on a directory or issuer change (the orchestrator's MUST) |
+| (this commit) | Plan 0006 Revision 9 |
+
+### What was built
+
+- **Step 8.** `acme.get` (read; the address only for `admin`, others see `email_set`) and `acme.set` (admin; `{email?}`, empty clears; the field is `sd:"secret"` so no audit row or log holds it; the output never repeats it; one load when the sent part changes; clearing returns the "doesn't remove it from the existing Let's Encrypt account" line). `domains.CheckEmail` is the strict e-mail. Flags `--acme-directory` (https; http only for a loopback host; the HSTS and retry help lines), `--acme-ca-root`, hidden `--tls-issuer internal` (left out of the usage text). They reach `proxy_apply` through `DomainConfig.ACME` together with the e-mail. Braces are refused at start in `--panel-host`, the data directory path, `--acme-directory` and `--acme-ca-root`. `caddy/` is in `datadir.SecretPaths`. At boot `syncACMEDirectory` compares the directory and issuer with the last start (meta `acme_ca_seen`; a start before this check counts as Let's Encrypt production) and clears the obtained marks when they differ.
+- **Step 9.** `internal/netpolicy`: unmapping, IANA IPv4 and IPv6 special-purpose tables, NAT64, 6to4, Teredo, metadata addresses, a `Policy` of own addresses and local networks, `Control` for `net.Dialer`. `internal/domaincheck`: `Checker` (A, AAAA and CAA through `miekg/dns`, per-probe nonce from `crypto/rand`, at most 2 + 2 probes, no redirects, no proxy, one 4 s deadline, the embedded dated Cloudflare list, the local served-certificate handshake). `domains.check` (read risk, admin scope, `AuditRead`, 6 a minute per credential, 20 a minute per install, 4 in flight; the name is validated before the limit is spent). `domains.Message` and the whole copy table (`internal/domains/copy.go`); `DomainOut` gained `message` and a short stored `dns` summary; `domainstore.SetDNSCheck` stores the cleaned result on an existing domain. `cmd/serverdock/domaincheckwiring.go` reads the host's addresses, `meta.app_subnet`, project subnets and every Docker network just before each check (Docker not answering means an incomplete view: nothing is probed).
+
+### Departures and choices
+
+1. **`miekg/dns` for A and AAAA as well as CAA** (plan: the host's resolver for A and AAAA). The standard library cannot tell NXDOMAIN from "no data" (`dns_nxdomain` vs `dns_none`) and cannot read CAA. It asks the servers of `/etc/resolv.conf` (up to 3), absolute names, no search domains, no `/etc/hosts`. `go.mod` marks the (already linked, same version) module direct.
+2. **netpolicy is stricter than the registries:** IPv6 is public only inside 2000::/3 and outside the table; `2001::/23` and `192.0.0.0/24` are refused whole (they hold a few reachable anycast addresses). `internal/policy.CheckRegistryAddrs` was not changed or imported; `TestNetpolicyIsNoLooserThanTheRegistryCheck` and the fuzz target assert that a netpolicy-public address is accepted there. Host interface subnets are not blocked, only the host's own addresses (plan text), so a neighbour in a public /24 can be probed.
+3. **"Elsewhere" needs an answer.** `dns_elsewhere` only when another HTTP server answered with something else; no answer at all (firewall, no hairpin NAT, host down) is `reach_unknown`.
+4. **E-mail narrower than RFC 5322:** the local part allows letters, digits and `. _ + -` only; the domain must pass D16 and be ASCII.
+5. **Flag rules beyond the plan:** `--acme-ca-root` needs `--acme-directory` and an absolute path; `--tls-issuer` takes only `internal` and excludes the other two; braces in `--acme-ca-root` are refused at start.
+6. **`actions.ErrRateLimited` / `actions.RateLimited`** (new, REST 429 with `Retry-After: 15`); nothing in the registry had a per-action limit before.
+7. **`domains.check` is not available with `--proxy=false`** (no :80 handler to answer the probe) and answers 503.
+8. **The check result is stored only for a domain that exists**; `domains.list` shows the main finding only (`dns`: time, code, message) to keep OpenAPI small; the full result is the output of `domains.check`.
+9. **Copy:** markdown bold dropped, "Settings > HTTPS" in ASCII; `acme_connection` names the domain where the table says `<addr>` (no address is known); the problem fixtures in `internal/domains/testdata/problems` are hand-written from RFC 8555 and Boulder wording, not recordings.
+10. **`doctor` does not exist yet:** the mode rules of `TestCaddyStorageIsASecretPathWithPrivateModes` (0700 directories, 0600 files, `locks/*.lock` exempt) are the plan's text. The test uses real Caddy with the internal issuer and walks `DATA/caddy` after it stops.
+11. **Pre-existing tests count for two names:** `TestInternalIssuerNeverInstallsTrust` (step 4) and, for `TestDomainsListNeverResolvesOrProbes`, step 6's, extended by `TestDomainsListNeverResolvesOrProbesAfterStep9`.
+
+### Tests
+
+Named, step 8: `TestDefaultIssuerIsLetsEncryptOnly`, `TestAcmeEmailChangeIsOneLoad`, `TestACMEDirectoryMustBeHTTPSExceptLoopback` (cmd), `TestCARootTrustedOnlyForTheDirectory`, `TestEmailOptionalAndValidated`, `TestFlagsRefuseBraces`, `TestCaddyStorageIsASecretPathWithPrivateModes`, `TestInternalIssuerNeverInstallsTrust` (existing), `TestNoRedirectForUntrustedPanelCert` (real Caddy, internal issuer). Extras: `FuzzEmail`, `TestCheckEmailAccepts/Refuses`, `TestAcmeEmailIsAdminOnlyAndNeverInAuditOrOutput`, `TestAcmeFlagsReachTheProxyWithTheEmail`, `TestACMEFlagCombinations`, `TestACMEFlagHelp`, `TestACMEDirectoryChangeClearsObtainedMarks`, route matrix rows.
+Named, step 9: every name of the step is present (`TestCheckTableWithAFakeResolver`, `TestCheckValidatesTheNameBeforeAnyLookup` in `domaincheck` and `...AndLimit` in `deploy`, `TestNonceIsGeneratedPerProbe`, `TestProbeConfirmsThroughNAT`, `TestProbeRefusesAppSubnetAndDockerNetworks`, `TestProbeNeverDialsNonPublic`, `TestNetpolicyUnmapsAndRefusesNAT64SixToFourTeredo`, `TestNetpolicySpecialPurposeTable`, `TestDialControlRechecksAfterUnmapping`, `TestProbeAddressCountCapped`, `TestPrivateProbeResultIsNotAnOracle`, `TestProbeNoRedirectsNoProxyOneDeadline`, `TestCheckIsAdminAndRateLimitedPerCredentialAndInstall`, `TestCloudflareRangeDetected`, `TestOriginCertNotProxiedIsFlagged`, `TestServedMismatchIsFlagged`, `TestACMEProblemMapping`, `TestCAAAndDNSTextCleanedAndCut`, `TestDomainsListNeverResolvesOrProbes`, `FuzzNetpolicyClassify`). Extras: `TestProbeDialerRechecksOnItsOwn`, `TestNetpolicyIsNoLooserThanTheRegistryCheck`, `TestPolicyOwnAddressesAndNetworks`, `TestSystemResolverAgainstALocalServer` (a miekg server: CNAME, NXDOMAIN, SERVFAIL, truncation over TCP), `TestCAAClimbAndEvaluation`, `TestCheckerHasNoBackgroundWork`, `TestCheckInFlightIsBounded`, `TestCheckStoresItsResultOnAnExistingDomainOnly`, `TestEveryCopyRowIsComplete`, `TestCheckEnvReadsEveryLocalNetwork`, `TestServedLeafReturnsThePresentedCertificate`, `t.limited` in the REST error mapping; `nopkginit` covers both new packages.
+
+### Mutations (applied by hand, the named tests run, the code restored)
+
+| Mutation | Result |
+|---|---|
+| dialer built without `Control` | killed: `TestDialControlRechecksAfterUnmapping`, `TestProbeDialerRechecksOnItsOwn` |
+| IPv4-mapped not unmapped | killed: `TestNetpolicyUnmapsAndRefusesNAT64SixToFourTeredo`, `TestPolicyOwnAddressesAndNetworks`, `TestDialControlRechecksAfterUnmapping` |
+| NAT64, 6to4, Teredo, 169.254.169.254 each forced public | killed: the table, unmap, registry-alignment tests |
+| braces accepted in a flag | killed: `TestFlagsRefuseBraces` |
+| e-mail local-part check dropped (CR/LF, braces accepted) | killed: `TestCheckEmailRefuses`, `FuzzEmail` seeds |
+| `acme.set` read scope; e-mail shown to everyone; e-mail not redacted in audit | each killed by `TestAcmeEmailIsAdminOnlyAndNeverInAuditOrOutput` |
+| `domains.check` read scope; credential limit dropped; install limit dropped | killed: `TestCheckIsAdminAndRateLimitedPerCredentialAndInstall` |
+| name validated after the first lookup | killed: `TestCheckValidatesTheNameBeforeAnyLookup` |
+| pre-dial public check removed in one place | **not killed** (it is made in two places and by the dialer); removed in both: killed by `TestProbeNeverDialsNonPublic`, `TestProbeRefusesAppSubnetAndDockerNetworks` |
+| redirects followed; proxy from the environment | killed: `TestProbeNoRedirectsNoProxyOneDeadline` |
+| constant nonce; probe cap 50; Cloudflare probed; local networks or own addresses ignored; incomplete view still probes | killed: `TestNonceIsGeneratedPerProbe`, `TestProbeAddressCountCapped`, `TestCloudflareRangeDetected`/table, `TestProbeRefusesAppSubnetAndDockerNetworks`, `TestPolicyOwnAddressesAndNetworks` |
+| http ACME directory accepted; untrusted certificate trusted for redirects; production policy without explicit issuers; CA root leaking to another field; `caddy/` off the secret list | killed: `TestACMEDirectoryMustBeHTTPSExceptLoopback`, `TestNoRedirectForUntrustedPanelCert`, `TestDefaultIssuerIsLetsEncryptOnly`, `TestCARootTrustedOnlyForTheDirectory`, `TestSecretPaths` |
+
+### Local results (linux/amd64, Go 1.27.0)
+
+- `gofmt -l .` empty; `go vet ./...` clean. After the merge: `go test -race -count=1 ./...` passes everywhere except `cmd/serverdock` `TestServerRecordsTheAppSubnetAtFirstStartOnly` (leftover `serverdock-*` Docker networks on this machine, as in Revisions 7 and 8). `go test -race -tags testhooks -count=1 ./internal/deploy` ok (181 s). `TestDummyHashWithin20PercentOfARealOne` (`internal/auth`) failed once while other packages ran in parallel and passed 4 of 4 alone: a load-sensitive timing test, not related.
+- Fuzz: `FuzzNetpolicyClassify` 90 s (668 k executions) and `FuzzEmail` 60 s (3.0 M), no crasher, so no new seeds.
+- Web: `cd web && npm ci --ignore-scripts && npm run check && npm run check:e2e && npm run build`: 0 errors, 0 warnings, first load 41.7 KB gzip. `make openapi` and `make web-types` run. **The `screens` check will report stale** (`docs/api/openapi.json` and `web/src/lib/api-types.ts` are screenshot inputs); refresh from the CI artifact after the CI run, per CONTRIBUTING.
+- **Not run locally:** Pebble tests, `govulncheck`, `-tags integration`, the bench.
+
+### Footprint
+
+`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/serverdock`. Before (`d215779`): 55,832,736 bytes, gzip -9 20,150,546. After (this branch, `m4a` review fixes merged, so not only steps 8 and 9): 56,082,592 bytes (+249,856, +0.45 %), gzip 20,232,569 (+82,023, +0.41 %). Before the merge the steps 8 and 9 code alone was +221,184 raw and +70,866 gzip. No new goroutine that outlives a call, timer, cache or dependency (`miekg/dns` was linked; it is now a direct requirement at the same version). The check starts at most 8 short-lived goroutines and joins them.
+
+### Follow-ups
+
+- **Step 10:** `panel.*` uses `domains.check` for the panel domain (any valid name works); the sign-in refusal and keep-IP.
+- **Step 11:** `TestListenersAcceptIPv6` still needs a host with `::1`.
+- **Step 12:** the UI reads `message` and `dns` from `domains.list` and the full result from `domains.check`.
+- **Step 14:** the paused-identifier fixture (the portal allowlist is now `portal.letsencrypt.org` after the Revision 8 review fixes); real recorded problem documents to replace the hand-written ones.
+
+### Open questions
+
+1. Departure 1 (miekg for A and AAAA): acceptable? (`reviewer`)
+2. Departure 2: should host interface subnets that hold public addresses also be refused? (`security`)
+3. Departure 3: is "no answer" enough for `reach_unknown`, or should a TCP refusal count as "elsewhere"? (`security`, `systems`)
+
+### Reviews required
+
+`reviewer` and `security` (required) for steps 8 and 9; `systems` for step 9; `footprint` informational. `accessibility` not due (no UI).
+
+**CI:** (filled in by the orchestrator)
 
 ## Revision 8, review fixes
 
