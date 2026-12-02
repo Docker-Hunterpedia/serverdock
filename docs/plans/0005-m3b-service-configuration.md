@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented), review fixes in [round 1](#revision-6-review-fixes-round-1) and [round 2](#revision-6-review-fixes-round-2)); steps 6 and 7 implemented together ([Revision 7](#revision-7-steps-6-and-7-implemented), review fixes in [Revision 7, review fixes](#revision-7-review-fixes)); steps 8 and 9 implemented together ([Revision 8](#revision-8-steps-8-and-9-implemented); reviewed, fixes in [Revision 8, review fixes](#revision-8-review-fixes)). Steps 10 to 12 implemented together on branch `m3b-b` ([Revision 9](#revision-9-steps-10-to-12-implemented); reviewed, fixes in [Revision 9, review fixes](#revision-9-review-fixes)). Steps 13 and 14 implemented together on branch `m3b-ui` ([Revision 10](#revision-10-steps-13-and-14-implemented); reviewed by `reviewer`, `accessibility` and `security`, approved after the fix round, CI green at `d3f4ed7`). **Step 15 (record and close) is done ([Revision 11](#revision-11-step-15-record-and-close), merged into `phase-1-m3b` as `4747dd6`, reviewed, fix round after it): all 15 steps are implemented and reviewed. Still open: the final CI run on PR #15 and the maintainer's manual screen-reader pass for the steps 13 and 14 screens.** `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented), review fixes in [round 1](#revision-6-review-fixes-round-1) and [round 2](#revision-6-review-fixes-round-2)); steps 6 and 7 implemented together ([Revision 7](#revision-7-steps-6-and-7-implemented), review fixes in [Revision 7, review fixes](#revision-7-review-fixes)); steps 8 and 9 implemented together ([Revision 8](#revision-8-steps-8-and-9-implemented); reviewed, fixes in [Revision 8, review fixes](#revision-8-review-fixes)). Steps 10 to 12 implemented together on branch `m3b-b` ([Revision 9](#revision-9-steps-10-to-12-implemented); reviewed, fixes in [Revision 9, review fixes](#revision-9-review-fixes)). Steps 13 and 14 implemented together on branch `m3b-ui` ([Revision 10](#revision-10-steps-13-and-14-implemented); reviewed by `reviewer`, `accessibility` and `security`, approved after the fix round, CI green at `d3f4ed7`). **Step 15 (record and close) is done ([Revision 11](#revision-11-step-15-record-and-close), merged into `phase-1-m3b` as `4747dd6`, reviewed, fix round after it): all 15 steps are implemented and reviewed. Still open: the maintainer's manual screen-reader pass for the steps 13 and 14 screens. The final CI run on PR #15 is green at `f369736` (see the CI line at the end of Revision 11).** `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -980,7 +980,7 @@ One fix round after the `reviewer`, `accessibility` and `security` reviews of st
 
 ## Revision 11 (step 15: record and close)
 
-**Step 15 is done on branch `m3b-close`** (from `phase-1-m3b` at `257865e`; merged into `phase-1-m3b` as `4747dd6`, then a fix round on the same branch after the step 15 reviews). With it all 15 steps are implemented and reviewed (steps 8 to 14 have their review-fix sections; the step 15 reviews are done with the fix round). **Still open:** the final CI run on PR #15 and the maintainer's manual screen-reader pass for the steps 13 and 14 screens. The commits:
+**Step 15 is done on branch `m3b-close`** (from `phase-1-m3b` at `257865e`; merged into `phase-1-m3b` as `4747dd6`, then a fix round on the same branch after the step 15 reviews). With it all 15 steps are implemented and reviewed (steps 8 to 14 have their review-fix sections; the step 15 reviews are done with the fix round). **Still open:** the maintainer's manual screen-reader pass for the steps 13 and 14 screens. The final CI run on PR #15 is green at `f369736`. The commits:
 - `35c4ebf`: `docs/security.md` (Draft 5), `docs/architecture.md`, the roadmap and plan 0002's M3b status;
 - `445eed9`: the measurements, the footprint paragraph of `docs/architecture.md` and this revision;
 - **the fix round** (after the reviews of `reviewer`, `security`, `systems` and `footprint`; commits on the same branch after merging `phase-1-m3b` at `2d9ea43`): the site status kept at "next" until PR #15 merges, review-status corrections, the RC record (four runs), `docs/security.md` and `docs/architecture.md` text corrections, the missed criteria and follow-ups below, and two comments (`dockerapi.go`, `idleconn_test.go`) that explain `374e4d4`.
@@ -1088,8 +1088,9 @@ Adds, for image-based services:
 - the Docker client bounds idle connections per host instead of globally,
   because the global limit failed a concurrent container start (374e4d4).
 
-No new background work or dependency. Measured on CI at 257865e: S2 55.1 MB
-(M3a 54.0), S4 46.7 MB (M3a 46.5), binary 20.3 MB gzip. Local S10 HeapInuse
+No new background work or dependency. Measured on CI at 2d9ea43 (the final
+code): S2 55.0 MB (M3a 54.0), S4 48.1 MB (M3a 46.5; 46.7 at 257865e, inside the
+run-to-run spread), binary 20.3 MB gzip, all gates pass. Local S10 HeapInuse
 and S11 RSS criteria missed (plus two harmless goroutine decreases), and one
 of four RC runs failed an M3a test; see Revision 11 in docs/plans/0005 and
 docs/security.md (Draft 5).
@@ -1098,7 +1099,21 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0166T69mEirJYooPfftGrgGd
 ```
 
-CI: (filled in by the orchestrator)
+CI (filled in by the orchestrator, 2026-12-02):
+
+- **Pull-request CI on the final head `f369736`** (after merging `main`, which had moved: site redesign #36 and the `ws` 8.23.1 pin #37; this branch's 8.23.0 override was superseded by main's pin): run 46843146445 (`ci`) and 46843146891 (`site`). Every check passed (`lint-test`, `integration`, `integration-rc`, `e2e-ui` 1 to 3, `e2e-docker`, `e2e` shards, `web`, `build` amd64 and arm64, `screens`, `screens-hash`, `site`) except `bench-gate`, which fails on a draft PR by design. PR #15 had a merge conflict with `main` from `6e211d7` on, so no pull-request run started between `6e211d7` and `f369736`; the conflict is resolved in `f369736`.
+- **Full bench on the final code, `workflow_dispatch` at `2d9ea43`: run 46836498744, conclusion success, `bench-gate` passed.** No product code changed after `2d9ea43` (the later commits are docs, a code comment in `dockerapi.go`, the site and the merge of `main`'s site changes). Median of per-run medians, 3 runs each:
+
+  | Scenario | `2d9ea43` | runs | `257865e` (run 46807738439) | Limit |
+  |---|---|---|---|---|
+  | S2 live watcher | **55.0 MB**, idle CPU 0.00 %, VmHWM max 58.4 | 55.0, 55.0, 56.0 | 55.1 MB | planning 58, tripwire 80 |
+  | Full S4 | **48.1 MB**, idle CPU 0.00 %, VmHWM max 50.0 | 47.2, 48.1, 48.2 | 46.7 MB (48.1, 46.7, 45.8) | planning 46.7, tripwire 50 |
+  | S1 / S3 (report only) | 51.7 / 43.3 MB | | 51.0 / 43.1 MB | none |
+  | Binary gzip -9 | 20.30 MB | | 20.29 MB | 40 MB |
+  | arm64 (report only) | all four jobs passed (they failed at start-up before) | | | |
+
+  **S4 is 1.4 MB over its planning number (48.1 against 46.7).** The judgement, as ADR 0011 asks (median plus cause; planning numbers are not gates): the two runs' per-run values overlap (45.8 to 48.1 against 47.2 to 48.2), RssFile (file-backed pages) is the same in both (about 37.5 MB), RssAnon overlaps (8.6 to 10.7 against 9.1 to 10.8), the binary is the same size, and nothing between the two commits adds work to the agent (the review fixes are UI, docs and the Docker client's idle limit, which keeps one idle connection). So this reads as run-to-run spread on the CI runner, not a regression; the tripwire (50 MB) holds, and VmHWM reached it (50.0), which is a watch figure, not a gate. The planning number is not raised.
+
 
 
 ## Entry gate
