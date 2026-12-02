@@ -593,7 +593,18 @@ func TestSystemDockerShowsTheBindFactsOnlyWhenTheServerKnowsThem(t *testing.T) {
 	on := call(Deps{DB: e.st.R, BindFacts: func() BindFacts {
 		return BindFacts{Enabled: true, Warnings: []string{"the bind root /srv is on a filesystem mounted without nosuid"}}
 	}})
-	if on.BindsEnabled == nil || !*on.BindsEnabled || len(on.BindWarnings) != 1 {
-		t.Errorf("on: %+v", on)
+	if on.BindsEnabled == nil || !*on.BindsEnabled || len(on.BindWarnings) != 0 {
+		t.Errorf("a read-scope caller sees whether binds are on, never the warnings: %+v", on)
+	}
+	reg := New(e.log, quiet)
+	RegisterBuiltins(reg, Deps{DB: e.st.R, BindFacts: func() BindFacts {
+		return BindFacts{Enabled: true, Warnings: []string{"the bind root /srv is on a filesystem mounted without nosuid"}}
+	}})
+	res, err := reg.Invoke(ctx, TokenActor("a", ScopeAdmin), "system.docker", nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adm := res.Out.(DockerInfo); len(adm.BindWarnings) != 1 {
+		t.Errorf("an admin caller sees the warnings: %+v", adm)
 	}
 }

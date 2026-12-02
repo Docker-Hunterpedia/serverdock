@@ -119,7 +119,7 @@ type DockerInfo struct {
 	NCPU         int    `json:"ncpu,omitempty" doc:"the host's CPUs as Docker reports them"`
 	// BindsEnabled is false when ServerDock was started with no --bind-root (bind mounts are refused).
 	BindsEnabled *bool    `json:"binds_enabled,omitempty" doc:"whether bind mounts are on: false when ServerDock was started with no --bind-root"`
-	BindWarnings []string `json:"bind_warnings,omitempty" doc:"what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group"`
+	BindWarnings []string `json:"bind_warnings,omitempty" doc:"admin callers only: what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group"`
 }
 
 // DockerAckIn is the input of system.docker_ack.
@@ -175,7 +175,7 @@ func RegisterBuiltins(r *Registry, d Deps) {
 	Register(r, Def[None, DockerInfo]{
 		Name: "system.docker", Summary: "Docker engine version, the negotiated API version, and what ServerDock remembers: the acknowledged version, whether it is older than 28 or changed, and the host's memory and CPUs.",
 		Risk: RiskRead, Scope: ScopeRead,
-		Execute: func(ctx context.Context, _ Call, _ None) (DockerInfo, error) {
+		Execute: func(ctx context.Context, c Call, _ None) (DockerInfo, error) {
 			var out DockerInfo
 			if d.Docker == nil {
 				out.Error = "no docker client"
@@ -199,7 +199,12 @@ func RegisterBuiltins(r *Registry, d Deps) {
 			}
 			if d.BindFacts != nil {
 				f := d.BindFacts()
-				out.BindsEnabled, out.BindWarnings = &f.Enabled, f.Warnings
+				out.BindsEnabled = &f.Enabled
+				// The warnings name bind-root paths, mount points and host account names: admin
+				// actors only (a read-scope token or MCP client sees whether binds are on, no more).
+				if c.Actor.Scope() >= ScopeAdmin {
+					out.BindWarnings = f.Warnings
+				}
 			}
 			return out, nil
 		},

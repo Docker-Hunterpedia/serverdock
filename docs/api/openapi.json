@@ -4805,7 +4805,7 @@
             "type": "boolean"
           },
           "bind_warnings": {
-            "description": "what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group",
+            "description": "admin callers only: what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group",
             "items": {
               "type": "string"
             },

@@ -2420,7 +2420,7 @@ export interface components {
             acknowledged?: string;
             api?: string;
             available: boolean;
-            /** @description what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group */
+            /** @description admin callers only: what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group */
             bind_warnings?: string[];
             /** @description whether bind mounts are on: false when ServerDock was started with no --bind-root */
             binds_enabled?: boolean | null;
