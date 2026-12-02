@@ -1,0 +1,380 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// This file is services.set_volumes (plan 0005 step 8): a service's named volumes
+// and bind mounts, saved as rows of service_volumes and applied at the next deploy
+// through the frozen snapshot. A removed entry keeps its row (detached_at set) and
+// its Docker volume; adding the same name or path again reattaches it. Nothing
+// here talks to Docker except the one list that tells which deploys have
+// containers (the overlap rule needs it).
+
+// BindPolicy is the bind rules the service actions and the runner use:
+// *policy.BindRules. Nil, or On() false, means bind mounts are off.
+type BindPolicy interface {
+	On() bool
+	// ResolveMany returns the real paths of the sources, each judged by the bind
+	// rules, with one read of Docker's data root.
+	ResolveMany(srcs []string) ([]string, error)
+	// Normalise is the freshly resolved form of an earlier recorded source (its real
+	// path when it still exists, else the cleaned path). It never fails.
+	Normalise(p string) string
+}
+
+// ContainerLister is what the overlap rule asks of Docker: *agentops.Client.
+type ContainerLister interface {
+	ContainerList(ctx context.Context) (agentops.ListResult, error)
+}
+
+// BindsOffMessage is why a bind mount is refused when no --bind-root is set.
+const BindsOffMessage = "Bind mounts are off on this server: start ServerDock with --bind-root DIR (see docs/architecture.md, Bind mounts)"
+
+// VolumeOut is one mount of a service as services.get shows it.
+type VolumeOut struct {
+	Kind     string `json:"kind" doc:"volume or bind"`
+	Name     string `json:"name,omitempty" doc:"volume: the short name; Docker's name is sd-<install>-s<service>-<name>"`
+	Path     string `json:"path,omitempty" doc:"bind: the host path as saved"`
+	Target   string `json:"target" doc:"where it appears inside the container"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+func volumeOf(m SnapMount) VolumeOut {
+	v := VolumeOut{Kind: m.Kind, Target: m.Target, ReadOnly: m.ReadOnly}
+	if m.Kind == policy.MountBind {
+		v.Path = m.Source
+	} else {
+		v.Name = m.Source
+	}
+	return v
+}
+
+func volumesOf(ms []SnapMount) []VolumeOut {
+	if len(ms) == 0 {
+		return nil
+	}
+	out := make([]VolumeOut, len(ms))
+	for i, m := range ms {
+		out[i] = volumeOf(m)
+	}
+	return out
+}
+
+// SetVolumesIn replaces a service's list of mounts.
+type SetVolumesIn struct {
+	Service string     `json:"service" doc:"<project>/<service>"`
+	Volumes []VolumeIn `json:"volumes" doc:"the complete list (at most 10); an entry that is left out is detached, and its data is kept"`
+}
+
+// VolumeIn is one entry of the list.
+type VolumeIn struct {
+	Kind     string `json:"kind" doc:"volume or bind"`
+	Name     string `json:"name,omitempty" doc:"volume: 1 to 30 characters, a lowercase letter first, then lowercase letters, digits and -"`
+	Path     string `json:"path,omitempty" doc:"bind: an absolute host path under a --bind-root"`
+	Target   string `json:"target" doc:"an absolute path inside the container"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// Validate implements actions.Validator: the shape of every entry, with no host
+// access. Whether a bind path is allowed is decided where the host is known.
+func (in SetVolumesIn) Validate() error {
+	if _, _, err := splitRef(in.Service); err != nil {
+		return err
+	}
+	if len(in.Volumes) > policy.MaxMounts {
+		return fmt.Errorf("at most %d mounts", policy.MaxMounts)
+	}
+	targets, keys := map[string]bool{}, map[string]bool{}
+	for i, v := range in.Volumes {
+		var key string
+		switch v.Kind {
+		case policy.MountVolume:
+			if v.Path != "" {
+				return fmt.Errorf("volumes[%d]: a volume has a name, not a path", i)
+			}
+			if err := policy.ValidateVolumeName(v.Name); err != nil {
+				return fmt.Errorf("volumes[%d].name: %w", i, err)
+			}
+			key = "v\x00" + v.Name
+		case policy.MountBind:
+			if v.Name != "" {
+				return fmt.Errorf("volumes[%d]: a bind mount has a path, not a name", i)
+			}
+			if err := policy.ValidateBindSourceShape(v.Path); err != nil {
+				return fmt.Errorf("volumes[%d].path: %w", i, err)
+			}
+			key = "b\x00" + v.Path
+		default:
+			return fmt.Errorf("volumes[%d].kind must be volume or bind", i)
+		}
+		if err := policy.ValidateMountTarget(v.Target); err != nil {
+			return fmt.Errorf("volumes[%d].target: %w", i, err)
+		}
+		if targets[v.Target] {
+			return fmt.Errorf("volumes[%d]: the target %s is used twice", i, v.Target)
+		}
+		if keys[key] {
+			return fmt.Errorf("volumes[%d]: the same volume or path is listed twice", i)
+		}
+		targets[v.Target], keys[key] = true, true
+	}
+	return nil
+}
+
+// ---- the overlap rule's "existing" set ----
+
+// bindSeen is every bind source recorded elsewhere, resolved afresh: those of other
+// services (their current lists and every deploy that is queued, running, live or
+// has a container) and those of the same service's own other deploys.
+type bindSeen struct {
+	others, same []string
+}
+
+// bindSources collects what the overlap rule must not overlap (plan 0005 step 8,
+// "from step 4"): every other service's current list; the same service's live,
+// running and queued deploys (blue-green: the old version against the new one);
+// the queued and running deploys of every service; and the deploys of every
+// container of this install in any state (a candidate or an old version kept for
+// the resync, a stopped one too). self is the deploy being checked (its own
+// record is not "elsewhere"); containerDeploys are the deploy ids that Docker's
+// container list names. An unreadable record refuses (fail closed): the overlap
+// rule is the only defence against a container that swaps a directory, so no
+// source may be left out because its row could not be read.
+func bindSources(ctx context.Context, q queryer, b BindPolicy, service, self int64, containerDeploys []int64) (bindSeen, error) {
+	var raw []struct {
+		service int64
+		path    string
+	}
+	rows, err := q.QueryContext(ctx, `SELECT service_id, host_path FROM service_volumes WHERE kind = 'bind' AND detached_at IS NULL AND service_id <> ?`, service)
+	if err != nil {
+		return bindSeen{}, err
+	}
+	for rows.Next() {
+		var s int64
+		var p string
+		if err := rows.Scan(&s, &p); err != nil {
+			rows.Close()
+			return bindSeen{}, err
+		}
+		raw = append(raw, struct {
+			service int64
+			path    string
+		}{s, p})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return bindSeen{}, err
+	}
+	rows.Close()
+
+	query := `SELECT d.id, d.service_id, d.snapshot_json FROM deploys d
+		WHERE d.id <> ? AND (d.status IN ('queued', 'running') OR d.id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL)`
+	args := []any{self}
+	if len(containerDeploys) > 0 {
+		ids := slices.Clone(containerDeploys)
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+		query += ` OR d.id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)`
+		for _, id := range ids {
+			args = append(args, id)
+		}
+	}
+	query += `)`
+	drows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return bindSeen{}, err
+	}
+	type rec struct {
+		id, service int64
+		snap        string
+	}
+	var recs []rec
+	for drows.Next() {
+		var r rec
+		if err := drows.Scan(&r.id, &r.service, &r.snap); err != nil {
+			drows.Close()
+			return bindSeen{}, err
+		}
+		recs = append(recs, r)
+	}
+	if err := drows.Err(); err != nil {
+		drows.Close()
+		return bindSeen{}, err
+	}
+	drows.Close()
+	for _, r := range recs {
+		var s struct {
+			Mounts []SnapMount `json:"mounts"`
+		}
+		if err := json.Unmarshal([]byte(r.snap), &s); err != nil {
+			return bindSeen{}, errors.New("a recorded deploy's settings cannot be read, so its bind mounts cannot be ruled out")
+		}
+		for _, m := range s.Mounts {
+			if m.Kind == policy.MountBind {
+				raw = append(raw, struct {
+					service int64
+					path    string
+				}{r.service, m.Source})
+			}
+		}
+	}
+	var out bindSeen
+	for _, e := range raw {
+		p := b.Normalise(e.path)
+		if e.service == service {
+			out.same = append(out.same, p)
+		} else {
+			out.others = append(out.others, p)
+		}
+	}
+	return out, nil
+}
+
+// checkBindOverlap applies policy.CheckBindOverlap to the candidate's real paths
+// against everything recorded elsewhere. The same service's OWN other records may
+// name the same path (a redeploy mounts the directory it already mounts, and the
+// old version of a blue-green deploy has it read-only), so an equal path from the
+// same service is not an overlap; a path that contains or is inside a candidate is
+// (a changed list must not slip under the old version's mount). Another service's
+// record that names the same path is refused like any other overlap.
+func checkBindOverlap(candidate []string, seen bindSeen) error {
+	existing := slices.Clone(seen.others)
+	for _, p := range seen.same {
+		if !slices.Contains(candidate, p) {
+			existing = append(existing, p)
+		}
+	}
+	return policy.CheckBindOverlap(candidate, existing)
+}
+
+// containerDeployIDs are the deploy ids that the labels of this install's
+// containers name (any state).
+func containerDeployIDs(list agentops.ListResult) []int64 {
+	var ids []int64
+	for _, c := range list.Containers {
+		if c.Unowned {
+			continue
+		}
+		if id, err := strconv.ParseInt(c.Labels.Deploy, 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// ---- the action ----
+
+func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChangeOut, error) {
+	var binds []string
+	for _, v := range in.Volumes {
+		if v.Kind == policy.MountBind {
+			binds = append(binds, v.Path)
+		}
+	}
+	var real []string
+	var containerDeploys []int64
+	if len(binds) > 0 {
+		if d.Binds == nil || !d.Binds.On() {
+			return ServiceChangeOut{}, actions.Conflict("%s", BindsOffMessage)
+		}
+		var err error
+		if real, err = d.Binds.ResolveMany(binds); err != nil {
+			return ServiceChangeOut{}, actions.InvalidInput("%v", err)
+		}
+		// Containers kept for the resync (a candidate, an old version, a stopped one) count
+		// as existing too, and only Docker knows them. Without an answer nothing is saved.
+		if d.Containers == nil {
+			return ServiceChangeOut{}, actions.Unavailable("bind mounts cannot be saved: this server cannot ask Docker which containers exist")
+		}
+		lctx, cancel := context.WithTimeout(ctx, ensureBound)
+		list, err := d.Containers.ContainerList(lctx)
+		cancel()
+		if err != nil {
+			return ServiceChangeOut{}, actions.Unavailable("Docker did not answer, so ServerDock cannot rule out an overlap with a running container; try again")
+		}
+		containerDeploys = containerDeployIDs(list)
+	}
+	var id int64
+	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		cur, err := d.load(ctx, tx, in.Service)
+		if err != nil {
+			return err
+		}
+		id = cur.id
+		if len(real) > 0 {
+			// Judged inside the write transaction, so two saves cannot both pass against
+			// the lists as they were before either.
+			seen, err := bindSources(ctx, tx, d.Binds, cur.id, 0, containerDeploys)
+			if err != nil {
+				return err
+			}
+			if err := checkBindOverlap(real, seen); err != nil {
+				return actions.Conflict("%v", err)
+			}
+		}
+		now := d.stamp()
+		// Every attached row is detached first, then the wanted ones come back: a swap of
+		// two targets can never meet the unique index half way.
+		if _, err := tx.ExecContext(ctx, `UPDATE service_volumes SET detached_at = ? WHERE service_id = ? AND detached_at IS NULL`, now, cur.id); err != nil {
+			return err
+		}
+		for _, v := range in.Volumes {
+			var ro int
+			if v.ReadOnly {
+				ro = 1
+			}
+			var res sql.Result
+			if v.Kind == policy.MountVolume {
+				res, err = tx.ExecContext(ctx, `UPDATE service_volumes SET target = ?, read_only = ?, detached_at = NULL WHERE service_id = ? AND kind = 'volume' AND name = ?`, v.Target, ro, cur.id, v.Name)
+			} else {
+				res, err = tx.ExecContext(ctx, `UPDATE service_volumes SET target = ?, read_only = ?, detached_at = NULL WHERE id = (SELECT id FROM service_volumes WHERE service_id = ? AND kind = 'bind' AND host_path = ? ORDER BY id DESC LIMIT 1)`, v.Target, ro, cur.id, v.Path)
+			}
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				continue
+			}
+			var name, path any
+			if v.Kind == policy.MountVolume {
+				name = v.Name
+			} else {
+				path = v.Path
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO service_volumes(service_id, kind, name, host_path, target, read_only, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				cur.id, v.Kind, name, path, v.Target, ro, now); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE services SET updated_at = ? WHERE id = ?`, now, cur.id)
+		return err
+	})
+	if err != nil {
+		return ServiceChangeOut{}, err
+	}
+	row, err := d.loadID(ctx, id)
+	if err != nil {
+		return ServiceChangeOut{}, err
+	}
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	notice := "Saved. Deploy to apply."
+	if so.EffectiveStrategy == "stop_first" && row.strategy != "stop_first" {
+		notice += " This service has a writable volume, so its deploys stop the old version first: a short maintenance page while the new one starts."
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
+}

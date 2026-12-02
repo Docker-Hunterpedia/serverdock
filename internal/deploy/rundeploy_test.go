@@ -81,6 +81,15 @@ type fakeOps struct {
 	afterNetInspect func()
 	// removeHook, if set, runs at the start of every container_remove.
 	removeHook func()
+
+	// Named volumes (plan 0005 step 8): vols are the ones that exist (name -> service id
+	// that owns it), volInUse the ones a container still uses; the Fn hooks decide an
+	// error for a name.
+	vols         map[string]int64
+	volInUse     map[string]bool
+	volEnsureFn  func(name string) error
+	volRemoveFn  func(name string) error
+	volRemoveSeq []string // the volume_remove calls, in order
 }
 
 func newFakeOps() *fakeOps {
@@ -362,6 +371,57 @@ func (f *fakeOps) ContainerList(ctx context.Context) (agentops.ListResult, error
 				Deploy: c.labels[agentops.LabelDeploy], Attempt: c.labels[agentops.LabelAttempt]}})
 	}
 	return agentops.ListResult{Containers: out}, nil
+}
+
+// VolumeEnsure is volume_ensure: the volume comes into being (owned by service) unless a hook says no.
+func (f *fakeOps) VolumeEnsure(ctx context.Context, name string, service int64) (agentops.VolumeResult, error) {
+	f.rec(ctx, "volume_ensure", name)
+	if err := dead(ctx); err != nil {
+		return agentops.VolumeResult{}, err
+	}
+	f.mu.Lock()
+	fn := f.volEnsureFn
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(name); err != nil {
+			return agentops.VolumeResult{}, err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.vols == nil {
+		f.vols = map[string]int64{}
+	}
+	_, had := f.vols[name]
+	f.vols[name] = service
+	return agentops.VolumeResult{Name: name, Created: !had}, nil
+}
+
+// VolumeRemove is volume_remove: not found when it does not exist, a conflict while in use.
+func (f *fakeOps) VolumeRemove(ctx context.Context, name string, service int64) error {
+	f.rec(ctx, "volume_remove", name)
+	if err := dead(ctx); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	fn := f.volRemoveFn
+	f.volRemoveSeq = append(f.volRemoveSeq, name)
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(name); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.vols[name]; !ok {
+		return &agent.OpError{Code: agent.CodeNotFound, Msg: "no such volume"}
+	}
+	if f.volInUse[name] {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "volume is in use"}
+	}
+	delete(f.vols, name)
+	return nil
 }
 
 func (f *fakeOps) NetworkInspect(ctx context.Context) (agentops.UsedAddrs, error) {

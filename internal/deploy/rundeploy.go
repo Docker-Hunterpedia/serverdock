@@ -57,7 +57,6 @@ const (
 	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
-	CodeNotSupported  = "not_supported"  // the snapshot asks for something this build cannot run yet
 	CodeInternal      = "internal"
 )
 
@@ -112,6 +111,11 @@ type RunnerOps interface {
 	ContainerList(ctx context.Context) (agentops.ListResult, error)
 	ContainerRestart(ctx context.Context, id string, grace int) error
 	HealthCheck(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
+	// VolumeEnsure and VolumeRemove are the named volumes of a service (plan 0005
+	// step 8): ensured at the check stage under the service lock, removed by a delete
+	// that asked for it (never forced; a volume in use is a conflict).
+	VolumeEnsure(ctx context.Context, name string, service int64) (agentops.VolumeResult, error)
+	VolumeRemove(ctx context.Context, name string, service int64) error
 }
 
 // StateTracker records the candidate in the control plane's state map without
@@ -339,11 +343,12 @@ func (rn *run) execute(ctx context.Context) *failure {
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
 
-	if len(rn.snap.Mounts) > 0 {
-		// Volumes and bind mounts are run from the snapshot by a later step; a snapshot
-		// that records some is refused rather than started without them, and before an
-		// image is pulled for it.
-		return &failure{code: CodeNotSupported, msg: "this deploy records storage mounts, which this version of ServerDock cannot run yet"}
+	// A deploy that records a bind mount while no bind root is configured is refused
+	// before anything is pulled.
+	for _, m := range rn.snap.Mounts {
+		if m.Kind == policy.MountBind && (rn.r.cfg.Binds == nil || !rn.r.cfg.Binds.On()) {
+			return &failure{code: CodePolicy, msg: BindsOffMessage}
+		}
 	}
 	pausePoint("pull:before")
 	if f := rn.pull(sctx); f != nil {
@@ -785,6 +790,14 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
+	// The mounts the snapshot froze: bind sources judged by the bind rules and the
+	// overlap rule (before any volume is made), then each named volume ensured. The
+	// service lock is held, so no other volume operation of this service runs.
+	mounts, f := rn.buildMounts(ctx)
+	if f != nil {
+		return f
+	}
+
 	// The address, under the allocator's lock, from a fresh container_list plus the DB.
 	addr, f := rn.allocate(ctx)
 	if f != nil {
@@ -795,7 +808,8 @@ func (rn *run) check(ctx context.Context) *failure {
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
 		DeployID: rn.deploy, Attempt: rn.attempt, ImageID: rn.imageID, IP: rn.ip, ContainerPort: rn.snap.ContainerPort,
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
-		Env: env, MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
+		Instance: rn.r.cfg.Instance, Env: env, Mounts: mounts,
+		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 	})
 	if err != nil {
 		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}

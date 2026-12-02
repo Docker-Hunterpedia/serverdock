@@ -91,6 +91,10 @@ type RunnerConfig struct {
 	// Registries, if set, checks each pull's registry addresses and builds its
 	// credential header (*RegistryResolver). Nil keeps the M3a behaviour.
 	Registries PullAuther
+	// Binds are the bind rules (*policy.BindRules): the control plane's second check of
+	// the snapshot's bind sources. Nil, or no bind root, means bind mounts are off and
+	// a deploy that records one fails with the reason.
+	Binds BindPolicy
 	// Box opens the env versions at the check stage. Nil means a deploy with
 	// variables fails closed ("the variables cannot be read right now").
 	Box *secretbox.Box

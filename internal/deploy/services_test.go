@@ -905,10 +905,12 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.restart": {actions.RiskMutate, actions.ScopeWrite},
 		// Step 9: delete is destructive, admin scope, fresh 2FA and Confirm; no token may run it.
 		"services.delete": {actions.RiskDestructive, actions.ScopeAdmin},
+		// Plan 0005 step 8: storage is admin, mutate and Sensitive (fresh 2FA, no tokens).
+		"services.set_volumes": {actions.RiskMutate, actions.ScopeAdmin},
 	}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
-		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive || info.SessionOnly || info.System != "" {
+		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != (name == "services.set_volumes") || info.SessionOnly || info.System != "" {
 			t.Errorf("%s: %+v", name, info)
 		}
 	}
