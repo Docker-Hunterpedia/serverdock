@@ -104,6 +104,7 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			await page.getByRole('button', { name: /Save storage/ }).click();
 			const step = dialog(page, 'Confirm it is you');
 			await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+			const usedWindow = Math.floor(Date.now() / 30_000);
 			await step.getByRole('button', { name: 'Confirm' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'the next deploy runs stop-first' })).toBeVisible();
 			await expect(page.locator('tr[data-mount="data"]')).toContainText('◆ Saved, applies at next deploy');
@@ -121,6 +122,8 @@ test.describe('Variables, limits and storage with real Docker', () => {
 
 			// Delete with the box unticked keeps the volume, and the Services list says so.
 			expireStepUp(server);
+			// A code works once: wait for the next 30-second window before asking for another.
+			while (Math.floor(Date.now() / 30_000) === usedWindow) await page.waitForTimeout(1000);
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);
 			await expect(d).toContainText('data, at /data');
