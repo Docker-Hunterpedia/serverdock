@@ -203,3 +203,21 @@ func ListCertificates() []UploadedCert {
 
 // uploadedCert is the upload for host, or nil (cert_status).
 func uploadedCert(host string) *tls.Certificate { return usableUpload(host) }
+
+// committedUploaded is the uploaded names of the committed part. For such a name a
+// managed certificate in certmagic's cache is not its certificate (the connection
+// policy never reads the cache for it): present, trusted and CertStatus ignore it.
+var committedUploaded atomic.Pointer[map[string]bool]
+
+func setCommittedUploaded(names []string) {
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	committedUploaded.Store(&m)
+}
+
+func isUploadName(name string) bool {
+	m := committedUploaded.Load()
+	return m != nil && (*m)[name]
+}

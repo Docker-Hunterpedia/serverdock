@@ -278,31 +278,42 @@ func TestStaleUploadIsNotResurrected(t *testing.T) {
 	u := newUpload(t, time.Hour, "up.example.com")
 	mustPut(t, "up.example.com", u)
 	s := uploadedSite(t, "up.example.com")
-	if got := serialServed(s, "up.example.com"); got != u.serial || !present("up.example.com") {
-		t.Fatalf("served %d", got)
+	// A connection accepted in the few milliseconds after a load can still reach the
+	// retiring server (Revision 9, accepted), hence a short wait for the first answer.
+	waitUntil(t, 5*time.Second, "the upload", func() bool { return serialServed(s, "up.example.com") == u.serial })
+	if !present("up.example.com") {
+		t.Fatal("not present")
 	}
 	s.apply(t, Desired{TLS: TLSPart{Domains: []Domain{{Host: "up.example.com", Upstream: hostPort(s.app)}}, ACME: ACME{Issuer: IssuerInternal}}})
 	if st := CertStatus([]string{"up.example.com"})[0]; st.Source == SourceUpload || uploadedPresent("up.example.com") {
 		t.Errorf("a switched-away upload is still counted: %+v", st)
 	}
 	s.apply(t, Desired{TLS: TLSPart{Domains: []Domain{{Host: "up.example.com", Upstream: hostPort(s.app)}}, Uploaded: []string{"up.example.com"}}})
-	// The old managed certificate may win for a moment after a switch to an upload
-	// (D12, accepted); the old UPLOAD must never be served, and the panel leaf follows.
-	waitUntil(t, 10*time.Second, "the panel leaf for a waiting upload name", func() bool {
-		got := serialServed(s, "up.example.com")
-		if got == u.serial {
-			t.Fatal("the old upload was served again with no put")
-		}
-		return got == 0
-	})
-	if uploadedPresent("up.example.com") {
+	// Neither the old upload nor the straggler managed certificate (an issuance that
+	// finished after the switch) may be served: the connection policy for uploaded
+	// names never reads certmagic's cache, so the answer is the panel leaf. The first
+	// answer after a load may come from the retiring server (a few milliseconds).
+	waitUntil(t, 5*time.Second, "the panel leaf for a waiting upload name", func() bool { return serialServed(s, "up.example.com") == 0 })
+	time.Sleep(500 * time.Millisecond) // a straggler lands 20 to 80 ms after the load
+	if got := serialServed(s, "up.example.com"); got != 0 {
+		t.Fatalf("a waiting upload name served %d", got)
+	}
+	if uploadedPresent("up.example.com") || present("up.example.com") || trusted("up.example.com") {
 		t.Error("present with no put")
+	}
+	if st := CertStatus([]string{"up.example.com"})[0]; st.Source != SourceNone || st.Present {
+		t.Errorf("a straggler managed certificate is reported for an upload name: %+v", st)
+	}
+	if resp, _ := s.plainDo(t, "GET", "up.example.com", "/"); resp.StatusCode != 503 {
+		t.Errorf(":80 for a waiting upload name: %d (a straggler must not make it redirect)", resp.StatusCode)
 	}
 	// A new put brings it back (the old managed certificate, if still cached, may win
 	// for a moment).
 	u2 := newUpload(t, time.Hour, "up.example.com")
 	mustPut(t, "up.example.com", u2)
-	waitUntil(t, 10*time.Second, "the new upload", func() bool { return serialServed(s, "up.example.com") == u2.serial })
+	if got := serialServed(s, "up.example.com"); got != u2.serial {
+		t.Errorf("after a new put: %d", got) // a put is one pointer swap: no waiting
+	}
 }
 
 // Events: the boot buffer is drained before the writer is published, in order, under
