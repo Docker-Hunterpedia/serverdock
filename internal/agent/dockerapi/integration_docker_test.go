@@ -52,7 +52,10 @@ func docker(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// pickSubnet returns a /24 in 10.250.0.0/16 that no Docker network uses.
+// pickSubnet returns a /24 in 10.250.100-139.0 that overlaps no Docker network. The integration
+// packages run in parallel in one go test, so each picks from its own range (dockerapi 100-139, agentops 140-169, deploy 170-219),
+// and a subnet is compared as a prefix, not as a string (a /25 another test made is
+// not the same text as the /24 around it).
 func pickSubnet(t *testing.T) string {
 	t.Helper()
 	used := docker(t, "network", "ls", "-q")
@@ -60,9 +63,9 @@ func pickSubnet(t *testing.T) string {
 	for i := 0; i < 50; i++ {
 		b := make([]byte, 1)
 		_, _ = rand.Read(b)
-		cand := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 250, 100 + b[0]%100, 0}), 24).String()
-		if !strings.Contains(inspected, cand) {
-			return cand
+		cand := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 250, 100 + b[0]%40, 0}), 24)
+		if !overlapsAny(inspected, cand) {
+			return cand.String()
 		}
 	}
 	t.Skip("no free test subnet")
@@ -434,4 +437,14 @@ func subnetsOfNetworks(ids []string) string {
 		}
 	}
 	return out.String()
+}
+
+// overlapsAny reports whether cand overlaps any prefix in the space-separated list.
+func overlapsAny(list string, cand netip.Prefix) bool {
+	for _, f := range strings.Fields(list) {
+		if p, err := netip.ParsePrefix(f); err == nil && p.Overlaps(cand) {
+			return true
+		}
+	}
+	return false
 }
