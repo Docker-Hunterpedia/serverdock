@@ -170,103 +170,81 @@ test.describe('Service > Domains', () => {
 	test('polling: 5 s then 15 s, one announcement per change, nothing once none is setting up', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);
-		const count = { n: 0 };
-		let phase = 0;
-		await page.route('**/api/v1/actions/domains.list', (r) => {
-			count.n++;
-			const d = phase === 0 ? SETTING_UP : { name: 'new.example.com', state: 'secure' };
-			return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { domains: [dom(d)] } }) });
-		});
-		await page.clock.install();
-		await page.goto(`${server.baseURL}/services/shop/api/domains`);
-		await expect(page.locator('[data-row="new.example.com"]:visible')).toContainText('Setting up HTTPS');
-		const base = count.n;
-		await page.clock.runFor(4_000);
-		expect(count.n).toBe(base);
-		await page.clock.runFor(1_500);
-		await expect.poll(() => count.n).toBe(base + 1);
-		phase = 1;
-		await page.clock.runFor(5_100);
-		await expect(page.locator('[data-row="new.example.com"]:visible')).toContainText('Secure');
-		await expect(status(page)).toContainText("new.example.com: Secure. Let's Encrypt issued the certificate.");
-		const after = count.n;
-		await page.clock.runFor(120_000);
-		expect(count.n).toBe(after); // nothing is setting up: no requests while idle
-	});
-
-	test('polling: every 5 s for 2 minutes, then every 15 s, none after 10 minutes, then a Refresh button', async ({ page, server, admin }) => {
-		test.setTimeout(240_000);
-		seedApi(server);
-		await signIn(page, server, admin);
-		await mockDomains(page, [SETTING_UP]);
-		// The page's own clock is read INSIDE the page when a domains.list request starts, and a request counts as in
-		// flight until the page has read its answer: the test advances the clock only when nothing is in flight.
-		await page.addInitScript(() => {
-			const w = window as unknown as { __polls: { times: number[]; inflight: number } };
-			w.__polls = { times: [], inflight: 0 };
+		// The answers are given inside the page, in microtasks, so the page re-arms its timer in the same instant of the fake clock.
+		await page.addInitScript((list) => {
+			const w = window as unknown as { __polls: number[]; __phase: number };
+			w.__polls = [];
+			w.__phase = 0;
 			const orig = window.fetch;
 			window.fetch = async function (this: unknown, ...args: Parameters<typeof fetch>) {
 				const url = typeof args[0] === 'string' ? args[0] : args[0] instanceof Request ? args[0].url : String(args[0]);
 				if (!url.includes('/actions/domains.list')) return orig.apply(this, args);
-				w.__polls.times.push(Date.now());
-				w.__polls.inflight++;
-				let done = false;
-				const finish = () => {
-					if (!done) {
-						done = true;
-						w.__polls.inflight--;
-					}
-				};
-				try {
-					const res = await orig.apply(this, args);
-					const json = res.json.bind(res);
-					res.json = async () => {
-						try {
-							return await json();
-						} finally {
-							finish();
-						}
-					};
-					return res;
-				} catch (e) {
-					finish();
-					throw e;
-				}
+				w.__polls.push(Date.now());
+				return { ok: true, status: 200, headers: new Headers(), json: async () => ({ data: { domains: [w.__phase === 0 ? list[0] : list[1]] } }) } as unknown as Response;
 			};
-		});
+		}, [dom(SETTING_UP), dom({ name: 'new.example.com', state: 'secure' })]);
+		const polls = () => page.evaluate(() => (window as unknown as { __polls: number[] }).__polls.length);
+		await page.clock.install();
+		await page.goto(`${server.baseURL}/services/shop/api/domains`);
+		await expect(page.locator('[data-row="new.example.com"]:visible')).toContainText('Setting up HTTPS');
+		const base = await polls();
+		await page.clock.runFor(4_000);
+		expect(await polls()).toBe(base);
+		await page.clock.runFor(1_500);
+		expect(await polls()).toBe(base + 1);
+		await page.evaluate(() => ((window as unknown as { __phase: number }).__phase = 1));
+		await page.clock.runFor(5_100);
+		await expect(page.locator('[data-row="new.example.com"]:visible')).toContainText('Secure');
+		await expect(status(page)).toContainText("new.example.com: Secure. Let's Encrypt issued the certificate.");
+		const after = await polls();
+		await page.clock.runFor(120_000);
+		expect(await polls()).toBe(after); // nothing is setting up: no requests while idle
+	});
+
+	test('polling: every 5 s for 2 minutes, then every 15 s, none after 10 minutes, then a Refresh button', async ({ page, server, admin }) => {
+		seedApi(server);
+		await signIn(page, server, admin);
+		await mockDomains(page, [SETTING_UP]);
+		// The page's own clock is read INSIDE the page when a domains.list request starts. The answer is given in the
+		// page itself, in microtasks (no network, no real-time wait), so the page handles it in the same instant of the
+		// fake clock and the gaps between polls are exactly the page's own delays.
+		await page.addInitScript((list) => {
+			const w = window as unknown as { __polls: number[] };
+			w.__polls = [];
+			const orig = window.fetch;
+			window.fetch = async function (this: unknown, ...args: Parameters<typeof fetch>) {
+				const url = typeof args[0] === 'string' ? args[0] : args[0] instanceof Request ? args[0].url : String(args[0]);
+				if (!url.includes('/actions/domains.list')) return orig.apply(this, args);
+				w.__polls.push(Date.now());
+				return { ok: true, status: 200, headers: new Headers(), json: async () => ({ data: { domains: list } }) } as unknown as Response;
+			};
+		}, [dom(SETTING_UP)]);
 		await page.clock.install();
 		await page.goto(`${server.baseURL}/services/shop/api/domains`);
 		await expect(page.locator('[data-row="new.example.com"]:visible')).toBeVisible();
-		const state = () => page.evaluate(() => (window as unknown as { __polls: { times: number[]; inflight: number } }).__polls);
-		const settle = () => expect.poll(async () => (await state()).inflight, { message: 'no request in flight' }).toBe(0);
+		const polls = () => page.evaluate(() => (window as unknown as { __polls: number[] }).__polls);
 		const stopped = page.getByTestId('polling-stopped');
-		for (let i = 0; i < 20_000 && !(await stopped.isVisible()); i++) {
-			await settle();
-			await page.clock.runFor(100);
-		}
-		await settle();
+		for (let i = 0; i < 100 && !(await stopped.isVisible()); i++) await page.clock.runFor(10_000);
 		await expect(stopped).toContainText('Not checking any more');
-		const { times } = await state();
+		const times = await polls();
 		const gaps = times.slice(1).map((t, i) => t - times[i]);
 		const fast = gaps.slice(0, 24);
 		const slow = gaps.slice(24);
 		expect(gaps.length, '24 polls of 5 s, then 32 of 15 s').toBe(56);
 		for (const g of fast) expect(g, 'a 5 s gap in the first 2 minutes').toBeGreaterThanOrEqual(5_000);
-		for (const g of fast) expect(g).toBeLessThan(5_200);
+		for (const g of fast) expect(g).toBeLessThan(5_050);
 		for (const g of slow) expect(g, 'a 15 s gap afterwards').toBeGreaterThanOrEqual(15_000);
-		for (const g of slow) expect(g).toBeLessThan(15_200);
+		for (const g of slow) expect(g).toBeLessThan(15_050);
 		expect(times[24] - times[0], 'the fast part lasts 2 minutes').toBeLessThan(121_000);
 		expect(times[times.length - 1] - times[0], 'the last poll is at 10 minutes').toBeLessThan(603_000);
 		// After it stopped, the page settles and then no request is made however long the clock runs.
 		const n = times.length;
-		await settle();
 		await page.clock.runFor(120_000);
-		await settle();
-		expect((await state()).times.length, 'no poll after it stopped').toBe(n);
+		expect((await polls()).length, 'no poll after it stopped').toBe(n);
 		await expectNoAxeViolations(page, 'Domains, polling stopped');
 		await expect(status(page)).toContainText('Not checking any more. A domain is still setting up. Use Refresh to check again.');
 		await page.getByRole('button', { name: 'Refresh' }).last().click();
-		await expect.poll(async () => (await state()).times.length).toBeGreaterThan(n);
+		await expect.poll(async () => (await polls()).length).toBeGreaterThan(n);
 	});
 
 	test('polling stops while the page is hidden', async ({ page, server, admin }) => {
