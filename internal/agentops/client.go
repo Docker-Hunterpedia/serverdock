@@ -371,8 +371,15 @@ func (c *Client) Events(ctx context.Context, onReady func(), fn func(Event) erro
 // retryFailed asks the agent to try the failed ports again (and so to load); a
 // change that keeps the set of ports never reloads without it.
 func (c *Client) ProxyApply(ctx context.Context, routes []Route, retryFailed bool) (ApplyResult, error) {
+	return c.ProxyApplyArgs(ctx, ApplyArgs{Routes: routes, RetryFailed: retryFailed})
+}
+
+// ProxyApplyArgs is ProxyApply with the domain part (plan 0006 D13): the complete
+// desired state in one call.
+func (c *Client) ProxyApplyArgs(ctx context.Context, a ApplyArgs) (ApplyResult, error) {
+	routes := a.Routes
 	var r ApplyResult
-	if err := c.call(ctx, agent.OpProxyApply, ApplyArgs{Routes: routes, RetryFailed: retryFailed}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpProxyApply, a, &r, nil); err != nil {
 		return ApplyResult{}, err
 	}
 	sent := map[int]bool{}
@@ -388,6 +395,10 @@ func (c *Client) ProxyApply(ctx context.Context, routes []Route, retryFailed boo
 			return ApplyResult{}, bad(agent.OpProxyApply, "failed port")
 		}
 		seen[p] = true
+	}
+	r.ConfigError = agent.CleanText(r.ConfigError, 200)
+	if r.Loads < 0 || r.Loads > 1000 {
+		return ApplyResult{}, bad(agent.OpProxyApply, "loads")
 	}
 	return r, nil
 }

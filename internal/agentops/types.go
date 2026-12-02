@@ -10,6 +10,7 @@ package agentops
 
 import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -296,6 +297,40 @@ type ApplyArgs struct {
 	// swaps the agent's route table and loads nothing (plan 0004 step 6b). Additive:
 	// an agent that ignores it behaves as step 6.
 	RetryFailed bool `json:"retry_failed,omitempty"`
+	// Domains, Panel, ACME and Uploaded are the domain part (plan 0006 D13). They are
+	// the complete state too: an omitted list means "no domains".
+	Domains  []DomainSpec `json:"domains,omitempty"`
+	Panel    *PanelSpec   `json:"panel,omitempty"`
+	ACME     *ACMESpec    `json:"acme,omitempty"`
+	Uploaded []string     `json:"uploaded,omitempty"`
+}
+
+// MaxDomains is the most domains one proxy_apply carries (D16).
+const MaxDomains = proxy.MaxDomains
+
+// DomainSpec is one app domain: its ASCII name and exactly one of an upstream
+// ("ip:port" on the app network) and a Page; neither means "not running". Test
+// asks for test certificates, Paused leaves the name out of the config (D10a).
+type DomainSpec struct {
+	Host     string `json:"host"`
+	Upstream string `json:"upstream,omitempty"`
+	Page     string `json:"page,omitempty"`
+	Test     bool   `json:"test,omitempty"`
+	Paused   bool   `json:"paused,omitempty"`
+}
+
+// PanelSpec is the panel's own domain and the break-glass switch.
+type PanelSpec struct {
+	Domain string `json:"domain,omitempty"`
+	KeepIP bool   `json:"keep_ip,omitempty"`
+}
+
+// ACMESpec is the certificate-authority part (D9). Everything is optional.
+type ACMESpec struct {
+	Directory  string `json:"directory,omitempty"`
+	Email      string `json:"email,omitempty"`
+	CARootFile string `json:"ca_root_file,omitempty"`
+	Issuer     string `json:"issuer,omitempty"`
 }
 
 // ApplyResult is the proxy_apply result. FailedPorts are the ports Caddy could
@@ -303,6 +338,11 @@ type ApplyArgs struct {
 type ApplyResult struct {
 	Applied     bool  `json:"applied"`
 	FailedPorts []int `json:"failed_ports"`
+	// ConfigError is a fixed sentence when the domain part could not be loaded and
+	// the previous one keeps serving (D3); empty otherwise. Loads is how many Caddy
+	// loads the apply made.
+	ConfigError string `json:"config_error,omitempty"`
+	Loads       int    `json:"loads,omitempty"`
 }
 
 // VolumeArgs is the volume_ensure and volume_remove request. Name is the Docker

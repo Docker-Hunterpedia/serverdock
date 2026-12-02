@@ -566,6 +566,10 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	if len(failed) > 0 {
 		r.log.Warn("some app ports could not be opened", "ports", res.FailedPorts)
 	}
+	if res.ConfigError != "" {
+		// Step 6 shows this in "Needs attention"; until then it is only logged.
+		r.log.Warn("the proxy configuration could not be applied; the previous one keeps serving", "reason", res.ConfigError)
+	}
 	return nil
 }
 
