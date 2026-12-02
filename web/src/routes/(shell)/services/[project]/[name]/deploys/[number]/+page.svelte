@@ -26,7 +26,6 @@
 		mutationMessage,
 		newContainerText,
 		pullText,
-		rollbackConsequence,
 		servicePath,
 		sharesPanelText,
 		splitLog,
@@ -43,6 +42,7 @@
 		supersededText
 	} from '../../../../../../../lib/services';
 	import type { QueuedDeploy } from '../../../../../../../lib/services';
+	import { rollbackSpec } from '../../../../../../../lib/rollback';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const project = $derived(page.params.project ?? '');
@@ -106,6 +106,7 @@
 	const stale = $derived(watch.unknown || !!watch.refused);
 	const retrying = $derived(watch.data?.stages.find((s) => isRetrying(s)));
 	const strategy = $derived(d?.strategy || 'blue_green');
+	const cfg = $derived(watch.data?.config ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
 
 	async function say(error: string) {
@@ -183,15 +184,9 @@
 		if (!d || busy || stale) return;
 		const forRef = ref;
 		const cur = d;
-		const ok = await dialog?.ask({
-			title: `Roll back ${forRef} to #${cur.number}?`,
-			lines: [
-				`Starts a new deploy that runs the image of deploy #${cur.number} (${cur.image_ref}) with the settings it had then. The deploy history keeps every deploy; this one is added as a new rollback.`,
-				rollbackConsequence(cur.strategy || 'blue_green', cur.number),
-				'Only deploys that were once live can be rolled back to. If the image is no longer on this server, the rollback fails and the live version keeps serving.'
-			],
-			confirm: `Roll back to #${cur.number}`
-		});
+		const spec = await rollbackSpec(forRef, cur, 'blue_green');
+		if (forRef !== ref) return;
+		const ok = await dialog?.ask(spec);
 		if (!ok || forRef !== ref) return;
 		await queue('Rollback request sent, waiting for the answer…', () => runAction<QueuedDeploy>('services.rollback', { service: forRef, to: cur.number }), forRef);
 	}
@@ -291,7 +286,7 @@
 					<dd data-testid="deploy-reason">{supersededText(watch.data)}</dd>
 				{:else if d.status === 'failed' || (d.reason && d.status !== 'cancelled')}
 					<dt>Reason</dt>
-					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}</dd>
+					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'} <span data-testid="oom-hint">Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.</span>{/if}</dd>
 				{:else if d.status === 'cancelled'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">It was cancelled.</dd>
@@ -318,7 +313,21 @@
 				{#if d.repo_digest}<dt>Digest</dt><dd><code>{d.repo_digest}</code></dd>{/if}
 				{#if d.image_id}<dt>Image ID</dt><dd><code>{d.image_id}</code></dd>{/if}
 				<dt>Strategy</dt>
-				<dd>{strategyWord(strategy)}</dd>
+				<dd>{strategyWord(strategy)}{#if cfg?.strategy_forced} (forced by a writable mount){/if}</dd>
+				<dt>Environment</dt>
+				<dd data-testid="deploy-env">{#if !cfg}None: this deploy was made before ServerDock kept variables.{:else if cfg.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of your own.{/if}</dd>
+				<dt>Memory limit</dt>
+				<dd data-testid="deploy-memory">{cfg?.memory_mb ? `${cfg.memory_mb.toLocaleString('en-US')} MB` : 'No limit'}</dd>
+				<dt>CPU limit</dt>
+				<dd data-testid="deploy-cpus">{cfg?.cpus_milli ? `${cfg.cpus_milli / 1000} ${cfg.cpus_milli === 1000 ? 'CPU' : 'CPUs'}` : 'No limit'}</dd>
+				<dt>No new privileges</dt>
+				<dd>{cfg?.no_new_privileges ? 'On' : 'Off'}</dd>
+				<dt>Mounts</dt>
+				<dd data-testid="deploy-mounts">
+					{#if cfg?.mounts?.length}
+						<ul class="mounts">{#each cfg.mounts as m, i (i)}<li><code>{m.source}</code>{m.kind === 'bind' ? ' (bind)' : ''} at <code>{m.target}</code>, {m.read_only ? 'read-only' : 'read-write'}</li>{/each}</ul>
+					{:else}None{/if}
+				</dd>
 				<dt>Triggered by</dt>
 				<dd>{triggeredBy(d)}</dd>
 				<dt>Created</dt>
@@ -526,5 +535,9 @@
 	.label {
 		margin: 0;
 		font-weight: 600;
+	}
+	.mounts {
+		margin: 0;
+		padding-left: 1.25rem;
 	}
 </style>

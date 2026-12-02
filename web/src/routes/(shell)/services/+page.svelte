@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { afterNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
@@ -6,13 +7,37 @@
 	import StateBadge from '../../../lib/StateBadge.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute } from '../../../lib/time';
-	import { DOCS_URL, appAddress, deployStatusInfo, listServices, loadErrorMessage, servicePath, type Service } from '../../../lib/services';
+	import { runAction } from '../../../lib/api';
+	import { DOCS_URL, appAddress, deployStatusInfo, listServices, loadErrorMessage, memoryText, oomWhen, servicePath, type DeleteResult, type Service } from '../../../lib/services';
 
 	// Loaded on navigation and by Refresh; nothing else: no polling and no timers.
 	let services: Service[] | undefined = $state();
 	let error: string | null = $state(null);
 	// A message left by the page that sent us here (a queued delete): shown once, in the status region.
-	const notice = takeListNotice();
+	const { message: notice, job: deleteJob, ref: deletedRef } = takeListNotice();
+	// What a queued delete did, read from services.delete_result (the service's own rows are gone by then). Asked on load and on Refresh only.
+	let deleteState: 'unknown' | 'pending' | 'done' = $state(deleteJob ? 'pending' : 'unknown');
+	let deleteLines: string[] = $state([]);
+	let deleteLead = $state('');
+	async function checkDelete(signal: AbortSignal) {
+		if (!deleteJob || deleteState === 'done') return;
+		try {
+			const r = await runAction<DeleteResult>('services.delete_result', { job: deleteJob }, signal);
+			if (r.state === 'succeeded') {
+				deleteLead = `Deleted ${deletedRef ?? r.service}.`;
+				deleteLines = r.volumes ?? [];
+				deleteState = 'done';
+				status = '';
+			} else if (r.state === 'failed' || r.state === 'cancelled') {
+				deleteLead = r.state === 'failed' ? `The delete of ${deletedRef ?? r.service} failed. The service may still be listed: open it and use Delete again.` : `The delete of ${deletedRef ?? r.service} was cancelled. Nothing was deleted.`;
+				deleteLines = [];
+				deleteState = 'done';
+				status = '';
+			}
+		} catch {
+			/* the result is a courtesy: the queued notice stays */
+		}
+	}
 	let status = $state('');
 	let loading = $state(true);
 	let alerts: Alerts | undefined = $state();
@@ -29,7 +54,8 @@
 			const list = await listServices(c.signal);
 			if (c !== ctrl) return;
 			services = list;
-			status = announce ? `Updated. ${list.length} ${list.length === 1 ? 'service' : 'services'}.` : status;
+			await checkDelete(c.signal);
+			status = announce && deleteState !== 'done' ? `Updated. ${list.length} ${list.length === 1 ? 'service' : 'services'}.` : status;
 			if (announce) clearLater();
 		} catch (e) {
 			if (c !== ctrl) return;
@@ -59,6 +85,13 @@
 			status = notice;
 		}
 	});
+	// After a queued delete the control that was used is gone: focus goes to the page status, which says what was queued.
+	afterNavigate(async (nav) => {
+		if (nav.type === 'enter' || !notice) return;
+		await tick();
+		await tick();
+		alerts?.focusStatus();
+	});
 	onDestroy(() => {
 		ctrl?.abort();
 		clearTimeout(clearTimer);
@@ -74,6 +107,7 @@
 		{ key: 'name', label: 'Name' },
 		{ key: 'state', label: 'State' },
 		{ key: 'image', label: 'Image' },
+		{ key: 'memory', label: 'Memory' },
 		{ key: 'live', label: 'Live deploy' },
 		{ key: 'address', label: 'Address' },
 		{ key: 'last', label: 'Last deploy' }
@@ -92,6 +126,20 @@
 </div>
 
 <Alerts {error} {status} bind:this={alerts} />
+
+{#if deleteState === 'done'}
+	<section class="delete-result" aria-labelledby="delete-result-h" data-testid="delete-result">
+		<h2 id="delete-result-h" class="sr">Result of the delete</h2>
+		<p>{deleteLead}</p>
+		{#if deleteLines.length}
+			<p>Volumes:</p>
+			<ul>
+				{#each deleteLines as l, i (i)}<li>{l}</li>{/each}
+			</ul>
+			{#if deleteLines.some((l) => /kept/i.test(l))}<p class="hint">A kept volume stays on this server with its data until you remove it yourself with Docker.</p>{/if}
+		{/if}
+	</section>
+{/if}
 
 {#if error}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the services. Use Refresh to try again.</p>
@@ -123,6 +171,9 @@
 						<StateBadge state={r.state} />
 					{:else if key === 'image'}
 						<code>{r.image_ref}</code>
+					{:else if key === 'memory'}
+						{memoryText(r.memory_mb)}
+						{#if r.last_oom_at}<span class="oom"><span aria-hidden="true">▲</span> ran out of memory {oomWhen(r)}</span>{/if}
 					{:else if key === 'live'}
 						{r.active_deploy ? `#${r.active_deploy}` : 'None yet'}
 					{:else if key === 'address'}
@@ -157,5 +208,21 @@
 	}
 	.nowrap {
 		white-space: nowrap;
+	}
+	.oom {
+		display: block;
+		font-weight: 600;
+	}
+	.delete-result {
+		border: 1px solid var(--border);
+		border-radius: 0.5rem;
+		padding: 0.75rem 1rem;
+		margin: 0 0 1rem;
+		max-width: 40rem;
+		background: var(--surface);
+	}
+	.delete-result p,
+	.delete-result ul {
+		margin: 0 0 0.5rem;
 	}
 </style>

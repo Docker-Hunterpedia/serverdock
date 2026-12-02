@@ -1,0 +1,48 @@
+// The Roll back dialog's text (plan 0005 step 14): it names the environment version the rollback will run
+// (a rollback takes its target's variables) and warns when that differs from the variables now, or when the
+// target ran with none. Two reads, on demand, when the dialog is about to open; nothing is polled.
+import { runAction } from './api';
+import type { EnvGet } from './env';
+import { getDeploy, rollbackConsequence } from './services';
+
+export type RollbackSpec = { title: string; lines: string[]; warnings: string[]; confirm: string };
+
+export async function rollbackSpec(ref: string, target: { number: number; image_ref?: string; strategy?: string }, fallbackStrategy: string): Promise<RollbackSpec> {
+	const n = target.number;
+	// The target's env version (what its snapshot froze) and the current one: if either read fails, the dialog says so and the server still decides.
+	const [t, c] = await Promise.all([
+		getDeploy(ref, n).then(
+			(d) => ({ ok: true as const, version: d.config?.env_version ?? 0, hasConfig: !!d.config }),
+			() => ({ ok: false as const, version: 0, hasConfig: false })
+		),
+		runAction<EnvGet>('services.env_get', { service: ref }).then(
+			(e) => ({ ok: true as const, version: e.version, lost: e.lost }),
+			() => ({ ok: false as const, version: 0, lost: false })
+		)
+	]);
+	const lines = [
+		`Starts a new deploy that runs the image of deploy #${n} (${target.image_ref ?? 'unknown'}) with the settings it had then. The deploy history keeps every deploy; this one is added as a new rollback.`,
+		rollbackConsequence(target.strategy || fallbackStrategy, n),
+		'Only deploys that were once live can be rolled back to. If the image is no longer on this server, the rollback fails and the live version keeps serving.'
+	];
+	const warnings: string[] = [];
+	if (!t.ok || !c.ok) {
+		warnings.push('ServerDock could not check which variables this rollback runs with. If they differ from the ones now, the rollback brings back the variables of deploy #' + n + ', including secrets you replaced since.');
+	} else if (t.version > 0) {
+		lines.push(`It runs with environment version ${t.version}${t.version === c.version ? ', the version in use now' : ''}.`);
+		if (t.version !== c.version) {
+			warnings.push(
+				c.version > 0
+					? `Version ${t.version} differs from the current variables (version ${c.version}). This brings back the variables of version ${t.version}, including secrets you replaced since.`
+					: `Version ${t.version} is not the current state: this service has no saved variables now. This brings back the variables of version ${t.version}, including secrets.`
+			);
+		}
+	} else if (c.version > 0) {
+		warnings.push(
+			t.hasConfig
+				? `Deploy #${n} ran with no variables of your own. This rollback starts the app with none of your current variables (version ${c.version}), and it may not start. Your saved variables are not changed.`
+				: `Deploy #${n} ran with no variables: it was deployed before ServerDock kept them. This rollback starts the app with none of your current variables (version ${c.version}), and it may not start. Your saved variables are not changed.`
+		);
+	}
+	return { title: `Roll back ${ref} to #${n}?`, lines, warnings, confirm: `Roll back to #${n}` };
+}

@@ -541,3 +541,64 @@ export function tailLines(output: string, n: number): string {
 	if (lines.length && lines[lines.length - 1] === '') lines.pop();
 	return lines.slice(-n).join('\n');
 }
+
+// ---- M3b: resources, storage, registries, the Docker card (plan 0005 steps 13 and 14) ----
+
+export type Mount = NonNullable<ServiceSchema['volumes']>[number];
+export type SetVolumesInput = Schemas['ServicesSetVolumesInput'];
+export type SetResourcesInput = Schemas['ServicesSetResourcesInput'];
+export type Registry = Schemas['RegistriesListOutput']['registries'][number];
+export type RegistrySetInput = Schemas['RegistriesSetInput'];
+export type DockerInfo = Schemas['SystemDockerOutput'];
+export type DeleteResult = Schemas['ServicesDeleteResultOutput'];
+export type DeleteOutput = Schemas['ServicesDeleteOutput'];
+/** system.docker_ack is registered only when the engine is known, so docs/api/openapi.json does not list it: the shape is written here (internal/actions/builtin.go, DockerAckIn and DockerAckOut). */
+export type DockerAckOutput = { acknowledged: string };
+
+export const getDocker = (signal?: AbortSignal) => runAction<DockerInfo>('system.docker', {}, signal);
+export const ackDocker = (version: string) => runAction<DockerAckOutput>('system.docker_ack', { version });
+
+export const DOCKER_N13_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
+export const BIND_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/architecture.md';
+export const REGISTRY_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/architecture.md';
+
+/** What changed since the live deploy, in words (services.get's pending_changes). */
+const PENDING_WORDS: Record<string, string> = {
+	environment: 'variables',
+	storage: 'storage',
+	memory: 'memory limit',
+	cpus: 'CPU limit',
+	no_new_privileges: 'no new privileges'
+};
+export function pendingText(list: string[] | undefined): string {
+	const words = (list ?? []).map((p) => PENDING_WORDS[p] ?? p);
+	if (words.length === 0) return '';
+	const joined = words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+	return `Saved, not deployed yet: ${joined}. The next deploy applies ${words.length === 1 ? 'it' : 'them'}.`;
+}
+
+/** A memory limit in a table cell. */
+export const memoryText = (mb: number | undefined) => (mb ? `${mb.toLocaleString('en-US')} MB limit` : 'No limit');
+/** A CPU limit (thousandths of a CPU) as "0.5". */
+export const cpusText = (milli: number | undefined) => (milli ? String(milli / 1000) : '');
+
+/** The OOM line of the Services list and Overview: the fact (last_oom_at), whatever the entry shows. */
+export const oomWhen = (s: { last_oom_at?: string }) => (s.last_oom_at ? absolute(s.last_oom_at) : '');
+
+/** The Docker card's facts and warnings. */
+export const dockerVersionLine = (d: DockerInfo) => `${d.engine ?? 'unknown'}${d.api ? ` (API ${d.api})` : ''}`;
+
+/** A mount as one phrase: "data at /var/lib/postgresql/data, read-write". */
+export function mountText(m: Mount): string {
+	const src = m.kind === 'bind' ? `${m.path ?? '?'} (bind)` : (m.name ?? '?');
+	return `${src} at ${m.target}, ${m.read_only ? 'read-only' : 'read-write'}`;
+}
+export const isWritable = (m: Mount) => !m.read_only;
+
+/** The sentence the Storage page and Deploy now say about stop-first, from the saved mounts. */
+export function stopFirstReason(mounts: Mount[] | undefined): string {
+	const w = (mounts ?? []).find(isWritable);
+	if (!w) return '';
+	const where = w.kind === 'bind' ? w.path : w.name;
+	return `Stop-first is forced: this service has a writable mount (${where} at ${w.target}), and two versions must never write to the same data. Make every mount read-only or remove them to use blue-green again.`;
+}

@@ -14,6 +14,7 @@
 		appAddress,
 		healthText,
 		mutationMessage,
+		pendingText,
 		repositoryOf,
 		servicePath,
 		sharesPanelText,
@@ -45,6 +46,7 @@
 			ctx.name = n;
 			ctx.service = undefined;
 			ctx.deploys = undefined;
+			ctx.detached = [];
 			ctx.busy = false;
 			ctx.generation++;
 			ctx.clearMessages();
@@ -73,9 +75,12 @@
 
 	const svc = $derived(ctx.service);
 	const live = $derived(ctx.live);
-	const onSettings = $derived(page.route.id?.endsWith('/settings') ?? false);
+	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : 'deploys');
+	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : 'Deploys');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const noLive = 'The service has no live version yet. Deploy it first.';
+	const pending = $derived(pendingText(svc?.pending_changes));
+	const forced = $derived(!!svc?.effective_strategy && svc.effective_strategy !== svc.strategy);
 
 	/** Runs one action: the label is spoken while it runs; the result is said only if this service is still the page. */
 	async function act<T>(ref: string, label: string, fn: () => Promise<T>, done: (out: T) => string) {
@@ -175,7 +180,7 @@
 </script>
 
 <svelte:head>
-	<title>{ctx.notFound ? 'Service not found' : `${onSettings ? 'Settings' : 'Deploys'} · ${ctx.name} · ${ctx.project}`} · ServerDock</title>
+	<title>{ctx.notFound ? 'Service not found' : `${sectionTitle} · ${ctx.name} · ${ctx.project}`} · ServerDock</title>
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
@@ -276,8 +281,9 @@
 
 		<nav aria-label="Service sections" class="subnav">
 			<ul>
-				<li><a href={servicePath(svc)} aria-current={onSettings ? undefined : 'page'}>Deploys</a></li>
-				<li><a href="{servicePath(svc)}/settings" aria-current={onSettings ? 'page' : undefined}>Settings</a></li>
+				<li><a href={servicePath(svc)} aria-current={section === 'deploys' ? 'page' : undefined}>Deploys</a></li>
+				<li><a href="{servicePath(svc)}/environment" aria-current={section === 'environment' ? 'page' : undefined}>Environment</a></li>
+				<li><a href="{servicePath(svc)}/settings" aria-current={section === 'settings' ? 'page' : undefined}>Settings</a></li>
 			</ul>
 		</nav>
 
