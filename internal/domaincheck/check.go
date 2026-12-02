@@ -132,7 +132,8 @@ type Result struct {
 type Checker struct {
 	Resolver Resolver
 	// Env reads the host's addresses and local networks just before a check. Nil means
-	// the registries alone and an incomplete view (nothing is probed).
+	// the registries alone and an incomplete view (nothing is probed). It must honour its
+	// context: the check waits for it, up to EnvDeadline.
 	Env func(ctx context.Context) (Env, error)
 	// ProbeAnswer is what the :80 handler answers for (nonce, host): proxy.ProbeAnswer
 	// in the server. Nil means no probing.

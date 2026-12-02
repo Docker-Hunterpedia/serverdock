@@ -68,7 +68,7 @@ func StripTokens(s string) string {
 	return addrRe().ReplaceAllString(s, "...@...")
 }
 
-var mailtoRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)mailto:[^\s,;"'<>()]*`) })
+var mailtoRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)mailto:[^\s,;"'<>()\]\\]*`) })
 var addrRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+`) })
 
 // CutText cuts s to at most max bytes on a rune boundary.

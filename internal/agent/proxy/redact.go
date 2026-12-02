@@ -102,7 +102,19 @@ func (e *redactEncoder) EncodeEntry(ent zapcore.Entry, fields []zapcore.Field) (
 		}
 		out[i] = f
 	}
-	return e.Encoder.EncodeEntry(ent, out)
+	buf, err := e.Encoder.EncodeEntry(ent, out)
+	if err != nil {
+		return buf, err
+	}
+	// Last line of defence: whatever the field types were (certmagic's account_contact is
+	// a zap.Strings, a ByteString, a reflected struct such as an acme.Problem), mask every
+	// mailto: URL and addr-spec in the encoded line. Both patterns stop at a quote or a
+	// backslash, so the JSON stays valid.
+	if masked := domains.StripTokens(buf.String()); masked != buf.String() {
+		buf.Reset()
+		buf.AppendString(masked)
+	}
+	return buf, nil
 }
 
 // redactingObject re-emits a logged object with the redacted headers replaced.
@@ -148,7 +160,8 @@ func redactMap(m map[string]any) {
 
 // isContactKey names the log fields that hold the ACME contact.
 func isContactKey(k string) bool {
-	return strings.EqualFold(k, "email") || strings.EqualFold(k, "contact") || strings.EqualFold(k, "contacts")
+	k = strings.ToLower(k)
+	return strings.Contains(k, "email") || strings.Contains(k, "contact")
 }
 
 func isRedacted(name string) bool {
