@@ -416,8 +416,11 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 		t.Skip("SD_PEBBLE_MEASURE is not set (the pebble CI job sets it)")
 	}
 	// SD_PEBBLE_LAG_NAMES (test only, default 50, at most 200) runs the same measurement with
-	// another count; plan 0006 step 14 ran it once with 200, the cap, to replace the linear
-	// extrapolation with a number. Ten names fit one service, so the services follow the count.
+	// another count. Plan 0006 step 14 ran it once with 200, the cap, and it DID NOT
+	// COMPLETE: at that size the pause load cancels names still queued behind certmagic's
+	// limiter and the restart budget can pause them untried, so some names never get two
+	// validations and the wait below times out. It cannot pass at high counts until it
+	// tolerates names paused untried. Ten names fit one service, so the services follow the count.
 	n := 50
 	if v := os.Getenv("SD_PEBBLE_LAG_NAMES"); v != "" {
 		c, err := strconv.Atoi(v)
@@ -463,6 +466,6 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 		t.Logf("LAG names=%d worst_last_validation_after_load=%s extrapolated_to_200=%s (linear plus 12 %%, NOT measured; W - 60 min = 10m0s)", n, worst.Round(time.Second), at200.Round(time.Second))
 	}
 	if at200 > 10*time.Minute {
-		t.Errorf("the extrapolated lag at 200 names exceeds W - 60 min: W must grow to 60 + lag + 5 min")
+		t.Errorf("the lag (extrapolated to 200 names unless 200 were run) exceeds W - 60 min: W must grow to 60 + lag + 5 min")
 	}
 }

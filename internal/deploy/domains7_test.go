@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -989,5 +991,41 @@ func TestStaleListedEntryIsPutAgain(t *testing.T) {
 	g.add("other.example.com") // a load that lists the name: the reconciliation puts it again
 	if _, ok := g.certs.serving("up.example.com"); !ok {
 		t.Error("a stale entry that the new part lists was not put again")
+	}
+}
+
+// The four unattended M4a actions are system-only (console-only with a System reason, not
+// job-only) and are named in the threat model's unattended list, for security to review
+// (plan 0006 Revision 12, S3). The generic listing check only covers destructive actions.
+func TestM4aSystemOnlyActionsAreConsoleOnlyAndListed(t *testing.T) {
+	g := newDomRig(t)
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(string(doc), "## Unattended destructive actions")
+	j := strings.Index(string(doc), "## M1 close-out status")
+	if i < 0 || j < i {
+		t.Fatal("the unattended section was not found in docs/security.md")
+	}
+	section := string(doc)[i:j]
+	want := []string{"domains.pause_acme", "domains.resume_acme", "domains.record_cert_event", "panel.record_keep_ip_flag"}
+	found := map[string]bool{}
+	for _, a := range g.reg.List() {
+		for _, w := range want {
+			if a.Name != w {
+				continue
+			}
+			found[w] = true
+			if !a.ConsoleOnly || a.System == "" || a.JobOnly {
+				t.Errorf("%s: console-only=%v system=%q job-only=%v", w, a.ConsoleOnly, a.System, a.JobOnly)
+			}
+			if !strings.Contains(section, "`"+w+"`") {
+				t.Errorf("%s is not named in the unattended section of docs/security.md", w)
+			}
+		}
+	}
+	if len(found) != len(want) {
+		t.Errorf("registered: %v", found)
 	}
 }

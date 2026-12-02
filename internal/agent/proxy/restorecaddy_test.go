@@ -13,12 +13,14 @@ import (
 
 // Caddy v2.11.9 leaves certmagic's shared cache options bound to the discarded tls app
 // after a failed load (tls.go:218-224, caddy.go:435,505-513, Cleanup tls.go:531), so
-// renewals stop and events drop until the next good load. The restore load after a
-// failed one (plan 0006 Revision 7, review fix 2) ends that: with a real Caddy, an
-// internal issuer with 10 s certificates and renew_interval 500 ms (test only), the
-// certificate keeps being renewed after an apply whose load failed.
+// certificate events are dropped until the next good load. Measured with the internal
+// issuer; behaviour with an ACME issuer is not measured, and that renewals run under the
+// discarded app's configuration is a reading of the source, not a measurement. The restore
+// load after a failed one (plan 0006 Revision 7, review fix 2) ends it: with a real Caddy,
+// an internal issuer with 10 s certificates and renew_interval 500 ms (test only), renewal
+// events keep arriving after an apply whose load failed.
 // Reference: the systems review's probe TestZZRenewalAfterFailedLoad.
-func TestRenewalsContinueAfterAFailedLoad(t *testing.T) {
+func TestCertEventsResumeAfterAFailedLoad(t *testing.T) {
 	resetSink(t)
 	s := newSite(t, TLSPart{}, nil)
 	var mu sync.Mutex

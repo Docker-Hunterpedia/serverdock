@@ -55,9 +55,9 @@ func TestRestoreLoadAfterAFailedLoad(t *testing.T) {
 	}
 }
 
-// If the restore fails too, ConfigError says renewal is stopped, and it is not tried
-// again on every deploy.
-func TestRestoreFailureSaysRenewalIsStopped(t *testing.T) {
+// If the restore fails too, ConfigError says the configuration could not be restored,
+// and it is not tried again on every deploy.
+func TestRestoreFailureSaysTheConfigCouldNotBeRestored(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeLoad{}
 	ap, d := committedWith(t, f, "good.example.com")
@@ -65,12 +65,12 @@ func TestRestoreFailureSaysRenewalIsStopped(t *testing.T) {
 	bad := domainDesired("10.0.0.2:80", "good.example.com", "new.example.com")
 	bad.Routes = d.Routes
 	res, err := ap.ApplyDesired(ctx, bad, false)
-	if err != nil || res.ConfigError != "certificate renewal is stopped until the proxy configuration loads" || res.Loads != 2 {
+	if err != nil || res.ConfigError != msgRenewalStopped || res.Loads != 2 {
 		t.Fatalf("%v %+v", err, res)
 	}
 	n := f.count()
 	for i := 0; i < 3; i++ {
-		if res, err := ap.ApplyDesired(ctx, bad, false); err != nil || res.Loads != 0 || !strings.Contains(res.ConfigError, "renewal is stopped") {
+		if res, err := ap.ApplyDesired(ctx, bad, false); err != nil || res.Loads != 0 || res.ConfigError != msgRenewalStopped {
 			t.Fatalf("deploy %d: %v %+v", i, err, res)
 		}
 	}
@@ -356,5 +356,49 @@ func TestBootBufferDrainsBeforePublishingAndSharesOneDeadline(t *testing.T) {
 	}
 	if DroppedEvents() != 5 {
 		t.Errorf("dropped %d, want 5", DroppedEvents())
+	}
+}
+
+// A failed load whose context ends is still restored in the same call (the load calls
+// take no context, so skipping the restore saved nothing), and the next apply makes no
+// extra Caddy load: a route-table apply never loads (plan 0006 Revision 12, Y2).
+func TestRestoreHappensInTheSameCallEvenWithACancelledContext(t *testing.T) {
+	f := &fakeLoad{}
+	ap, d := committedWith(t, f, "good.example.com")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.failTLS = func(c Config) bool {
+		for _, dm := range c.TLS.Domains {
+			if dm.Host == "new.example.com" {
+				cancel() // the caller gives up while Caddy is loading
+				return true
+			}
+		}
+		return false
+	}
+	bad := domainDesired("10.0.0.2:80", "good.example.com", "new.example.com")
+	bad.Routes = d.Routes
+	before := f.count()
+	res, err := ap.ApplyDesired(ctx, bad, false)
+	if err == nil {
+		t.Fatalf("expected the cancelled call to fail: %+v", res)
+	}
+	if got := f.count() - before; got != 2 {
+		t.Fatalf("%d loads in the cancelled call, want the failed one and the restore", got)
+	}
+	last := f.loads[len(f.loads)-1]
+	for _, dm := range last.TLS.Domains {
+		if dm.Host == "new.example.com" {
+			t.Fatal("the restore load carries the rejected part")
+		}
+	}
+	n := f.count()
+	for i := 0; i < 2; i++ {
+		if _, err := ap.ApplyDesired(context.Background(), d, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count() != n {
+		t.Errorf("%d extra loads on the next applies", f.count()-n)
 	}
 }

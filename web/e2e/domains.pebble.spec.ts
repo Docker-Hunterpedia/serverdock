@@ -34,8 +34,7 @@ async function rig(browserName: string, projectUse: { viewport?: { width: number
 		env: { SSL_CERT_FILE: pebble.issuanceRoot }
 	});
 	const admin = await server.firstRun();
-	spent.clear();
-	spent.add(Math.floor(Date.now() / 30_000)); // the setup's code
+	lastWindow = Math.floor(Date.now() / 30_000); // the setup's code used the current window
 	seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
 	const proxy = await startConnectProxy(sp);
 	const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined, args: [`--proxy-server=http://127.0.0.1:${proxy.port}`, '--proxy-bypass-list=<-loopback>'] });
@@ -60,14 +59,19 @@ async function rig(browserName: string, projectUse: { viewport?: { width: number
 }
 
 /** Signs in at an address through the page, with a recovery code (they never collide with the TOTP codes the test uses). */
-/** The windows of the admin's authenticator already spent in this test (a code works once); waits for a new one when all three are. */
-const spent = new Set<number>();
+/**
+ * The server accepts a code only when its window is GREATER than the last accepted one
+ * (internal/auth/store.go, totp_last_counter), so the windows used here must rise. It
+ * returns the smallest window in [cur-1, cur+1] above the last used one, and waits (one
+ * second at a time) until one exists.
+ */
+let lastWindow = -Infinity;
 async function freshCode(secret: string): Promise<string> {
 	for (;;) {
 		const cur = Math.floor(Date.now() / 30_000);
-		for (const w of [cur, cur + 1, cur - 1]) {
-			if (!spent.has(w)) {
-				spent.add(w);
+		for (let w = cur - 1; w <= cur + 1; w++) {
+			if (w > lastWindow) {
+				lastWindow = w;
 				return totp(secret, w * 30_000 + 1000);
 			}
 		}

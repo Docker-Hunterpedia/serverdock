@@ -358,7 +358,7 @@
 					bind:value={domain}
 					autocomplete="off"
 					error={domainError}
-					hint="A name for this panel, for example panel.example.com. Point it at this server first: {recordsHint()}. It must not be the name of an app domain."
+					hint="A name for this panel, for example panel.example.com. Point it at this server first: {recordsHint()}. It must not be the name of an app domain. Use a parent domain that hosts no apps of other people."
 				/>
 				<div class="actions dns">
 					<button type="button" onclick={checkDns} aria-disabled={checking ? 'true' : undefined} aria-describedby="check-h panel-result">Check DNS</button>

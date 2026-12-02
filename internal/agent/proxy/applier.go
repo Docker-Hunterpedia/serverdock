@@ -62,10 +62,12 @@ type Applier struct {
 	failedErr error // why the loads of failedKey failed
 	// lastLoadFailed: the last Caddy load failed and nothing succeeded after it. Caddy
 	// v2.11.9 leaves certmagic's shared cache options bound to the discarded tls app of
-	// a failed load (tls.go:218-224, caddy.go:435,505-513, Cleanup tls.go:531), so
-	// renewals and events stop until the next good load: ApplyDesired then loads the
-	// committed config once more (the restore load). restoreTried keeps a failing
-	// restore from repeating on every deploy.
+	// a failed load (tls.go:218-224, caddy.go:435,505-513, Cleanup tls.go:531). With an
+	// internal issuer, certificate events (cert_obtained, cert_failed) are then dropped
+	// until the next good load (measured; behaviour with ACME is not measured, and "renewals
+	// run under the discarded app's configuration" is a reading of the source). ApplyDesired
+	// therefore loads the committed config once more in the same call (the restore load).
+	// restoreTried keeps a failing restore from repeating on every deploy.
 	lastLoadFailed bool
 	restoreTried   bool
 	// sticky: a part with names was committed in this process, so every later config
@@ -597,7 +599,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 	if retryFailed {
 		a.restoreTried = false
 	}
-	renewalStopped := a.restoreIfDue(ctx) // a failure whose restore was cut short earlier
+	renewalStopped := a.restoreIfDue(ctx) // a failure whose restore failed: stays shown, not repeated
 	h := d.TLS.Hash()
 	key := fullKey(d.Routes, h)
 	attempt := h != a.attemptedHash || (retryFailed && a.tlsFailed)
@@ -629,6 +631,10 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
+			// The restore never waits for a later apply: the load calls take no context,
+			// so skipping it saves nothing, and "a route-table apply never loads" stays
+			// literally true.
+			a.restoreIfDue(ctx)
 			return Result{Loads: a.loads}, err
 		}
 		// Every load failed. The tables still follow the running config, and the same
@@ -679,7 +685,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 }
 
 // msgRenewalStopped is the ConfigError when the restore load failed too.
-const msgRenewalStopped = "certificate renewal is stopped until the proxy configuration loads"
+const msgRenewalStopped = "the proxy configuration could not be restored; certificate renewals and status updates may not work until it loads"
 
 // restoreIfDue makes the restore load when the last Caddy load failed and nothing
 // good came after it, at most once per failure. It reports whether renewal is still
@@ -694,8 +700,8 @@ func (a *Applier) restoreIfDue(ctx context.Context) bool {
 		a.lastLoadFailed = false
 		return false
 	}
-	if a.restoreTried || ctx.Err() != nil {
-		return a.restoreTried
+	if a.restoreTried {
+		return true
 	}
 	a.restoreTried = true
 	part := mergePaused(a.committed, a.pausedNow)
