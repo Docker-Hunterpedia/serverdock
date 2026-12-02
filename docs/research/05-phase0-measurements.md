@@ -194,14 +194,14 @@ Status: **local Pebble runs and one CI checkpoint recorded; the release S2 and S
 | **Step 5 S4 checkpoint (CI, run 46789243910, `b8934f0`)** | **S4 46.5 MB**, S2 56.3 MB, S1 51.0 MB, S3 43.2 MB, idle CPU 0.00 to 0.01 % | S4 stop line 47.4, budget 46.9; S2 budget 61; all gates passed |
 | Issuance peak, 1 name | VmHWM 51.1 MB, issued in 2.9 s | none |
 | Issuance peak, 10 names at once | VmHWM 55.0 MB, 4.8 s | none |
-| **Issuance peak, 50 names at once** | **VmHWM 60.0 MB** (58.4 MB idle afterwards), 44.5 s | S2 tripwire 80 MB (50 names measured; 200 not measured, about 80 MB extrapolated at about 0.13 MB a name) |
+| **Issuance peak, 50 names at once** | **VmHWM 60.0 MB** (58.4 MB idle afterwards), 44.5 s | S2 tripwire 80 MB (50 names measured; **VmHWM at 200 names was not measured**: about 80 MB is an extrapolation at the tripwire, not a result) |
 | Idle CPU, 30 s window: no names / 10 healthy names | 0.03 % / 0.00 % | budget 0.5 % |
 | **Idle CPU, 10 failing names** | **0.07 %** (2 ticks of 0.01 s; 48 goroutines against 28 with 10 healthy names), RSS 56 MB | budget 0.5 %; the in-process `Locker` was not added |
 | Goroutines per failing name | 2 (`doWithRetry` and `keepLockfileFresh`); dumps are in the test logs and `spike/m4a/testdata/` | Background work rows |
 | Failed validations per name, two failing names and two boot loads | 2 or 3, never above 4 | the restart budget's bound of 4 an hour |
 | Lag to a name's last validation after a load, 2 names | 16 ms | W - 60 min = 10 min |
 | **Lag, 50 names** | **42 s** | 10 min |
-| **Lag, 200 names (the cap), one run on 2026-12-02** | **223 s (3 min 43 s)** to the last name's first failure, for the 191 of 200 names that logged one (median 93 s, 90th percentile 163 s); 9 names logged none, because two loads (at about 3 min and 5 min) cancelled the attempts still queued behind certmagic's limiter; the test's own assertion could not be evaluated and the run was stopped at 20 min (plan 0006 Revision 12). The linear estimate was 169 to 190 s | 10 min |
+| **Lag, 200 names (the cap), one run on 2026-12-02** | **223 s (3 min 43 s)** to the last name's first failure, for the 191 of 200 names that logged one (median 93 s, 90th percentile 163 s); **the run did not complete: 191 of 200 measured.** 9 names logged none, probably because two loads (at about 3 min and 5 min) cancelled the attempts still queued behind certmagic's limiter and the budget paused them untried (inference, rows not inspected); the lag after those loads was not measured; the run was stopped at 20 min (plan 0006 Revision 12). The linear estimate was 169 to 190 s | 10 min |
 | Binary, `m4a` before the UI work, gzip -9 | 56,246,432 bytes raw, 20,277,785 gzip (+0.28 % over `4b01095`) | no new dependency |
 | Binary with the UI (SPA embedded, `-tags spa`) | 57,061,536 bytes raw (+131,072 over the same build without the domain screens) | SPA first load 42.7 KB gzip, total 177.1 KB (budget 250) |
 

@@ -4,7 +4,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
-### Upgrade notes (M4a, plan 0006; PR #35, merge pending)
+### Upgrade notes (M4a, plan 0006, PR #35)
 - **`SD_FQDN` is now set.** M3b left the deploy context variable `SD_FQDN` empty. It is now the service's oldest domain (the first domain added to the service, as its ASCII name) and is set at the check stage of each deploy, so a domain you add or remove reaches the container at its **next deploy**, not at once. A service with no domain still gets an empty `SD_FQDN`. Check any app that read `SD_FQDN` as empty.
 - **Domains and automatic HTTPS.** A service can have up to 10 domains (200 in all). Each gets a Let's Encrypt certificate (HTTP-01 and TLS-ALPN-01, so **ports 80 and 443 must reach the server**), or the certificate you upload (a Cloudflare Origin certificate is recognised). Nothing is ever issued for a name you did not add. Let's Encrypt limits apply: a name that keeps failing is paused and retried later (1 hour, 4 hours, then 24 hours), and **Try again now** is refused while the hourly window is full. Set a contact email in Settings > HTTPS if you want Let's Encrypt to know it; it is optional, and clearing it does not remove it from the existing Let's Encrypt account.
 - **The database upgrades to schema 6** (a verified backup is taken first). A downgrade is refused, as before.

@@ -53,11 +53,12 @@ The agents and their roles are in [CLAUDE.md](CLAUDE.md) and [.claude/agents/](.
 
 ## What works today
 
-Built and tested in milestones M1 to M3a:
+Built and tested in milestones M1 to M3b:
 
 - **First run over HTTPS**: setup token, admin account with TOTP and recovery codes, sessions, and API tokens that must expire.
 - **Deploy from a container image**: blue-green or stop-first, a health gate, automatic rollback when the health check fails, one-click rollback to an earlier deploy, redeploy and restart.
 - **Public ports** through the embedded Caddy proxy. A deploy switches traffic without a proxy reload; adding or changing a port does reload it.
+- **Service settings** (M3b): environment variables and secrets stored encrypted, private registry credentials, volumes, per-project networks with service DNS, and CPU and RAM limits.
 - **Recovery after crashes**: a reconciler that settles interrupted deploys and cleans up leftover containers.
 - **Deploy logs and live progress**, with terminal-control characters removed.
 - **Delete** that needs fresh 2FA and the service name typed out.
@@ -66,7 +67,7 @@ Built and tested in milestones M1 to M3a:
 
 ## What's next
 
-The next steps lead to an **early usable version**: env vars and secrets, volumes and private registries (M3b), then domains with automatic HTTPS (M4a), then the install script and signed releases (M7a). After that come self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring, and a read-only MCP endpoint for Claude and other AI clients.
+The next steps lead to an **early usable version**: domains with automatic HTTPS (M4a, implemented and in review), then the install script and signed releases (M7a). After that come self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring, and a read-only MCP endpoint for Claude and other AI clients.
 
 ![Roadmap phases](docs/diagrams/roadmap-phases.svg)
 

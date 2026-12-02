@@ -39,7 +39,7 @@ const rows = [
 	{ id: 'confirm', title: 'Rollback asks for confirmation and names the target deploy', text: 'Before anything runs, a dialog names the deploy you are rolling back to and says what will happen.', screen: s.dialog },
 	{ id: 'phone', title: 'Works on a phone', text: 'The web UI is built for desktop and phone, and is checked at 200% zoom, with forced colours and with a keyboard only.', screen: s.phone },
 ];
-const index = [...rows.map((r) => [r.id, r.title]), ['safety', 'Safety and recovery']];
+const index = [...rows.map((r) => [r.id, r.title]), ['service-settings', 'Service settings'], ['safety', 'Safety and recovery']];
 const sizes = '(min-width: 64rem) 44rem, 100vw';
 const safety = [
 	['First run over HTTPS', 'A setup token, an admin account with TOTP and recovery codes, sessions, and API tokens that must expire.'],
@@ -135,7 +135,9 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 
 		<div class="prose">
 			<h3 id="service-settings">Service settings</h3>
-			<p>Each service can have environment variables, and a secret value is stored encrypted, hidden in the page, and shown only to an admin with a fresh two-factor code. A deploy keeps the variables it ran with, so a rollback restores them. Named volumes keep data between deploys; a service with a writable volume deploys stop-first, with a maintenance page, so two versions never write at once. Services in a project reach each other by service name on a private network, and a service can have a memory limit, a CPU limit and a no-new-privileges switch. Out-of-memory kills are reported. Volumes are not backed up yet: use them for data you can lose or back up yourself.</p>
+			<p>Each service can have environment variables. A secret value is stored encrypted and, in ServerDock, shown only to an admin with a fresh two-factor code; the app receives it as a normal environment variable. A deploy keeps the variables it ran with, so a rollback restores them.</p>
+			<p>Named volumes keep data between deploys. A service with a writable volume deploys stop-first, with a maintenance page, so two versions never write at once. Volumes are not backed up yet: use them for data you can lose or back up yourself.</p>
+			<p>Services in a project reach each other by service name on a private network. A service can have a memory limit, a CPU limit and a no-new-privileges switch, and out-of-memory kills are reported.</p>
 		</div>
 	</section>
 

@@ -26,7 +26,7 @@ test.describe('redesigned pages', () => {
 			await expect(row.locator('figure.screen figcaption')).toContainText(DEMO);
 		}
 		const links = await page.$$eval('nav.jump a', (as) => as.map((a) => [a.getAttribute('href')!, a.textContent!.trim()]));
-		expect(links.map((l) => l[1])).toEqual([...(await page.locator('article.feature-row h3').allTextContents()), 'Safety and recovery']);
+		expect(links.map((l) => l[1])).toEqual([...(await page.locator('article.feature-row h3').allTextContents()), 'Service settings', 'Safety and recovery']);
 		for (const [href, text] of links) await expect(page.locator(href), `jump target for "${text}"`).toHaveCount(1);
 		await expect(page.locator('nav.jump')).toHaveAttribute('aria-label', 'Features that work today');
 	});
