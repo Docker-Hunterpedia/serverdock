@@ -50,3 +50,39 @@ Registries, dialogs, Overview
 - Acknowledge moves focus to the "Needs attention" heading (`tabindex="-1"`), because the button is gone.
 - The memory column on the Services list also shows "ran out of memory HH:MM", derived from `last_oom_at`.
 - Wording of the env_lost banner, the write-token rollback refusal, the pre-28 warning, the delete and kept-volume results and the OOM reason is a proposal.
+
+## M4a mockups (plan 0006, steps 12 and 13)
+
+Static HTML previews of the M4a screens (domains and HTTPS), made before the real UI is built, **pending the accessibility review and the maintainer's visual review**; nothing here is built yet. Same format as M3b: self-contained files (inline CSS from `web/src/app.css` tokens, no external requests), every state under a "State: ..." caption, a theme toggle (`?theme=light`). All domain messages use the exact words of `internal/domains/copy.go` (generated from `CopyFor`; the grey "code: ..." tags are mockup furniture). Pages are split so that every render stays under about 1 MB.
+
+Step 12:
+- `m4a-domains.html`: Service > Domains: empty, table (cards below 768 px) with setting up, secure, test certificate, not publicly trusted, paused (Try again now), waiting for upload; polling announcement; polling stopped with Refresh.
+- `m4a-domains-problems.html`: each ▲ code as it shows in the list.
+- `m4a-domains-add.html`, `m4a-domains-add-more.html`: Add domain (Certificate radio group, test-certificate checkbox, Check DNS result in a status region for several verdicts, upload choice, errors) and the three confirmation dialogs.
+- `m4a-domain-details.html`: whole page for a secure domain; setting up, test (switch on, refusal while trusted), not publicly trusted, paused (streak, rate limit, Let's Encrypt paused), trusted rate limit.
+- `m4a-domain-details-dns.html`: the last error for each automatic code and every DNS verdict (incl. dns_private and the three reach_unknown variants).
+- `m4a-domain-details-upload.html`: uploaded certificate at 45 days, expiring at 30/14/3, expired, Origin not proxied, wrong certificate, key lost, not loaded, waiting.
+- `m4a-domain-details-dialogs.html`: remove and switch-to-automatic dialogs with step-up.
+- `m4a-upload.html`, `m4a-upload-errors.html`, `m4a-upload-done.html`: Upload certificate (form, step-up, errors in the summary, success, warnings, replace).
+- `m4a-new-service-domain.html`: New service with the optional Domain field.
+
+Step 13:
+- `m4a-settings-https.html`: Settings > HTTPS (no email, email, error, custom CA by flag, no IPv6, no roots, contact-default problem).
+- `m4a-settings-panel.html`, `m4a-settings-panel-states.html`: Settings > Panel address (unset, Check DNS, Cloudflare warning, errors, confirmation and step-up, setting up, trusted, failed, keep-IP by switch and by flag, clear).
+- `m4a-security-overview.html`: the re-secure checklist (on the domain and on the IP), Overview with every attention kind.
+- `m4a-services-signin.html`: Services list Domain column; the refused IP sign-in page.
+
+Renders are `renders/m4a-<screen>-<1440|768|375>.png` (dark) plus `-1440-light.png`; `node docs/design/tools/render-mockups.mjs m4a` regenerates them (the script now takes `m3b` and `m4a` files).
+
+Build spec and interpretations (the plan left room; the maintainer confirms):
+- The Domains table uses the Services-list pattern (a real table from 768 px inside a focusable scroll box with a "Scroll sideways" cue, cards below), as the task asks for 768 px, not M3b's 1024 px. Every cell in a card has a visible label.
+- Try again now is in the plan only on Domain details; the list also shows it on a paused row (named with the domain) as a shortcut. Remove it from the list if the plan's literal reading is preferred.
+- After a failed upload the private key box is emptied and the message says so (the plan's test list says no key text after a failed submit). The chain stays.
+- Polling-stopped and the Check again rate limit wording, the add/remove/clear dialogs, upload refusals, the Settings and panel notes, the checklist and dismiss wording are proposals, not in `copy.go`.
+- "What this server serves" is drawn as one sentence (which certificate, which service); the plan names the section but not its content.
+- Overview's failed proxy configuration shows a "Try again" button, but the plan's action table has no action for it: open question for the plan.
+- The paused-identifier portal address in the samples is invented text; the plan says the real host is unconfirmed.
+- The refused IP sign-in page is drawn as a plain notice with a link (not an error), and mentions localhost / an SSH tunnel because D14 exempts a loopback Host with a loopback peer.
+- Passkeys are M4b: the notes about them are tagged "not built yet". The docs link and the not-specified Overview Try again are also tagged.
+- Dialogs: Cancel has default focus; step-up uses the existing dialog; adding a domain needs no step-up, removing or switching away from an upload does.
+- Static mockups repeat `role="status"` per state; the build has one region per page.

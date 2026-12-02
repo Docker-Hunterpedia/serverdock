@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Service › Domains: Add domain · mockup · ServerDock</title>
+<style>
+/* Tokens copied from web/src/app.css (plan 0003 A4). Dark is the app default here; the toggle sets data-theme. */
+:root{color-scheme:light dark;--bg:#fff;--surface:#f4f5f7;--text:#1a1d21;--muted:#4a5260;--border:#6b7280;--accent:#0b57d0;--accent-text:#fff;--focus:#0b57d0;--focus-width:3px;--danger:#b3261e;--qr-fg:#000;--qr-bg:#fff;--bar-height:3.5rem;--target:2.75rem;--font:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;--mono:ui-monospace,'SF Mono',Menlo,Consolas,monospace}
+:root[data-theme=dark]{--bg:#14171c;--surface:#1c2027;--text:#e8eaed;--muted:#b4bac4;--border:#8a919d;--accent:#8ab4f8;--accent-text:#0b1b3a;--focus:#8ab4f8;--danger:#f2b8b5;color-scheme:dark}
+:root[data-theme=light]{color-scheme:light}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.5 var(--font)}
+a{color:var(--accent);text-underline-offset:.15em}
+h1{font-size:1.5rem;line-height:1.25;margin:0 0 1rem}
+h2{font-size:1.125rem;margin:0 0 .5rem}
+h3{font-size:1rem;margin:.75rem 0 .25rem}
+:focus-visible{outline:var(--focus-width) solid var(--focus);outline-offset:2px}
+button{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:.5rem;min-height:var(--target);min-width:var(--target);padding:.5rem 1rem;cursor:pointer}
+button.primary,a.primary{display:inline-flex;align-items:center;justify-content:center;min-height:var(--target);padding:.5rem 1.25rem;font:inherit;font-weight:700;color:var(--accent-text);background:var(--accent);border:2px solid var(--accent);border-radius:.5rem;text-decoration:none;cursor:pointer}
+button[aria-disabled=true]{opacity:.7;cursor:not-allowed}
+button.link{background:none;border:0;color:var(--accent);text-decoration:underline;padding:.5rem .25rem}
+button.danger-button{border:2px solid var(--danger);font-weight:700}
+a.button{display:inline-flex;align-items:center;justify-content:center;min-height:var(--target);min-width:var(--target);padding:.5rem 1rem;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:.5rem;text-decoration:none}
+code,.code{font-family:var(--mono);font-size:.9375rem;word-break:break-all}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.note{margin:0 0 1rem;color:var(--muted)}
+.hint{margin:0 0 .375rem;color:var(--muted);font-size:.9375rem}
+.error{margin:.375rem 0 0;color:var(--danger);font-weight:600}
+.warn{font-weight:600}
+.actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1rem;align-items:center}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;margin:0 0 1rem}
+.banner{border:1px solid var(--border);border-radius:.5rem;padding:.75rem 1rem;margin:0 0 1rem;background:var(--surface);max-width:40rem}
+.banner p{margin:0}.banner p+p{margin-top:.5rem}.banner .actions{margin-top:.5rem}
+.banner h2{margin:0 0 .5rem}
+.alerts .alert{margin:0 0 1rem}
+.alerts .alert.shown{border:2px solid var(--danger);border-radius:.5rem;padding:.75rem 1rem;color:var(--text);background:var(--bg)}
+.alerts .alert p{margin:0;font-weight:600}.alerts .alert ul{margin:.5rem 0 0;padding-left:1.25rem}
+.alerts .alert li a{display:inline-flex;align-items:center;min-height:var(--target)}
+.alerts .status:not(:empty){margin:0 0 1rem;padding:.5rem .75rem;border:1px solid var(--border);border-radius:.5rem;background:var(--bg)}
+.alerts .status .actions{margin:.5rem 0 0}
+.field{margin:0 0 1rem}.field label,.lbl{display:block;font-weight:600;margin-bottom:.25rem}
+input[type=text],input[type=password],input[type=number],input[type=search]{display:block;width:100%;min-height:var(--target);padding:.5rem .75rem;font:inherit;color:var(--text);background:var(--bg);border:2px solid var(--border);border-radius:.5rem}
+input.mono{font-family:var(--mono);font-size:.9375rem}
+input[aria-invalid=true]{border-color:var(--danger)}
+input[readonly]{background:var(--surface)}
+fieldset{border:1px solid var(--border);border-radius:.5rem;margin:0 0 1rem;padding:.75rem 1rem;min-width:0}
+legend{font-weight:600;padding:0 .25rem}
+.choices{display:grid;gap:.25rem}.choice{display:block;padding:.5rem 0;min-height:var(--target)}
+.choice input{width:1.25rem;height:1.25rem;margin:0 .5rem 0 0;vertical-align:middle}
+.choice label{display:inline-block;min-height:var(--target);line-height:var(--target)}
+.choice .hint{margin:0 0 0 1.75rem}
+.chk{display:inline-flex;align-items:center;gap:.5rem;min-height:var(--target);padding:0 .25rem;font-weight:400}
+.chk input{width:1.25rem;height:1.25rem;margin:0}
+.sec6{border-left:4px solid var(--border);padding-left:.75rem}
+details{margin:0 0 1rem}summary{display:list-item;padding:.625rem 0;cursor:pointer;font-weight:600;min-height:var(--target)}
+.danger{border:2px solid var(--danger);border-radius:.5rem;padding:.75rem 1rem}
+.empty{border:1px dashed var(--border);border-radius:.75rem;padding:1.5rem;max-width:40rem}.empty p{margin:0 0 .75rem}.empty h2{margin-bottom:.5rem}
+.block{margin:0 0 1.5rem;max-width:48rem}
+.settings{max-width:40rem}
+.nowrap{white-space:nowrap}
+dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.25rem 1rem;margin:0 0 .75rem}
+dl.kv dt{font-weight:600}dl.kv dd{margin:0;overflow-wrap:anywhere}
+@media (max-width:30rem){dl.kv{grid-template-columns:minmax(0,1fr)}dl.kv dd{margin-bottom:.5rem}}
+.cards3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem;margin:0 0 1.5rem}
+.card-s{border:1px solid var(--border);border-radius:.5rem;padding:.75rem 1rem;background:var(--surface);min-width:0;overflow-wrap:anywhere}.card-s p{margin:0 0 .5rem}
+.subnav ul{display:flex;flex-wrap:wrap;gap:.25rem;list-style:none;margin:0 0 1rem;padding:0;border-bottom:2px solid var(--border)}
+.subnav a{display:inline-flex;align-items:center;min-height:var(--target);min-width:var(--target);padding:.5rem 1rem;color:var(--text);text-decoration:none;border-bottom:4px solid transparent;margin-bottom:-2px}
+.subnav a[aria-current=page]{font-weight:700;border-bottom-color:var(--text)}
+/* ---- shell (web/src/routes/(shell)/+layout.svelte) ---- */
+.shell{display:grid;grid-template-columns:15rem 1fr;grid-template-rows:1fr auto;grid-template-areas:'nav main' 'nav foot'}
+.shell .bar{display:none}
+.shell nav.nav{grid-area:nav;background:var(--surface);border-right:1px solid var(--border);padding:1rem}
+.brand{font-weight:700}.side-brand{display:block;margin-bottom:1rem;min-height:var(--target);line-height:var(--target)}
+.nav ul{list-style:none;margin:0;padding:0;display:grid;gap:.25rem}
+.nav a{display:flex;align-items:center;min-height:var(--target);padding:0 .75rem;border-radius:.5rem;color:var(--text);text-decoration:none}
+.nav a[aria-current=page]{font-weight:700;border:1px solid var(--border);background:var(--bg)}
+.nav .signout{width:100%;text-align:left;background:none;border:0;padding:0 .75rem}
+main{grid-area:main;padding:1.5rem;min-width:0}
+.foot{grid-area:foot;border-top:1px solid var(--border);background:var(--surface);color:var(--muted);padding:.75rem 1.5rem;font-size:.875rem}.foot p{margin:0}
+@media (max-width:47.99rem){
+ .shell{grid-template-columns:1fr;grid-template-rows:auto auto 1fr auto;grid-template-areas:'bar' 'nav' 'main' 'foot'}
+ .shell .bar{grid-area:bar;display:flex;align-items:center;justify-content:space-between;min-height:var(--bar-height);padding:0 .75rem 0 1rem;background:var(--surface);border-bottom:1px solid var(--border)}
+ .shell .bar button{background:var(--bg)}
+ .shell nav.nav{display:none}
+ main{padding:1rem}.foot{padding:.75rem 1rem}
+}
+/* ---- responsive tables: a real table at 768 px and up, stacked labelled cards below (one DOM here; the app renders both) ---- */
+table.rt{width:100%;border-collapse:collapse;margin:0 0 1rem}
+table.rt caption{text-align:left;font-weight:700;padding:.5rem 0}
+table.rt th,table.rt td{text-align:left;vertical-align:top;padding:.5rem .75rem;border-bottom:1px solid var(--border);overflow-wrap:break-word}
+table.rt thead th{background:var(--surface)}
+table.rt td code,table.rt th code{overflow-wrap:anywhere}
+table.rt td a{display:inline-flex;align-items:center;min-height:var(--target);min-width:var(--target)}
+@media (max-width:47.99rem){
+ table.rt,table.rt tbody,table.rt tr,table.rt th,table.rt td,table.rt caption{display:block}
+ table.rt thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ table.rt tr{border:1px solid var(--border);border-radius:.5rem;padding:.75rem 1rem;background:var(--surface);margin:0 0 .75rem}
+ table.rt th,table.rt td{border:0;padding:.25rem 0}
+ table.rt tbody th[scope=row]{font-weight:700;margin:0 0 .25rem}
+ table.rt td{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:.5rem}
+ table.rt td::before{content:attr(data-label);color:var(--muted)}
+ table.rt td.full{display:block}table.rt td.full::before{display:block;margin-bottom:.25rem}
+ table.rt td.nolabel{display:block}table.rt td.nolabel::before{display:none}
+}
+/* ---- environment rows ---- */
+table.env .acts{display:flex;flex-wrap:wrap;gap:.25rem}
+table.env td.val input{min-width:0}
+@media (max-width:63.99rem){
+ table.rt:is(.env,.s64),table.rt:is(.env,.s64) tbody,table.rt:is(.env,.s64) tr,table.rt:is(.env,.s64) th,table.rt:is(.env,.s64) td,table.rt:is(.env,.s64) caption{display:block}
+ table.rt:is(.env,.s64) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ table.rt:is(.env,.s64) tr{border:1px solid var(--border);border-radius:.5rem;padding:.75rem 1rem;background:var(--surface);margin:0 0 .75rem}
+ table.rt:is(.env,.s64) th,table.rt:is(.env,.s64) td{border:0;padding:.25rem 0}
+ table.rt:is(.env,.s64) tbody th[scope=row]{font-weight:700;margin:0 0 .25rem}
+ table.rt:is(.env,.s64) td{display:block}table.rt:is(.env,.s64) td::before{content:attr(data-label);display:block;color:var(--muted)}
+ table.rt:is(.env,.s64) th[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-weight:400}
+ table.rt:is(.env,.s64) td.secret::before,table.rt:is(.env,.s64) td.acts-c::before{display:none}
+ table.rt:is(.env,.s64) .acts{flex-direction:row}
+}
+@media (min-width:64rem){
+ table.env th[scope=row],table.env td.namecell{width:9.5rem}table.env th.c-secret,table.env td.secret{width:5.5rem}
+ table.env td.acts-c{width:6.5rem}table.env .acts{flex-direction:column;align-items:stretch}
+ table.env .chk{padding:0}
+}
+.hiddenval{display:inline-flex;align-items:center;gap:.25rem .5rem;min-height:var(--target);flex-wrap:wrap}
+.shownval{display:grid;gap:.5rem}
+.shownval .row{display:flex;gap:.5rem;flex-wrap:wrap}
+.shownval input{flex:1 1 12rem;width:auto}
+/* ---- dialogs (static, not <dialog>: the mockup shows them open) ---- */
+.scrim{position:relative;border-radius:.5rem;padding:1.5rem 1rem;overflow:hidden;background:var(--surface)}
+.scrim::before{content:'';position:absolute;inset:0;background:var(--qr-fg);opacity:.5}
+.scrim>.dlg{position:relative;margin:0 auto}
+.dlg{max-width:min(32rem,100%);padding:1.5rem;color:var(--text);background:var(--bg);border:2px solid var(--border);border-radius:.75rem;overflow-wrap:anywhere}
+.dlg h2{margin-top:0}.dlg p{margin:0 0 .75rem}.dlg.narrow{max-width:min(28rem,100%)}
+.dlg ul.vols{margin:0 0 .75rem;padding-left:1.25rem}
+.dlg .actions{margin-top:1rem}
+.focusnote{font-size:.875rem;color:var(--muted);margin:.5rem 0 0}
+a.docs{display:inline-flex;align-items:center;min-height:2.75rem}
+table.rt th a{display:inline-flex;align-items:center;min-height:var(--target);min-width:var(--target)}
+.showfocus{outline:var(--focus-width) solid var(--focus);outline-offset:2px}
+button.danger-button.primary-danger,.danger-confirm{background:var(--bg);color:var(--text);border:2px solid var(--danger);font-weight:700}
+.tw{overflow-x:auto;max-inline-size:100%}.tw:focus-visible{outline-offset:-2px}
+.cue{margin:0 0 .25rem;color:var(--muted);font-size:.875rem;display:none}
+@media (min-width:48rem) and (max-width:63.99rem){table.rt.wide{min-width:46rem}.cue{display:block}}
+@media (max-width:47.99rem){.tw{overflow:visible}}
+/* ---- mockup furniture (not part of the app) ---- */
+.mockbar{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between;padding:.5rem 1rem;background:var(--surface);border-bottom:2px solid var(--accent);font-size:.9375rem}
+.mockbar p{margin:0}
+.state{border:1px dashed var(--border);border-radius:.75rem;padding:.75rem 1rem 1rem;margin:0 0 1.5rem;min-width:0}
+.state>.cap{margin:0 0 .75rem;font:600 .875rem/1.3 var(--mono);color:var(--muted)}
+.state>.cap b{color:var(--text)}
+.pv{display:inline-block;border:1px dashed var(--border);border-radius:.25rem;padding:0 .4rem;font-size:.8125rem;font-weight:600;color:var(--muted);white-space:nowrap}
+.intro{max-width:48rem}.intro li{margin:0 0 .25rem}
+
+/* ---- M4a additions ---- */
+.tw{position:relative}
+input[type=email]{display:block;width:100%;min-height:var(--target);padding:.5rem .75rem;font:inherit;color:var(--text);background:var(--bg);border:2px solid var(--border);border-radius:.5rem}
+input[type=email][aria-invalid=true]{border-color:var(--danger)}
+textarea{display:block;width:100%;min-height:9rem;padding:.5rem .75rem;font:.9375rem/1.4 var(--mono);color:var(--text);background:var(--bg);border:2px solid var(--border);border-radius:.5rem;resize:vertical}
+textarea[aria-invalid=true]{border-color:var(--danger)}
+.msg{border:1px solid var(--border);border-radius:.5rem;padding:.5rem .75rem;margin:0 0 .75rem;background:var(--bg);max-width:48rem}
+.msg .mh{margin:0;font-weight:700}.msg p{margin:.25rem 0 0}.msg .pv{margin-top:.25rem}
+.sub{display:block;color:var(--muted);font-size:.9375rem}
+.rowacts{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.25rem}
+.filebtn{margin-top:.5rem}
+.sw{display:flex;gap:.5rem;align-items:flex-start;padding:.25rem 0}
+.sw .chk{font-weight:600}
+.hint-block{max-width:48rem}
+.login{max-width:28rem;margin:2rem auto;padding:0 1rem}
+.kv code{font-size:.875rem}
+.hash{word-break:break-all}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1rem;max-width:48rem}
+.inline-list{margin:0 0 .75rem;padding-left:1.25rem}
+.inline-list li{margin:0 0 .5rem}
+@media (min-width:48rem) and (max-width:63.99rem){table.rt.wide{min-width:50rem}}
+@media (min-width:48rem){table.rt.w64{min-width:64rem}}
+</style>
+<script>
+(function(){var q=new URLSearchParams(location.search).get('theme');document.documentElement.dataset.theme=(q==='light'||q==='dark')?q:'dark';
+document.addEventListener('DOMContentLoaded',function(){var b=document.getElementById('theme-toggle');if(!b)return;function sync(){b.textContent=document.documentElement.dataset.theme==='dark'?'Switch to light theme':'Switch to dark theme'}
+sync();b.addEventListener('click',function(){document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';sync()})})})();
+</script>
+</head>
+<body>
+<div class="mockbar"><p><strong>Mockup, not the real UI.</strong> Static preview for plan 0006 step 12 (UI item 1), pending the accessibility review and the maintainer's visual review. Everything here is sample data. Anything marked "not built yet" is not part of M4a.</p><button type="button" id="theme-toggle">Switch to light theme</button></div>
+<div class="shell">
+<header class="bar"><span class="brand">ServerDock</span><button type="button" aria-expanded="false" aria-controls="main-nav"><span aria-hidden="true">☰</span> Menu</button></header>
+<nav id="main-nav" class="nav" aria-label="Main"><span class="brand side-brand">ServerDock</span>
+<ul><li><a href="#">Overview</a></li><li><a href="#" aria-current="page">Services</a></li><li><a href="#">Settings</a></li><li><button type="button" class="signout">Sign out</button></li></ul></nav>
+<main id="main" tabindex="-1">
+<h1>Service › Domains: Add domain</h1><div class="intro"><p class="note">Plan 0006 step 12, UI item 1: the Domains tab of a service. Each block is one state. HTTPS state is a word plus a symbol. Every row control names its domain. Text comes from the copy table in <code>internal/domains/copy.go</code>; wording marked "proposed" is not in that table. This file: the Add domain form and the Check DNS results.</p></div>
+<section class="state" aria-labelledby="a1"><p class="cap" id="a1">State: <b>Add domain: empty form, Automatic selected (the Check DNS result goes in the one status region)</b></p>
+<form class="settings" novalidate><h3 style="font-size:1.125rem">Add domain to api</h3>
+<div class="field"><label for="a1-name">Domain name</label><p class="hint" id="a1-name-h">For example <code>shop.example.com</code>. At your DNS provider, point it at this server: an A record to <code>203.0.113.7</code> and, if you use IPv6, an AAAA record to <code>2001:db8::7</code>.</p><input id="a1-name" type="text" aria-describedby="a1-name-h" value="" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url"></div>
+<fieldset aria-describedby="a1-fh"><legend>Certificate</legend><p class="hint" id="a1-fh">How this domain gets its HTTPS certificate. You can change it later.</p><div class="choices">
+<div class="choice"><input type="radio" name="a1-src" id="a1-auto" aria-describedby="a1-auto-h" checked><label for="a1-auto">Automatic (Let's Encrypt), recommended</label><p class="hint" id="a1-auto-h">Free. ServerDock gets the certificate and renews it. Needs ports 80 and 443 open to the internet.</p></div>
+<div class="choice"><input type="radio" name="a1-src" id="a1-up" aria-describedby="a1-up-h"><label for="a1-up">I'll upload my own (for example a Cloudflare Origin certificate)</label><p class="hint" id="a1-up-h">You add the domain now and upload the certificate and key on the next screen. Until then visitors see a certificate warning.</p></div>
+</div></fieldset><div class="field"><label class="chk"><input type="checkbox" id="a1-test" aria-describedby="a1-test-h"> Use test certificates while I set this up (browsers will warn)</label><p class="hint" id="a1-test-h" style="margin-left:1.75rem">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p></div>
+<div class="actions" style="margin-top:0"><button type="button" aria-describedby="a1-res">Check DNS</button><span class="hint" style="margin:0">Optional. Looks up the name and tests whether it reaches this server.</span></div>
+<div role="status" id="a1-res" class="result" style="margin-top:.75rem"></div>
+<div class="actions"><button type="submit" class="primary">Add domain</button><a class="button" href="#">Cancel</a></div></form>
+</section>
+<section class="state" aria-labelledby="a2"><p class="cap" id="a2">State: <b>Add domain: Check DNS in progress (announced once, focus stays on the button)</b></p>
+<form class="settings" novalidate><h3 style="font-size:1.125rem">Add domain to api</h3>
+<div class="field"><label for="a2-name">Domain name</label><p class="hint" id="a2-name-h">For example <code>shop.example.com</code>. At your DNS provider, point it at this server: an A record to <code>203.0.113.7</code> and, if you use IPv6, an AAAA record to <code>2001:db8::7</code>.</p><input id="a2-name" type="text" aria-describedby="a2-name-h" value="shop.example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url"></div>
+<fieldset aria-describedby="a2-fh"><legend>Certificate</legend><p class="hint" id="a2-fh">How this domain gets its HTTPS certificate. You can change it later.</p><div class="choices">
+<div class="choice"><input type="radio" name="a2-src" id="a2-auto" aria-describedby="a2-auto-h" checked><label for="a2-auto">Automatic (Let's Encrypt), recommended</label><p class="hint" id="a2-auto-h">Free. ServerDock gets the certificate and renews it. Needs ports 80 and 443 open to the internet.</p></div>
+<div class="choice"><input type="radio" name="a2-src" id="a2-up" aria-describedby="a2-up-h"><label for="a2-up">I'll upload my own (for example a Cloudflare Origin certificate)</label><p class="hint" id="a2-up-h">You add the domain now and upload the certificate and key on the next screen. Until then visitors see a certificate warning.</p></div>
+</div></fieldset><div class="field"><label class="chk"><input type="checkbox" id="a2-test" aria-describedby="a2-test-h"> Use test certificates while I set this up (browsers will warn)</label><p class="hint" id="a2-test-h" style="margin-left:1.75rem">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p></div>
+<div class="actions" style="margin-top:0"><button type="button" aria-describedby="a2-res">Check DNS</button><span class="hint" style="margin:0">Optional. Looks up the name and tests whether it reaches this server.</span></div>
+<div role="status" id="a2-res" class="result" style="margin-top:.75rem">Checking DNS for shop.example.com…</div>
+<div class="actions"><button type="submit" class="primary">Add domain</button><a class="button" href="#">Cancel</a></div></form>
+</section>
+<section class="state" aria-labelledby="a3"><p class="cap" id="a3">State: <b>Add domain: result ● DNS points here</b></p>
+<form class="settings" novalidate><h3 style="font-size:1.125rem">Add domain to api</h3>
+<div class="field"><label for="a3-name">Domain name</label><p class="hint" id="a3-name-h">For example <code>shop.example.com</code>. At your DNS provider, point it at this server: an A record to <code>203.0.113.7</code> and, if you use IPv6, an AAAA record to <code>2001:db8::7</code>.</p><input id="a3-name" type="text" aria-describedby="a3-name-h" value="shop.example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url"></div>
+<fieldset aria-describedby="a3-fh"><legend>Certificate</legend><p class="hint" id="a3-fh">How this domain gets its HTTPS certificate. You can change it later.</p><div class="choices">
+<div class="choice"><input type="radio" name="a3-src" id="a3-auto" aria-describedby="a3-auto-h" checked><label for="a3-auto">Automatic (Let's Encrypt), recommended</label><p class="hint" id="a3-auto-h">Free. ServerDock gets the certificate and renews it. Needs ports 80 and 443 open to the internet.</p></div>
+<div class="choice"><input type="radio" name="a3-src" id="a3-up" aria-describedby="a3-up-h"><label for="a3-up">I'll upload my own (for example a Cloudflare Origin certificate)</label><p class="hint" id="a3-up-h">You add the domain now and upload the certificate and key on the next screen. Until then visitors see a certificate warning.</p></div>
+</div></fieldset><div class="field"><label class="chk"><input type="checkbox" id="a3-test" aria-describedby="a3-test-h"> Use test certificates while I set this up (browsers will warn)</label><p class="hint" id="a3-test-h" style="margin-left:1.75rem">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p></div>
+<div class="actions" style="margin-top:0"><button type="button" aria-describedby="a3-res">Check DNS</button><span class="hint" style="margin:0">Optional. Looks up the name and tests whether it reaches this server.</span></div>
+<div role="status" id="a3-res" class="result" style="margin-top:.75rem"><div class="msg"><p class="mh"><span><span aria-hidden="true">●</span>&nbsp;DNS points here</span></p><p>shop.example.com points to 198.51.100.20, which is this server.</p><p>Nothing. We can't test from inside whether your provider's firewall lets the internet reach ports 80 and 443.</p><span class="pv">code: dns_ok</span></div></div>
+<div class="actions"><button type="submit" class="primary">Add domain</button><a class="button" href="#">Cancel</a></div></form>
+</section>
+<section class="state" aria-labelledby="a4"><p class="cap" id="a4">State: <b>Add domain: result ▲ No address records (the domain can still be added)</b></p>
+<form class="settings" novalidate><h3 style="font-size:1.125rem">Add domain to api</h3>
+<div class="field"><label for="a4-name">Domain name</label><p class="hint" id="a4-name-h">For example <code>shop.example.com</code>. At your DNS provider, point it at this server: an A record to <code>203.0.113.7</code> and, if you use IPv6, an AAAA record to <code>2001:db8::7</code>.</p><input id="a4-name" type="text" aria-describedby="a4-name-h" value="shop.example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url"></div>
+<fieldset aria-describedby="a4-fh"><legend>Certificate</legend><p class="hint" id="a4-fh">How this domain gets its HTTPS certificate. You can change it later.</p><div class="choices">
+<div class="choice"><input type="radio" name="a4-src" id="a4-auto" aria-describedby="a4-auto-h" checked><label for="a4-auto">Automatic (Let's Encrypt), recommended</label><p class="hint" id="a4-auto-h">Free. ServerDock gets the certificate and renews it. Needs ports 80 and 443 open to the internet.</p></div>
+<div class="choice"><input type="radio" name="a4-src" id="a4-up" aria-describedby="a4-up-h"><label for="a4-up">I'll upload my own (for example a Cloudflare Origin certificate)</label><p class="hint" id="a4-up-h">You add the domain now and upload the certificate and key on the next screen. Until then visitors see a certificate warning.</p></div>
+</div></fieldset><div class="field"><label class="chk"><input type="checkbox" id="a4-test" aria-describedby="a4-test-h"> Use test certificates while I set this up (browsers will warn)</label><p class="hint" id="a4-test-h" style="margin-left:1.75rem">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p></div>
+<div class="actions" style="margin-top:0"><button type="button" aria-describedby="a4-res">Check DNS</button><span class="hint" style="margin:0">Optional. Looks up the name and tests whether it reaches this server.</span></div>
+<div role="status" id="a4-res" class="result" style="margin-top:.75rem"><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;No address records</span></p><p>shop.example.com has no A or AAAA record yet.</p><p>At your DNS provider, add an A record for shop.example.com pointing to 203.0.113.7 (and an AAAA record pointing to 2001:db8::7 if you use IPv6). New records can take from a few minutes to an hour to show up.</p><span class="pv">code: dns_none</span></div></div>
+<div class="actions"><button type="submit" class="primary">Add domain</button><a class="button" href="#">Cancel</a></div></form>
+</section>
+<section class="state" aria-labelledby="a5"><p class="cap" id="a5">State: <b>Add domain: result ▲ Points to another server</b></p>
+<form class="settings" novalidate><h3 style="font-size:1.125rem">Add domain to api</h3>
+<div class="field"><label for="a5-name">Domain name</label><p class="hint" id="a5-name-h">For example <code>shop.example.com</code>. At your DNS provider, point it at this server: an A record to <code>203.0.113.7</code> and, if you use IPv6, an AAAA record to <code>2001:db8::7</code>.</p><input id="a5-name" type="text" aria-describedby="a5-name-h" value="shop.example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url"></div>
+<fieldset aria-describedby="a5-fh"><legend>Certificate</legend><p class="hint" id="a5-fh">How this domain gets its HTTPS certificate. You can change it later.</p><div class="choices">
+<div class="choice"><input type="radio" name="a5-src" id="a5-auto" aria-describedby="a5-auto-h" checked><label for="a5-auto">Automatic (Let's Encrypt), recommended</label><p class="hint" id="a5-auto-h">Free. ServerDock gets the certificate and renews it. Needs ports 80 and 443 open to the internet.</p></div>
+<div class="choice"><input type="radio" name="a5-src" id="a5-up" aria-describedby="a5-up-h"><label for="a5-up">I'll upload my own (for example a Cloudflare Origin certificate)</label><p class="hint" id="a5-up-h">You add the domain now and upload the certificate and key on the next screen. Until then visitors see a certificate warning.</p></div>
+</div></fieldset><div class="field"><label class="chk"><input type="checkbox" id="a5-test" aria-describedby="a5-test-h"> Use test certificates while I set this up (browsers will warn)</label><p class="hint" id="a5-test-h" style="margin-left:1.75rem">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p></div>
+<div class="actions" style="margin-top:0"><button type="button" aria-describedby="a5-res">Check DNS</button><span class="hint" style="margin:0">Optional. Looks up the name and tests whether it reaches this server.</span></div>
+<div role="status" id="a5-res" class="result" style="margin-top:.75rem"><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Points to another server</span></p><p>shop.example.com points to 198.51.100.20, which is not this server, and a test request to it didn't arrive here (another server answered).</p><p>Change the A record to 203.0.113.7. If a load balancer or CDN of yours is meant to sit in front of this server, that is fine, as long as it passes this name's requests on ports 80 and 443 through to this server.</p><span class="pv">code: dns_elsewhere</span></div></div>
+<div class="actions"><button type="submit" class="primary">Add domain</button><a class="button" href="#">Cancel</a></div></form>
+</section>
+<section class="state" aria-labelledby="a6"><p class="cap" id="a6">State: <b>Add domain: result ◇ Behind Cloudflare's proxy</b></p>
+<form class="settings" novalidate><h3 style="font-size:1.125rem">Add domain to api</h3>
+<div class="field"><label for="a6-name">Domain name</label><p class="hint" id="a6-name-h">For example <code>shop.example.com</code>. At your DNS provider, point it at this server: an A record to <code>203.0.113.7</code> and, if you use IPv6, an AAAA record to <code>2001:db8::7</code>.</p><input id="a6-name" type="text" aria-describedby="a6-name-h" value="shop.example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url"></div>
+<fieldset aria-describedby="a6-fh"><legend>Certificate</legend><p class="hint" id="a6-fh">How this domain gets its HTTPS certificate. You can change it later.</p><div class="choices">
+<div class="choice"><input type="radio" name="a6-src" id="a6-auto" aria-describedby="a6-auto-h" checked><label for="a6-auto">Automatic (Let's Encrypt), recommended</label><p class="hint" id="a6-auto-h">Free. ServerDock gets the certificate and renews it. Needs ports 80 and 443 open to the internet.</p></div>
+<div class="choice"><input type="radio" name="a6-src" id="a6-up" aria-describedby="a6-up-h"><label for="a6-up">I'll upload my own (for example a Cloudflare Origin certificate)</label><p class="hint" id="a6-up-h">You add the domain now and upload the certificate and key on the next screen. Until then visitors see a certificate warning.</p></div>
+</div></fieldset><div class="field"><label class="chk"><input type="checkbox" id="a6-test" aria-describedby="a6-test-h"> Use test certificates while I set this up (browsers will warn)</label><p class="hint" id="a6-test-h" style="margin-left:1.75rem">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p></div>
+<div class="actions" style="margin-top:0"><button type="button" aria-describedby="a6-res">Check DNS</button><span class="hint" style="margin:0">Optional. Looks up the name and tests whether it reaches this server.</span></div>
+<div role="status" id="a6-res" class="result" style="margin-top:.75rem"><div class="msg"><p class="mh"><span><span aria-hidden="true">◇</span>&nbsp;Behind Cloudflare's proxy</span></p><p>Requests for shop.example.com go to Cloudflare first (orange cloud).</p><p>This works with automatic HTTPS or an Origin certificate. In Cloudflare, set SSL/TLS to Full (strict) once the certificate here is ready. If issuing fails, check that no Cloudflare WAF, bot or cache rule blocks /.well-known/acme-challenge/. Your app sees Cloudflare's addresses as visitor IPs.</p><span class="pv">code: dns_cloudflare</span></div></div>
+<div class="actions"><button type="submit" class="primary">Add domain</button><a class="button" href="#">Cancel</a></div></form>
+</section>
+
+</main>
+<footer class="foot"><p>ServerDock itself · 41 MB RAM · 0.4% CPU · v0.4.0-dev</p></footer>
+</div>
+</body>
+</html>
