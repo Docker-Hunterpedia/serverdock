@@ -187,7 +187,7 @@ The merge commits (`de0b50e` for the Origin CA roots, `70dfae1` for the steps 2-
 
 `reviewer`, `security` (required), `systems` and `footprint` (required) for step 4; `reviewer`, `security` (required), `systems` and `footprint` (required) for step 5; `accessibility` is not due (no UI change).
 
-**CI:** (filled in by the orchestrator)
+**CI:** at `b8934f0` (run 46789227360) every job passes except `bench-gate` (draft, by design) and `e2e-ui (3)`, cancelled at its 25-minute limit while "install the browsers" stalled for 22+ minutes (no test ran in that shard; the step is now bounded per attempt, `aed946c` on `phase-1-m3b`, merged here). **The step 5 S4 checkpoint passes:** a full CI run with the bench was started by `workflow_dispatch` on `m4a` at `b8934f0` (run 46789243910; ubuntu-latest, median of per-run medians): **S4 46.5 MB** (stop line 47.4, budget 46.9), **S2 56.3 MB** (budget 61), S1 51.0 MB, S3 43.2 MB, idle CPU 0.00–0.01 %; all gates PASS. `footprint` approved on that condition (no new goroutine or timer with no domains; idle VmRSS +0.7 MB from code pages).
 
 ## Revision 6 (steps 2 and 3 implemented)
 
@@ -298,7 +298,7 @@ The merge commits (`de0b50e` for the Origin CA roots, `70dfae1` for the steps 2-
 
 `reviewer` and `security` (required) for steps 2 and 3, as the plan says; `systems` for step 2 (the schema and the `domains` / `domainstore` split). No `footprint` or `accessibility` review is due (nothing user-facing or linked into the binary).
 
-**CI:** (filled in by the orchestrator)
+**CI:** green at `60a13ff` on draft PR #35 (run 46785410590): `lint-test`, `integration`, `e2e-docker`, `e2e-ui` 1–3, `e2e`, `web`, `build` amd64/arm64 and `screens` pass; `bench-gate` fails on a draft by design. The first push (`c3eef3c`) failed `lint-test` because the repo-wide `*.pem` ignore rule had kept the Origin CA roots out of git (fixed in `de0b50e`). The `site` workflow fails in `npm audit (deploy lockfile)` on GHSA-37g9-w4hg-h9qr (`ws`, pinned by `wrangler`), which this PR does not touch.
 
 ## Revision 6, review fixes
 
