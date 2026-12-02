@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -334,6 +335,9 @@ func TestManagerPolicyHasExplicitIssuersAndGlobalDeny(t *testing.T) {
 			t.Errorf("automate: %s", b)
 		}
 	}
+	var parsed map[string]any
+	_ = json.Unmarshal(b, &parsed)
+	checkCatchAll(t, parsed["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)["policies"].([]any))
 	// The manager policy keeps explicit issuers (never used), and no policy without
 	// issuers exists.
 	if strings.Contains(string(b), `"issuers":[]`) {

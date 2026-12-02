@@ -116,6 +116,26 @@
             "subjects": [
               "panel.example.com"
             ]
+          },
+          {
+            "get_certificate": [
+              {
+                "via": "serverdock"
+              }
+            ],
+            "issuers": [
+              {
+                "challenges": {
+                  "http": {
+                    "alternate_port": 80
+                  },
+                  "tls-alpn": {
+                    "alternate_port": 443
+                  }
+                },
+                "module": "acme"
+              }
+            ]
           }
         ]
       },

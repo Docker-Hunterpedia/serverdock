@@ -316,6 +316,12 @@ func TestCertEventWritesTheRowAndIsSystemOnly(t *testing.T) {
 	if _, err := g.inv.Invoke(context.Background(), "domains.record_cert_event", unk, actions.Options{}); err != nil {
 		t.Error(err)
 	}
+	if got := g.routes.DomainStatus().IgnoredEvents; got != 1 {
+		t.Errorf("%d ignored events counted, want 1", got)
+	}
+	if n := g.rowsOf(`SELECT COUNT(*) FROM domains WHERE name = 'nobody.example.com'`); n != 0 {
+		t.Error("an event created a row")
+	}
 }
 
 // The callback never takes the route lock: it completes while a proxy_apply holds it.
@@ -390,4 +396,46 @@ func TestDomainsListNeverResolvesOrProbes(t *testing.T) {
 			t.Errorf("domainactions.go uses %s", bad)
 		}
 	}
+}
+
+// SD_FQDN is the service's oldest app domain, read at the check stage; with none it
+// stays empty.
+func TestSDFQDNIsThePrimaryDomainAtTheCheckStage(t *testing.T) {
+	run := func(c *cfgRig) string {
+		d, job := c.deploy(c.svc)
+		c.sched.OpenGate()
+		if s := c.wait(job); s != "succeeded" {
+			t.Fatalf("job %s: %+v", s, c.row(d))
+		}
+		c.ops.mu.Lock()
+		defer c.ops.mu.Unlock()
+		for _, e := range c.ops.specs[len(c.ops.specs)-1].Env {
+			if v, ok := strings.CutPrefix(e, "SD_FQDN="); ok {
+				return v
+			}
+		}
+		t.Fatal("no SD_FQDN in the container's environment")
+		return ""
+	}
+	c := newCfgRig(t)
+	if got := run(c); got != "" {
+		t.Errorf("without a domain SD_FQDN=%q", got)
+	}
+	mustExec(t, c.st, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('second.example.com', 'app', ?, 'x')`, c.svc)
+	mustExec(t, c.st, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('third.example.com', 'app', ?, 'y')`, c.svc)
+	mustExec(t, c.st, `DELETE FROM domains WHERE name = 'second.example.com'`)
+	mustExec(t, c.st, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('first.example.com', 'app', ?, 'z')`, c.svc)
+	// The oldest row (third, inserted before first): by id.
+	if got := run(c); got != "third.example.com" {
+		t.Errorf("SD_FQDN=%q", got)
+	}
+}
+
+func (g *domRig) rowsOf(q string) int {
+	g.t.Helper()
+	var n int
+	if err := g.st.R.QueryRow(q).Scan(&n); err != nil {
+		g.t.Fatal(err)
+	}
+	return n
 }

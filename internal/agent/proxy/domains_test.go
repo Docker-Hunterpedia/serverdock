@@ -89,9 +89,11 @@ func TestDomainGoldens(t *testing.T) {
 		t.Errorf("automate %v", got)
 	}
 	pol := tlsApp["automation"].(map[string]any)["policies"].([]any)
-	if len(pol) != 2 || pol[1].(map[string]any)["issuers"].([]any)[0].(map[string]any)["ca"] != stagingDirectory {
+	// Production, test, and the catch-all (no subjects, the manager, an explicit issuer).
+	if len(pol) != 3 || pol[1].(map[string]any)["issuers"].([]any)[0].(map[string]any)["ca"] != stagingDirectory {
 		t.Errorf("policies %v", pol)
 	}
+	checkCatchAll(t, pol)
 	if strings.Contains(string(b), "paused.example.com") && strings.Count(string(b), "paused.example.com") != 0 {
 		t.Error("the paused name reached the config")
 	}
@@ -244,13 +246,16 @@ func TestGeneratorNeverEmitsANameCaddyTreatsAsLocal(t *testing.T) {
 		if got := certs["automate"]; !reflect.DeepEqual(got, []any{"good.example.com"}) {
 			t.Errorf("%q: automate %v", bad, got)
 		}
-		for _, pol := range cfg["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)["policies"].([]any) {
-			for _, s := range pol.(map[string]any)["subjects"].([]any) {
+		pols := cfg["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)["policies"].([]any)
+		for _, pol := range pols {
+			subj, _ := pol.(map[string]any)["subjects"].([]any) // the catch-all has none
+			for _, s := range subj {
 				if s != "good.example.com" {
 					t.Errorf("%q: policy subject %v", bad, s)
 				}
 			}
 		}
+		checkCatchAll(t, pols)
 	}
 }
 
@@ -357,5 +362,31 @@ func TestConfigHashIgnoresUpstreamsAndPages(t *testing.T) {
 		if c.Hash() == a.Hash() {
 			t.Errorf("%s did not change the hash", name)
 		}
+	}
+}
+
+
+// checkCatchAll asserts the last policy is the catch-all of Revision 8: no subjects,
+// the serverdock manager (so it is on-demand and maintenance skips it), an explicit
+// issuer, and that no other policy lacks subjects (a second one would shadow it).
+func checkCatchAll(t *testing.T, pols []any) {
+	t.Helper()
+	if len(pols) == 0 {
+		t.Fatal("no policies")
+	}
+	for i, p := range pols {
+		pm := p.(map[string]any)
+		_, hasSubjects := pm["subjects"]
+		last := i == len(pols)-1
+		if last == hasSubjects {
+			t.Errorf("policy %d (last=%v) has subjects=%v: only the last policy may be subject-less", i, last, hasSubjects)
+		}
+		if len(pm["issuers"].([]any)) == 0 {
+			t.Errorf("policy %d has no explicit issuer", i)
+		}
+	}
+	gc, _ := pols[len(pols)-1].(map[string]any)["get_certificate"].([]any)
+	if len(gc) != 1 || gc[0].(map[string]any)["via"] != "serverdock" {
+		t.Errorf("the catch-all must use the serverdock manager: %v", gc)
 	}
 }

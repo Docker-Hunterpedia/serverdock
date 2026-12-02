@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -81,6 +82,10 @@ type domainRoutes struct {
 	lastPorts, lastTLS string          // lock: the port set and TLS part last sent
 	sentUploaded       map[string]bool // lock: the uploaded names of the last part sent
 	hide               map[string]bool // lock: names left out of one load (test to production)
+
+	// ignored counts certificate events for names with no domain row (a leftover
+	// issuance that finished after its name was removed): dropped, never stored.
+	ignored atomic.Int64
 
 	// status, guarded by mu (readers never hold the route lock)
 	mu            sync.Mutex
@@ -588,8 +593,10 @@ func (d *domainRoutes) putUpload(ctx context.Context, host string) error {
 type DomainStatus struct {
 	ConfigError string
 	BootError   string
-	Applied     map[string]bool
-	Paused      map[string]bool
+	// IgnoredEvents counts certificate events for names with no domain row.
+	IgnoredEvents int64
+	Applied       map[string]bool
+	Paused        map[string]bool
 	// Attention lists problems of the upload map the control plane could not fix.
 	Attention []string
 }
@@ -602,7 +609,7 @@ func (r *Routes) DomainStatus() DomainStatus {
 	d := r.dom
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := DomainStatus{ConfigError: d.configErr, BootError: d.bootErr, Applied: map[string]bool{}, Paused: map[string]bool{}}
+	out := DomainStatus{ConfigError: d.configErr, BootError: d.bootErr, IgnoredEvents: d.ignored.Load(), Applied: map[string]bool{}, Paused: map[string]bool{}}
 	for k := range d.applied {
 		out.Applied[k] = true
 	}

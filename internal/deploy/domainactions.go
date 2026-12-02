@@ -58,7 +58,9 @@ type DomainsOut struct {
 	BootError   string `json:"boot_error,omitempty" doc:"why the proxy started with the panel alone"`
 	// Attention lists problems with the uploaded certificates held by the proxy.
 	Attention []string `json:"attention,omitempty"`
-	NoRoots   bool     `json:"no_roots,omitempty" doc:"this server has no system CA certificates, so trust cannot be confirmed"`
+	// IgnoredEvents counts certificate events for names with no domain (since start).
+	IgnoredEvents int64 `json:"ignored_events,omitempty"`
+	NoRoots       bool  `json:"no_roots,omitempty" doc:"this server has no system CA certificates, so trust cannot be confirmed"`
 }
 
 // DomainChangeOut is the output of the actions that change a domain.
@@ -513,7 +515,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if d.Routes.dom.cfg.NoRoots != nil {
 				noRoots = d.Routes.dom.cfg.NoRoots()
 			}
-			return DomainsOut{Domains: outs, ConfigError: st.ConfigError, BootError: st.BootError, Attention: st.Attention, NoRoots: noRoots}, nil
+			return DomainsOut{Domains: outs, ConfigError: st.ConfigError, BootError: st.BootError, Attention: st.Attention, IgnoredEvents: st.IgnoredEvents, NoRoots: noRoots}, nil
 		},
 	})
 	actions.Register(r, actions.Def[DomainAddIn, DomainChangeOut]{
@@ -914,6 +916,11 @@ func (d *svcDeps) recordEvent(ctx context.Context, in CertEventIn) (CertEventOut
 	out, err := d.DomainStore.RecordCertEvent(ctx, ev)
 	if err != nil {
 		return CertEventOut{}, err
+	}
+	if !out.Known {
+		// An event for a name with no row (an issuance that finished after the load that
+		// removed it): dropped and counted, never stored, never a reason to pause or load.
+		d.Routes.dom.ignored.Add(1)
 	}
 	if out.WantPause && d.Routes.dom.cfg.Jobs != nil {
 		// Debounced two minutes, at most one queued: the install-wide pause job. No route lock

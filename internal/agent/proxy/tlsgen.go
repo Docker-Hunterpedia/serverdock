@@ -122,6 +122,14 @@ func (c Config) tlsApp() m {
 		// permission refuses every on-demand request.
 		policies = append(policies, m{"subjects": up, "get_certificate": []m{{"via": managerVia}}, "issuers": []m{c.acmeIssuer(false)}})
 	}
+	// The catch-all (Revision 8, systems): a name that matches no listed subject (an
+	// issuance that finished just after the load that removed its name, a leftover in the
+	// cache) would otherwise get Caddy's default public policy (caddytls/tls.go: not
+	// on-demand, Let's Encrypt and ZeroSSL, no e-mail), which renews a name no admin
+	// lists. This last policy has NO subjects, runs in on-demand mode (it has a
+	// certificate manager, so maintenance skips it), uses the explicit issuer, and the
+	// global deny blocks any issuance; an unknown SNI still gets the panel leaf.
+	policies = append(policies, m{"get_certificate": []m{{"via": managerVia}}, "issuers": []m{c.acmeIssuer(false)}})
 	app["automation"] = m{
 		"policies": policies,
 		// D1: every on-demand path is denied.
