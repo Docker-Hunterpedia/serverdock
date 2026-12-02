@@ -24,7 +24,9 @@ export class ApiError extends Error {
 		message: string,
 		readonly retryAfter?: number,
 		readonly triesLeft?: number,
-		readonly failuresLeft?: number
+		readonly failuresLeft?: number,
+		/** The panel's secure address, on a refused sign-in (403 sign_in_elsewhere). */
+		readonly signInUrl?: string
 	) {
 		super(message);
 		this.name = 'ApiError';
@@ -81,7 +83,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		let triesLeft: number | undefined;
 		let failuresLeft: number | undefined;
 		try {
-			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number };
+			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string };
 			code = env.error?.code ?? code;
 			message = env.error?.message ?? message;
 			triesLeft = typeof env.tries_left === 'number' ? env.tries_left : undefined;

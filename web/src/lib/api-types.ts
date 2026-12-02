@@ -149,7 +149,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Dismiss the re-secure checklist without doing it. Audited. */
+        /** Dismiss the re-secure checklist without doing it. Audited; needs fresh two-factor confirmation. */
         post: operations["auth.totp_reenrol_dismiss"];
         delete?: never;
         options?: never;

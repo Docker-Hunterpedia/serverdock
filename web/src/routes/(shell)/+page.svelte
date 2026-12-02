@@ -6,6 +6,8 @@
 	import ResponsiveTable from '../../lib/ResponsiveTable.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 	import { absolute } from '../../lib/time';
+	import { ApiError, Cancelled, runAction } from '../../lib/api';
+	import { domainPath, isPausedName, isSettingUp, listDomains, panelStatus, retryAvailable, splitHeading, stateMark, type Domain, type DomainList, type PanelStatus } from '../../lib/domains';
 	import {
 		DOCS_URL,
 		SEC6_DOCS_URL,
@@ -39,6 +41,9 @@
 	let services: Service[] | undefined = $state();
 	let exposure: Exposure | undefined = $state();
 	let exposureFailed = $state(false);
+	// Domains and the panel address: courtesies like the exposure check (the rest still shows without them). Loaded once, never polled.
+	let dlist: DomainList | undefined = $state();
+	let panel: PanelStatus | undefined = $state();
 	let error: string | null = $state(null);
 	let status = $state('');
 	let loading = $state(true);
@@ -55,7 +60,7 @@
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
 			// The exposure check is a courtesy: when Docker cannot answer, the rest still shows.
-			const [list, exp] = await Promise.all([
+			const [list, exp, dl, pn] = await Promise.all([
 				listServices(c.signal),
 				getExposure(c.signal).then(
 					(x) => ({ ok: true as const, x }),
@@ -63,9 +68,19 @@
 						if (e instanceof DOMException && e.name === 'AbortError') throw e;
 						return { ok: false as const, x: undefined };
 					}
-				)
+				),
+				listDomains(undefined, c.signal).catch((e) => {
+					if (e instanceof DOMException && e.name === 'AbortError') throw e;
+					return undefined;
+				}),
+				panelStatus(c.signal).catch((e) => {
+					if (e instanceof DOMException && e.name === 'AbortError') throw e;
+					return undefined;
+				})
 			]);
 			if (c !== ctrl) return;
+			dlist = dl;
+			panel = pn;
 			services = list;
 			exposure = exp.x;
 			exposureFailed = !exp.ok;
@@ -116,6 +131,51 @@
 			.sort((a, b) => (b.last_deploy!.created_at < a.last_deploy!.created_at ? -1 : b.last_deploy!.created_at > a.last_deploy!.created_at ? 1 : 0))
 			.slice(0, 5)
 	);
+	type Entry = { key: string; symbol: string; text: string; domain?: Domain; href?: string; hrefText?: string; replace?: boolean };
+	const rank = (d: Domain) => (d.state === 'expired' ? 0 : d.code === 'byo_expiring' && d.state === 'needs_action' ? 1 : d.state === 'needs_action' ? 2 : d.state === 'paused' ? 3 : 4);
+	const domainEntries = $derived.by<Entry[]>(() => {
+		const out: { r: number; days: number; e: Entry }[] = [];
+		for (const d of dlist?.domains ?? []) {
+			const worry = d.state === 'needs_action' || d.state === 'paused' || d.state === 'expired' || (d.state === 'secure' && d.code === 'byo_expiring');
+			if (!worry || !d.message) continue;
+			const m = splitHeading(d.message.heading);
+			const sym = d.state === 'secure' ? '◇' : stateMark(d).symbol === '…' ? m.symbol : m.symbol;
+			out.push({ r: rank(d), days: d.days_left ?? 999, e: { key: d.name, symbol: sym, domain: d, text: `${d.name}: ${m.word}. ${d.message.happened.trim()}`, replace: d.source === 'upload' } });
+		}
+		return out.sort((a, b) => a.r - b.r || a.days - b.days).map((x) => x.e);
+	});
+	const settingUpList = $derived((dlist?.domains ?? []).filter(isSettingUp));
+	const proxyProblem = $derived(dlist?.config_error || dlist?.boot_error || '');
+	const panelEntries = $derived.by<Entry[]>(() => {
+		const out: Entry[] = [];
+		const p = panel;
+		if (!p) return out;
+		if (p.domain && !p.trusted && (p.state === 'needs_action' || p.state === 'paused') && p.message) {
+			const m = splitHeading(p.message.heading);
+			out.push({ key: 'panel', symbol: m.symbol, text: `${p.domain} (the panel's own certificate): ${m.word}. ${p.message.happened.trim()} The IP address keeps working.`, href: '/settings/panel', hrefText: 'Open Panel address' });
+		}
+		if (p.checklist?.pending) out.push({ key: 'checklist', symbol: '◆', text: `Your sign-in: Your sign-in was set up over a self-signed connection, which someone on the network could have watched. Set it up again at https://${p.checklist.domain}.`, href: '/settings/security', hrefText: 'Open the checklist' });
+		if (p.domain && p.trusted && p.keep_ip) out.push({ key: 'keepip', symbol: '◇', text: 'Panel on the IP address: The IP address still opens the panel, because "Keep the panel working on the IP address" is on. Turn it off to send it to the domain.', href: '/settings/panel', hrefText: 'Open Panel address' });
+		return out;
+	});
+	const anyExtra = $derived(domainEntries.length > 0 || !!proxyProblem || panelEntries.length > 0);
+
+	async function retryNow(d: Domain) {
+		try {
+			const out = await runAction<{ applied: boolean; notice?: string }>('domains.retry', { name: d.name });
+			dlist = await listDomains();
+			status = '';
+			await tick();
+			status = out.applied ? `Trying again for ${d.name}.` : (out.notice ?? `Saved, but not applied yet for ${d.name}.`);
+		} catch (e) {
+			if (e instanceof Cancelled) return;
+			status = '';
+			error = e instanceof ApiError ? e.message : 'Could not try again.';
+			await tick();
+			alerts?.focus();
+		}
+	}
+
 	const shownContainers = $derived((exposure?.containers ?? []).slice(0, 10));
 	const exposed = $derived(exposure?.containers.length ?? 0);
 	// The port a container publishes on this server is its host port. The same port on
@@ -182,7 +242,35 @@
 		<p class="note"><span aria-hidden="true">◌</span> Could not check which other containers publish ports on this server.</p>
 	{/if}
 
+	{#snippet extras()}
+		{#if domainEntries.length}
+			<h3>Domains</h3>
+			<ul class="attention" data-testid="domain-attention">
+				{#each domainEntries as e (e.key)}
+					{@const d = e.domain!}
+					<li>
+						<span aria-hidden="true">{e.symbol}</span> {e.text}
+						<a href={domainPath(d.service, d.name)}>Open details<span class="sr"> for {d.name}</span></a>
+						{#if e.replace && (d.state === 'expired' || d.code === 'byo_expiring' || d.code === 'cert_key_lost')} · <a href="{domainPath(d.service, d.name)}/certificate">Replace certificate<span class="sr"> for {d.name}</span></a>{/if}
+						{#if isPausedName(d) && retryAvailable(d)} <button type="button" onclick={() => retryNow(d)}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if proxyProblem}
+			<h3>Proxy</h3>
+			<ul class="attention" data-testid="proxy-attention"><li><span aria-hidden="true">▲</span> Proxy configuration: The proxy couldn't apply the latest configuration: {proxyProblem}. Apps keep serving with the previous configuration; new domains and changes wait. <a href={dlist?.domains[0] ? `/services/${dlist.domains[0].service}/domains` : '/services'}>Open Domains<span class="sr"> (choose a service)</span></a></li></ul>
+		{/if}
+		{#if panelEntries.length}
+			<h3>Panel address</h3>
+			<ul class="attention" data-testid="panel-attention">
+				{#each panelEntries as e (e.key)}<li><span aria-hidden="true">{e.symbol}</span> {e.text} <a href={e.href}>{e.hrefText}</a></li>{/each}
+			</ul>
+		{/if}
+	{/snippet}
+
 	{#if services.length === 0}
+		{#if anyExtra}<section aria-labelledby="attention-title" class="block"><h2 id="attention-title">Needs attention</h2>{@render extras()}</section>{/if}
 		<section class="empty" aria-labelledby="empty-title">
 			<h2 id="empty-title">No services yet</h2>
 			<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
@@ -202,9 +290,10 @@
 
 		<section aria-labelledby="attention-title" class="block">
 			<h2 id="attention-title">Needs attention</h2>
-			{#if attention.length === 0}
+			{#if attention.length === 0 && !anyExtra}
 				<p class="note">Nothing needs attention.</p>
-			{:else}
+			{/if}
+			{#if attention.length > 0}
 				<ul class="attention" data-testid="needs-attention">
 					{#each attention as { s, items } (s.service)}
 						<li>
@@ -216,7 +305,16 @@
 					{/each}
 				</ul>
 			{/if}
+			{@render extras()}
 		</section>
+		{#if settingUpList.length}
+			<section aria-labelledby="setup-title" class="block" data-testid="setting-up">
+				<h2 id="setup-title">Domains setting up</h2>
+				<ul class="attention">
+					{#each settingUpList as d (d.name)}<li>{d.service}: <span aria-hidden="true">…</span> {d.name} is setting up HTTPS. <a href="/services/{d.service}/domains">Open Domains<span class="sr"> for {d.service}</span></a></li>{/each}
+				</ul>
+			</section>
+		{/if}
 
 		<section aria-labelledby="recent-title" class="block">
 			<h2 id="recent-title">Recent deploys</h2>

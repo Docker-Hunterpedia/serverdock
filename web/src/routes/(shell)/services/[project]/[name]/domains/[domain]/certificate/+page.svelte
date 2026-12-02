@@ -12,7 +12,6 @@
 	import StepUpDialog from '../../../../../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../../lib/api';
 	import { absoluteUTC, domainPath, domainsPath, listDomains, type Domain, type DomainChange } from '../../../../../../../../lib/domains';
-	import { domainNotice } from '../../../../../../../../lib/domainflow.svelte';
 	import { mutationMessage, servicePath } from '../../../../../../../../lib/services';
 
 	const project = $derived(page.params.project ?? '');
@@ -156,10 +155,6 @@
 	}
 
 	const cf = $derived(done?.domain.cloudflare_origin);
-	function back() {
-		domainNotice.message = '';
-		return goto(domainPath(ref, name));
-	}
 </script>
 
 <svelte:head>
@@ -186,7 +181,7 @@
 		</dl>
 		{#if cf}<p><span aria-hidden="true">◇</span> This is a Cloudflare Origin certificate. Only Cloudflare trusts it, so keep the orange cloud on for {done.domain.name}.</p>{/if}
 		{#each done.warnings ?? [] as w (w)}<p><span aria-hidden="true">◇</span> {w}</p>{/each}
-		<p><a class="button" href={domainPath(ref, name)} onclick={back}>Back to {name}<span class="sr"> details</span></a></p>
+		<p><a class="button" href={domainPath(ref, name)}>Back to {name}<span class="sr"> details</span></a></p>
 	</section>
 {:else}
 	<form novalidate onsubmit={submit} class="form" aria-busy={busy}>

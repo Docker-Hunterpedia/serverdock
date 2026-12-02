@@ -8,7 +8,7 @@
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import { runAction } from '../../../../../../../lib/api';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
-	import { certificateText, domainPath, domainsPath, recordsHint, retryAvailable, stateSub, absoluteUTC, type Domain, type DomainChange } from '../../../../../../../lib/domains';
+	import { certificateText, domainPath, domainsPath, recordsHint, retryAvailable, stateSub, absoluteUTC, splitHeading, type Domain, type DomainChange } from '../../../../../../../lib/domains';
 	import { takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DOCS_URL, appAddress } from '../../../../../../../lib/services';
@@ -121,7 +121,7 @@
 					{c.main}{#if c.sub}<span class="sub">{c.sub}</span>{/if}
 				{:else if key === 'dns'}
 					{#if d.dns}
-						<span><span aria-hidden="true">{d.dns.message.heading.split(' ')[0]}</span>&nbsp;{d.dns.message.heading.split(' ').slice(1).join(' ')}</span>
+						<span><span aria-hidden="true">{splitHeading(d.dns.message.heading).symbol}</span>&nbsp;{splitHeading(d.dns.message.heading).word}</span>
 					{:else}
 						<span><span aria-hidden="true">○</span>&nbsp;Not checked</span>
 					{/if}

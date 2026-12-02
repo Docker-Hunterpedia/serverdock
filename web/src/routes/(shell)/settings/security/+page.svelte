@@ -29,12 +29,18 @@
 	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
+	import { panelStatus, type PanelStatus } from '../../../../lib/domains';
 
 	let info: SessionInfo | undefined = $state();
 	let sessions: SessionRow[] = $state([]);
 	let tokens: TokenRow[] = $state([]);
 	let cert: PanelCert | undefined = $state();
 	let loaded = $state(false);
+	// The re-secure checklist (plan 0006 D14): from panel.status, a courtesy that may fail without the page failing.
+	let panel: PanelStatus | undefined = $state();
+	const checklist = $derived(panel?.checklist && panel.checklist.pending ? panel.checklist : undefined);
+	const onChecklistDomain = $derived(!!checklist && location.hostname === checklist.domain);
+	const TARGETS: Record<string, string> = { 'auth.totp_reenroll_begin': 'totp-heading', 'auth.password_change': 'password-heading', 'auth.recovery_regenerate': 'codes-heading' };
 
 	let error: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
@@ -69,6 +75,7 @@
 				runAction<PanelCert>('system.panel_cert')
 			]);
 			loaded = true;
+			panel = await panelStatus().catch(() => undefined);
 		} catch (e) {
 			await handle(e);
 		}
@@ -209,6 +216,29 @@
 		} catch (e) {
 			await handle(e);
 		}
+	}
+	async function dismissChecklist() {
+		const ok = await confirm?.ask({
+			title: 'Dismiss the checklist?',
+			lines: ['This hides the steps without doing them. Your authenticator, password and recovery codes stay as they are, and they were set up over a connection someone on your network could have watched. ServerDock records that you dismissed it.'],
+			confirm: 'Dismiss the checklist'
+		});
+		if (!ok) return;
+		begin();
+		try {
+			await withStepUp(() => runAction('auth.totp_reenrol_dismiss'));
+			panel = await panelStatus().catch(() => undefined);
+			status = 'The checklist was dismissed.';
+			await tick();
+			document.getElementById('panel-heading')?.focus();
+		} catch (e) {
+			await handle(e);
+		}
+	}
+	function goTo(e: MouseEvent, id: string) {
+		e.preventDefault();
+		document.getElementById(id)?.scrollIntoView();
+		document.getElementById(id)?.focus();
 	}
 	async function hideToken() {
 		created = undefined;
@@ -368,6 +398,26 @@
 
 {#if !loaded && !error}
 	<p>Loading…</p>
+{/if}
+
+{#if loaded && checklist}
+	<section aria-labelledby="checklist-h" data-testid="checklist">
+		<h2 id="checklist-h" tabindex="-1">Make your sign-in safe again</h2>
+		<p>Your sign-in was set up over a self-signed connection, which someone on the network could have watched. {onChecklistDomain ? `At https://${checklist.domain}:` : `You are on ${location.host}. Each link opens https://${checklist.domain} in this tab, where you sign in again and do the step there.`}</p>
+		<ul class="checklist">
+			{#each checklist.items ?? [] as it (it.action)}
+				{@const target = TARGETS[it.action] ?? 'panel-heading'}
+				<li>
+					{#if onChecklistDomain}
+						<a href="#{target}" onclick={(e) => goTo(e, target)}>{it.label}</a>
+					{:else}
+						<a href="https://{checklist.domain}/settings/security#{target}">{it.label} at {checklist.domain}</a>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+		<div class="actions"><button type="button" onclick={dismissChecklist}>Dismiss this checklist</button></div>
+	</section>
 {/if}
 
 {#if loaded && info && cert}
@@ -560,6 +610,14 @@
 	h2:focus,
 	h3:focus {
 		outline: none;
+	}
+	.checklist li {
+		margin: 0 0 0.25rem;
+	}
+	.checklist a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 	}
 	.facts div {
 		display: grid;
