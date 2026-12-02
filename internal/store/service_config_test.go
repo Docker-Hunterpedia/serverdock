@@ -94,7 +94,7 @@ func TestUpgradeFromV4AddsTheServiceConfigSchema(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	bs, _ := filepath.Glob(filepath.Join(dir, "backups", "pre-migrate-*-v0004-v0005.db"))
+	bs, _ := filepath.Glob(filepath.Join(dir, "backups", "pre-migrate-*-v0004-v*.db"))
 	if len(bs) != 1 {
 		t.Errorf("backups %v", bs)
 	}
@@ -303,7 +303,7 @@ func TestAppCiphertextColumnsAreListed(t *testing.T) {
 	for _, c := range secretbox.AppColumns() {
 		got = append(got, c.Table+"."+c.Column)
 	}
-	if strings.Join(got, ",") != "service_env_versions.ciphertext,registries.secret" {
+	if strings.Join(got, ",") != "service_env_versions.ciphertext,registries.secret,domain_certificates.key_ciphertext" {
 		t.Errorf("%v", got)
 	}
 	all := map[string]bool{}
