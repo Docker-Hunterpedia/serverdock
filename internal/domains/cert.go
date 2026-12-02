@@ -64,6 +64,7 @@ const (
 	CodeExpired        = "expired"
 	CodeNotYetValid    = "not_yet_valid"
 	CodeBadDomain      = "bad_domain"
+	CodeWildcardBroad  = "wildcard_too_broad"
 )
 
 // Warning codes (an upload that is accepted but needs attention).
@@ -100,6 +101,7 @@ type Validated struct {
 	// ChainPEM is the certificates only, leaf first, re-encoded (no text between blocks).
 	ChainPEM string
 	keyPEM   []byte // one PKCS#8 "PRIVATE KEY" block, re-encoded
+	domain   string // the ASCII name this upload was validated for
 
 	SHA256           string // hex, of the leaf's DER
 	Issuer           string // cleaned, for display
@@ -110,6 +112,10 @@ type Validated struct {
 	Reordered        bool
 	Warnings         []Warning
 }
+
+// Domain is the ASCII domain name Validate checked the certificate against. The store
+// refuses to save the upload under any other name.
+func (v *Validated) Domain() string { return v.domain }
 
 // KeyPEM returns the key as one PKCS#8 PEM block, for sealing. The caller must not log it.
 func (v *Validated) KeyPEM() []byte { return v.keyPEM }
@@ -187,6 +193,7 @@ func Validate(p Params) (*Validated, error) {
 	v := &Validated{
 		ChainPEM:  string(chainPEM),
 		keyPEM:    keyPEM,
+		domain:    domain,
 		SHA256:    fingerprint(leaf),
 		Issuer:    issuerName(leaf),
 		SANs:      sanList(leaf),
@@ -514,6 +521,12 @@ func checkLeaf(leaf *x509.Certificate, domain string, now time.Time) error {
 		}
 		if !server {
 			return refuse(CodeUsage, "This certificate isn't meant for web servers (it has no server authentication usage).")
+		}
+	}
+	// A wildcard must leave at least two labels: "*.com" would cover a whole public suffix.
+	for _, n := range leaf.DNSNames {
+		if strings.HasPrefix(n, "*.") && strings.Count(n[2:], ".") < 1 {
+			return refuse(CodeWildcardBroad, "The certificate has a wildcard name that is too broad. A wildcard must stay under a full domain, such as *.example.com.")
 		}
 	}
 	if err := leaf.VerifyHostname(domain); err != nil {

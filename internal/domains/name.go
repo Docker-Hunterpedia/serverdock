@@ -109,7 +109,11 @@ func CheckAppDomain(raw string, panelHosts []string) (Name, error) {
 		return Name{}, err
 	}
 	for _, h := range panelHosts {
+		// A --panel-host may be written in Unicode or as a Host value: compare both forms.
 		if k, ok := NormaliseHost(h); ok && k == n.ASCII {
+			return Name{}, nameErr("That name is the panel's own address. Use a different name for the app.")
+		}
+		if pn, err := ParseName(h); err == nil && pn.ASCII == n.ASCII {
 			return Name{}, nameErr("That name is the panel's own address. Use a different name for the app.")
 		}
 	}

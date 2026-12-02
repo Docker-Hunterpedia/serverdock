@@ -2,6 +2,7 @@ package domainstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -57,7 +58,7 @@ func TestAddNormalisesValidatesAndStamps(t *testing.T) {
 		t.Errorf("%+v", d)
 	}
 	// Get finds it through any spelling of the ASCII name.
-	for _, n := range []string{"xn--bcher-kva.example.de", "XN--BCHER-KVA.example.de.", "xn--bcher-kva.example.de:443"} {
+	for _, n := range []string{"xn--bcher-kva.example.de", "XN--BCHER-KVA.example.de."} {
 		if got, err := s.Get(ctx, n); err != nil || got.ID != d.ID {
 			t.Errorf("Get(%q): %v %v", n, got.ID, err)
 		}
@@ -183,5 +184,76 @@ func TestRemoveCascadesToTheCertificateAndKeepsTheRestartLog(t *testing.T) {
 	// The name is free again.
 	if _, err := s.Add(ctx, AddIn{Raw: "a.example.com", ServiceID: 1}); err != nil {
 		t.Error(err)
+	}
+}
+
+// Database lookups key on domains.ParseName (the ASCII form), not on the Host function.
+func TestLookupsUseTheASCIINameNotTheHostFunction(t *testing.T) {
+	s := newStore(t, 1)
+	ctx := context.Background()
+	if _, err := s.Add(ctx, AddIn{Raw: "a.example.com", ServiceID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a.example.com:8080", "a.example.com:", "[a.example.com]", "a.example.com..", " a b.example.com"} {
+		if _, err := s.Get(ctx, n); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Get(%q): %v", n, err)
+		}
+		if err := s.Remove(ctx, n); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Remove(%q): %v", n, err)
+		}
+	}
+	if l, _ := s.List(ctx); len(l) != 1 {
+		t.Fatalf("%d rows after refused removes", len(l))
+	}
+	// A Unicode name is stored in ASCII and found, and removed, by either form.
+	d, err := s.Add(ctx, AddIn{Raw: "Bücher.example.de", ServiceID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"bücher.example.de", "BÜCHER.example.de.", d.Name} {
+		if got, err := s.Get(ctx, n); err != nil || got.ID != d.ID {
+			t.Errorf("Get(%q): %v", n, err)
+		}
+	}
+	if err := s.Remove(ctx, "bücher.example.de"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(ctx, d.Name); !errors.Is(err, ErrNotFound) {
+		t.Error("still there")
+	}
+}
+
+func TestCheckCapsIsTheOneCapCheck(t *testing.T) {
+	s := newStore(t, 2)
+	ctx := context.Background()
+	for i := 0; i < domains.MaxPerService; i++ {
+		if _, err := s.Add(ctx, AddIn{Raw: fmt.Sprintf("a%d.example.com", i), ServiceID: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(svc int64) error {
+		return s.DB.WriteTx(ctx, func(tx *sql.Tx) error { return s.checkCaps(ctx, tx, svc) })
+	}
+	if err := check(1); !errors.Is(err, ErrTooManyForService) {
+		t.Errorf("service 1: %v", err)
+	}
+	if err := check(2); err != nil {
+		t.Errorf("service 2: %v", err)
+	}
+	if err := check(0); err != nil { // the panel domain: total only
+		t.Errorf("panel: %v", err)
+	}
+	// addTx composes inside the caller's transaction, and a rollback leaves nothing.
+	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.addTx(ctx, tx, AddIn{Raw: "b.example.com", ServiceID: 2}); err != nil {
+			return err
+		}
+		return errors.New("roll back")
+	})
+	if err == nil {
+		t.Fatal("no rollback")
+	}
+	if _, err := s.Get(ctx, "b.example.com"); !errors.Is(err, ErrNotFound) {
+		t.Error("the rolled-back domain exists")
 	}
 }
