@@ -69,6 +69,11 @@ func (rn *run) resolveBinds(ctx context.Context, binds []string) ([]string, *fai
 	if err != nil {
 		return nil, &failure{code: CodePolicy, msg: "a bind mount is not allowed: " + agent.CleanText(err.Error(), 200)}
 	}
+	for i := range binds {
+		if real[i] != binds[i] {
+			return nil, &failure{code: CodePolicy, msg: "the bind path " + agent.CleanText(binds[i], 64) + " is no longer a real path (it resolves to " + agent.CleanText(real[i], 64) + "); save the real path again"}
+		}
+	}
 	list, err := rn.r.cfg.Ops.ContainerList(ctx)
 	rn.op(ctx, err)
 	if err != nil {
@@ -77,7 +82,7 @@ func (rn *run) resolveBinds(ctx context.Context, binds []string) ([]string, *fai
 		}
 		return nil, &failure{code: CodeDocker, msg: "Docker could not list the containers, so ServerDock cannot rule out an overlap between bind mounts: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 	}
-	seen, err := bindSources(ctx, rn.r.cfg.DB.R, b, rn.svc.id, rn.deploy, containerDeployIDs(list))
+	seen, err := bindSources(ctx, rn.r.cfg.DB.R, b, rn.svc.id, rn.deploy, containerDeployIDs(list), rn.r.cfg.Now())
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, rn.ctxFailure(ctx)

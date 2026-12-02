@@ -561,7 +561,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 	})
 	vol := dockerapi.Mount{Type: "volume", Source: volName7, Target: "/vol"}
 	r.fd.volumes[volName7] = ourVol("7")
-	if _, err := r.create(withMounts(mount(link), vol)); err != nil {
+	if _, err := r.create(withMounts(mount(wantReal), vol)); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 1 || seen[0] != wantReal {
@@ -581,6 +581,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 
 	// Refusals never reach Docker.
 	for name, a := range map[string]CreateArgs{
+		"a link":              withMounts(mount(link)),
 		"a file":              withMounts(mount(file)),
 		"a link to a file":    withMounts(mount(fileLink)),
 		"a missing directory": withMounts(mount(filepath.Join(root, "nope"))),
@@ -607,7 +608,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 			return nil
 		}
 	})
-	_, err = r2.create(withMounts(mount(link)))
+	_, err = r2.create(withMounts(mount(wantReal)))
 	wantCode(t, err, agent.CodePolicy)
 	if !strings.Contains(err.Error(), "denied") || len(r2.fd.createBodies) != 0 {
 		t.Errorf("hook refusal: %v bodies=%d", err, len(r2.fd.createBodies))

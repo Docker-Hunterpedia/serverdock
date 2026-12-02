@@ -82,7 +82,7 @@ type volRig struct {
 func newVolRig(t *testing.T) *volRig {
 	t.Helper()
 	b, l := &fakeBinds{links: map[string]string{}}, &fakeLister{}
-	g := newSvcRig(t, func(d *ServiceDeps) { d.Binds, d.Containers = b, l })
+	g := newSvcRig(t, withJobs, func(d *ServiceDeps) { d.Binds, d.Containers = b, l })
 	return &volRig{svcRig: g, binds: b, list: l}
 }
 
@@ -333,14 +333,14 @@ func TestSetVolumesRefusesBadEntriesAndPathsOutsideTheRoot(t *testing.T) {
 	if g.binds.reads != 1 {
 		t.Errorf("the rules were asked %d times for one save", g.binds.reads)
 	}
-	// A link is saved as entered; the rules judge its real path.
+	// A path that is a link is refused: what is recorded must be what is mounted.
 	g.binds.links["/srv/bind/link"] = "/srv/bind/real"
-	if _, err := g.set("shop/api", bind("/srv/bind/link", "/a", true)); err != nil {
-		t.Fatal(err)
+	_, err := g.set("shop/api", bind("/srv/bind/link", "/a", true))
+	if err == nil || !strings.Contains(err.Error(), "not a real path") {
+		t.Errorf("a link: %v", err)
 	}
-	var saved string
-	if err := g.st.R.QueryRow(`SELECT host_path FROM service_volumes WHERE detached_at IS NULL`).Scan(&saved); err != nil || saved != "/srv/bind/link" {
-		t.Errorf("host_path %q %v", saved, err)
+	if _, err := g.set("shop/api", bind("/srv/bind/real", "/a", true)); err != nil {
+		t.Errorf("the real path: %v", err)
 	}
 }
 
@@ -531,13 +531,13 @@ func TestImageChangesOfAServiceWithABindMountNeedFreshTwoFactor(t *testing.T) {
 	}
 	for name, c := range calls {
 		for who, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "mcp": actions.MCPActor("1")} {
-			_, err := callAs[ServiceChangeOut](g.svcRig, a, c.action, c.in)
+			_, err := callAs[any](g.svcRig, a, c.action, c.in)
 			var de *actions.DeniedError
 			if !errors.Is(err, actions.ErrDenied) || (errors.As(err, &de) && de.Code == "mfa_required") {
 				t.Errorf("%s as %s: %v (a token cannot answer a two-factor prompt: the denial must not ask for one)", name, who, err)
 			}
 		}
-		_, err := callAs[ServiceChangeOut](g.svcRig, stale, c.action, c.in)
+		_, err := callAs[any](g.svcRig, stale, c.action, c.in)
 		var de *actions.DeniedError
 		if !errors.As(err, &de) || de.Code != "mfa_required" {
 			t.Errorf("%s with a stale session: %v", name, err)
@@ -574,5 +574,48 @@ func TestImageChangesOfAServiceWithABindMountNeedFreshTwoFactor(t *testing.T) {
 	}
 	if _, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_source", m{"service": "shop/plain", "image_ref": "ghcr.io/acme/third:1"}); err != nil {
 		t.Errorf("a named volume triggered the bind gate: %v", err)
+	}
+}
+
+// Security probe, now a regression test: a bind path that is a link is refused at save, so a
+// live deploy can never record a name that is later retargeted away from the directory its
+// container mounts (which would hide that directory from the overlap rule).
+func TestRetargetedLinkCannotHideTheMountedPath(t *testing.T) {
+	g := newVolRig(t)
+	open(t, g.r)
+	g.create("shop", "api", nil)
+	g.create("shop", "db", nil)
+	g.binds.links["/srv/bind/current"] = "/srv/bind/v1"
+	if _, err := g.set("shop/db", bind("/srv/bind/current", "/data", false)); err == nil || !strings.Contains(err.Error(), "not a real path") {
+		t.Fatalf("db saved a bind through a link: %v", err)
+	}
+	// The real path is what is recorded and mounted; api's overlapping bind is refused whatever the link does.
+	if _, err := g.set("shop/db", bind("/srv/bind/v1", "/data", false)); err != nil {
+		t.Fatal(err)
+	}
+	g.binds.links["/srv/bind/current"] = "/srv/bind/v2"
+	g.wantOverlap("inside db's real directory", "shop/api", bind("/srv/bind/v1/sub", "/a", true))
+}
+
+// A deploy of another tag (services.deploy with image_ref) is an image change too: for a
+// service with a bind mount it needs fresh two-factor and no token (security probe, now
+// a regression test).
+func TestDeployWithAnImageRefGoesThroughTheBindGate(t *testing.T) {
+	b, l := &fakeBinds{links: map[string]string{}}, &fakeLister{}
+	sg := newSvcRig(t, withJobs, func(d *ServiceDeps) { d.Binds, d.Containers = b, l })
+	g := &volRig{svcRig: sg, binds: b, list: l}
+	g.create("shop", "api", nil)
+	if _, err := g.set("shop/api", bind("/srv/bind/a", "/a", false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callAs[any](g.svcRig, writeTok, "services.deploy", m{"service": "shop/api", "image_ref": "nginx:1.28"}); !errors.Is(err, actions.ErrDenied) {
+		t.Errorf("a write token queued a deploy of another tag of a service with a bind mount: %v", err)
+	}
+	if got := g.get("shop/api"); got.ImageRef != "nginx:1.27" {
+		t.Errorf("the image changed to %s", got.ImageRef)
+	}
+	// The same image is fine for the token (a plain deploy changes nothing).
+	if _, err := callAs[any](g.svcRig, writeTok, "services.deploy", m{"service": "shop/api"}); err != nil {
+		t.Errorf("a plain deploy: %v", err)
 	}
 }

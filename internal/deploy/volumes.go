@@ -9,9 +9,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -152,36 +155,50 @@ type bindSeen struct {
 // container list names. An unreadable record refuses (fail closed): the overlap
 // rule is the only defence against a container that swaps a directory, so no
 // source may be left out because its row could not be read.
-func bindSources(ctx context.Context, q queryer, b BindPolicy, service, self int64, containerDeploys []int64) (bindSeen, error) {
-	var raw []struct {
-		service int64
-		path    string
-	}
-	rows, err := q.QueryContext(ctx, `SELECT service_id, host_path FROM service_volumes WHERE kind = 'bind' AND detached_at IS NULL AND service_id <> ?`, service)
+func bindSources(ctx context.Context, q queryer, b BindPolicy, service, self int64, containerDeploys []int64, now time.Time) (bindSeen, error) {
+	raw, err := bindRaw(ctx, q, service, self, containerDeploys, now)
 	if err != nil {
 		return bindSeen{}, err
+	}
+	return resolveSeen(b, raw, service), nil
+}
+
+// rawBind is one bind source as a row or a snapshot recorded it (not resolved).
+type rawBind struct {
+	service int64
+	path    string
+}
+
+// recentFinish is how long a deploy that has just ended still counts: its container
+// may be kept for the resync and the list of containers may not show it yet.
+const recentFinish = 5 * time.Minute
+
+// bindRaw reads the recorded sources from the database only (no filesystem access, so it
+// may run inside a write transaction). The result is sorted, so two reads compare.
+func bindRaw(ctx context.Context, q queryer, service, self int64, containerDeploys []int64, now time.Time) ([]rawBind, error) {
+	var raw []rawBind
+	rows, err := q.QueryContext(ctx, `SELECT service_id, host_path FROM service_volumes WHERE kind = 'bind' AND detached_at IS NULL AND service_id <> ?`, service)
+	if err != nil {
+		return nil, err
 	}
 	for rows.Next() {
 		var s int64
 		var p string
 		if err := rows.Scan(&s, &p); err != nil {
 			rows.Close()
-			return bindSeen{}, err
+			return nil, err
 		}
-		raw = append(raw, struct {
-			service int64
-			path    string
-		}{s, p})
+		raw = append(raw, rawBind{s, p})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return bindSeen{}, err
+		return nil, err
 	}
 	rows.Close()
 
 	query := `SELECT d.id, d.service_id, d.snapshot_json FROM deploys d
-		WHERE d.id <> ? AND (d.status IN ('queued', 'running') OR d.id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL)`
-	args := []any{self}
+		WHERE d.id <> ? AND (d.status IN ('queued', 'running') OR d.finished_at >= ? OR d.id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL)`
+	args := []any{self, jobs.FormatTime(now.Add(-recentFinish))}
 	if len(containerDeploys) > 0 {
 		ids := slices.Clone(containerDeploys)
 		slices.Sort(ids)
@@ -194,7 +211,7 @@ func bindSources(ctx context.Context, q queryer, b BindPolicy, service, self int
 	query += `)`
 	drows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
-		return bindSeen{}, err
+		return nil, err
 	}
 	type rec struct {
 		id, service int64
@@ -205,13 +222,13 @@ func bindSources(ctx context.Context, q queryer, b BindPolicy, service, self int
 		var r rec
 		if err := drows.Scan(&r.id, &r.service, &r.snap); err != nil {
 			drows.Close()
-			return bindSeen{}, err
+			return nil, err
 		}
 		recs = append(recs, r)
 	}
 	if err := drows.Err(); err != nil {
 		drows.Close()
-		return bindSeen{}, err
+		return nil, err
 	}
 	drows.Close()
 	for _, r := range recs {
@@ -219,27 +236,45 @@ func bindSources(ctx context.Context, q queryer, b BindPolicy, service, self int
 			Mounts []SnapMount `json:"mounts"`
 		}
 		if err := json.Unmarshal([]byte(r.snap), &s); err != nil {
-			return bindSeen{}, errors.New("a recorded deploy's settings cannot be read, so its bind mounts cannot be ruled out")
+			return nil, errors.New("a recorded deploy's settings cannot be read, so its bind mounts cannot be ruled out")
 		}
 		for _, m := range s.Mounts {
 			if m.Kind == policy.MountBind {
-				raw = append(raw, struct {
-					service int64
-					path    string
-				}{r.service, m.Source})
+				raw = append(raw, rawBind{r.service, m.Source})
 			}
 		}
 	}
+	slices.SortFunc(raw, func(a, b rawBind) int {
+		if a.service != b.service {
+			return int(a.service - b.service)
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	return slices.Compact(raw), nil
+}
+
+// resolveSeen resolves every recorded source afresh (the filesystem is read here). Both the
+// recorded path and what it resolves to now are kept: a recorded path is a real path
+// (saving and the check stage refuse a link), but one that has become a link since still
+// counts as itself AND as where it points.
+func resolveSeen(b BindPolicy, raw []rawBind, service int64) bindSeen {
 	var out bindSeen
-	for _, e := range raw {
-		p := b.Normalise(e.path)
-		if e.service == service {
-			out.same = append(out.same, p)
-		} else {
+	add := func(svc int64, p string) {
+		if svc == service {
+			if !slices.Contains(out.same, p) {
+				out.same = append(out.same, p)
+			}
+		} else if !slices.Contains(out.others, p) {
 			out.others = append(out.others, p)
 		}
 	}
-	return out, nil
+	for _, e := range raw {
+		add(e.service, e.path)
+		if n := b.Normalise(e.path); n != e.path {
+			add(e.service, n)
+		}
+	}
+	return out
 }
 
 // checkBindOverlap applies policy.CheckBindOverlap to the candidate's real paths
@@ -285,6 +320,8 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 	}
 	var real []string
 	var containerDeploys []int64
+	var raw0 []rawBind
+	var svcID int64
 	if len(binds) > 0 {
 		if d.Binds == nil || !d.Binds.On() {
 			return ServiceChangeOut{}, actions.Conflict("%s", BindsOffMessage)
@@ -292,6 +329,14 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 		var err error
 		if real, err = d.Binds.ResolveMany(binds); err != nil {
 			return ServiceChangeOut{}, actions.InvalidInput("%v", err)
+		}
+		// What is recorded is what is mounted: a path that is a link (or resolves to another
+		// directory than it spells) is refused, so the overlap rule never judges a name that
+		// can be pointed elsewhere later.
+		for i := range binds {
+			if real[i] != binds[i] {
+				return ServiceChangeOut{}, actions.InvalidInput("the bind path %s is not a real path (it resolves to %s): enter the real path", agent.CleanText(binds[i], 64), agent.CleanText(real[i], 64))
+			}
 		}
 		// Containers kept for the resync (a candidate, an old version, a stopped one) count
 		// as existing too, and only Docker knows them. Without an answer nothing is saved.
@@ -305,6 +350,20 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 			return ServiceChangeOut{}, actions.Unavailable("Docker did not answer, so ServerDock cannot rule out an overlap with a running container; try again")
 		}
 		containerDeploys = containerDeployIDs(list)
+		// The filesystem is read HERE, outside the write transaction (a slow or network
+		// filesystem must not hold the single writer). The recorded rows are read again
+		// inside it and must be the same.
+		row, err := d.load(ctx, d.DB.R, in.Service)
+		if err != nil {
+			return ServiceChangeOut{}, err
+		}
+		svcID = row.id
+		if raw0, err = bindRaw(ctx, d.DB.R, svcID, 0, containerDeploys, d.Now()); err != nil {
+			return ServiceChangeOut{}, err
+		}
+		if err := checkBindOverlap(real, resolveSeen(d.Binds, raw0, svcID)); err != nil {
+			return ServiceChangeOut{}, actions.Conflict("%v", err)
+		}
 	}
 	var id int64
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -314,14 +373,14 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 		}
 		id = cur.id
 		if len(real) > 0 {
-			// Judged inside the write transaction, so two saves cannot both pass against
-			// the lists as they were before either.
-			seen, err := bindSources(ctx, tx, d.Binds, cur.id, 0, containerDeploys)
+			// Judged on what the transaction sees: the recorded sources must be the ones the
+			// check above resolved, or another save or deploy slipped in between.
+			raw1, err := bindRaw(ctx, tx, cur.id, 0, containerDeploys, d.Now())
 			if err != nil {
 				return err
 			}
-			if err := checkBindOverlap(real, seen); err != nil {
-				return actions.Conflict("%v", err)
+			if cur.id != svcID || !slices.Equal(raw0, raw1) {
+				return actions.Conflict("the bind mounts recorded elsewhere changed while this was being saved; try again")
 			}
 		}
 		now := d.stamp()

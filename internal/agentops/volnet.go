@@ -241,10 +241,16 @@ func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error)
 		if err := policy.ValidateBindSourceShape(real); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source refused: %v", err)
 		}
+		// The control plane sends the real path it judged and recorded. A source that is
+		// not its own real path (a link, or one retargeted since) is refused, not swapped
+		// for another directory: what was recorded must be what is mounted.
+		if real != m.Source {
+			return nil, opErr(agent.CodePolicy, "bind source %q is not a real path (it resolves to %q); save the real path", agent.CleanText(m.Source, 64), agent.CleanText(real, 64))
+		}
 		if err := check(real); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source %q refused: %v", agent.CleanText(m.Source, 64), err)
 		}
-		out[i].Source = real
+		out[i].Source = real // equal to m.Source: kept so Docker and the create check get the same bytes
 	}
 	return out, nil
 }

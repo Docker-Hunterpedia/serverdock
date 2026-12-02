@@ -139,14 +139,21 @@ func TestBindMountFailsWithoutABindRoot(t *testing.T) {
 	}
 }
 
-// A bind mount that passes: the real path (after the rules' resolution) is what the
-// create body carries, never the spelling that was saved.
-func TestBindMountIsCreatedWithItsRealPath(t *testing.T) {
+// A bind source is a real path: one that resolves elsewhere (a link, or one retargeted
+// since it was saved) fails the deploy at the check stage; the real path is created as is.
+func TestBindMountMustBeItsOwnRealPath(t *testing.T) {
 	c := newMountRig(t)
 	c.binds.links["/srv/bind/link"] = "/srv/bind/real"
 	d, job := c.deploy(c.svc, func(s *Snapshot) {
 		s.V = SnapshotVersion
 		s.Mounts = []SnapMount{{Kind: "bind", Source: "/srv/bind/link", Target: "/a", ReadOnly: true}}
+	})
+	if r := c.run(job, d); r.status != StatusFailed || r.code != CodePolicy || !strings.Contains(r.reason, "no longer a real path") || c.ops.count("create") != 0 {
+		t.Fatalf("a link: %+v", r)
+	}
+	d, job = c.deploy(c.svc, func(s *Snapshot) {
+		s.V = SnapshotVersion
+		s.Mounts = []SnapMount{{Kind: "bind", Source: "/srv/bind/real", Target: "/a", ReadOnly: true}}
 	})
 	if r := c.run(job, d); r.status != StatusSucceeded {
 		t.Fatalf("%+v", r)

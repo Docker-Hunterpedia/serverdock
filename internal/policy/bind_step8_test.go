@@ -138,3 +138,27 @@ func TestGroupMembersListsSupplementaryMembersOnly(t *testing.T) {
 		t.Errorf("a bad table: %v", m)
 	}
 }
+
+// A socket path that is a link: the directory of the REAL socket is denied too, so a
+// root cannot be the directory the link points into.
+func TestBindRootRefusesTheRealDirectoryOfALinkedSocket(t *testing.T) {
+	f := host()
+	f.dir("/srv/bind/sockdir", 0o750, selfUID, selfGID)
+	f.files["/srv/bind/sockdir/docker.sock"] = true
+	f.link("/run/docker.sock", "/srv/bind/sockdir/docker.sock")
+	f.dir("/srv/bind/other", 0o750, selfUID, selfGID)
+	cfg := cfgFor(f, "/srv/bind/sockdir")
+	cfg.DockerSocket = "/var/run/docker.sock"
+	if _, err := NewBindRules(cfg); err == nil {
+		t.Error("the directory the Docker socket link points into was accepted as a root")
+	}
+	// A root next to it is fine (the denied set holds only the socket's own directories).
+	cfg.Roots = []string{"/srv/bind/other"}
+	r, err := NewBindRules(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CheckSource("/srv/bind/other/x"); err == nil {
+		t.Log("(the source does not exist in the fake host; only the root's acceptance matters here)")
+	}
+}

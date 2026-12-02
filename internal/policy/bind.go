@@ -113,6 +113,11 @@ func NewBindRules(cfg BindConfig) (*BindRules, error) {
 	for _, sock := range []string{cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket} {
 		if sock != "" {
 			deny = append(deny, path.Dir(sock))
+			// The directory of the real socket too, when the socket path is a link
+			// (/var/run/docker.sock -> /run/docker.sock, or another directory entirely).
+			if real, err := r.fs.EvalSymlinks(sock); err == nil && path.IsAbs(real) {
+				deny = append(deny, path.Dir(path.Clean(real)))
+			}
 		}
 	}
 	for _, d := range deny {
