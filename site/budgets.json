@@ -1,3 +1,9 @@
 {
-  "exceptions": []
+  "exceptions": [
+    {
+      "page": "/docs/security/",
+      "html_kb": 79,
+      "reason": "The threat model is one document, and splitting it would break the anchors other docs link to (plan 0014 section 4). Measured 68.4 KB gzip on 2026-12-02 with the M3b additions; the ceiling is that plus 15%. Re-measure when docs/security.md grows; past about 87 KB, split the doc instead."
+    }
+  ]
 }
