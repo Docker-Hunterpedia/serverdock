@@ -758,3 +758,42 @@ func TestRemoveNetworkIsSystemOnlyAndListed(t *testing.T) {
 		t.Errorf("the reason: %q", info.System)
 	}
 }
+
+// A delete with a slow volume removal holds no project lock, so a sibling service's
+// deploy in the same project runs to its end while the removal is still waiting.
+func TestSlowVolumeRemovalDoesNotBlockASiblingsDeploy(t *testing.T) {
+	g := newRRig(t, withProjectNets(&fakeNets{}, &fakeHost{}, ""))
+	web2 := g.service("web2")
+	name := policy.VolumeDockerName(instance, g.svc, "data")
+	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) VALUES (?, 'volume', 'data', '/data', 0, 'x')`, g.svc)
+	g.ops.vols = map[string]int64{name: g.svc}
+	entered, block := make(chan struct{}, 1), make(chan struct{})
+	g.ops.volRemoveFn = func(string) error {
+		entered <- struct{}{}
+		<-block
+		return nil
+	}
+	g.start(false)
+	g.services()
+	sess := g.adminSession("sess-slow", time.Now().Add(time.Hour))
+	out, err := g.deleteVolsAs(sess, "p/web", "p/web", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the volume removal never started")
+	}
+	d, job := g.deploy(web2)
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatalf("the sibling's deploy while the volume removal waits: %+v", g.row(d))
+	}
+	if g.jobState(out.Job) != jobs.StateRunning {
+		t.Error("the delete did not wait for its volume")
+	}
+	close(block)
+	if s := g.wait(out.Job); s != jobs.StateSucceeded {
+		t.Fatalf("the delete: %s %s", s, g.jobError(out.Job))
+	}
+}

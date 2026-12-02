@@ -14,8 +14,11 @@ import (
 //	project, shared     a deploy job, from its start (before its service lock) until its
 //	                    container is created: the project's network is ensured and joined
 //	                    under it, so it cannot be removed meanwhile.
-//	project, exclusive  a service delete, for its whole run, and reconciler.remove_network,
-//	                    which takes it with TryLock only and skips a busy project.
+//	project, exclusive  the removal of a project's network at the END of a service delete
+//	                    (taken after the delete let go of its service lock, so a delete
+//	                    holds no project lock while it works). reconciler.remove_network
+//	                    takes none: it runs only from the resync, which takes this lock with
+//	                    TryLock and skips a busy project.
 //	service             a job, for its whole run; the resync takes it with TryLock only.
 //	allocator, route    inside a stage, as before.
 
@@ -108,8 +111,8 @@ func (l *ServiceLocks) Len() int {
 // holds it SHARED from the start of its job until its container is created (so the
 // project's network, ensured at the check stage and joined at the create, cannot be
 // removed under it); a service delete and reconciler.remove_network hold it
-// EXCLUSIVELY (so a network is never removed between the agent's container check and
-// its delete while a create lands on it). Many deploys of one project run together;
+// EXCLUSIVELY, at the end of a service delete (so a network is never removed between the
+// agent's container check and its delete while a create lands on it). Many deploys of one project run together;
 // a delete waits for them and, once it waits, no new deploy starts ahead of it.
 //
 // It has no goroutine and no timer: a waiter blocks on a channel that is closed and

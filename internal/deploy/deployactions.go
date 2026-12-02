@@ -187,6 +187,12 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 		if image == r.imageRef {
 			return nil
 		}
+		// QM3b-11: a deploy of another tag or digest is an image change. Judged here, in
+		// the enqueue transaction, so a bind mount added since the request read the
+		// service is seen.
+		if err := d.bindGate(ctx, tx, c, r.id); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ? AND image_ref = ?`, image, d.stamp(), r.id, r.imageRef)
 		return err
 	}

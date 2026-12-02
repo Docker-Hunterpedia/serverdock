@@ -205,22 +205,15 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 		return RunDeleteOut{}, errors.New("the job has no service")
 	}
 	out := RunDeleteOut{Service: p.Target}
-	// The project's lock comes first, exclusive (lock order: project, service, allocator,
-	// route): while it is held no deploy of the project is between its network ensure and
-	// its container create, so the network is never removed under one. The project of a
-	// service never changes; a service that is already gone (a delete run again) has no
-	// project to lock, and its network is left to the resync rule.
+	// The project of a service never changes. The delete takes NO project lock while it
+	// works (a slow volume removal must not hold up the project's other services): the
+	// project's exclusive lock is taken only at the end, after the service lock is let
+	// go, to remove the network (lock order: project, then service; the delete holds only
+	// one of them at a time).
 	var project int64
 	if r.cfg.Projects != nil {
 		if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, p.Service).Scan(&project); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return out, errors.New("the service could not be read")
-		}
-		if project != 0 {
-			unlockP, err := r.cfg.ProjectLocks.Lock(ctx, project)
-			if err != nil {
-				return out, context.Cause(ctx)
-			}
-			defer unlockP()
 		}
 	}
 	unlock, err := r.cfg.Locks.Lock(ctx, p.Service)
@@ -352,11 +345,23 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 			r.cfg.Log.Warn("the proxy did not confirm the routes after a service delete", "service", p.Service, "err", err.Error())
 		}
 		// The project's row went with its last service (decided in the same transaction as
-		// the delete): its network goes now, after the commit, with the project's exclusive
-		// lock still held.
+		// the delete). The service is gone, so its lock is let go (idempotent), and the
+		// network is removed after the commit under the project's EXCLUSIVE lock: a deploy
+		// of a sibling that is between its network ensure and its create is waited for, and
+		// a not_found counts as done because the lock is held. A project lock that cannot be
+		// had in time leaves the network to the resync rule.
 		if projectGone && r.cfg.Projects != nil {
+			unlock()
 			seam("delete:before_network_remove")
-			r.removeProjectNetwork(ctx, project)
+			lctx, lcancel := context.WithTimeout(ctx, SwitchBound)
+			unlockP, lerr := r.cfg.ProjectLocks.Lock(lctx, project)
+			lcancel()
+			if lerr != nil {
+				r.cfg.Log.Warn("a project's network was left in place: its lock was busy; the resync removes it", "project", project)
+			} else {
+				r.removeProjectNetwork(ctx, project)
+				unlockP()
+			}
 		}
 	}
 	r.cfg.Tracker.State().ClearDeleteFailed(p.Service)
