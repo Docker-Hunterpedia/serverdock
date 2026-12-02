@@ -1,6 +1,6 @@
 # Plan 0005 — Phase 1 M3b: service configuration
 
-**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented), review fixes in [round 1](#revision-6-review-fixes-round-1) and [round 2](#revision-6-review-fixes-round-2)); steps 6 and 7 implemented together ([Revision 7](#revision-7-steps-6-and-7-implemented), review fixes in [Revision 7, review fixes](#revision-7-review-fixes)); steps 8 and 9 implemented together ([Revision 8](#revision-8-steps-8-and-9-implemented), not yet reviewed). Steps 10 to 12 implemented together on branch `m3b-b` ([Revision 9](#revision-9-steps-10-to-12-implemented), not yet reviewed). Steps 13 and 14 implemented together on branch `m3b-ui` ([Revision 10](#revision-10-steps-13-and-14-implemented), not yet reviewed). `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
+**Status:** APPROVED (2026-11-28), Revision 1 plus round-2 fixes. Step 1 implemented ([Revision 2](#revision-2-step-1-implemented)); step 2 implemented ([Revision 3](#revision-3-step-2-implemented)); step 3 implemented ([Revision 4](#revision-4-step-3-implemented), review fixes in [round 1](#revision-4-review-fixes-round-1)); step 4 implemented ([Revision 5](#revision-5-step-4-implemented), review fixes in [round 1](#revision-5-review-fixes-round-1)); step 5 implemented ([Revision 6](#revision-6-step-5-implemented), review fixes in [round 1](#revision-6-review-fixes-round-1) and [round 2](#revision-6-review-fixes-round-2)); steps 6 and 7 implemented together ([Revision 7](#revision-7-steps-6-and-7-implemented), review fixes in [Revision 7, review fixes](#revision-7-review-fixes)); steps 8 and 9 implemented together ([Revision 8](#revision-8-steps-8-and-9-implemented), not yet reviewed). Steps 10 to 12 implemented together on branch `m3b-b` ([Revision 9](#revision-9-steps-10-to-12-implemented), not yet reviewed). Steps 13 and 14 implemented together on branch `m3b-ui` ([Revision 10](#revision-10-steps-13-and-14-implemented); merged into `phase-1-m3b`; **their review is still open** and its fixes may land later, touching `web/` and Revision 10 only). **Step 15 (record and close) is done on branch `m3b-close` ([Revision 11](#revision-11-step-15-record-and-close)): all 15 steps are implemented; the plan is not closed until the reviews of steps 13 to 15, the CI run and the maintainer's screen-reader pass are done.** `reviewer`, `security` (required), `systems` (required, including the network-join decision, [Revision 1](#revision-1-review-fixes) item B1) and `footprint` approve. The maintainer accepted every recommended answer and the R3 trade-off ([answers](#questions-for-the-maintainer)). Entry gate met (2026-11-28): PR #6 (M3a) merged as `206f189`, and plan 0002 Revision 1 with the S4 re-base and the recorded CI bench (PR #7) merged as `8ad0a06`.
 
 **Author:** planner (AI) · **Date:** 2026-11-28
 
@@ -977,6 +977,115 @@ One fix round after the `reviewer`, `accessibility` and `security` reviews of st
 | 10. Security lows | A shown value and typed secret values are cleared on `pagehide` and on a `willUnload` navigation; `autocomplete="off"` on the revealed text area; Remove forgets a shown value; a clipboard-history hint sits with the secret Copy (the setup page's wording); the SPA's HTML is served `Cache-Control: no-store` (`internal/api/spa.go`; the two tests that pinned `no-cache` for the page now pin `no-store`; assets and `version.json` are unchanged), so Back does not restore a page with a shown value. |
 | 11. Mockups and build spec | `docs/design/m3b-dialogs-overview.html` (the kept-volume result) and `m3b-environment-reveal.html` (the "too many attempts" state) and the README build spec match what was built (departures 7 and 12). |
 | 12. Follow-up | **Multi-line value entry** (a text area, for PEM and JSON secrets) is a planned usability follow-up; departure 8 (the paste refusal) is accepted until then. |
+
+## Revision 11 (step 15: record and close)
+
+**Step 15 is done on branch `m3b-close`** (from `phase-1-m3b` at `257865e`; not pushed). With it all 15 steps are implemented. **Not closed yet:** the reviews of steps 13 to 15 (the UI of steps 13 and 14 is still in review and its fixes may land on `phase-1-m3b` later, touching `web/` and Revision 10 only), the CI run of the merged branch and the maintainer's screen-reader pass. The commits:
+- `35c4ebf`: `docs/security.md` (Draft 5), `docs/architecture.md`, the roadmap and plan 0002's M3b status;
+- the commit with this text: the measurements, the footprint paragraph of `docs/architecture.md` and this revision.
+
+### What was done (the step's list, item by item)
+- **`docs/security.md` (Draft 5, M3b close-out):**
+  - **Row 154** (registry SSRF) is closed for what ServerDock can check, with the leftovers: DNS rebinding after the check, the token `realm`, blob redirects, a daemon-side `HTTPS_PROXY` or `registry-mirrors`, a name only the daemon resolves, credentials per install and per exact host, the Docker Hub `serveraddress` not verified with real credentials.
+  - **Row 128** (host exhaustion): memory and CPU limits and OOM reports are built; limits off by default and no disk quota are the accepted risk. **Row 177** (system actor): `reconciler.remove_network` is system-only with the route-matrix 404. The A6 "Secrets in logs" row, row 124 (the allowlist) and the N13 row (row 153) are updated.
+  - **Asset 11**: volumes and bind directories, not backed up until M6, the kept deploy-log files in backups.
+  - **A5 bind row** now names the container-created swap (a root container can `chmod` its own mount root, leave a setuid file or `mknod`), the overlap rule as the defence, the `nosuid,nodev` advice (warn, not refuse) and the private-group requirement (warn).
+  - **Accepted risks** ("Added by M3b" and the amended M3a bullets): limits off by default and no disk quota; deploy logs narrowed, not clean; kept log files sensitive in backups and a control-character copy of a secret staying on disk (Revision 6, round 2); read-time redaction not covering pruned env versions and the agent's 512-byte cut of `OpError.Msg` (Revision 7 review); Docker holds env in clear; the bind swap window and its actor, and the QM3b-11 gaps (re-pushed mutable tag, `LD_PRELOAD`, a token's `set_source` before a bind exists, the `nosuid,nodev` warning, a container whose deploy row is gone; Revision 8, G(5)); registry leftovers; project-network reach (the gateway path and the Docker TCP API example, the host firewall rule that names one bridge, a manual `docker network rm`, two installs allocating at once); B1's early resolution (R3); an admin reads every secret; OOM report gaps (Revision 9, 13b and 13c); volumes not backed up and the 10 s stop of an interrupted candidate.
+  - **N13** with its warning (the pre-28 log line, `system.docker`, the Overview card), the `nat-unprotected` refusal and the daemon-wide `allow-direct-routing`.
+  - **Unattended list**: `reconciler.remove_network` was already listed by step 9 with its guards (verified: `TestEveryUnattendedDestructiveActionIsListedInTheThreatModel` passes in `internal/actions`); no change was needed.
+  - **New sections**: "M3b surface" and "M3b close-out status" (built, hand-offs, still open). **The plan 0012 hand-off**: MCP never gets `env_get`, `env_reveal` or `deploys.log`; plans 0009 (bind roots, mountinfo, `doctor`), 0010, 0011, 0007 and 0008 are in the same list.
+- **`docs/architecture.md`:** project networks and blue-green DNS and volumes were already in (steps 8 and 9); added "Environment variables, secrets and registry credentials (M3b)" (env versions, the redactor, registry credentials, engine checks), the RC's first results, the Footprint paragraph, and two stale M3a sentences. **Background work is unchanged in its table:** checked with a diff of non-test Go code since `8ad0a06` (no ticker, goroutine or `AfterFunc`); the one new `time.NewTimer` is a wait of one health interval inside a deploy job (`restarted`, waiting for an `oom` event), now listed with the other bounded waits.
+- **Roadmap and plan 0002:** M3b status "implemented, merge pending"; the boxes are not ticked until the merge.
+- **Release note on service DNS after the next deploy:** `CHANGELOG.md` already carries it from step 9 ("An existing service joins the project network at its next deploy; nothing changes for a running one before that"); checked, not changed.
+
+### Measurements
+**CI (the gate numbers).** The full bench was dispatched on `phase-1-m3b` at `257865e`: **run 46807738439** (workflow_dispatch, ubuntu-latest; median of per-run medians, 3 runs each, 120 s warm-up, 300 s idle). M3a baselines are from plan 0004's CI run 46147556661.
+
+| Measurement | Value | Limit | M3a | Source |
+|---|---|---|---|---|
+| **S2 live watcher** | **55.1 MB** (runs 55.9, 54.8, 55.1; VmHWM 58.2; idle CPU 0.00 %) | planning ≤ 58, tripwire 80, ceiling 200 | 54.0 (+1.1) | run 46807738439, job 143212988681 |
+| **S4, full run** | **46.7 MB** (46.71; runs 48.1, 46.7, 45.8; VmHWM 49.7; idle CPU 0.01 %) | planning 46.7 (judged by the median plus a cause), tripwire 50, ceiling 100 | 46.5 (+0.2) | same run, job 143212988721 |
+| S1 / S3 (report only) | 51.0 / 43.1 MB | none | n/a | jobs 143212988805 / 143212988788 |
+| Binary, CI build with the SPA | 55.8 MB raw, **20.29 MB gzip -9** | 40 MB (plan ≈ 20.3) | 20.0 | job 143212988681 |
+| `bench-gate` | success | | | job 143222908558 |
+
+S4 is 0.01 MB above the planning number, which is inside the spread of its own three runs (45.8 to 48.1); the plan judges it by the median plus a cause: the cause is the file-backed pages of the added `dockerapi` and `deploy` code (RssFile 37 MB, as in M3a), and the tripwire (50) holds with 3.3 MB to spare. **The arm64 bench jobs fail at startup in all four scenarios** ("service never became ready" or "control socket never became ready", 30 s into the first run), exactly as in the nightly run 46803415030 on `main` before this work; they are `continue-on-error` and report-only, and nobody has looked at the cause. `screens-capture` also failed in the run (warning week, `continue-on-error`); not looked at.
+
+**Local and informational** (this host, not a 1 GB VPS; **never to be compared with the CI numbers**). Four vCPUs, cgroup v1, shared Docker 29.9.3, go1.27.0. The server ran in a `--memory 1g --cpus 1` container on host networking with the local `registry:2`, from a binary built here without the `spa` tag (55.2 MB raw, 19.96 MB gzip), **2 runs instead of 3 and a 60 s warm-up and 120 s idle window** (the bench script's own limits otherwise). The bench's `measure.sh` reads cgroup v2, so a throwaway copy without the cgroup columns was used: **idle CPU was not measured locally**. Because no earlier local number is comparable, the M3a binary at `5eded76` was built and run the same way, **in the same hours** (A/B). The scratch scripts and the extra `configure` and `deployimage` commands of the S7, S10 and S11 runs are **not committed** (the bench has no script for them; plan 0005 did not name any).
+
+| Scenario | M3b | M3a (same host) | Limit | Reading |
+|---|---|---|---|---|
+| S9, zero services (baseline) | 58.6 MB (59.1, 58.2) | 57.7 (57.1, 58.4) | none | +0.9 |
+| **S5**, one exposed service | 60.4 MB (60.3, 60.6) | 59.3 (59.4, 59.2) | tripwire 80 | +1.1; S5 minus S9: 1.8 (M3a 1.6) |
+| **S6**, ten exposed services | 62.6 MB (62.2, 63.0); S6 minus S9: +4.0 | not run | none | |
+| **S7**, one redeploy of two services | baseline 61.1, peak 61.6, +60 s 61.6 | 60.0, 60.6, 59.3 | per-deploy peak ≤ 5 MB | peak +0.6 (M3a +0.5) |
+| **S7 configured** (a plain and a secret variable, 256 MB, 0.5 CPU, no-new-privileges, a read-only volume; both services) | baseline 61.9, peak 62.3, +60 s 61.3 | n/a | ≤ 5 MB | peak +0.4; back to baseline in both runs |
+| **S10, 36 layers, about 105 MB of random data** | idle 54.0, +60 s **55.3 (+1.3)**, peak (VmHWM, reset before the deploy) 55.3 | n/a | +2 MB | RSS met. Goroutines 40 before, 37 after (not equal: the baseline was taken 60 s after a first deploy and held three idle connections of the driver). HeapInuse 6.68 to 9.09 MB (**+2.4, above the 1 MB limit**: a point sample taken at another GC phase, `NumGC` 7 to 9; HeapIdle minus HeapReleased went 2.7 to 1.2) |
+| **S10, one 100 MB layer** | idle 54.1, +60 s **54.8 (+0.8)**, peak 54.8 | n/a | +2 MB | RSS met. Goroutines 40 to 37. HeapInuse 6.84 to 7.41 (+0.6, met) |
+| **S11, 200 redeploys of the configured service** (every 20: RSS, `/debug/mem`; 4,411 s) | RSS 56.2 at the warm baseline, 59.0 after 200 (**+2.7, above the +2 MB limit**), checkpoints 56.2, 57.3, 57.1, 58.3, 56.8, 59.5, 59.1, 59.3, 59.6, 60.4, 59.0; VmHWM 70.6; **HeapInuse 9.7 to 8.0** (range 7.6 to 10.1; met); goroutines 40 at the baseline, **37 from the first checkpoint to the end**; `NumGC` 10 to 343 | n/a | +2 MB, goroutine dump diff, HeapInuse 1 MB | **The RSS criterion is not met** as stated (+2.7 at the end, +4.1 at checkpoint 180) while the Go heap is flat and no goroutine grows (the dump diff is two fewer idle connections, none added): RssAnon 16.0 to 18.0 MB and RssFile 43.0 to 43.8 MB. The series rises about 3 MB over the first 100 deploys and then moves within 59 to 60 MB; 200 deploys cannot tell a slow leak from the runtime keeping freed pages, and no pprof was taken. **For `footprint` to judge**; the nightly or a longer loop would settle it. `last_oom_at` and the coalescing map were not exercised (no OOM happened). |
+| **`deploys.log` read peak** (`TestDeployLogReadPeak`, 1 MiB log, 100 secrets of 40 bytes; live heap sampled every 100 microseconds, collector on; four runs) | **+5.1 MiB** ordinary text, **+4.2 to +5.4 MiB** PEM-heavy, **+11.3 MiB** lone invalid bytes (allocation of one read 5.1, 6.4, 12.4 MiB) | n/a | report | Revision 7 measured +5.2, +6.5 and +9.1: ordinary and PEM-heavy are the same or lower; **the invalid-bytes case is 2.2 MiB higher and was the same in all four runs** (the "before the change" figure of Revision 7 was +11.3 as well). With the two-read cap: about 10, 11 and **23 MiB**, transient, and only a log made of lone invalid bytes reaches the last. Not investigated further. |
+
+The **manual 1 GB VPS check** (test plan, informational) was **not run**: no 1 GB host is available here.
+
+### Tests
+- **Links resolve:** a link checker (files and `#anchor`s, GitHub's slug rules; a scratch script, not committed) over `docs/security.md`, `docs/architecture.md`, this plan, `CHANGELOG.md`, `docs/roadmap.md` and plan 0002: **0 problems** (it reports the missing file and the missing anchor of a planted bad link).
+- **Sentinel suite green** (`-race`, no failure): `go test -race -count=1 -tags testhooks ./internal/deploy -run 'Sentinel|NeverLeak|NeverReach|SecretNever|AuditRowsHoldNoEnv|Redact|SecretsFor|DeployLogReadIsAudited|KeptLogOfAnOrphan'` (19 tests, among them `TestSecretsNeverReachTheDatabaseThroughARealFailingRun`, `TestAppSecretsNeverLeakThroughDeployReads`, `TestEnvSecretsNeverReachTheDatabaseBytesAuditRowsLogsOrReads`, `TestServicesCreateAuditRowsHoldNoEnvValues`, `TestKeptLogOfAnOrphanIsRedacted`); `go test -race -count=1 ./cmd/serverdock -run 'Sentinel|SecretsNeverLeak|RedactsAndChecksRegistries'` (`TestSecretsNeverLeak`, `TestSentinelScannerHasTeeth`, `TestServerRedactsAndChecksRegistriesInARealDeploy`); `./internal/actions ./internal/audit ./internal/redact -run 'Sentinel|Redact|Secret'`. **37 top-level tests passed, 0 failed.**
+- **Full S4 green:** from CI (above), `Gates: PASS`, job 143212988721; `bench-gate` success.
+- **CI green:** the run is the orchestrator's to confirm after the push (below).
+
+### The RC result
+`integration-rc` installs the newest Engine of Docker's `test` channel in place of the runner's stable 29.4.2. **Three runs so far, all on Docker 29.10.1:**
+- run 46796473234 (at `b2d375d`) and run 46800494069 (at `695fdc8`): **passed** all three suites (the integration packages, the kill -9 suite, the daemon restart test);
+- **run 46807738439 (`workflow_dispatch` at `257865e`, job 143209970631): FAILED one M3a test, `TestIntegrationTwentyReloadsUnderLoadCauseNoNon2xx`:** new connections, 694 requests, 18 dropped (no response, retried by the client) and **1 failed even after one retry (EOF)**; the keep-alive case had 0 dropped and 0 failed. The required `integration` job (the runner's stable engine) passed in all three runs.
+- **Not yet known whether the failure is the engine or a load flake** of the shared runner: it is a timing test of the proxy's reload under load, in M3a code that this plan did not change, and it passed in the other two RC runs, and the stable `integration` job passed in this run. One failure in three RC runs. **A follow-up to watch in the nightly RC;** per plan 0002's amended exit evidence the RC leg is green or carries a written Docker-bug note, read by the maintainer in the release PR, so the next RC runs decide which. `docs/architecture.md` says the same.
+
+### Deviations
+1. **S7 configured, S10 and S11 have no bench script** (the plan defines their methods, not scripts), so they were run with throwaway scripts here; they are local and informational, and **two of the plan's S10 and S11 criteria were not met** (S10 multi-layer HeapInuse +2.4 MB against 1 MB; S11 RSS +2.7 MB against +2 MB), reported above and not softened.
+2. **The local bench is not the CI bench:** cgroup v1 (no idle CPU), no `spa` tag, 2 runs, shorter windows, the host shared with other work. The S10 baseline is after a first deploy of a small image of the same repository (a baseline before any service exists differs by about 5 MB and 5 goroutines).
+3. **The local bench's install-id learning is fragile on a shared Docker** (it needs exactly one new app network in 30 s); two runs were lost to it and to a leftover container, one run failed with "the project's network can't be used: the network exists with another subnet" (an environment collision on the shared host, seen once, not investigated), and a driver was changed to find its network by the subnet in the server's log. None of this touches the product.
+4. **Nothing was added to `docs/security.md`'s unattended list** (already complete); **`CHANGELOG.md` was not changed** (the note existed).
+5. The plan 0012 hand-off is written from this plan's own "Notes this plan hands to later plans": there is no plan 0012 file in `docs/plans/`.
+6. **The roadmap boxes are not ticked** (merge pending), and the Draft 5 of `docs/security.md` is AI-written and **not reviewed by `security` yet**.
+
+### Follow-ups and open questions
+- **`footprint`:** the S11 RSS rise (+2.7 MB at 200 redeploys, no heap or goroutine growth) and the invalid-bytes `deploys.log` peak (+11.3 MiB, 23 MiB with two reads). Is a longer or pprof-backed leak loop wanted before the merge, or at the nightly? Should the bench get committed scripts for S7 configured, S10 and S11?
+- **RC:** the `TwentyReloads` failure above; the arm64 bench failure at startup (all scenarios, on `main` too).
+- Backend follow-ups of Revision 10 (departures 2 to 5) and the step 13 and 14 reviews stay open.
+
+### Reviews required for step 15
+`reviewer`; `security` (required: Draft 5 of `docs/security.md`, the accepted-risk wording and the plan 0012 hand-off); `systems` (the architecture text, the RC failure); `footprint` (the measurements and the two missed criteria); `accessibility` (steps 13 and 14, not this step's docs).
+
+### Squash-merge commit message for PR #15
+```
+M3b: service configuration (plan 0005)
+
+Adds, for image-based services:
+- environment variables and secrets: versions sealed under the master key,
+  audited reveal with fresh 2FA, rollback restores the env version, deploy
+  context variables, a redactor over every reason, job error and deploy log
+  (fail closed), and a sentinel suite;
+- private registry credentials, with rule-10 address checks at every pull;
+- named volumes (a writable one makes a deploy stop-first) and bind mounts
+  behind --bind-root with real-path, overlap and denied-path rules, and fresh
+  2FA for image changes of a service with a bind;
+- one internal Docker network per project with service-name DNS, an orphan
+  rule in the reconciler, and the Docker gateway-mode and option checks;
+- memory and CPU limits, no-new-privileges and out-of-memory reports;
+- the Docker engine version check with the pre-28 warning and an
+  acknowledgement, and a non-blocking Docker RC job in CI;
+- the screens: Environment, Resources, Storage, Registries, the Server card
+  and the delete dialog.
+
+No new background work or dependency. Measured on CI: S2 55.1 MB (M3a 54.0),
+S4 46.7 MB (M3a 46.5), binary 20.3 MB gzip. See docs/plans/0005 Revision 11
+and docs/security.md (Draft 5).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0166T69mEirJYooPfftGrgGd
+```
+
+CI: (filled in by the orchestrator)
+
 
 ## Entry gate
 
