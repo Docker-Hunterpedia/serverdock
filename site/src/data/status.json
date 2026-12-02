@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-11-29",
+  "as_of": "2026-12-02",
   "phase": "Phase 1",
   "phase_title": "MVP: Solo on one server",
   "stage": "Pre-release",
@@ -10,7 +10,7 @@
     { "id": "M1", "title": "Hardening and core plumbing", "state": "done" },
     { "id": "M2", "title": "Auth, first run, SPA shell", "state": "done" },
     { "id": "M3a", "title": "Deploy from image, safely", "state": "done" },
-    { "id": "M3b", "title": "Service configuration", "state": "next" },
+    { "id": "M3b", "title": "Service configuration", "state": "done" },
     { "id": "M4a", "title": "Domains and automatic HTTPS", "state": "next" },
     { "id": "M7a", "title": "Install, lifecycle, signed releases", "state": "next" },
     { "id": "M7b", "title": "State backup and self-update", "state": "next" },
