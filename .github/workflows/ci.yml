@@ -141,9 +141,13 @@ jobs:
         # A download or apt mirror can stall with no end (two 22+ minute hangs
         # on 2026-12-02 cancelled a shard). Bound each attempt; a real failure
         # still fails the job after three tries. No test is retried here.
+        # apt gets network timeouts (a stalled mirror fails instead of hanging)
+        # and a lock timeout (a retry waits for an apt-get the killed attempt
+        # left running instead of failing at once on the dpkg lock).
         run: |
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
           for attempt in 1 2 3; do
-            timeout 300 npx playwright install --with-deps chromium webkit && exit 0
+            timeout --kill-after=15 300 npx playwright install --with-deps chromium webkit && exit 0
             echo "browser install attempt $attempt failed or timed out"
           done
           exit 1
@@ -217,9 +221,13 @@ jobs:
         # A download or apt mirror can stall with no end (two 22+ minute hangs
         # on 2026-12-02 cancelled a shard). Bound each attempt; a real failure
         # still fails the job after three tries. No test is retried here.
+        # apt gets network timeouts (a stalled mirror fails instead of hanging)
+        # and a lock timeout (a retry waits for an apt-get the killed attempt
+        # left running instead of failing at once on the dpkg lock).
         run: |
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
           for attempt in 1 2 3; do
-            timeout 300 npx playwright install --with-deps chromium && exit 0
+            timeout --kill-after=15 300 npx playwright install --with-deps chromium && exit 0
             echo "browser install attempt $attempt failed or timed out"
           done
           exit 1
