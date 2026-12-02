@@ -1,6 +1,6 @@
 # Plan 0006 — Phase 1 M4a: domains and automatic HTTPS
 
-**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
+**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted. Steps 1, 2 and 3 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); CI result and reviews pending); step 4 is next.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
 
 **Author:** planner (AI) · **Date:** 2026-12-01, revised on 2026-12-01 (three times) and 2026-12-02 (Revisions 4 and 5)
 
@@ -21,6 +21,115 @@ This plan is AI-written and not confirmed by the maintainer.
 - **[`docs/security.md`](../security.md) Draft 4:** the A1 row "ACME on-demand abuse"; rules 10 and 12; gaps G5 and G15; SEC6; the accepted risks "public panel domain with phishable sign-in until M4b" and "no out-of-band sign-in notice".
 - **Code at `main` (3aff830):** `internal/agent/proxy/proxy.go`, `app.go`, `applier.go`; `internal/api/routes.go` (the auth routes: `POST /api/v1/setup/enroll`, `/api/v1/setup/complete`, `/api/v1/auth/login`, `/api/v1/auth/2fa`, `/api/v1/auth/reauth`, `/api/v1/auth/logout`); `internal/auth/authactions.go` (`auth.password_change`, `auth.totp_reenroll_begin`, `auth.totp_reenroll_confirm`, `auth.recovery_regenerate`, `auth.sessions_revoke`).
 - **Pinned sources** (module cache, read by `systems` in rounds 1 and 2): Caddy v2.11.9 and certmagic v0.25.6. Facts taken from them are cited with file and line; step 1 re-checks each one in a run.
+
+## Revision 6 (steps 2 and 3 implemented)
+
+2026-12-02. Steps 2 (schema 0006, domain and Host name rules) and 3 (uploaded-certificate validation and storage, built, not registered) were implemented as one batch on branch `m4a`, from this approved plan. **No plan decision changed.** This section records what was built, the choices where the plan left room, the tests, and what was and was not run.
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `314a1fb` | Step 2: migration `0006_domains.sql`, `TestGenerateV6Fixture` and `testdata/v6.db`, the schema tests; `domain_certificates.key_ciphertext` added to `secretbox.AppColumns()` |
+| `fe93d2f` | Step 2: `internal/domains` name and Host rules (D16, D2); `internal/domainstore` store layer (`Add`, `Get`, `List`, `ListByService`, `Remove`); `golang.org/x/net` direct in `go.mod`; `nopkginit` covers both packages |
+| `b5cc755` | Step 3: `domains.Validate` (every D11 check), `domains.CheckStructure` (the agent's re-check), Origin CA recognition and the two embedded roots, `FuzzCertUpload` |
+| `bca171c` | Step 3: the sealed store (`PutCertificate`, `LoadCertificate`, `DeleteCertificate`) |
+| `db7f22e` | Step 3: `--forget-app-secrets` lists, deletes and flags uploaded keys; the start and `admin reset` refusal tests |
+| (this commit) | Plan 0006 Revision 6 |
+
+### What was built
+
+- **Migration 0006.** `domains`, `domain_certificates` and `acme_restart_log` exactly as in [Data model](#data-model-migration-0006_domainssql), including the Revision 5 columns `acme_pause_streak` and `acme_le_paused` and the restart log keyed by name with no foreign key. `TestFreshDatabaseHasTheDomainsSchema` compares the column lists with the plan's step 2 list.
+- **`internal/domains` (pure: standard library plus `golang.org/x/net/idna`; no database, no Caddy, no `internal/agent`).** `ParseName` and `CheckAppDomain` (D16), `NormaliseHost` (D2), `Validate` and `CheckStructure` (D11), `EmbeddedOriginRoots`. Nothing runs at load; the two Origin roots are parsed on first use (`sync.OnceValue`).
+- **`internal/domainstore` (control plane).** Typed rows, the 10-per-service and 200-row caps, the sealed certificate store. Built, not registered: nothing outside tests imports it, so the server binary is unchanged apart from the `admin reset` text.
+- **`admin reset --forget-app-secrets`.** The list names every domain with an uploaded certificate; the confirmed reset deletes the `domain_certificates` rows and sets `cert_key_lost = 1` (the domain stays an upload domain). The start refusal needed no code change: it already reads `secretbox.Columns()`.
+
+### Departures and choices (where the plan left room, or the code had to differ)
+
+1. **The `AppColumns()` entry landed in the step 2 commit, not step 3.** The existing guard test `TestSecretLookingColumnsAreListedInSecretboxColumns` fails the build for any new ciphertext column that is not listed, so the migration could not merge without it. The forget handling follows in the step 3 commit. Between the two commits a lost key would have refused a reset with uploaded keys but offered no way to forget them; no domain can have a certificate before step 7, so this is a window inside the branch only.
+2. **Two packages, not one.** The plan names `internal/domains`. `internal/agent` imports `internal/agent/proxy`, which steps 4 and 5 will make import the Host normaliser, so `internal/domains` must not import the database layer or `internal/agent` (an import cycle, and agent mode would link the control plane's store). The pure rules stay in `internal/domains`; the database layer is `internal/domainstore`. `internal/domains` also holds no copy of `agent.CleanText`: it has a 12-line local `cleanText` with the same rules, for the issuer name only.
+3. **The 200-row cap counts every `domains` row, the panel domain included** (D16 says "200 in total"; D13's `proxy_apply` takes at most 200 domains). The safer reading: the list sent to the agent can never exceed 200.
+4. **Weak signatures: every certificate that is not self-issued is refused if SHA-1 or MD5 signed, not only the leaf.** Go's `CheckSignatureFrom` rejects SHA-1 links anyway, so the same chains were already refused as "not one chain"; this gives them their own message. A self-issued root may keep an old signature (nothing trusts it); a self-signed leaf may not. The accepted algorithms are an allow-list (SHA-256/384/512 with RSA, RSA-PSS or ECDSA, and Ed25519), so an unknown algorithm is refused.
+5. **EKU:** the leaf must list server authentication or have no EKU at all. A certificate whose only usage is `anyExtendedKeyUsage`, or only unknown usages, is refused (the plan's literal reading; the safe one).
+6. **Stricter PEM than `encoding/pem`.** `pem.Decode` ignores text before a `BEGIN` line and text after an `END` marker on its line. `strictPEM` refuses both: a block must start the input or follow white space, and what `Decode` consumed must equal the block it re-encodes (white space aside). Any header on a certificate, and any header other than the encryption markers on a key, is refused. Each of the two checks alone catches text before a block; the mutation check below removed both.
+7. **Canonical storage.** The stored chain is the certificates re-encoded leaf first, with no other text; the stored key is re-encoded as one PKCS#8 `PRIVATE KEY` block whatever form was uploaded (PKCS#1 and SEC1 are accepted as input). Ed25519, P-521 and RSA outside 2048 to 8192 are refused.
+8. **`CheckStructure` (the agent's re-check, D11) was built in step 3.** The plan lists the agent's `tls_cert_put` tests in step 5, but `FuzzCertUpload` is "both processes" and shares the parsing. It checks sizes, PEM shape, certificates only (at most five), one accepted key, and that the key matches the **first** certificate; it ignores dates, names, usage and signatures and never reorders. Step 5 wires it into `tls_cert_put` and sets `cert_put_refused`.
+9. **`NormaliseHost` key forms.** A name is lowercase LDH with no port and no trailing dot; an IPv4 literal is its canonical dotted form; an IPv6 literal is canonical **and bracketed** (`[2001:db8::1]`), so the key is itself valid input and the function is stable. A bare IPv6 literal, an IPv6 zone, a port above 65535 or non-numeric, a last label of digits that is not a canonical IPv4 literal (`01.2.3.4`, `0x7f.0.0.1`, `1.2.3`), and any byte outside printable ASCII are `!ok`. `[::ffff:1.2.3.4]` is **not** unmapped to `1.2.3.4`; step 10's affected-host and loopback classification must unmap before it classifies.
+10. **`ParseName` follows UTS 46**, so a zero-width space is dropped and the name is accepted in its clean form (`example.com\u200b` becomes `example.com`); the ASCII form is what is stored and shown back.
+11. **`domainstore.Add` sets `acme_started_at = now` for an automatic domain** (D10's "Setting up" clock starts at add). `PutCertificate` refuses a domain that is not an app domain with `cert_source = 'upload'` (`ErrNotUploadDomain`); switching the source is step 7's, in one transaction with the load.
+12. **`golang.org/x/net` moved from indirect to direct in `go.mod`** because `internal/domains` imports `idna`. `go mod tidy` would also have moved `certmagic` and `acmez` (the step 1 spike imports them under a build tag); only the `x/net` line was changed, by hand. No version changed, `go.sum` is untouched, and V14 holds (the binary already links `idna`).
+13. **Two existing upgrade tests no longer pin the newest version number** (`TestUpgradeFromV4AddsTheServiceConfigSchema` globs `v0004-v*`; `TestAppCiphertextColumnsAreListed` lists the third column). Both only assert the older behaviour.
+14. **Cloudflare's Origin CA roots were fetched on 2026-12-02** over HTTPS from `developers.cloudflare.com/ssl/static/` (the links on Cloudflare's Origin CA page) and are in `internal/domains/originroots/` with their source, date and SHA-256 fingerprints. Nothing here could check them by a second route (see open question 1). `TestEmbeddedOriginRootsAreTheCloudflareOnes` pins the fingerprints.
+
+### Tests
+
+**Named by the plan (all present and passing):**
+- Step 2: `TestOnePanelDomainAtMost`, `TestPanelKindHasNoServiceUsesProductionACME`, `TestTestCertsOnlyForAutomaticAppDomains`, `TestUploadedDomainsAreNeverPaused`, `TestRestartAndStreakColumnsDefault`, `TestRestartLogSurvivesDomainDelete`, `TestDomainsCascadeWithTheService`, `TestNameRulesTable`, `TestAppDomainCannotBeAPanelHost`, `TestHostNormalisationTable`, `TestUnicodeAndASCIIFormsShownWhenTheyDiffer`, `FuzzDomainName`, `FuzzHostNormalise`, `TestGenerateV6Fixture`, and migrations fresh (`TestFreshDatabaseHasTheDomainsSchema`) and from `v5.db` (`TestUpgradeFromV5AddsTheDomainsSchema`, which checks the one verified backup).
+- Step 3: `TestUploadRefusesKeyThatDoesNotMatch`, `TestWildcardCoversOneLabelOnly`, `TestUploadRefusesExpiredAndNotYetValid`, `TestUploadWarnsUnder14Days`, `TestChainReorderedWhenLeafIsNotFirst`, `TestChainRefusedWhenALinkIsNotSigned`, `TestWeakKeysAndSHA1Refused`, `TestEncryptedKeyRefusedWithAPlainMessage`, `TestJunkBetweenPEMBlocksRefused`, `TestSizeCapsCheckedBeforeParsing`, `TestCloudflareOriginRecognisedOnlyBySignature`, `TestRefusalsNeverEchoPEM`, `TestUploadedKeyOpensOnlyForItsDomain`, `TestUploadedKeysCountForTheWrongKeyRefusalAtStart`, `TestAdminResetRefusesWithUploadedKeysAndAWrongKey`, `TestForgetAppSecretsDeletesUploadedKeysAndFlagsDomains`, `FuzzCertUpload`.
+
+**Extra tests:**
+- `TestV6FixtureOpensAndKeepsItsRows` (the frozen fixture; the key opens under its own AAD only).
+- `TestNameRefusalsNeverEchoTheInput`; `TestValidUploadIsAcceptedAndStoredCanonically`; `TestAcceptedKeyTypesAndForms` (PKCS#8, PKCS#1, SEC1; P-256, P-384, RSA 2048); `TestLeafMustNotBeACAAndMustAllowServerAuth`; `TestBadDomainIsRefusedNotMatched`; `TestRSASizeBounds`; `TestEmbeddedOriginRootsAreTheCloudflareOnes`; `TestCheckStructureIsStructureOnly`.
+- `domainstore`: `TestAddNormalisesValidatesAndStamps`, `TestAddRefusesBadNamesAndPanelHosts`, `TestAddDuplicateAndMissingService`, `TestDomainCaps`, `TestRemoveCascadesToTheCertificateAndKeepsTheRestartLog`, `TestPutAndLoadCertificateRoundTrip`, `TestPutCertificateNeedsAnUploadDomainAndAnActor`, `TestPutCertificateClearsTheFlagsOfTheOldOne`, `TestUploadedKeyIsNeverInTheDatabaseInTheClear` (the key PEM, its DER and the string `PRIVATE KEY` are not in the database file or its WAL), `TestUploadedKeyIsAnAppColumn`.
+- `cmd/serverdock`: `TestWrongKeyIsDetectedFromAnUploadedKeyAlone`, `TestAdminResetWithTheKeyKeepsUploadedKeys`. **Both start and reset tests leave the uploaded key as the only ciphertext** (`dropAdminCiphertexts` clears the admin's TOTP seeds and the recorded key id first). My first version of the start test did not: the admin's own seed refused the start by itself, so the test passed with the uploaded key dropped from the check. The mutation run found it.
+- The `secretbox`, `store` and `auth` tests that list `AppColumns()` or the packages checked by `nopkginit` were extended.
+
+**Mutations checked by hand** (each applied to the code, the named tests run, the code restored):
+
+| Mutation | Result |
+|---|---|
+| a key that does not match is let through (both the public-key comparison and `tls.X509KeyPair` disabled) | killed: `TestUploadRefusesKeyThatDoesNotMatch`, `TestRefusalsNeverEchoPEM`, `TestCheckStructureIsStructureOnly` |
+| only `tls.X509KeyPair` disabled | **survives by design**: the public-key comparison refuses the same keys; each check alone is sufficient |
+| the encrypted-key check removed | killed: `TestEncryptedKeyRefusedWithAPlainMessage` and two more |
+| both "text before a block" checks removed | killed: `TestJunkBetweenPEMBlocksRefused` (either one alone survives: they overlap) |
+| "text after the END marker" check removed | killed: `TestJunkBetweenPEMBlocksRefused` |
+| size caps moved after parsing | killed: `TestSizeCapsCheckedBeforeParsing` |
+| Origin recognition also by issuer name | killed: `TestCloudflareOriginRecognisedOnlyBySignature` |
+| expired accepted; hostname not verified; leaf may be a CA; SHA-1 accepted; no reordering | each killed by its named test |
+| the refusal repeats the junk text | killed: `TestRefusalsNeverEchoPEM`, `FuzzCertUpload` seeds |
+| the key AAD made constant | killed: `TestUploadedKeyOpensOnlyForItsDomain` |
+| uploaded keys dropped from `secretbox.AppColumns()` | killed by six tests (schema guard, `TestUploadedKeyIsAnAppColumn`, start refusal, reset refusal and more) |
+| start refusal reads `Columns()[:5]` (uploaded keys not counted) | killed: `TestUploadedKeysCountForTheWrongKeyRefusalAtStart` (after the fix above; a hang before, now a 15 s deadline) |
+| `SQLMeta.CiphertextKeyID` skips the uploaded key | killed: `TestWrongKeyIsDetectedFromAnUploadedKeyAlone` |
+| `AppSecrets` ignores the uploaded key | killed: `TestAdminResetRefusesWithUploadedKeysAndAWrongKey` |
+| forget does not delete the rows; forget does not set `cert_key_lost` | each killed: `TestForgetAppSecretsDeletesUploadedKeysAndFlagsDomains` |
+
+### Local results (linux/amd64, Go 1.27.0)
+
+- `gofmt -l .` empty; `go vet ./...` clean.
+- `go test -race ./...`: **all 26 packages ok, no failure** (`internal/domains` 3.1 s, `internal/domainstore` 3.6 s, `cmd/serverdock` 70.6 s, `internal/deploy` 138.6 s).
+- `go test -race -tags testhooks -count=1 ./internal/deploy`: ok (140.5 s).
+- **Fuzzers, 70 s each on the final code, no crasher, no seed added:** `go test -run xxx -fuzz '^FuzzDomainName$' -fuzztime 70s ./internal/domains/` (4.3 M executions), `FuzzHostNormalise` (5.0 M), `FuzzCertUpload` (0.30 M; each execution builds and verifies certificates, and the run reported 0 executions a second while it minimised new inputs). The first runs (75 s, 75 s, 90 s) on earlier code were clean too. Five minutes each, as the Test plan asks, were **not** run.
+- Parsing cost: a real 8192-bit RSA key parses in 8 ms and a 16384-bit key (12.6 KB of PEM, under the cap) in 11 ms, then is refused, so the size caps bound the work.
+- **Not run locally:** `govulncheck` (the tool built by `go run` needs Go 1.27 and was built with 1.26; CI runs it), the `-tags integration` suites (Docker; steps 2 and 3 touch no code they exercise), the web tests and Playwright (no `web/` or OpenAPI change), the bench. **Nothing here changes `docs/api/openapi.json`, `web/src/` or the screenshots.**
+
+### Footprint
+
+- Built with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o <out> ./cmd/serverdock`.
+- **Before** (HEAD of `m4a` at `b1e3da0`): 54,919,328 bytes; `gzip -9 -c <out> | wc -c` = 19,856,179.
+- **After** (`db7f22e`): 54,919,328 bytes (identical to the byte); gzip -9 = 19,859,728 (**+3,549 bytes, +0.018 %**). The new packages are imported only by tests, so the server links none of them; the delta is the `admin reset` strings and the migration text.
+- `go list -deps ./cmd/serverdock` already contained `golang.org/x/net/idna` (V14): no new dependency, no new package in the binary.
+- No goroutine, timer, cache or background work was added; no package-level work (`TestNoPackageLevelWorkInNewPackages` now covers `internal/domains` and `internal/domainstore`).
+- **The plan's CI S4 and S2 medians are measured by CI** (full bench) and are not available locally; the entry "CI:" below is filled in by the orchestrator.
+
+### Follow-ups for later steps
+
+- Step 4 and 5: use `domains.NormaliseHost` for the host table, the manager's SNI lookup and the `--panel-host` list; unmap IPv4-mapped IPv6 before classifying a literal (departure 9).
+- Step 5: `tls_cert_put` calls `domains.CheckStructure` and a refusal sets `cert_put_refused`; the boot pass reads `domainstore.LoadCertificate`.
+- Step 7: the actions add the audit row (SHA-256, issuer, SANs only), the inside-the-action check, and the source switch in one transaction with `PutCertificate`. `PutCertificate` opens its own transaction today; step 7 may need an exported `...Tx` variant.
+- Step 14: `docs/security.md` (row 93, new inputs, the three new fuzzers, accepted risks) and the `CHANGELOG` entry for `--forget-app-secrets` listing uploaded keys.
+
+### Open questions
+
+1. **The two embedded Cloudflare Origin CA roots** came from one HTTPS fetch of Cloudflare's documentation files. Their fingerprints (`d3c7e85c...7620` for RSA, `aa63697a...d80d` for ECC) should be checked against Cloudflare's page or another source by a person before release (`security`).
+2. **Intermediate certificates' dates are not checked** (D11 names the leaf's dates only). A chain with an expired intermediate is accepted and browsers will refuse it. Add a warning, or a refusal, in step 7? (`security`, `reviewer`)
+3. **Note, not a question: a non-leaf certificate that is not a CA** (an intermediate without `CA:TRUE`) is not a link: `CheckSignatureFrom` refuses it, so the chain is refused as "not one chain". Fine as it is, noted so a reviewer is not surprised.
+
+### Reviews required
+
+`reviewer` and `security` (required) for steps 2 and 3, as the plan says; `systems` for step 2 (the schema and the `domains` / `domainstore` split). No `footprint` or `accessibility` review is due (nothing user-facing or linked into the binary).
+
+**CI:** (filled in by the orchestrator)
 
 ## Revision 5 (step 1 spike reviews)
 
