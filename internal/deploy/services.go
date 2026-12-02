@@ -177,7 +177,7 @@ type ServiceOut struct {
 	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
 	// DNSName is the name the project's other services reach this one at (its service
 	// name: the alias on the project's network). A service gets it at its next deploy.
-	DNSName string `json:"dns_name" doc:"the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops"`
+	DNSName string `json:"dns_name,omitempty" doc:"the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops"`
 	// Volumes are the service's mounts as saved (the ones the next deploy uses); a
 	// detached one is not listed.
 	Volumes []VolumeOut `json:"volumes,omitempty" doc:"the mounts the next deploy uses (volumes and bind mounts)"`

@@ -302,7 +302,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a service: cancel its queued work, stop and remove its containers, delete its deploy logs and records (and its project if it was the last service). Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["services.delete"];
         delete?: never;
         options?: never;
@@ -508,6 +508,23 @@ export interface paths {
         put?: never;
         /** Change which image repository or registry a service deploys. Takes effect at the next deploy. */
         post: operations["services.set_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.set_volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["services.set_volumes"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1150,6 +1167,8 @@ export interface components {
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
                 created_at: string;
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
                 effective_strategy?: string;
@@ -1198,6 +1217,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1205,6 +1236,8 @@ export interface components {
             };
         };
         ServicesDeleteInput: {
+            /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted */
+            delete_volumes?: boolean;
             /** @description <project>/<service> */
             service: string;
         };
@@ -1300,6 +1333,8 @@ export interface components {
             /** @description the port the app listens on; null for a worker */
             container_port?: number | null;
             created_at: string;
+            /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+            dns_name?: string;
             drain_s: number;
             /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
             effective_strategy?: string;
@@ -1348,6 +1383,18 @@ export interface components {
             /** @description blue_green or stop_first */
             strategy: string;
             updated_at: string;
+            /** @description the mounts the next deploy uses (volumes and bind mounts) */
+            volumes?: {
+                /** @description volume or bind */
+                kind: string;
+                /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                name?: string;
+                /** @description bind: the host path as saved */
+                path?: string;
+                read_only?: boolean;
+                /** @description where it appears inside the container */
+                target: string;
+            }[];
             warnings: {
                 code: string;
                 message: string;
@@ -1361,6 +1408,8 @@ export interface components {
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
                 created_at: string;
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
                 effective_strategy?: string;
@@ -1409,6 +1458,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1464,6 +1525,8 @@ export interface components {
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
                 created_at: string;
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
                 effective_strategy?: string;
@@ -1512,6 +1575,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1562,6 +1637,8 @@ export interface components {
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
                 created_at: string;
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
                 effective_strategy?: string;
@@ -1610,6 +1687,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1642,6 +1731,8 @@ export interface components {
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
                 created_at: string;
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
                 effective_strategy?: string;
@@ -1690,6 +1781,122 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
+                warnings: {
+                    code: string;
+                    message: string;
+                }[];
+            };
+        };
+        ServicesSetVolumesInput: {
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the complete list (at most 10); an entry that is left out is detached, and its data is kept */
+            volumes: {
+                /** @description volume or bind */
+                kind: string;
+                /** @description volume: 1 to 30 characters, a lowercase letter first, then lowercase letters, digits and - */
+                name?: string;
+                /** @description bind: an absolute host path under a --bind-root */
+                path?: string;
+                read_only?: boolean;
+                /** @description an absolute path inside the container */
+                target: string;
+            }[];
+        };
+        ServicesSetVolumesOutput: {
+            /** @description the proxy's routes reflect this change (nothing route-related is waiting) */
+            applied: boolean;
+            deploy?: {
+                /** @description the deploy's number within the service */
+                deploy: number;
+                job: number;
+                /** @description <project>/<service> */
+                service: string;
+                /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
+                status: string;
+                superseded?: number;
+            } | null;
+            notice?: string;
+            service: {
+                /** @description the number of the live deploy, if any */
+                active_deploy?: number | null;
+                /** @description the port the app listens on; null for a worker */
+                container_port?: number | null;
+                created_at: string;
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
+                drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
+                health: {
+                    kind: string;
+                    passes: number;
+                    path?: string;
+                    timeout_s: number;
+                };
+                /** @description the image the next deploy uses */
+                image_ref: string;
+                /** @description the newest deploy of any kind and result; null when the service was never deployed */
+                last_deploy?: {
+                    /** @description yes, no or unknown: did the previous version keep serving? */
+                    app_safe?: string;
+                    created_at: string;
+                    finished_at?: string;
+                    image_ref?: string;
+                    /** @description deploy, redeploy or rollback */
+                    kind: string;
+                    number: number;
+                    reason_code?: string;
+                    /** @description queued, running, succeeded, failed, cancelled or superseded */
+                    status: string;
+                } | null;
+                name: string;
+                needs_attention?: string;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
+                project: string;
+                /** @description the host port the proxy serves; null when not exposed */
+                public_port?: number | null;
+                /** @description set when the proxy could not open the public port */
+                route_error?: string;
+                /** @description false until the first container list has finished: no app route is served before that */
+                routes_ready: boolean;
+                /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
+                routes_stale: boolean;
+                /** @description <project>/<service>: the name every service action takes */
+                service: string;
+                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
+                state: string;
+                stop_grace_s: number;
+                /** @description blue_green or stop_first */
+                strategy: string;
+                updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1736,6 +1943,8 @@ export interface components {
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
                 created_at: string;
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
                 effective_strategy?: string;
@@ -1784,6 +1993,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -5301,6 +5522,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesSetSourceOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.set_volumes": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesSetVolumesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesSetVolumesOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
