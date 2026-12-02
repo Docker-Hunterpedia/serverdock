@@ -74,9 +74,10 @@
 			await reauth(c);
 			finish(true);
 		} catch (err) {
-			code = '';
+			// The typed code stays (a slip of one digit is corrected, not retyped); the field is selected so typing replaces it.
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
+				code = '';
 				finish(false);
 				// Too many wrong step-up codes end the session; any other 401 is the usual reason.
 				await goto(`/signed-out?reason=${err.code === 'revoked' ? 'step_up' : signedOutReason(err.code)}`);
@@ -85,6 +86,7 @@
 			if (err.code === 'rate_limited') {
 				countdown.start(err.retryAfter ?? 60);
 				field?.focus();
+				field?.select();
 				return;
 			}
 			if (err.code === 'invalid_code') error = `That code is wrong.${err.failuresLeft !== undefined ? ` ${err.failuresLeft} ${err.failuresLeft === 1 ? 'try' : 'tries'} left before you are signed out.` : ''}`;
@@ -92,6 +94,7 @@
 			else if (err.code === 'network') error = NETWORK_MESSAGE;
 			else error = err.message;
 			field?.focus();
+			field?.select();
 			// Focus is already on the field, so also say the error where it is announced.
 			if (error) void say(error);
 		} finally {

@@ -3,7 +3,8 @@
 	import ResponsiveTable from '../../../../../../lib/ResponsiveTable.svelte';
 	import { runAction } from '../../../../../../lib/api';
 	import { queuedMessage, useService } from '../../../../../../lib/servicectx.svelte';
-	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, stagesSummary, rollbackConsequence, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
+	import { rollbackSpec } from '../../../../../../lib/rollback';
+	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 
 	const ctx = useService();
@@ -25,15 +26,9 @@
 		const ref = ctx.ref;
 		// A rollback keeps the settings (and the strategy) the target deploy recorded.
 		const strategy = d.strategy || svc.strategy;
-		const ok = await dialog?.ask({
-			title: `Roll back ${ref} to #${d.number}?`,
-			lines: [
-				`Starts a new deploy that runs the image of deploy #${d.number} (${d.image_ref}) with the settings it had then. The deploy history keeps every deploy; this one is added as a new rollback.`,
-				rollbackConsequence(strategy, d.number),
-				'Only deploys that were once live can be rolled back to. If the image is no longer on this server, the rollback fails and the live version keeps serving.'
-			],
-			confirm: `Roll back to #${d.number}`
-		});
+		const spec = await rollbackSpec(ref, d, strategy);
+		if (ctx.ref !== ref) return;
+		const ok = await dialog?.ask(spec);
 		if (!ok || ctx.ref !== ref) return;
 		const end = ctx.begin('Rollback request sent, waiting for the answer…');
 		if (!end) return;

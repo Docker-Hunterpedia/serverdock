@@ -346,7 +346,7 @@ test.describe('New service screen states', () => {
 	test('Advanced open, and an error inside it opens it', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await openNew(page, server);
-		const details = page.locator('details');
+		const details = page.locator('details', { hasText: 'Health timeout' });
 		await expect(details).not.toHaveAttribute('open', '');
 		await page.getByText('Advanced', { exact: true }).click();
 		await expect(details).toHaveAttribute('open', '');
