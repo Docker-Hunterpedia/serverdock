@@ -112,7 +112,8 @@ jobs:
   e2e-ui:
     needs: web
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # a shard takes 12-15 min in CI (plan 0004 Revision 20): about 1.7x
+    timeout-minutes: 40 # a shard takes 12-15 min in CI (plan 0004 Revision 20); the browser install can take
+    # 20+ min when the runner's apt mirror is slow (seen twice on 2026-12-02), so 40, not 25
     strategy:
       fail-fast: false
       matrix:
@@ -138,19 +139,13 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: web
       - name: install the browsers
-        # A download or apt mirror can stall with no end (two 22+ minute hangs
-        # on 2026-12-02 cancelled a shard). Bound each attempt; a real failure
-        # still fails the job after three tries. No test is retried here.
-        # apt gets network timeouts (a stalled mirror fails instead of hanging)
-        # and a lock timeout (a retry waits for an apt-get the killed attempt
-        # left running instead of failing at once on the dpkg lock).
+        # One plain install: a retry cannot help against a slow apt mirror (the first
+        # attempt's apt-get keeps the dpkg lock and its partial downloads), so the job's
+        # timeout bounds it instead. apt gets network timeouts so a stalled connection
+        # fails instead of hanging.
         run: |
-          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
-          for attempt in 1 2 3; do
-            timeout --kill-after=15 300 npx playwright install --with-deps chromium webkit && exit 0
-            echo "browser install attempt $attempt failed or timed out"
-          done
-          exit 1
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
+          npx playwright install --with-deps chromium webkit
         working-directory: web
       - name: playwright (UI projects, one shard of 3)
         env:
@@ -218,19 +213,13 @@ jobs:
           docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
           docker push "$SD_TEST_APP_IMAGE"
       - name: install the browsers
-        # A download or apt mirror can stall with no end (two 22+ minute hangs
-        # on 2026-12-02 cancelled a shard). Bound each attempt; a real failure
-        # still fails the job after three tries. No test is retried here.
-        # apt gets network timeouts (a stalled mirror fails instead of hanging)
-        # and a lock timeout (a retry waits for an apt-get the killed attempt
-        # left running instead of failing at once on the dpkg lock).
+        # One plain install: a retry cannot help against a slow apt mirror (the first
+        # attempt's apt-get keeps the dpkg lock and its partial downloads), so the job's
+        # timeout bounds it instead. apt gets network timeouts so a stalled connection
+        # fails instead of hanging.
         run: |
-          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
-          for attempt in 1 2 3; do
-            timeout --kill-after=15 300 npx playwright install --with-deps chromium && exit 0
-            echo "browser install attempt $attempt failed or timed out"
-          done
-          exit 1
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
+          npx playwright install --with-deps chromium
         working-directory: web
       - name: playwright (real Docker flows, one worker)
         run: E2E_SET=docker E2E_REPORT=docker npx playwright test --workers=1
