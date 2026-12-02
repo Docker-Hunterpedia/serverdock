@@ -42,7 +42,7 @@ func CertStatus(hostNames []string) []HostStatus {
 		if c := uploadedCert(h); c != nil {
 			st.Source, leaf = SourceUpload, c.Leaf
 			st.Present = true
-		} else if cs := managedCerts(h); len(cs) > 0 {
+		} else if cs := managedCerts(h); len(cs) > 0 && !isUploadName(h) {
 			sort.Slice(cs, func(i, j int) bool { return cs[i].NotAfter.After(cs[j].NotAfter) })
 			st.Source, leaf, st.Present = SourceManaged, cs[0], true
 			st.Trusted = trusted(h)

@@ -328,12 +328,8 @@ func BuildConfig(c Config) ([]byte, error) {
 				"routes": c.panelRoutes(),
 				// HTTP/1.1 and HTTP/2 only: no HTTP/3, so Caddy opens no UDP listener
 				// and sends no Alt-Svc header (nothing for a browser to switch to).
-				"protocols": []string{"h1", "h2"},
-				"tls_connection_policies": []m{{
-					"protocol_min": "tls1.2",
-					"default_sni":  SNI, // handshakes without SNI (IP literals)
-					"fallback_sni": SNI, // SNI that matches no loaded certificate
-				}},
+				"protocols":               []string{"h1", "h2"},
+				"tls_connection_policies": c.connectionPolicies(),
 			}),
 		}
 		servers := httpApp["servers"].(m)
@@ -397,4 +393,33 @@ func logLevel(l string) string {
 		return l
 	}
 	return "WARN"
+}
+
+// noCacheTag is a certificate tag no certificate in the cache has.
+const noCacheTag = "serverdock-uploaded"
+
+// connectionPolicies is the HTTPS server's TLS connection policies. With uploaded names
+// the first policy matches exactly those names and selects only certificates tagged
+// noCacheTag: none is, so certmagic finds nothing in its cache for them and asks the
+// manager (D12), which serves the upload, or the panel leaf for a listed name with
+// none. Without it the cache would be consulted first and a managed certificate left
+// in it (a straggler of an issuance that finished after the load that moved the name
+// to an upload, which no Cleanup evicts: nothing in Caddy's API reaches the cache)
+// would shadow the upload until it expires. Plan 0006 Revision 7 review fixes.
+func (c Config) connectionPolicies() []m {
+	base := func() m {
+		return m{
+			"protocol_min": "tls1.2",
+			"default_sni":  SNI, // handshakes without SNI (IP literals)
+			"fallback_sni": SNI, // SNI that matches no loaded certificate
+		}
+	}
+	policies := []m{}
+	if up := c.TLS.uploaded(panelSet(c.Panel.Hosts)); len(up) > 0 {
+		p := base()
+		p["match"] = m{"sni": up}
+		p["certificate_selection"] = m{"any_tag": []string{noCacheTag}}
+		policies = append(policies, p)
+	}
+	return append(policies, base())
 }

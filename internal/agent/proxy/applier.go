@@ -132,6 +132,7 @@ func (a *Applier) Start() error {
 	a.started = true
 	a.commit(nil, nil)
 	a.swapHosts(Desired{TLS: a.base.TLS, KeepIP: a.base.KeepIP})
+	setCommittedUploaded(a.committed.uploaded(panelSet(a.panelHostList())))
 	return nil
 }
 
@@ -225,6 +226,7 @@ func (a *Applier) Stop() error {
 	defer a.mu.Unlock()
 	a.started = false
 	hosts.Store(nil)
+	committedUploaded.Store(nil)
 	// The apps keep serving until Caddy has stopped, and a failed stop leaves the
 	// table as it was instead of making every app answer "not running".
 	if err := a.stop(); err != nil {
@@ -614,6 +616,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 	if a.committedHash == h {
 		markStaleUploads(d.TLS.Uploaded)
 	}
+	setCommittedUploaded(a.committed.uploaded(panelSet(a.panelHostList())))
 	if a.restoreIfDue(ctx) {
 		renewalStopped = true
 	}

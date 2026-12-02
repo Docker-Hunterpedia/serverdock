@@ -105,6 +105,21 @@
           ],
           "tls_connection_policies": [
             {
+              "certificate_selection": {
+                "any_tag": [
+                  "serverdock-uploaded"
+                ]
+              },
+              "default_sni": "localhost",
+              "fallback_sni": "localhost",
+              "match": {
+                "sni": [
+                  "up.example.com"
+                ]
+              },
+              "protocol_min": "tls1.2"
+            },
+            {
               "default_sni": "localhost",
               "fallback_sni": "localhost",
               "protocol_min": "tls1.2"

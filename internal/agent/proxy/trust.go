@@ -95,6 +95,9 @@ func present(name string) bool {
 	if uploadedPresent(name) {
 		return true
 	}
+	if isUploadName(name) {
+		return false // a straggler managed certificate is not this name's certificate
+	}
 	return len(managedCerts(name)) > 0
 }
 
@@ -103,6 +106,9 @@ func present(name string) bool {
 // time. Staging, internal-issuer and private-directory certificates are present
 // but not trusted. A host with no system roots never trusts anything.
 func trusted(name string) bool {
+	if isUploadName(name) {
+		return false // an upload is present but never trusted (D6)
+	}
 	for _, c := range matchingCerts(name) {
 		if c.Leaf == nil || len(c.Certificate.Certificate) == 0 {
 			continue
