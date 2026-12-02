@@ -181,6 +181,9 @@ func cloneCerts() map[string]*tls.Certificate {
 type UploadedCert struct {
 	Host   string
 	SHA256 string
+	// Stale is true when the entry is held but not served (an earlier life of the
+	// name, D12): the control plane re-puts it from its database.
+	Stale bool
 }
 
 // ListCertificates is the uploaded names with the SHA-256 of each leaf, sorted: the
@@ -188,9 +191,10 @@ type UploadedCert struct {
 func ListCertificates() []UploadedCert {
 	out := []UploadedCert{}
 	if m := certMap.Load(); m != nil {
+		st := staleUploads.Load()
 		for h, c := range *m {
 			sum := sha256.Sum256(c.Certificate[0])
-			out = append(out, UploadedCert{Host: h, SHA256: hex.EncodeToString(sum[:])})
+			out = append(out, UploadedCert{Host: h, SHA256: hex.EncodeToString(sum[:]), Stale: st != nil && (*st)[h]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })

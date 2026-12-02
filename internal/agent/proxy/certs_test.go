@@ -484,3 +484,34 @@ func TestSafeIssuerKeepsASmallCharacterSet(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A put that lands before an apply that does not list the name (a deploy in between)
+// leaves the entry stale: it is not served, and tls_cert_list says so, so the control
+// plane puts it again (plan 0006 step 6, security's probe).
+func TestListReportsStaleEntriesAfterAPutThenAnApplyWithoutTheName(t *testing.T) {
+	resetUploads(t)
+	s := newSite(t, TLSPart{}, nil)
+	base := TLSPart{Domains: []Domain{{Host: "app.example.com", Upstream: hostPort(s.app)}}, ACME: ACME{Issuer: IssuerInternal}}
+	s.apply(t, Desired{TLS: base})
+	u := newUpload(t, time.Hour, "up.example.com")
+	mustPut(t, "up.example.com", u)
+	if l := ListCertificates(); len(l) != 1 || l[0].Stale {
+		t.Fatalf("%+v", l)
+	}
+	s.apply(t, Desired{TLS: base}) // a deploy that does not list the name
+	withUp := base
+	withUp.Domains = append(append([]Domain{}, base.Domains...), Domain{Host: "up.example.com", Upstream: hostPort(s.app)})
+	withUp.Uploaded = []string{"up.example.com"}
+	s.apply(t, Desired{TLS: withUp})
+	l := ListCertificates()
+	if len(l) != 1 || !l[0].Stale {
+		t.Fatalf("the stale entry is not reported: %+v", l)
+	}
+	mustPut(t, "up.example.com", u) // the re-put the control plane makes
+	if l := ListCertificates(); len(l) != 1 || l[0].Stale {
+		t.Errorf("a new put left it stale: %+v", l)
+	}
+	if got := serialServed(s, "up.example.com"); got != u.serial {
+		t.Errorf("served %d, want the upload %d", got, u.serial)
+	}
+}

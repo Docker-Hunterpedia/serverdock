@@ -416,6 +416,9 @@ type CertDropArgs struct {
 type CertListed struct {
 	Host   string `json:"host"`
 	SHA256 string `json:"sha256"`
+	// Stale: the proxy holds the entry but does not serve it (the name left the
+	// committed part since the put); the control plane puts it again (plan 0006 step 6).
+	Stale bool `json:"stale,omitempty"`
 }
 
 // CertListResult is the tls_cert_list result: the boot comparison.

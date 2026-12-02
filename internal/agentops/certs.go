@@ -66,7 +66,7 @@ func (h *handlers) certList(_ context.Context, raw json.RawMessage, _ *agent.Out
 	}
 	res := CertListResult{Certs: []CertListed{}}
 	for _, c := range proxy.ListCertificates() {
-		res.Certs = append(res.Certs, CertListed{Host: c.Host, SHA256: c.SHA256})
+		res.Certs = append(res.Certs, CertListed{Host: c.Host, SHA256: c.SHA256, Stale: c.Stale})
 	}
 	return res, nil
 }
