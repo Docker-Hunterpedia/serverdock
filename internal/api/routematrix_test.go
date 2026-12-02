@@ -583,6 +583,11 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		{"domains.set_test_certs", `{"name":"app.example.com","on":true}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"domains.use_automatic", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"domains.retry", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		// The certificate settings (plan 0006 step 8): acme.get reads the meta table;
+		// acme.set is admin only and, with no embedded proxy, says "unavailable" before
+		// it stores anything. A bad e-mail is refused at the boundary first.
+		{"acme.get", `{}`, actions.ScopeRead, 200, ""},
+		{"acme.set", `{"email":"ops@example.org"}`, actions.ScopeAdmin, 503, "unavailable"},
 	}
 	before := dumpServices(t, f)
 	for _, a := range acts {

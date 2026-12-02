@@ -66,12 +66,18 @@ func check(dir string, st fs.FileInfo, euid int) error {
 // bundles and the support bundle must treat exactly this list as secret
 // (docs/plans/0003, G6). A directory entry ends in "/".
 //
+// caddy/ is the embedded proxy's storage (plan 0006, D19): the ACME account key, the
+// managed certificates with their private keys unsealed, certmagic's lock files and,
+// with the hidden internal issuer, the throwaway CA's root key. Every directory is 0700
+// and every file outside locks/ is 0600; certmagic writes locks/*.lock as 0644 inside
+// its 0700 directory (they hold no secret, and doctor exempts them).
+//
 // It holds ServerDock's own secrets only. deploy-logs/ is deliberately not on it:
 // the logs hold sensitive container output (plan 0004 step 11; files 0600, 0700
 // directories), but they are not ServerDock's secrets, and the support bundle of
 // plan 0009 must exclude them by name.
 func SecretPaths() []string {
-	return []string{"keys/", "pki/", "setup-token", "agent.token", "backups/"}
+	return []string{"keys/", "pki/", "caddy/", "setup-token", "agent.token", "backups/"}
 }
 
 // WriteAtomic writes path through a temp file in the same directory, fsync,

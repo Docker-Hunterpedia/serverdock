@@ -94,6 +94,9 @@ type serverConfig struct {
 	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
 	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
 	ProjectPool string
+	// ACME holds the certificate-authority flags (plan 0006 step 8): --acme-directory,
+	// --acme-ca-root and the hidden --tls-issuer. The contact e-mail is a setting.
+	ACME acmeFlags
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -148,6 +151,10 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
 	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
 	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
+	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
+	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
+	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
+	fs.Usage = func() { printUsage(fs, stderr) }
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -174,6 +181,9 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 		return c, errors.New("--agent-max-sessions must be at least 1")
 	}
 	if err := c.validateAppSubnet(); err != nil {
+		return c, err
+	}
+	if err := c.validateTLSFlags(); err != nil {
 		return c, err
 	}
 	return c, nil
@@ -264,6 +274,9 @@ func (c serverConfig) validateAppSubnet() error {
 // validate checks the agent flags and the token before anything is started.
 func (c serverConfig) validate() error {
 	if err := c.validateAppSubnet(); err != nil {
+		return err
+	}
+	if err := c.validateTLSFlags(); err != nil {
 		return err
 	}
 	if c.HTTPSListen != "" {

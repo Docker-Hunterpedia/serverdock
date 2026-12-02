@@ -296,6 +296,8 @@ func validInput(name string) string {
 		return `{"name":"app.example.com","on":true}`
 	case "domains.set_certificate":
 		return `{"name":"app.example.com","chain_pem":"x","key_pem":"y"}`
+	case "acme.set":
+		return `{"email":"ops@example.org"}`
 	case "services.set_volumes":
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	}

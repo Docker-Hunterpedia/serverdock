@@ -28,9 +28,9 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 		ACME: func(ctx context.Context) agentops.ACMESpec {
 			var email sql.NullString
 			if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'acme_email'`).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return agentops.ACMESpec{}
+				return cfg.ACME.spec("") // the flags still hold; the contact is optional
 			}
-			return agentops.ACMESpec{Email: email.String}
+			return cfg.ACME.spec(email.String)
 		},
 		Status: client.CertStatus,
 	}
