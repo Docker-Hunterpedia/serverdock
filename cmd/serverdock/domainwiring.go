@@ -25,12 +25,12 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 	return deploy.DomainConfig{
 		Store: ds, Certs: client, Jobs: sched,
 		PanelHosts: func() []string { return cfg.PanelHosts },
-		ACME: func(ctx context.Context) agentops.ACMESpec {
+		ACME: func(ctx context.Context) (agentops.ACMESpec, error) {
 			var email sql.NullString
 			if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'acme_email'`).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return agentops.ACMESpec{}
+				return agentops.ACMESpec{}, err // an unknown e-mail must not be sent as "none"
 			}
-			return agentops.ACMESpec{Email: email.String}
+			return agentops.ACMESpec{Email: email.String}, nil
 		},
 		Status: client.CertStatus,
 	}
@@ -79,6 +79,16 @@ func bootDomains(ctx context.Context, routes *deploy.Routes, ds *domainstore.Sto
 	return part, keep
 }
 
+// wireDomainJobs gives the domain store the scheduler's jobs table, so a pause and its
+// resume row (and the event that asks for a pause) are one commit (review fix 4).
+func wireDomainJobs(ds *domainstore.Store, js *jobs.Store, sched *jobs.Scheduler) {
+	ds.EnqueueSystem = func(ctx context.Context, tx *sql.Tx, kind string, at time.Time) error {
+		_, _, err := jobs.EnqueueSystemTx(ctx, tx, kind, at, js.Now())
+		return err
+	}
+	ds.Wake = sched.Notify
+}
+
 // runSystemJob runs one of the install-wide domain jobs as the system actor.
 func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) error {
 	var name string
@@ -93,5 +103,3 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 	_, err := inv.Invoke(ctx, name, json.RawMessage(`{}`), actions.Options{RequestID: jobs.RequestID(j.ID, j.Attempt)})
 	return err
 }
-
-var _ = time.Second

@@ -503,6 +503,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
 	domStore := domainstore.New(st, box)
+	wireDomainJobs(domStore, jobStore, sched)
 	if cfg.Proxy {
 		if err := routes.SetDomains(domainConfig(st, domStore, opsClient, sched, cfg)); err != nil {
 			return err

@@ -58,7 +58,9 @@ func TestALeftoverManagedNameIsNeverRenewedOrSentToACA(t *testing.T) {
 		{Host: "gone.example.com", Upstream: hostPort(s.app)}, {Host: "sw.example.com", Upstream: hostPort(s.app)},
 		{Host: "last.example.com", Upstream: hostPort(s.app)}}}
 	s.apply(t, Desired{TLS: both})
-	waitUntil(t, 40*time.Second, "both first certificates", func() bool { return count("gone.example.com") >= 1 && count("sw.example.com") >= 1 && count("last.example.com") >= 1 })
+	waitUntil(t, 40*time.Second, "both first certificates", func() bool {
+		return count("gone.example.com") >= 1 && count("sw.example.com") >= 1 && count("last.example.com") >= 1
+	})
 
 	// The load that removes gone and switches sw to an upload.
 	u := newUpload(t, time.Hour, "sw.example.com")
