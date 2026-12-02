@@ -122,6 +122,10 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('site/package-lock.json') }}
+      # A stalled apt mirror hung this step until the 10-minute job limit (2026-12-02): a
+      # stalled connection now gives up after 30 s and apt retries, as in ci.yml.
+      - name: bound apt's network waits
+        run: printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
       - name: install Playwright browsers and system libraries
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium webkit
