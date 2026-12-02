@@ -61,6 +61,8 @@ This plan is AI-written and not confirmed by the maintainer.
 13. **Two existing upgrade tests no longer pin the newest version number** (`TestUpgradeFromV4AddsTheServiceConfigSchema` globs `v0004-v*`; `TestAppCiphertextColumnsAreListed` lists the third column). Both only assert the older behaviour.
 14. **Cloudflare's Origin CA roots were fetched on 2026-12-02** over HTTPS from `developers.cloudflare.com/ssl/static/` (the links on Cloudflare's Origin CA page) and are in `internal/domains/originroots/` with their source, date and SHA-256 fingerprints. Nothing here could check them by a second route (see open question 1). `TestEmbeddedOriginRootsAreTheCloudflareOnes` pins the fingerprints.
 
+15. **The hostname refusal names what the certificate covers** ("The certificate doesn't cover x.example.com. It covers: *.example.com."): at most five DNS names from the uploaded certificate, each kept only if it is letters, digits, dots, hyphens, underscores or `*`. These are public names from the certificate, never PEM or key text; `TestWildcardCoversOneLabelOnly` checks the text and `TestRefusalsNeverEchoPEM` and `FuzzCertUpload` check that no refusal repeats a run of the input's base64.
+
 ### Tests
 
 **Named by the plan (all present and passing):**
