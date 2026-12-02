@@ -128,8 +128,8 @@ type Def[In Validator, Out any] struct {
 	// chain and the key are sd:"secret" and never recorded). It must return nothing
 	// secret; it runs once, before the intent row.
 	AuditExtra func(In) map[string]any
-	DryRun         func(context.Context, Call, In) (Plan, error)
-	Execute        func(context.Context, Call, In) (Out, error)
+	DryRun     func(context.Context, Call, In) (Plan, error)
+	Execute    func(context.Context, Call, In) (Out, error)
 }
 
 // Errors returned by Invoke.

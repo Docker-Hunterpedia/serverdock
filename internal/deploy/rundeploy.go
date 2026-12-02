@@ -830,11 +830,17 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 	rn.ip = addr.String()
+	// SD_FQDN is the service's oldest app domain, read now (D20); domain changes apply
+	// at the next deploy. A read error leaves it empty rather than failing a deploy.
+	var fqdn string
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE service_id = ? AND kind = 'app' ORDER BY id LIMIT 1`, rn.svc.id).Scan(&fqdn); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		fqdn = ""
+	}
 	args, err := BuildCreate(CreateInput{
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
 		DeployID: rn.deploy, Attempt: rn.attempt, ImageID: rn.imageID, IP: rn.ip, ContainerPort: rn.snap.ContainerPort,
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
-		Instance: rn.r.cfg.Instance, Env: env, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
+		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 	})
 	if err != nil {

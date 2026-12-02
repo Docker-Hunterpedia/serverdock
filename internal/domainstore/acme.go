@@ -521,3 +521,38 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 	})
 	return out, err
 }
+
+// ResetStreakFor clears the pause streak of the named domains that have one: a present
+// certificate (or any admin action) ends the back-off (D10a). It reads first, so a load
+// with nothing to reset writes nothing.
+func (s *Store) ResetStreakFor(ctx context.Context, names []string) error {
+	var todo []string
+	for _, n := range names {
+		var streak int
+		err := s.DB.R.QueryRowContext(ctx, `SELECT acme_pause_streak FROM domains WHERE name = ?`, n).Scan(&streak)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if streak > 0 {
+			todo = append(todo, n)
+		}
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		for _, n := range todo {
+			if _, err := tx.ExecContext(ctx, `UPDATE domains SET acme_pause_streak = 0 WHERE name = ?`, n); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// FormatForTest renders a time the way the table stores it (tests of other packages
+// write paused_until by hand).
+func FormatForTest(t time.Time) string { return fmtT(t) }

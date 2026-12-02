@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
@@ -375,9 +376,9 @@ func (r *Routes) BootBudget(ctx context.Context) (domainstore.BudgetResult, erro
 		return domainstore.BudgetResult{}, err
 	}
 	res, err := r.dom.cfg.Store.RunBudget(ctx, need)
-	if err == nil && len(res.Paused) > 0 {
-		r.dom.scheduleResume(ctx)
-	}
+	// Always: a resume job that was running when the last process died ended "failed",
+	// and the paused_until in the database is what says when the next one is due.
+	r.dom.scheduleResume(ctx)
 	return res, err
 }
 
@@ -406,11 +407,16 @@ func (d *domainRoutes) needing(ctx context.Context, names []string, boot bool) (
 			present[n] = dm.CertObtainedAt != ""
 		}
 	}
-	var out []string
+	var out, have []string
 	for _, n := range names {
-		if !present[n] {
+		if present[n] {
+			have = append(have, n)
+		} else {
 			out = append(out, n)
 		}
+	}
+	if len(have) > 0 && !boot {
+		_ = d.cfg.Store.ResetStreakFor(ctx, have) // a present certificate ends the back-off
 	}
 	return out, nil
 }
@@ -570,7 +576,7 @@ func (d *domainRoutes) putUpload(ctx context.Context, host string) error {
 			_ = d.cfg.Store.SetFlag(ctx, host, "cert_key_lost")
 			return err
 		}
-		if agentops.IsCode(err, "invalid") {
+		if agentops.IsCode(err, agent.CodeInvalid) {
 			_ = d.cfg.Store.SetFlag(ctx, host, "cert_put_refused")
 		}
 		return err

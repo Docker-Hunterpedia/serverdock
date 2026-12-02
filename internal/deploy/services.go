@@ -14,6 +14,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -299,6 +300,7 @@ type ServiceCreateIn struct {
 	DrainS        *int      `json:"drain_s,omitempty" doc:"10 to 300, default 10"`
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
+	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
 	// in one transaction (no half-created service). The values are secrets as far as
 	// the audit trail is concerned, plain ones too.
@@ -319,6 +321,14 @@ func (in ServiceCreateIn) Validate() error {
 	}
 	if _, err := in.settings(); err != nil {
 		return err
+	}
+	if in.Domain != "" {
+		if in.ContainerPort == nil {
+			return errors.New("domain: a domain needs a container port")
+		}
+		if _, err := domains.ParseName(in.Domain); err != nil {
+			return errors.New("domain: the domain name isn't valid")
+		}
 	}
 	if len(in.Env) == 0 {
 		return nil
@@ -955,6 +965,12 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			return ServiceChangeOut{}, err
 		}
 	}
+	if in.Domain != "" {
+		if err := d.needDomains(); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	}
+	routeInvolved := in.PublicPort != nil || in.Domain != ""
 	var id int64
 	insert := func() error {
 		return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -999,6 +1015,12 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
+			if in.Domain != "" {
+				// The domain belongs to the service's transaction: both or neither.
+				if _, err := d.DomainStore.AddTx(ctx, tx, domainstore.AddIn{Raw: in.Domain, ServiceID: id, PanelHosts: d.Routes.dom.cfg.PanelHosts()}); err != nil {
+					return mapDomainErr(err)
+				}
+			}
 			if len(in.Env) == 0 {
 				return nil
 			}
@@ -1018,7 +1040,7 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		})
 	}
 	var routeErr error
-	if in.PublicPort == nil {
+	if !routeInvolved {
 		// No route is involved: the service is saved and nothing waits to be applied,
 		// whether or not the routes are ready.
 		if err := insert(); err != nil {
@@ -1039,7 +1061,7 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	applied, notice := d.outcome(in.PublicPort != nil, row.publicPort, routeErr)
+	applied, notice := d.outcome(routeInvolved, row.publicPort, routeErr)
 	so, oerr := d.out(ctx, row)
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr

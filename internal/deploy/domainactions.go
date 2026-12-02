@@ -840,6 +840,13 @@ func (d *svcDeps) runPause(ctx context.Context) (jobRunOut, error) {
 				}
 			}
 		}
+		var have []string
+		for n, ok := range present {
+			if ok {
+				have = append(have, n)
+			}
+		}
+		_ = d.DomainStore.ResetStreakFor(ctx, have)
 		paused, err = d.DomainStore.PauseEligible(ctx, present)
 		return err
 	})

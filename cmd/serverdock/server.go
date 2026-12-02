@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -458,14 +459,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	logDockerVersion(ctx, docker, log)
 	// The proxy's route applier: RunLocal starts it (the panel alone), and the
 	// proxy_apply op adds app routes on top of it later.
-	var applier *proxy.Applier
-	if cfg.Proxy {
-		applier = proxy.NewApplier(proxy.Config{
-			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
-			// Read by the secret-sentinel test only (not a flag, not in --help).
-			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
-		})
-	}
+	var applier *proxy.Applier // created after the domains are read (below): its base config carries them
 	// One list of ServerDock's own ports, shared by the agent's proxy_apply and
 	// the service actions: an app may never be exposed on one of them.
 	reserved := cfg.reservedPorts()
@@ -478,10 +472,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// create (Docker's data root is read once), and the control plane uses the same
 	// rules at save and at the check stage.
 	binds, err := bindRules(cfg, docker, log)
-	if err != nil {
-		return err
-	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
 	if err != nil {
 		return err
 	}
@@ -500,10 +490,23 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	jobStore := jobs.NewStore(st, nil)
 	var runner *deploy.Runner
 	var rec *deploy.Reconciler
-	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error { return runner.Run(ctx, j) },
+	var sysInv *actions.SystemInvoker // set below, before the scheduler runs
+	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
+		if jobs.IsSystemKind(j.Kind) {
+			return runSystemJob(ctx, sysInv, j)
+		}
+		return runner.Run(ctx, j)
+	},
 		OnDone: func(j jobs.Job) { rec.ResyncService(deploy.ServiceOfJob(j)) }})
 	if err != nil {
 		return err
+	}
+	// The domain part of the routes (plan 0006): on only with the embedded proxy.
+	domStore := domainstore.New(st, box)
+	if cfg.Proxy {
+		if err := routes.SetDomains(domainConfig(st, domStore, opsClient, sched, cfg)); err != nil {
+			return err
+		}
 	}
 	// Settle the jobs a previous process left running (database only, before the
 	// scheduler can start anything), so none holds its service's lock key forever.
@@ -538,7 +541,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
-		DB: st, Routes: routes, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
+		DB: st, Routes: routes, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
 	// The one-time system invoker belongs to the deploy runner: it runs each job as
@@ -546,6 +549,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
+	sysInv = inv
 	locks := &deploy.ServiceLocks{}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
@@ -573,6 +577,26 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
+	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
+	// certificate-event callback, the restart budget, then the part the database says
+	// (every domain "not running" until the first route apply). No Docker call.
+	var bootTLS proxy.TLSPart
+	bootKeepIP := false
+	if cfg.Proxy {
+		bctx, bcancel := context.WithTimeout(ctx, bootTimeout)
+		bootTLS, bootKeepIP = bootDomains(bctx, routes, domStore, inv, log)
+		bcancel()
+		applier = proxy.NewApplier(proxy.Config{
+			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
+			TLS: bootTLS, KeepIP: bootKeepIP,
+			// Read by the secret-sentinel test only (not a flag, not in --help).
+			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
+		})
+	}
+	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
+	if err != nil {
+		return err
+	}
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log}),

@@ -113,7 +113,7 @@ func (s *Store) SetTestCertsTx(ctx context.Context, tx *sql.Tx, name string, on 
 	if on {
 		v = 1
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE domains SET test_certs = ?, acme_started_at = ?, cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL,
+	res, err := tx.ExecContext(ctx, `UPDATE domains SET test_certs = ?, acme_pause_streak = 0, acme_started_at = ?, cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL,
 		cert_retry_after = NULL WHERE name = ? AND kind = 'app' AND cert_source = 'acme'`, v, fmtT(s.Now()), key)
 	if err != nil {
 		return err
@@ -149,16 +149,15 @@ func (s *Store) MoveTx(ctx context.Context, tx *sql.Tx, name string, serviceID i
 	if err := s.checkCaps(ctx, tx, serviceID); err != nil && !errors.Is(err, ErrTooMany) {
 		return err // the total does not grow with a move
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE domains SET service_id = ? WHERE name = ?`, serviceID, key)
+	_, err = tx.ExecContext(ctx, `UPDATE domains SET service_id = ?, acme_pause_streak = 0 WHERE name = ?`, serviceID, key)
 	return err
 }
 
 // SetRouteError records or clears why the generator left a domain out.
+// The name is a stored one (read from the table), so it is used as it is: a row that
+// no longer passes the name rules is exactly the one that needs the error.
 func (s *Store) SetRouteError(ctx context.Context, name, msg string) error {
-	key, err := dbName(name)
-	if err != nil {
-		return err
-	}
+	key := name
 	var v any
 	if msg != "" {
 		v = msg
