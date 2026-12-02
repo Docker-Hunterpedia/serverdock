@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // The reconciler's two actions (plan 0004 step 10). They are the only way the
@@ -24,7 +25,26 @@ import (
 const (
 	ActionRemoveContainer = "reconciler.remove_container"
 	ActionFinishDeploy    = "reconciler.finish_deploy"
+	ActionRemoveNetwork   = "reconciler.remove_network"
 )
+
+// RemoveNetworkIn is the input of reconciler.remove_network.
+type RemoveNetworkIn struct {
+	Project int64 `json:"project" doc:"the id of the project whose network is removed; it has no row"`
+}
+
+// Validate implements actions.Validator.
+func (in RemoveNetworkIn) Validate() error {
+	if !policy.ValidObjectID(in.Project) {
+		return errors.New("project must be an id")
+	}
+	return nil
+}
+
+// RemoveNetworkOut is the output of reconciler.remove_network.
+type RemoveNetworkOut struct {
+	Removed bool `json:"removed" doc:"false when the network was already gone"`
+}
 
 // RemoveContainerIn is the input of reconciler.remove_container.
 type RemoveContainerIn struct {
@@ -88,6 +108,15 @@ func RegisterReconcilerActions(reg *actions.Registry, rc *Reconciler) {
 		},
 		Execute: func(ctx context.Context, _ actions.Call, in RemoveContainerIn) (RemoveContainerOut, error) {
 			return rc.removeContainer(ctx, in)
+		},
+	})
+	actions.Register(reg, actions.Def[RemoveNetworkIn, RemoveNetworkOut]{
+		Name: ActionRemoveNetwork, Summary: "Remove the network of a project that no longer exists (only the reconciler can run this, as the system).",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true,
+		System: "crash reconciliation: remove a project network labelled with this install whose project no longer exists (never forced)",
+		Target: func(in RemoveNetworkIn) string { return fmt.Sprintf("project:%d", in.Project) },
+		Execute: func(ctx context.Context, _ actions.Call, in RemoveNetworkIn) (RemoveNetworkOut, error) {
+			return rc.removeNetwork(ctx, in)
 		},
 	})
 	actions.Register(reg, actions.Def[FinishDeployIn, FinishDeployOut]{
@@ -207,4 +236,38 @@ func (rc *Reconciler) finishDeploy(ctx context.Context, in FinishDeployIn) (Fini
 		out.Started++
 	}
 	return out, nil
+}
+
+// removeNetwork removes one project network of this install, never forced, and only
+// when the project has no row (the check is inside the action, whatever called it: a
+// project that came back is never touched). The resync takes the project's exclusive
+// lock with TryLock before it calls this, so a deploy cannot be creating a container on
+// the network; with that lock a network that is already gone (not_found) counts as done.
+// The agent refuses a network that is not exactly serverdock-<id8>-p<N> with the managed,
+// instance and project labels, and while any container labelled with the project exists
+// in any state, or an endpoint is connected (a conflict, reported as an error here: the
+// next resync tries again).
+func (rc *Reconciler) removeNetwork(ctx context.Context, in RemoveNetworkIn) (RemoveNetworkOut, error) {
+	var out RemoveNetworkOut
+	if rc.cfg.Projects == nil {
+		return out, errors.New("project networks are not enabled on this server")
+	}
+	exists, err := rc.cfg.Projects.ProjectExists(ctx, in.Project)
+	if err != nil {
+		return out, errors.New("the project could not be read")
+	}
+	if exists {
+		return out, errors.New("the project exists")
+	}
+	rctx, cancel := context.WithTimeout(ctx, RemoveBound)
+	defer cancel()
+	err = rc.cfg.Projects.Remove(rctx, in.Project)
+	switch {
+	case err == nil:
+		out.Removed = true
+		return out, nil
+	case agentops.IsCode(err, agent.CodeNotFound):
+		return out, nil
+	}
+	return out, fmt.Errorf("the project's network could not be removed: %s", agent.CleanText(err.Error(), 200))
 }

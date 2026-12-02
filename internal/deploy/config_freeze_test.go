@@ -84,6 +84,15 @@ func (c *cfgRig) addVolume(name, target string, ro bool) {
 	mustExec(c.t, c.st, `INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) VALUES (?, 'volume', ?, ?, ?, 'x')`, c.svc, name, target, r)
 }
 
+func (c *cfgRig) addBind(path, target string, ro bool) {
+	c.t.Helper()
+	r := 0
+	if ro {
+		r = 1
+	}
+	mustExec(c.t, c.st, `INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) VALUES (?, 'bind', ?, ?, ?, 'x')`, c.svc, path, target, r)
+}
+
 func (c *cfgRig) timeoutOf(job int64) int {
 	c.t.Helper()
 	j, err := c.js.Get(context.Background(), job)
@@ -435,20 +444,6 @@ func TestContextVariablesAreSetAndCannotBeOverridden(t *testing.T) {
 	}
 	if r := c.row(d2); r.code != CodePolicy {
 		t.Errorf("%+v", r)
-	}
-}
-
-// A snapshot that records storage mounts is refused rather than started without them.
-func TestSnapshotWithMountsIsRefusedUntilStorageIsRunByTheRunner(t *testing.T) {
-	c := newCfgRig(t)
-	d, job := c.deploy(c.svc, func(s *Snapshot) {
-		s.V, s.Strategy, s.StrategyForced = SnapshotVersion, jobs.StrategyStopFirst, true
-		s.Mounts = []SnapMount{{Kind: "volume", Source: "data", Target: "/data"}}
-	})
-	c.sched.OpenGate()
-	c.wait(job)
-	if r := c.row(d); r.status != StatusFailed || r.code != CodeNotSupported || c.ops.count("create") != 0 || c.ops.count("pull") != 0 {
-		t.Fatalf("%+v", r)
 	}
 }
 

@@ -187,6 +187,12 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 		if image == r.imageRef {
 			return nil
 		}
+		// QM3b-11: a deploy of another tag or digest is an image change. Judged here, in
+		// the enqueue transaction, so a bind mount added since the request read the
+		// service is seen.
+		if err := d.bindGate(ctx, tx, c, r.id); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ? AND image_ref = ?`, image, d.stamp(), r.id, r.imageRef)
 		return err
 	}
@@ -449,6 +455,13 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	if err := tokenRules(r.imageRef, r.publicPort, r.containerPort, f.envID); err != nil {
 		return DeployOut{}, err
 	}
+	// QM3b-11: a rollback to another repository is an image swap; for a service with a
+	// bind mount it needs fresh two-factor confirmation and no token.
+	if !policy.SameRepository(snap.ImageRef, r.imageRef) {
+		if err := d.bindGate(ctx, d.DB.R, c, r.id); err != nil {
+			return DeployOut{}, err
+		}
+	}
 	// The variables of the target must still exist (only the newest versions are kept).
 	envKept := func(ctx context.Context, q rowQuerier) error {
 		if snap.EnvVersionID == 0 {
@@ -564,11 +577,18 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 			return d.rollback(ctx, c, in)
 		},
 	})
-	actions.Register(r, actions.Def[ServiceRefIn, DeleteOut]{
-		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, delete its deploy logs and records (and its project if it was the last service). Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
-		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: refTarget,
-		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (DeleteOut, error) {
+	actions.Register(r, actions.Def[ServiceDeleteIn, DeleteOut]{
+		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in ServiceDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
 			return d.delete(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[DeleteResultIn, DeleteResultOut]{
+		Name: "services.delete_result", Summary: "What a service delete did to each named volume (removed, kept and why, or unknown), by the job number services.delete answered with. The service is gone by then, so the answer is kept on the job.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Execute: func(ctx context.Context, _ actions.Call, in DeleteResultIn) (DeleteResultOut, error) {
+			return d.deleteResult(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[ServiceRefIn, RestartOut]{

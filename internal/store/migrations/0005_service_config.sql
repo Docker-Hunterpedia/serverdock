@@ -82,3 +82,9 @@ ALTER TABLE services ADD COLUMN last_oom_at TEXT;
 -- unique where it is set.
 ALTER TABLE projects ADD COLUMN subnet TEXT;
 CREATE UNIQUE INDEX projects_subnet ON projects(subnet) WHERE subnet IS NOT NULL;
+
+-- What a finished service delete did to each named volume: a JSON array of short
+-- sentences ("volume sd-...-data kept: in use by another container"), at most 4 KiB, volume
+-- names and outcome words only, never a secret. Set by the delete job when it ends;
+-- services.delete_result reads it (the service's own rows are gone by then).
+ALTER TABLE jobs ADD COLUMN result TEXT CHECK (result IS NULL OR length(result) <= 4096);

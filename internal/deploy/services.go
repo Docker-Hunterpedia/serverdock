@@ -76,6 +76,12 @@ type ServiceDeps struct {
 	// Box seals the variables of services.create with env (the master key). Nil makes
 	// a create with variables answer 503.
 	Box *secretbox.Box
+	// Binds are the bind rules (*policy.BindRules); nil, or with no bind root, means
+	// bind mounts are off and services.set_volumes refuses a bind entry.
+	Binds BindPolicy
+	// Containers lists this install's containers (*agentops.Client): the overlap rule
+	// counts every container's bind sources. Nil refuses a bind entry (no answer, no save).
+	Containers ContainerLister
 	// Jobs queues deploys (services.deploy, services.create with deploy:true) and
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
@@ -169,6 +175,12 @@ type ServiceOut struct {
 	// EnvLost: the variables were deleted with a lost master key (admin reset
 	// --forget-app-secrets); deploying is refused until they are saved again.
 	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	// DNSName is the name the project's other services reach this one at (its service
+	// name: the alias on the project's network). A service gets it at its next deploy.
+	DNSName string `json:"dns_name,omitempty" doc:"the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops"`
+	// Volumes are the service's mounts as saved (the ones the next deploy uses); a
+	// detached one is not listed.
+	Volumes []VolumeOut `json:"volumes,omitempty" doc:"the mounts the next deploy uses (volumes and bind mounts)"`
 	// EffectiveStrategy is what the next deploy would run with; it differs from
 	// strategy when a writable volume forces stop_first.
 	EffectiveStrategy string `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
@@ -574,11 +586,18 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			return d.update(ctx, c, in)
 		},
 	})
+	actions.Register(r, actions.Def[SetVolumesIn, ServiceChangeOut]{
+		Name: "services.set_volumes", Summary: "Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in SetVolumesIn) string { return in.Service },
+		Execute: func(ctx context.Context, _ actions.Call, in SetVolumesIn) (ServiceChangeOut, error) {
+			return d.setVolumes(ctx, in)
+		},
+	})
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
-			return d.setSource(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
+			return d.setSource(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[PublicPortIn, ServiceChangeOut]{
@@ -714,6 +733,8 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 	}
 	o.State = d.state(r)
 	o.EnvLost = r.envLost
+	o.Volumes = volumesOf(mounts)
+	o.DNSName = r.name
 	o.EffectiveStrategy = r.strategy
 	f := frozenOf(r, mounts)
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
@@ -1067,6 +1088,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 			if !policy.SameRepository(cur.imageRef, pull) {
 				return actions.InvalidInput("changing the image repository needs services.set_source")
 			}
+			if pull != cur.imageRef { // an image change (a new tag or digest): QM3b-11
+				if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
+					return err
+				}
+			}
 			image = pull
 		}
 		cport := cur.containerPort
@@ -1117,7 +1143,7 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
 }
 
-func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceChangeOut, error) {
+func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
 	pull, err := d.checkImage(in.ImageRef)
 	if err != nil {
 		return ServiceChangeOut{}, err
@@ -1126,6 +1152,9 @@ func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceCha
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
+			return err
+		}
+		if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
 			return err
 		}
 		id = cur.id

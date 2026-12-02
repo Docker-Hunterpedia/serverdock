@@ -760,7 +760,7 @@ func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 	}
 	found := map[string]bool{}
 	for _, a := range g.reg.List() {
-		if a.Name != ActionRemoveContainer && a.Name != ActionFinishDeploy {
+		if a.Name != ActionRemoveContainer && a.Name != ActionFinishDeploy && a.Name != ActionRemoveNetwork {
 			continue
 		}
 		found[a.Name] = true
@@ -768,7 +768,7 @@ func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 			t.Errorf("%s: console-only=%v system=%q job-only=%v", a.Name, a.ConsoleOnly, a.System, a.JobOnly)
 		}
 	}
-	if len(found) != 2 {
+	if len(found) != 3 {
 		t.Fatalf("registered: %v", found)
 	}
 	raw, _ := json.Marshal(RemoveContainerIn{Container: strings.Repeat("a", 64), Service: 1, Deploy: 1, Grace: 1})

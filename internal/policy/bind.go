@@ -113,6 +113,11 @@ func NewBindRules(cfg BindConfig) (*BindRules, error) {
 	for _, sock := range []string{cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket} {
 		if sock != "" {
 			deny = append(deny, path.Dir(sock))
+			// The directory of the real socket too, when the socket path is a link
+			// (/var/run/docker.sock -> /run/docker.sock, or another directory entirely).
+			if real, err := r.fs.EvalSymlinks(sock); err == nil && path.IsAbs(real) {
+				deny = append(deny, path.Dir(path.Clean(real)))
+			}
 		}
 	}
 	for _, d := range deny {
@@ -131,6 +136,15 @@ func NewBindRules(cfg BindConfig) (*BindRules, error) {
 		}
 		if err := r.checkRootLeaf(real); err != nil {
 			return nil, fmt.Errorf("bind root %q: %w", shown(root), err)
+		}
+		// A root inside another root makes the owner and "other"-bit checks and the
+		// overlap rule ambiguous (which root's rules does a source fall under?), so a
+		// nested pair is refused at start, naming both. Two spellings of one real
+		// path are one root.
+		for _, other := range r.roots {
+			if other != real && (within(real, other) || within(other, real)) {
+				return nil, fmt.Errorf("bind roots %s and %s are nested: use roots that do not contain each other", shown(other), shown(real))
+			}
 		}
 		r.roots = appendUnique(r.roots, real)
 	}
@@ -151,15 +165,56 @@ func (r *BindRules) On() bool { return len(r.roots) > 0 }
 // denied set again each time, so a Docker root that becomes known later cannot
 // leave a root in place that contains it.
 func (r *BindRules) CheckSource(real string) error {
+	return r.checkSource(real, r.dockerRoot())
+}
+
+// dockerRoot asks for Docker's data root (once per call; there is no cache).
+func (r *BindRules) dockerRoot() string {
+	if r.dockerR == nil {
+		return ""
+	}
+	return r.dockerR()
+}
+
+// Checker returns the source check for ONE create or save: Docker's data root is
+// read once, here, and every source it judges uses that value, instead of one
+// /info call per bind mount (up to ten per create). Nothing is kept past the
+// returned function.
+func (r *BindRules) Checker() func(real string) error {
+	dr := r.dockerRoot()
+	return func(real string) error { return r.checkSource(real, dr) }
+}
+
+// ResolveMany is Resolve for several sources with one read of Docker's data root.
+// It returns the real paths in the order given, or the first refusal.
+func (r *BindRules) ResolveMany(srcs []string) ([]string, error) {
+	check := r.Checker()
+	out := make([]string, len(srcs))
+	for i, src := range srcs {
+		real, err := r.resolveDir(src)
+		if err != nil {
+			return nil, fmt.Errorf("bind source %q: %w", shown(src), err)
+		}
+		if err := check(real); err != nil {
+			return nil, fmt.Errorf("bind source %q: %w", shown(src), err)
+		}
+		out[i] = real
+	}
+	return out, nil
+}
+
+// Normalise is the freshly resolved form of a bind source that was recorded
+// earlier: its real path when it still exists, otherwise the cleaned path. It
+// never fails and never judges, so the overlap rule can still compare a source
+// that has since become unreadable (it counts as itself).
+func (r *BindRules) Normalise(p string) string { return r.resolveLoose(p) }
+
+func (r *BindRules) checkSource(real, dr string) error {
 	if len(r.roots) == 0 {
 		return errors.New("bind mounts are off: no bind root is configured")
 	}
 	if err := ValidateBindSourceShape(real); err != nil {
 		return err
-	}
-	var dr string
-	if r.dockerR != nil {
-		dr = r.dockerR()
 	}
 	if dr == "" {
 		return errors.New("bind mounts are refused until Docker's data directory is known")

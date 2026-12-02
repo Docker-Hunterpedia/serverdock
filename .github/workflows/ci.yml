@@ -136,7 +136,15 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: web
       - name: install the browsers
-        run: npx playwright install --with-deps chromium webkit
+        # A download or apt mirror can stall with no end (two 22+ minute hangs
+        # on 2026-12-02 cancelled a shard). Bound each attempt; a real failure
+        # still fails the job after three tries. No test is retried here.
+        run: |
+          for attempt in 1 2 3; do
+            timeout 300 npx playwright install --with-deps chromium webkit && exit 0
+            echo "browser install attempt $attempt failed or timed out"
+          done
+          exit 1
         working-directory: web
       - name: playwright (UI projects, one shard of 3)
         env:
@@ -204,7 +212,15 @@ jobs:
           docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
           docker push "$SD_TEST_APP_IMAGE"
       - name: install the browsers
-        run: npx playwright install --with-deps chromium
+        # A download or apt mirror can stall with no end (two 22+ minute hangs
+        # on 2026-12-02 cancelled a shard). Bound each attempt; a real failure
+        # still fails the job after three tries. No test is retried here.
+        run: |
+          for attempt in 1 2 3; do
+            timeout 300 npx playwright install --with-deps chromium && exit 0
+            echo "browser install attempt $attempt failed or timed out"
+          done
+          exit 1
         working-directory: web
       - name: playwright (real Docker flows, one worker)
         run: E2E_SET=docker E2E_REPORT=docker npx playwright test --workers=1

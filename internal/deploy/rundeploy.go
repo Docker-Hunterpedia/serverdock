@@ -57,7 +57,6 @@ const (
 	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
-	CodeNotSupported  = "not_supported"  // the snapshot asks for something this build cannot run yet
 	CodeInternal      = "internal"
 )
 
@@ -112,6 +111,11 @@ type RunnerOps interface {
 	ContainerList(ctx context.Context) (agentops.ListResult, error)
 	ContainerRestart(ctx context.Context, id string, grace int) error
 	HealthCheck(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
+	// VolumeEnsure and VolumeRemove are the named volumes of a service (plan 0005
+	// step 8): ensured at the check stage under the service lock, removed by a delete
+	// that asked for it (never forced; a volume in use is a conflict).
+	VolumeEnsure(ctx context.Context, name string, service int64) (agentops.VolumeResult, error)
+	VolumeRemove(ctx context.Context, name string, service int64) error
 }
 
 // StateTracker records the candidate in the control plane's state map without
@@ -183,6 +187,17 @@ type run struct {
 	rdLoaded     bool
 	rdFailed     bool
 	create       agentops.CreateArgs
+
+	// unlockProject releases the shared project lock (nil: not held, or already released).
+	unlockProject func()
+}
+
+// releaseProject lets go of the shared project lock; calling it again does nothing.
+func (rn *run) releaseProject() {
+	if rn.unlockProject != nil {
+		rn.unlockProject()
+		rn.unlockProject = nil
+	}
 }
 
 func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (out RunDeployOut, err error) {
@@ -199,6 +214,18 @@ func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (ou
 	rn := &run{r: r, job: j, attempt: j.Attempt, jobCtx: ctx}
 	if err := rn.load(ctx); err != nil {
 		return RunDeployOut{}, err
+	}
+	// The project's lock comes first (lock order: project, service, allocator, route),
+	// shared: it is held until this deploy's container is created, so the project's
+	// network that the check stage ensures and the create joins is never removed in
+	// between (a service delete and reconciler.remove_network take it exclusively).
+	if r.cfg.Projects != nil {
+		u, err := r.cfg.ProjectLocks.RLock(ctx, rn.svc.projectID)
+		if err != nil {
+			return RunDeployOut{}, rn.finish(rn.ctxFailure(ctx))
+		}
+		rn.unlockProject = u
+		defer rn.releaseProject()
 	}
 	unlock, err := r.cfg.Locks.Lock(ctx, rn.svc.id)
 	if err != nil {
@@ -339,11 +366,12 @@ func (rn *run) execute(ctx context.Context) *failure {
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
 
-	if len(rn.snap.Mounts) > 0 {
-		// Volumes and bind mounts are run from the snapshot by a later step; a snapshot
-		// that records some is refused rather than started without them, and before an
-		// image is pulled for it.
-		return &failure{code: CodeNotSupported, msg: "this deploy records storage mounts, which this version of ServerDock cannot run yet"}
+	// A deploy that records a bind mount while no bind root is configured is refused
+	// before anything is pulled.
+	for _, m := range rn.snap.Mounts {
+		if m.Kind == policy.MountBind && (rn.r.cfg.Binds == nil || !rn.r.cfg.Binds.On()) {
+			return &failure{code: CodePolicy, msg: BindsOffMessage}
+		}
 	}
 	pausePoint("pull:before")
 	if f := rn.pull(sctx); f != nil {
@@ -757,6 +785,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	if f := rn.networkReady(ctx); f != nil {
 		return f
 	}
+	if f := rn.ensureProjectNetwork(ctx); f != nil {
+		return f
+	}
 	info, err := rn.r.cfg.Ops.ImageInspect(ctx, rn.imageID, true)
 	rn.op(ctx, err)
 	if err != nil {
@@ -785,6 +816,14 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
+	// The mounts the snapshot froze: bind sources judged by the bind rules and the
+	// overlap rule (before any volume is made), then each named volume ensured. The
+	// service lock is held, so no other volume operation of this service runs.
+	mounts, f := rn.buildMounts(ctx)
+	if f != nil {
+		return f
+	}
+
 	// The address, under the allocator's lock, from a fresh container_list plus the DB.
 	addr, f := rn.allocate(ctx)
 	if f != nil {
@@ -795,7 +834,8 @@ func (rn *run) check(ctx context.Context) *failure {
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
 		DeployID: rn.deploy, Attempt: rn.attempt, ImageID: rn.imageID, IP: rn.ip, ContainerPort: rn.snap.ContainerPort,
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
-		Env: env, MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
+		Instance: rn.r.cfg.Instance, Env: env, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
+		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 	})
 	if err != nil {
 		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
@@ -916,6 +956,7 @@ func (rn *run) start(ctx context.Context) *failure {
 	ops := rn.r.cfg.Ops
 	var res agentops.CreateResult
 	var err error
+	projectTried := false
 	for try := 0; ; try++ {
 		rn.createSent = true
 		res, err = ops.ContainerCreate(ctx, rn.create.Name, rn.create.Spec, rn.create.IP, rn.create.ImageID)
@@ -929,8 +970,27 @@ func (rn *run) start(ctx context.Context) *failure {
 				continue
 			}
 		}
+		// The agent inspected the project network and it is gone (a prune, or someone
+		// removed it since the check stage): ensure it again, once, and create once more.
+		// The shared project lock is still held, so ServerDock itself did not remove it.
+		if agentops.IsProjectNetworkMissing(err) && rn.r.cfg.Projects != nil && !projectTried && ctx.Err() == nil {
+			projectTried = true
+			if f := rn.ensureProjectNetwork(ctx); f != nil {
+				if rn.stopSent || rn.gap {
+					// The old version was stopped for the gap: a retry would run the whole
+					// job again over a service that is down. The failure ends the deploy, and
+					// finish starts the old container again (restoreOld).
+					f.retry = false
+				}
+				return f
+			}
+			continue
+		}
 		return rn.createFailure(ctx, err)
 	}
+	// The container exists: from here a network that is removed would be refused by the
+	// agent (a project's network is never removed while one of its containers exists).
+	rn.releaseProject()
 	rn.cid = res.ID
 	if err := ops.ContainerStart(ctx, rn.cid); err != nil {
 		rn.op(ctx, err)

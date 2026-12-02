@@ -82,6 +82,12 @@ type ReconcilerConfig struct {
 	// errors (*Secrets.ForService); nil keeps the M3a behaviour. The log an action keeps
 	// is redacted by KeepLog (*DeployLogs.Keep) with its own hook.
 	ServiceSecrets ServiceSecretsFunc
+	// Projects, if set, turns on the orphan-network rule of the full resync: a project
+	// network of this install whose project has no row is removed (never forced) by
+	// reconciler.remove_network. ProjectLocks must be the Runner's; the resync takes
+	// a project's lock with TryLock only and skips a busy project.
+	Projects     *ProjectNets
+	ProjectLocks *ProjectLocks
 	// Box is the master key; with it set ServiceSecrets is required (NewReconciler
 	// panics otherwise), so a wiring that forgets the redactor cannot start.
 	Box *secretbox.Box
@@ -128,6 +134,9 @@ func NewReconciler(cfg ReconcilerConfig) *Reconciler {
 	}
 	if cfg.Box != nil && cfg.ServiceSecrets == nil {
 		panic("deploy: NewReconciler with a Box needs ServiceSecrets")
+	}
+	if cfg.Projects != nil && cfg.ProjectLocks == nil {
+		panic("deploy: NewReconciler with Projects needs the Runner's ProjectLocks")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)

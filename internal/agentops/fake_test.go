@@ -74,6 +74,8 @@ type fakeDocker struct {
 	pullAuths     []string // X-Registry-Auth values seen on /images/create
 	// errBody makes /containers/create answer 500 with this message.
 	errBody string
+	// createNotFound, if set, runs and /containers/create then answers 404 ("no such image").
+	createNotFound func()
 	// pullErr makes /images/create answer 500 with this message.
 	pullErr string
 }
@@ -327,6 +329,11 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.errBody != "" {
 			jerr(500, f.errBody)
+			return
+		}
+		if f.createNotFound != nil {
+			f.createNotFound()
+			jerr(404, "No such image: x")
 			return
 		}
 		f.createBodies = append(f.createBodies, body)

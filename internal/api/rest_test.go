@@ -283,6 +283,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","image_ref":"nginx"}`
 	case "services.set_public_port":
 		return `{"service":"p/x","public_port":9000}`
+	case "services.delete_result":
+		return `{"job":1}`
+	case "services.set_volumes":
+		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	}
 	return `{}`
 }
@@ -293,8 +297,8 @@ func runsForReal(info actions.Info) bool {
 	if strings.HasPrefix(info.Name, "t.") {
 		return true
 	}
-	// env_reveal is run for real by its own tests, never by a matrix that has no secret to show.
-	return info.Risk == actions.RiskRead && info.Name != "audit.verify" && info.Name != "services.env_reveal"
+	// env_reveal is run for real by its own tests, never by a matrix that has no secret to show; delete_result needs a finished delete job (its own tests make one).
+	return info.Risk == actions.RiskRead && info.Name != "audit.verify" && info.Name != "services.env_reveal" && info.Name != "services.delete_result"
 }
 
 // expectedStatus is the status the policy table prescribes for an HTTP actor

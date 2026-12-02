@@ -54,7 +54,12 @@ func addLiveDeploy(t *testing.T, st *store.Store, svc int64, number int, ip stri
 // exact caddy.ActiveContext comparison) across the whole deploy: upstream to
 // maintenance to upstream, and, when failing, the restart-the-old path. Exactly two
 // proxy_apply calls are sent (the page, then the new or the old upstream).
-func stopFirstUnderLoad(t *testing.T, failing bool) {
+func stopFirstUnderLoad(t *testing.T, failing bool) { stopFirstUnderLoadMounts(t, failing, nil) }
+
+// stopFirstUnderLoadMounts is stopFirstUnderLoad for a deploy that records mounts (a
+// writable one forces stop-first, so the same strict rules hold: the maintenance 503
+// only, zero Caddy loads).
+func stopFirstUnderLoadMounts(t *testing.T, failing bool, mounts []SnapMount) {
 	g, ref := newSwitchRig(t)
 	ctx := g.ctx
 	x := newITRunner(t, g, nil)
@@ -119,6 +124,9 @@ func stopFirstUnderLoad(t *testing.T, failing bool) {
 	ctxBefore := caddy.ActiveContext()
 	applyBefore := x.cc.n("proxy_apply")
 	snap := oldSnap
+	if len(mounts) > 0 {
+		snap.V, snap.Mounts, snap.StrategyForced = SnapshotVersion, mounts, true // the service's setting was blue-green; a writable mount forces stop-first
+	}
 	if failing {
 		snap.Health = SnapHealth{Kind: "http", Path: "/no-such-page", TimeoutS: 5, Passes: 1} // the new version is unhealthy
 	}
@@ -232,7 +240,14 @@ func stopFirstUnderLoad(t *testing.T, failing bool) {
 	}
 }
 
-func TestIntegrationStopFirstGapUnderLoad(t *testing.T)               { stopFirstUnderLoad(t, false) }
+func TestIntegrationStopFirstGapUnderLoad(t *testing.T) { stopFirstUnderLoad(t, false) }
+
+// A volume makes the deploy stop-first and the gap is the same strict one: under
+// constant load the deploying app answers 2xx from a container or the maintenance 503
+// and nothing else, and Caddy never loads (plan 0005 step 8).
+func TestVolumeTriggersStopFirstUnderLoad(t *testing.T) {
+	stopFirstUnderLoadMounts(t, false, []SnapMount{{Kind: "volume", Source: "data", Target: "/data"}})
+}
 func TestIntegrationFailedStopFirstRestartsOldUnderLoad(t *testing.T) { stopFirstUnderLoad(t, true) }
 
 // nopQueue adapts the jobs store to DeployQueue for the action layer in tests that

@@ -83,7 +83,11 @@ func (g *switchRig) startApp(t *testing.T, ref, name, ip string, extra ...string
 	}
 }
 
-func newSwitchRig(t *testing.T) (*switchRig, string) {
+func newSwitchRig(t *testing.T) (*switchRig, string) { return newSwitchRigWith(t, nil) }
+
+// newSwitchRigWith is newSwitchRig with a change to the agent's dependencies (the
+// bind-source check, say).
+func newSwitchRigWith(t *testing.T, mod func(*agentops.Deps)) (*switchRig, string) {
 	t.Helper()
 	ref := os.Getenv("SD_TEST_APP_IMAGE")
 	if ref == "" {
@@ -106,6 +110,17 @@ func newSwitchRig(t *testing.T) (*switchRig, string) {
 			}
 		}
 		_ = exec.Command("docker", "network", "rm", g.netName).Run()
+		// What the install's volumes and project networks left behind (labelled with it).
+		if ids, err := exec.Command("docker", "network", "ls", "-q", "--filter", "label=serverdock.instance="+inst).Output(); err == nil {
+			for _, id := range strings.Fields(string(ids)) {
+				_ = exec.Command("docker", "network", "rm", id).Run()
+			}
+		}
+		if names, err := exec.Command("docker", "volume", "ls", "-q", "--filter", "label=serverdock.instance="+inst).Output(); err == nil {
+			for _, n := range strings.Fields(string(names)) {
+				_ = exec.Command("docker", "volume", "rm", "-f", n).Run()
+			}
+		}
 	})
 
 	dir := t.TempDir()
@@ -129,9 +144,13 @@ func newSwitchRig(t *testing.T) (*switchRig, string) {
 	t.Cleanup(func() { _ = g.applier.Stop() })
 
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent,
+	deps := agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent,
 		AllowLoopbackRegistry: true, Proxy: g.applier, Log: quiet,
-		AppSubnet: func(context.Context) (string, error) { return g.subnet, nil }})
+		AppSubnet: func(context.Context) (string, error) { return g.subnet, nil }}
+	if mod != nil {
+		mod(&deps)
+	}
+	ops, err := agentops.Handlers(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

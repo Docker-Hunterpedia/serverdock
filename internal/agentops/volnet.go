@@ -208,6 +208,7 @@ func (h *handlers) checkVolumeMounts(ctx context.Context, spec dockerapi.CreateS
 func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error) {
 	out := make([]dockerapi.Mount, len(in))
 	copy(out, in)
+	var check func(string) error // chosen at the first bind mount: BindCheck runs once per create
 	for i, m := range out {
 		switch m.Type {
 		case policy.MountVolume:
@@ -216,8 +217,16 @@ func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error)
 		default:
 			return nil, opErr(agent.CodePolicy, "a mount must be a volume or a bind")
 		}
-		if h.CheckBindSource == nil {
-			return nil, opErr(agent.CodePolicy, "bind mounts are not enabled on this agent")
+		if check == nil {
+			switch {
+			case h.BindCheck != nil:
+				check = h.BindCheck()
+			case h.CheckBindSource != nil:
+				check = h.CheckBindSource
+			}
+			if check == nil {
+				return nil, opErr(agent.CodePolicy, "bind mounts are not enabled on this agent")
+			}
 		}
 		if err := policy.ValidateBindSourceShape(m.Source); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source refused: %v", err)
@@ -232,10 +241,16 @@ func (h *handlers) resolveBinds(in []dockerapi.Mount) ([]dockerapi.Mount, error)
 		if err := policy.ValidateBindSourceShape(real); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source refused: %v", err)
 		}
-		if err := h.CheckBindSource(real); err != nil {
+		// The control plane sends the real path it judged and recorded. A source that is
+		// not its own real path (a link, or one retargeted since) is refused, not swapped
+		// for another directory: what was recorded must be what is mounted.
+		if real != m.Source {
+			return nil, opErr(agent.CodePolicy, "bind source %q is not a real path (it resolves to %q); save the real path", agent.CleanText(m.Source, 64), agent.CleanText(real, 64))
+		}
+		if err := check(real); err != nil {
 			return nil, opErr(agent.CodePolicy, "bind source %q refused: %v", agent.CleanText(m.Source, 64), err)
 		}
-		out[i].Source = real
+		out[i].Source = real // equal to m.Source: kept so Docker and the create check get the same bytes
 	}
 	return out, nil
 }

@@ -35,11 +35,17 @@ import (
 type countingCaller struct {
 	c   agentops.Caller
 	ops sync.Map // name -> *atomic.Int64
+	// onOp, if set, runs before each op is forwarded (a test uses it to change Docker
+	// between two ops of one deploy).
+	onOp func(op string)
 }
 
 func (c *countingCaller) Call(ctx context.Context, op string, args any, onLine func(agent.Line)) (json.RawMessage, error) {
 	v, _ := c.ops.LoadOrStore(op, new(atomic.Int64))
 	v.(*atomic.Int64).Add(1)
+	if c.onOp != nil {
+		c.onOp(op)
+	}
 	return c.c.Call(ctx, op, args, onLine)
 }
 

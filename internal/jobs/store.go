@@ -324,6 +324,10 @@ type NewDelete struct {
 	Target     string // "<project>/<service>": the Confirm value and the audit target
 	Actor      Actor
 	StopGraceS int // derives timeout_s
+	// DeleteVolumes asks the delete to remove the service's named volumes too. It
+	// travels in the payload of this one job and nowhere else: a "delete again" is a
+	// new request that asks again.
+	DeleteVolumes bool
 }
 
 // Deleted is the result of EnqueueDelete.
@@ -399,9 +403,10 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 			out.CancelRunning = append(out.CancelRunning, j.id)
 		}
 		payload, _ := json.Marshal(struct {
-			Service int64  `json:"service"`
-			Target  string `json:"target"`
-		}{n.ServiceID, n.Target})
+			Service       int64  `json:"service"`
+			Target        string `json:"target"`
+			DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+		}{n.ServiceID, n.Target, n.DeleteVolumes})
 		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
 			MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS)}, now)
 		return err
@@ -507,6 +512,22 @@ func (s *Store) NextDue(ctx context.Context, since time.Time) (time.Time, bool, 
 	}
 	t, err := ParseTime(v.String)
 	return t, err == nil, err
+}
+
+// MaxResultBytes bounds jobs.result.
+const MaxResultBytes = 4096
+
+// SetResult records the result text of a RUNNING job (a service delete's per-volume
+// outcomes): short text with no secret, at most MaxResultBytes. It is read after the job
+// has ended; Finish does not touch it.
+func (s *Store) SetResult(ctx context.Context, id int64, result string) error {
+	if len(result) > MaxResultBytes {
+		return invalid("a job's result is at most %d bytes", MaxResultBytes)
+	}
+	return s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE jobs SET result = ? WHERE id = ? AND state = 'running'`, result, id)
+		return err
+	})
 }
 
 // Finish records the end of a running job. The error text is cut to

@@ -561,7 +561,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 	})
 	vol := dockerapi.Mount{Type: "volume", Source: volName7, Target: "/vol"}
 	r.fd.volumes[volName7] = ourVol("7")
-	if _, err := r.create(withMounts(mount(link), vol)); err != nil {
+	if _, err := r.create(withMounts(mount(wantReal), vol)); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 1 || seen[0] != wantReal {
@@ -581,6 +581,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 
 	// Refusals never reach Docker.
 	for name, a := range map[string]CreateArgs{
+		"a link":              withMounts(mount(link)),
 		"a file":              withMounts(mount(file)),
 		"a link to a file":    withMounts(mount(fileLink)),
 		"a missing directory": withMounts(mount(filepath.Join(root, "nope"))),
@@ -607,7 +608,7 @@ func TestAgentSendsTheReResolvedBindPath(t *testing.T) {
 			return nil
 		}
 	})
-	_, err = r2.create(withMounts(mount(link)))
+	_, err = r2.create(withMounts(mount(wantReal)))
 	wantCode(t, err, agent.CodePolicy)
 	if !strings.Contains(err.Error(), "denied") || len(r2.fd.createBodies) != 0 {
 		t.Errorf("hook refusal: %v bodies=%d", err, len(r2.fd.createBodies))
@@ -883,5 +884,63 @@ func TestCreateRefusesBindPropagationOtherThanRprivate(t *testing.T) {
 	a.Spec.HostConfig.Mounts = []dockerapi.Mount{{Type: "bind", Source: root, Target: "/d"}}
 	if _, err := r.create(a); err != nil {
 		t.Errorf("a bind with no BindOptions: %v", err)
+	}
+}
+
+// BindCheck is asked once for each create, however many bind mounts it has (so
+// Docker's data root is read once, not once per mount), and it takes the place of
+// CheckBindSource. A BindCheck that returns nothing refuses every bind.
+func TestBindCheckRunsOncePerCreate(t *testing.T) {
+	root := t.TempDir()
+	var dirs []string
+	for _, n := range []string{"a", "b", "c"} {
+		d := filepath.Join(root, n)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, real)
+	}
+	mount := func(src, target string) dockerapi.Mount {
+		return dockerapi.Mount{Type: "bind", Source: src, Target: target, BindOptions: &dockerapi.BindOptions{Propagation: "rprivate"}}
+	}
+	cc := &captureCheck{}
+	began, judged := 0, 0
+	r := newRig(t, func(d *Deps) {
+		d.CheckCreate = cc.check
+		d.CheckBindSource = func(string) error { t.Error("CheckBindSource ran although BindCheck is set"); return nil }
+		d.BindCheck = func() func(string) error {
+			began++
+			return func(string) error { judged++; return nil }
+		}
+	})
+	a := goodCreate()
+	a.Spec.HostConfig.Mounts = []dockerapi.Mount{mount(dirs[0], "/a"), mount(dirs[1], "/b"), mount(dirs[2], "/c")}
+	if _, err := r.create(a); err != nil {
+		t.Fatal(err)
+	}
+	if began != 1 || judged != 3 {
+		t.Errorf("BindCheck began %d times and judged %d sources, want 1 and 3", began, judged)
+	}
+	// A create with no bind mount never asks.
+	began = 0
+	if _, err := r.create(goodCreate()); err != nil {
+		t.Fatal(err)
+	}
+	if began != 0 {
+		t.Errorf("BindCheck began for a create with no bind mount")
+	}
+	// A BindCheck with no check refuses.
+	r2 := newRig(t, func(d *Deps) {
+		d.CheckCreate = cc.check
+		d.BindCheck = func() func(string) error { return nil }
+	})
+	_, err := r2.create(a)
+	wantCode(t, err, agent.CodePolicy)
+	if len(r2.fd.createBodies) != 0 {
+		t.Error("a bind mount reached Docker without a check")
 	}
 }
