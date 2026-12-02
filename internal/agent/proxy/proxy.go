@@ -51,6 +51,10 @@ type Config struct {
 	// (app.go). The remote agent never sets it, so its config and the panel
 	// servers stay byte-identical.
 	Apps []AppRoute
+	// TLS is the domain part of the config (plan 0006 step 4): app domains, the
+	// panel domain, the ACME settings and the uploaded names. Server mode only; it
+	// needs Panel. The zero value adds nothing.
+	TLS TLSPart
 }
 
 // MaxApps bounds Apps (the service cap of plan 0004).
@@ -141,6 +145,9 @@ func (c Config) validate() error {
 	if err := c.validateApps(); err != nil {
 		return err
 	}
+	if err := c.validateTLS(); err != nil {
+		return err
+	}
 	if sock, ok := strings.CutPrefix(c.Upstream, "unix/"); ok {
 		if !strings.HasPrefix(sock, "/") {
 			return fmt.Errorf("proxy: Upstream %q: a unix socket path must be absolute", c.Upstream)
@@ -151,6 +158,25 @@ func (c Config) validate() error {
 		return fmt.Errorf("proxy: Upstream %q: %w", c.Upstream, err)
 	}
 	return nil
+}
+
+// validateTLS checks what BuildConfig itself needs of the domain part: it needs the
+// panel, the ACME settings carry no placeholder, and the CA root file can be read
+// (the one load-time failure the step 1 spike found, V5, is checked first).
+func (c Config) validateTLS() error {
+	if c.TLS.Empty() && c.TLS.ACME == (ACME{}) {
+		return nil
+	}
+	if c.Panel == nil {
+		return fmt.Errorf("proxy: domains need the panel (server mode)")
+	}
+	if err := ValidateACME(c.TLS.ACME); err != nil {
+		return fmt.Errorf("proxy: %w", err)
+	}
+	if len(c.TLS.Domains) > MaxDomains {
+		return fmt.Errorf("proxy: %d domains (at most %d)", len(c.TLS.Domains), MaxDomains)
+	}
+	return checkCARoot(c.TLS.ACME.CARootFile)
 }
 
 func (c Config) validateApps() error {
@@ -273,38 +299,25 @@ func BuildConfig(c Config) ([]byte, error) {
 			"routes": []m{{"handle": []m{reverseProxy(c.Upstream, nil)}}},
 		})}
 	} else {
-		// :80 only redirects; nothing on it reaches the control plane. The port in
-		// Location is the one of --https-listen as seen inside this process.
-		// {http.request.host} drops the port. For an IPv6 literal it has no brackets
-		// when the Host had a port ("[2001:db8::1]:80") and keeps them when it had
-		// none ("[2001:db8::1]"), so only the first form needs them put back.
-		redirect := func(hostExpr string) m {
-			return m{"handler": "static_response", "status_code": 308,
-				"headers": m{"Location": []string{"https://" + hostExpr + c.Panel.redirectPort() + "{http.request.uri}"}}}
-		}
-		host := "{http.request.host}"
-		match := func(pattern string) []m {
-			return []m{{"vars_regexp": m{host: m{"pattern": pattern}}}}
-		}
-		redirects := []m{
-			// IPv6 literal that had a port: no brackets in the placeholder.
-			{"match": match("^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*$"), "handle": []m{redirect("[" + host + "]")}, "terminal": true},
-			// IPv4 literal, bracketed IPv6 literal without a port, localhost.
-			{"match": match(`(?i)^(localhost|\[[0-9a-f:.]+\]|([0-9]{1,3}\.){3}[0-9]{1,3})$`), "handle": []m{redirect(host)}, "terminal": true},
+		// :80 is answered by serverdock_http (probe, redirects, 421): nothing on it
+		// reaches the control plane. The port in Location is the one of
+		// --https-listen as seen inside this process.
+		registerDomainModules()
+		httpH := m{"handler": httpHandlerName}
+		if p := c.Panel.redirectPort(); p != "" {
+			httpH["https_port"] = p
 		}
 		if len(c.Panel.Hosts) > 0 {
-			redirects = append(redirects, m{"match": []m{{"host": c.Panel.Hosts}}, "handle": []m{redirect(host)}, "terminal": true})
+			httpH["hosts"] = c.Panel.Hosts
 		}
-		// Anything else: 421, not a redirect to whatever name the client sent.
-		redirects = append(redirects, m{"handle": []m{m{"handler": "static_response", "status_code": 421, "body": "misdirected request\n"}}})
 		httpApp["servers"] = m{
 			"main": limits(m{
 				"listen": []string{c.Listen},
-				"routes": redirects,
+				"routes": []m{{"handle": []m{httpH}}},
 			}),
 			"panel": limits(m{
 				"listen": []string{c.Panel.Listen},
-				"routes": []m{{"handle": []m{reverseProxy(c.Upstream, nil)}}},
+				"routes": c.panelRoutes(),
 				// HTTP/1.1 and HTTP/2 only: no HTTP/3, so Caddy opens no UDP listener
 				// and sends no Alt-Svc header (nothing for a browser to switch to).
 				"protocols": []string{"h1", "h2"},
@@ -322,15 +335,22 @@ func BuildConfig(c Config) ([]byte, error) {
 			registerAppHandler()
 			servers["apps"] = appServer(apps, limits)
 		}
-		cfg["apps"].(m)["tls"] = m{
-			"certificates":          m{"load_files": []m{{"certificate": c.Panel.CertFile, "key": c.Panel.CertFile, "format": "pem"}}},
-			"disable_ocsp_stapling": true,
-			// We manage no certificates (the panel leaf is loaded from a file), so the
-			// storage clean-up pass has nothing to do and its timer need not exist.
-			"disable_storage_clean": true,
+		cfg["apps"].(m)["tls"] = c.tlsApp()
+		if c.TLS.ACME.Issuer == IssuerInternal {
+			// E3 (b): the pki app exists only for the hidden internal issuer, and it
+			// never installs its root into the host's trust store (that would run sudo).
+			cfg["apps"].(m)["pki"] = m{"certificate_authorities": m{"local": m{"install_trust": false}}}
 		}
 	}
-	return json.Marshal(cfg)
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	// E2: no generated string may hold a brace except the generator's own placeholders.
+	if err := checkBraces(b); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // loadAttempts counts calls of Load. It exists only so tests can count load

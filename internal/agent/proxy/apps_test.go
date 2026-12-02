@@ -319,6 +319,8 @@ type fakeLoad struct {
 	loads   []Config
 	failOn  map[int]bool // loading any config that has these ports fails
 	failAll error
+	// failTLS fails any load whose config it accepts (a domain-part failure).
+	failTLS func(Config) bool
 }
 
 func (f *fakeLoad) load(c Config) error {
@@ -327,6 +329,9 @@ func (f *fakeLoad) load(c Config) error {
 	f.loads = append(f.loads, c)
 	if f.failAll != nil {
 		return f.failAll
+	}
+	if f.failTLS != nil && f.failTLS(c) {
+		return errors.New("boom: " + "/secret/path")
 	}
 	for _, a := range c.Apps {
 		if f.failOn[a.Port] {

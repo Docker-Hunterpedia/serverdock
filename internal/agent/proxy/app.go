@@ -28,6 +28,8 @@ const (
 	// upstreamDial is the placeholder form of the variable, replaced per request
 	// (reverseproxy/hosts.go:117, fillDialInfo).
 	upstreamDial = "{http.vars." + upstreamVar + "}"
+	// modeHost is Handler.Mode for the host-keyed handler.
+	modeHost = "host"
 )
 
 // appEntry is one port's answer: a static page (upstream == "") or an upstream.
@@ -76,8 +78,12 @@ var registerApp sync.Once
 // (the remote agent never needs it); the same path as the redact encoder.
 func registerAppHandler() { registerApp.Do(func() { caddy.RegisterModule(Handler{}) }) }
 
-// Handler is the http.handlers.serverdock_app module.
-type Handler struct{}
+// Handler is the http.handlers.serverdock_app module. Mode "" keys the answer by
+// the local port (the public-port server); Mode "host" keys it by the request's
+// Host (route B of the HTTPS server, plan 0006 D2).
+type Handler struct {
+	Mode string `json:"mode,omitempty"`
+}
 
 // CaddyModule implements caddy.Module.
 func (Handler) CaddyModule() caddy.ModuleInfo {
@@ -88,17 +94,13 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 // upstream entry it sets sd_upstream and calls next (the reverse_proxy). It
 // never calls next without setting the variable: an unset one expands to ""
 // and Caddy would fail the dial by accident, which this code does not rely on.
-func (Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+	if h.Mode == modeHost {
+		return serveHost(w, r, next)
+	}
 	e := lookup(table.Load(), localPort(r)) // the table is loaded once per request
 	if e.upstream == "" {
-		h := w.Header()
-		h.Set("Content-Type", "text/plain; charset=utf-8")
-		h.Set("Cache-Control", "no-store")
-		if e.retryAfter != "" {
-			h.Set("Retry-After", e.retryAfter)
-		}
-		w.WriteHeader(e.status)
-		_, _ = w.Write(e.body)
+		writePage(w, e.status, e.body, e.retryAfter)
 		return nil
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, e.upstream)
