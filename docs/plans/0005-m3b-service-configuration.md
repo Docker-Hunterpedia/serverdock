@@ -854,7 +854,7 @@ Commands from the repository root, with `SD_TEST_APP_IMAGE=127.0.0.1:5000/sd-tes
 ### Reviews required for steps 10 to 12
 `reviewer`; `security` (the acknowledgement action, the apt key pin and the purge, nothing logged beyond engine versions); `systems` (the events callback and the flush on the reconciler's loop, the gate's use of `RestartCount`, fail-closed host checks); `footprint` (S2 idle goroutines and RSS, the binary). `accessibility`: not needed for the one text entry in an existing list; step 14 needs it.
 
-CI: (filled in by the orchestrator)
+CI: steps 10–12 and their review fixes are green on draft PR #15 at `695fdc8` (run 46800494069): `lint-test`, `integration`, **`integration-rc`**, `e2e-docker`, `e2e-ui` 1–3, `e2e`, `web`, `build` amd64/arm64 and `screens` pass; `bench-gate` fails on a draft by design. **First RC runs:** `integration-rc` replaced the runner's stable Docker 29.4.2 with **29.10.1** from Docker's test channel and passed the integration, kill -9 and daemon-restart suites (runs 46796473234 at `b2d375d` and 46800494069). Reviews: `reviewer` APPROVED and `systems` APPROVE after the fix round; `security` APPROVE (its Low and two hardening notes are fixed: exactly one `pub` key, `cache: false`, `no_new_privileges` required) and `footprint` APPROVE on the batch. The `site` workflow fails in `npm audit (deploy lockfile)` on GHSA-37g9-w4hg-h9qr (`ws`, pinned by `wrangler`), which this PR does not touch.
 
 ## Revision 9, review fixes
 
