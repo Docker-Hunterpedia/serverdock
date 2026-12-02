@@ -13,6 +13,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -617,5 +618,22 @@ func TestDeployWithAnImageRefGoesThroughTheBindGate(t *testing.T) {
 	// The same image is fine for the token (a plain deploy changes nothing).
 	if _, err := callAs[any](g.svcRig, writeTok, "services.deploy", m{"service": "shop/api"}); err != nil {
 		t.Errorf("a plain deploy: %v", err)
+	}
+}
+
+// A deploy that has just ended (a failed candidate whose container may be kept for the
+// resync and not yet listed) still counts for five minutes; an old one does not.
+func TestJustFinishedDeployStillCountsForTheOverlapRule(t *testing.T) {
+	g := newVolRig(t)
+	open(t, g.r)
+	g.create("shop", "api", nil)
+	g.create("shop", "db", nil)
+	d := g.deployWithBinds("db", "failed", "/srv/bind/just/data")
+	mustExec(t, g.st, `UPDATE deploys SET finished_at = ? WHERE id = ?`, jobs.FormatTime(g.clk.Now().Add(-time.Minute)), d)
+	g.wantOverlap("a deploy that ended a minute ago", "shop/api", bind("/srv/bind/just", "/a", true))
+	d2 := g.deployWithBinds("db", "failed", "/srv/bind/old/data")
+	mustExec(t, g.st, `UPDATE deploys SET finished_at = ? WHERE id = ?`, jobs.FormatTime(g.clk.Now().Add(-time.Hour)), d2)
+	if _, err := g.set("shop/api", bind("/srv/bind/old", "/a", true)); err != nil {
+		t.Errorf("a deploy that ended an hour ago counted: %v", err)
 	}
 }
