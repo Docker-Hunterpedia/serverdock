@@ -74,15 +74,36 @@ Step 13:
 
 Renders are `renders/m4a-<screen>-<1440|768|375>.png` (dark) plus `-1440-light.png`; `node docs/design/tools/render-mockups.mjs m4a` regenerates them (the script now takes `m3b` and `m4a` files).
 
-Build spec and interpretations (the plan left room; the maintainer confirms):
-- The Domains table uses the Services-list pattern (a real table from 768 px inside a focusable scroll box with a "Scroll sideways" cue, cards below), as the task asks for 768 px, not M3b's 1024 px. Every cell in a card has a visible label.
-- Try again now is in the plan only on Domain details; the list also shows it on a paused row (named with the domain) as a shortcut. Remove it from the list if the plan's literal reading is preferred.
-- After a failed upload the private key box is emptied and the message says so (the plan's test list says no key text after a failed submit). The chain stays.
-- Polling-stopped and the Check again rate limit wording, the add/remove/clear dialogs, upload refusals, the Settings and panel notes, the checklist and dismiss wording are proposals, not in `copy.go`.
-- "What this server serves" is drawn as one sentence (which certificate, which service); the plan names the section but not its content.
-- Overview's failed proxy configuration shows a "Try again" button, but the plan's action table has no action for it: open question for the plan.
-- The paused-identifier portal address in the samples is invented text; the plan says the real host is unconfirmed.
-- The refused IP sign-in page is drawn as a plain notice with a link (not an error), and mentions localhost / an SSH tunnel because D14 exempts a loopback Host with a loopback peer.
-- Passkeys are M4b: the notes about them are tagged "not built yet". The docs link and the not-specified Overview Try again are also tagged.
-- Dialogs: Cancel has default focus; step-up uses the existing dialog; adding a domain needs no step-up, removing or switching away from an upload does.
-- Static mockups repeat `role="status"` per state; the build has one region per page.
+Build spec after the accessibility review (the plan left room; the maintainer confirms):
+
+Page-level rules
+- One persistent, empty `role="status"` per page receives one string per state change (Check DNS result, polling change, "Applying…", chosen file). `role="alert"` is used once per failure, in the error summary or the page alert. The static mockups repeat these regions only because each state is a separate block.
+- Radios and checkboxes are clickable by their label, which is at least 44 px high. Row controls name their domain.
+- The Domains table uses the Services-list pattern (a table from 768 px in a focusable scroll box with a "Scroll sideways" cue, cards below), because the brief asks for 768 px; M3b used 1024 px for its new tables. Every card cell has a visible label.
+- The UI labels the last paragraph of a domain message "Next step:" and shows "Nothing to do." where `copy.go` has a bare "Nothing." (`dns_reaches`, `dns_ok`). `copy.go` is unchanged.
+
+Step-up dialogs (shared dialog)
+- The dialog has no status region; the page keeps its one. The code field, not Cancel, has default focus. A wrong or already-used code shows only in the field error (`role="alert"` once, `aria-invalid`, `aria-describedby`), and focus returns to the field. The typed code is kept.
+- The confirm button names the action ("Upload certificate", "Remove cdn.example.com", "Use panel.example.com", "Turn off IP address access"). **Accepted departure if the shared step-up dialog cannot take a verb:** it keeps "Confirm" and the dialog's text names the action. The build should try the verb first.
+- All other confirmation dialogs name the target and the consequence, and Cancel has default focus.
+
+Domains and Domain details
+- Try again now is in the plan only on Domain details. The list also shows it on a paused row (named with the domain). **Accepted departure** from the plan's literal text.
+- The test-certificate switch: while a change applies it is disabled with visible "Applying…" (announced once in the page status). A refused toggle snaps back to its saved value and the refusal goes through the page's one alert, which links to the switch. A test must assert the switch is never left wrong after a refusal.
+- "What this server serves" is one sentence (which certificate, which service); the plan names the section but not its content.
+
+Upload
+- On a failed submit focus moves to the error summary (the one wanted focus move). The summary holds each specific refusal. The chain field shows only a short pointer to it. The private key box is emptied and shows "Add the private key again." (linked from the summary). The chain stays. The key text is never in a store, address, history state or browser storage.
+- A chosen file is announced through the file button's `aria-describedby` ("Chosen: origin-cert.pem, 1.8 KiB").
+
+Settings and panel
+- The Cloudflare warning for the panel domain is part of the single Check DNS result message in the status region (no separate note). Checking DNS is optional ("Checking is optional; you can save without it.").
+- Keep-IP set by the server flag: the switch is `aria-disabled` with `aria-describedby`; the visible hint says "On, set by the server flag `--panel-keep-ip`", so the state is not only in an `aria-hidden` span.
+- Passkeys are M4b: the mockups make no promise about them; the M4b change dialog adds its warning.
+
+Overview, checklist, sign-in
+- The checklist on the IP host has one link per item ("Set up your authenticator again at panel.example.com") and says it opens the panel domain in this tab.
+- The Overview "Proxy configuration not applied" entry shows the copy and an "Open Domains" link. The control "Try again: apply proxy configuration" is marked **not built yet**: the retry path that exists (the deploy route apply with `RetryFailed` while the config is troubled) is internal, and `domains.retry` works only on a paused name, so a name-less entry has no action to call. A later step must add one, or drop the button and keep the link.
+- The refused IP sign-in page is a plain notice with a link (not an error, no status region): "We did not sign you in. Sign in at the panel's secure address.", then "Sign in at https://panel.example.com". It mentions signing in on this server itself, for example through an SSH tunnel to https://localhost, because D14 exempts a loopback Host with a loopback peer.
+
+Proposals (not in `copy.go`): the add, remove, clear and dismiss dialogs; upload refusals; New service errors; Settings and panel notes; checklist words; the stopped-polling and rate-limit texts. The paused-identifier portal address in the samples is invented (the plan says the real host is unconfirmed). The docs link is tagged "not built yet".

@@ -154,6 +154,7 @@ button.danger-button.primary-danger,.danger-confirm{background:var(--bg);color:v
 .intro{max-width:48rem}.intro li{margin:0 0 .25rem}
 
 /* ---- M4a additions ---- */
+.pv{white-space:normal;overflow-wrap:anywhere}
 .tw{position:relative}
 input[type=email]{display:block;width:100%;min-height:var(--target);padding:.5rem .75rem;font:inherit;color:var(--text);background:var(--bg);border:2px solid var(--border);border-radius:.5rem}
 input[type=email][aria-invalid=true]{border-color:var(--danger)}
@@ -198,7 +199,7 @@ sync();b.addEventListener('click',function(){document.documentElement.dataset.th
 <div class="choice"><input type="radio" name="a7-src" id="a7-up" aria-describedby="a7-up-h"><label for="a7-up">I'll upload my own (for example a Cloudflare Origin certificate)</label><p class="hint" id="a7-up-h">You add the domain now and upload the certificate and key on the next screen. Until then visitors see a certificate warning.</p></div>
 </div></fieldset><div class="field"><label class="chk"><input type="checkbox" id="a7-test" aria-describedby="a7-test-h"> Use test certificates while I set this up (browsers will warn)</label><p class="hint" id="a7-test-h" style="margin-left:1.75rem">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p></div>
 <div class="actions" style="margin-top:0"><button type="button" aria-describedby="a7-res">Check DNS</button><span class="hint" style="margin:0">Optional. Looks up the name and tests whether it reaches this server.</span></div>
-<div role="status" id="a7-res" class="result" style="margin-top:.75rem"><div class="msg"><p class="mh"><span><span aria-hidden="true">◌</span>&nbsp;Couldn't confirm</span></p><p>shop.example.com points to 198.51.100.20, and ServerDock couldn't confirm it reaches this server. Some routers don't let a server reach its own public address.</p><p>If you know 198.51.100.20 reaches this server, continue.</p><span class="pv">code: reach_unknown</span></div></div>
+<div role="status" id="a7-res" class="result" style="margin-top:.75rem"><div class="msg"><p class="mh"><span><span aria-hidden="true">◌</span>&nbsp;Couldn't confirm</span></p><p>shop.example.com points to 198.51.100.20, and ServerDock couldn't confirm it reaches this server. Some routers don't let a server reach its own public address.</p><p><strong>Next step:</strong> If you know 198.51.100.20 reaches this server, continue.</p><span class="pv">code: reach_unknown</span></div></div>
 <div class="actions"><button type="submit" class="primary">Add domain</button><a class="button" href="#">Cancel</a></div></form>
 </section>
 <section class="state" aria-labelledby="a8"><p class="cap" id="a8">State: <b>Add domain: &quot;I'll upload my own&quot; selected (the test-certificate checkbox is not shown)</b></p>

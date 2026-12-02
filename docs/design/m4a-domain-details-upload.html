@@ -154,6 +154,7 @@ button.danger-button.primary-danger,.danger-confirm{background:var(--bg);color:v
 .intro{max-width:48rem}.intro li{margin:0 0 .25rem}
 
 /* ---- M4a additions ---- */
+.pv{white-space:normal;overflow-wrap:anywhere}
 .tw{position:relative}
 input[type=email]{display:block;width:100%;min-height:var(--target);padding:.5rem .75rem;font:inherit;color:var(--text);background:var(--bg);border:2px solid var(--border);border-radius:.5rem}
 input[type=email][aria-invalid=true]{border-color:var(--danger)}
@@ -191,7 +192,7 @@ sync();b.addEventListener('click',function(){document.documentElement.dataset.th
 <main id="main" tabindex="-1">
 <h1>Domain details: uploaded certificates</h1><div class="intro"><p class="note">Plan 0006 step 12, UI item 2: <code>/services/shop/api/domains/shop.example.com</code>. HTTPS, DNS, What this server serves, Certificate and Remove domain. Every message is the row of <code>internal/domains/copy.go</code> for its code (the "code:" tags show which, mockup only); dates are absolute with their timezone. Try again now appears only when the name is paused. This file: an uploaded certificate expiring at 30, 14 and 3 days and expired; Origin not proxied; wrong certificate; key lost; waiting.</p></div>
 <section class="state" aria-labelledby="h8"><p class="cap" id="h8">State: <b>Uploaded certificate, 45 days left (nothing to say)</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">●</span>&nbsp;Secure</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p10-h" class="block"><h2 id="p10-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">●</span>&nbsp;Secure</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p11-h" class="block"><h2 id="p11-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">●</span>&nbsp;Secure</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">●</span>&nbsp;Secure</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>Example Corp TLS CA</dd>
@@ -199,103 +200,103 @@ sync();b.addEventListener('click',function(){document.documentElement.dataset.th
 </dl>
 
 
-</section><section aria-labelledby="p10-d" class="block"><h2 id="p10-d">DNS</h2><p class="hint">Checked at 2 Dec 2026, 14:00 UTC. A lookup is only made when you press Check again.</p><div class="msg"><p class="mh"><span><span aria-hidden="true">●</span>&nbsp;DNS points here</span></p><p>shop.example.com points to 198.51.100.20, which is this server.</p><p>Nothing. We can't test from inside whether your provider's firewall lets the internet reach ports 80 and 443.</p><span class="pv">code: dns_ok</span></div><div class="actions" style="margin-top:0"><button type="button" aria-describedby="p10-dres">Check again</button></div><div role="status" id="p10-dres"></div></section><section aria-labelledby="p10-s" class="block"><h2 id="p10-s">What this server serves</h2><p>For <code>shop.example.com</code> this server sends the uploaded certificate and passes requests to <strong>api</strong> (live deploy #12).</p></section><section aria-labelledby="p10-c" class="block"><h2 id="p10-c">Certificate</h2><div class="actions" style="margin-top:0"><a class="button" href="#">Replace certificate<span class="sr"> for shop.example.com</span></a><button type="button">Switch shop.example.com to automatic HTTPS</button></div></section><section aria-labelledby="p10-r" class="block danger"><h2 id="p10-r">Remove domain</h2><p>Visitors can no longer reach <strong>api</strong> at shop.example.com. The uploaded certificate and its private key are deleted. </p><button type="button" class="danger-button">Remove shop.example.com</button></section>
+</section><section aria-labelledby="p11-d" class="block"><h2 id="p11-d">DNS</h2><p class="hint">Checked at 2 Dec 2026, 14:00 UTC. A lookup is only made when you press Check again.</p><div class="msg"><p class="mh"><span><span aria-hidden="true">●</span>&nbsp;DNS points here</span></p><p>shop.example.com points to 198.51.100.20, which is this server.</p><p><strong>Next step:</strong> Nothing to do. We can't test from inside whether your provider's firewall lets the internet reach ports 80 and 443.</p><span class="pv">code: dns_ok</span></div><div class="actions" style="margin-top:0"><button type="button" aria-describedby="p11-dres">Check again</button></div><div role="status" id="p11-dres"></div></section><section aria-labelledby="p11-s" class="block"><h2 id="p11-s">What this server serves</h2><p>For <code>shop.example.com</code> this server sends the uploaded certificate and passes requests to <strong>api</strong> (live deploy #12).</p></section><section aria-labelledby="p11-c" class="block"><h2 id="p11-c">Certificate</h2><div class="actions" style="margin-top:0"><a class="button" href="#">Replace certificate<span class="sr"> for shop.example.com</span></a><button type="button">Switch shop.example.com to automatic HTTPS</button></div></section><section aria-labelledby="p11-r" class="block danger"><h2 id="p11-r">Remove domain</h2><p>Visitors can no longer reach <strong>api</strong> at shop.example.com. The uploaded certificate and its private key are deleted. </p><button type="button" class="danger-button">Remove shop.example.com</button></section>
 </section>
 <section class="state" aria-labelledby="h9"><p class="cap" id="h9">State: <b>Expires in 30 days (◇)</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">◇</span>&nbsp;Expires in 30 days</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p11-h" class="block"><h2 id="p11-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">◇</span>&nbsp;Expires in 30 days</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p12-h" class="block"><h2 id="p12-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">◇</span>&nbsp;Expires in 30 days</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">◇</span>&nbsp;Expires in 30 days</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>Example Corp TLS CA</dd>
 <dt>Valid from</dt><dd>1 Jan 2026, 09:12 UTC</dd><dt>Expires</dt><dd>1 Jan 2027, 09:12 UTC</dd><dt>SHA-256</dt><dd><code class="hash">951623a26f8b3388802aa74907be0916ccafb0be58696a01d4c8d7b9876ea44e</code></dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">◇</span>&nbsp;Expires in 30 days</span></p><p>The uploaded certificate expires on 1 Jan 2027, 09:12 UTC. ServerDock can't renew uploaded certificates.</p><p>Create a new certificate (for Origin certificates, in Cloudflare &gt; SSL/TLS &gt; Origin Server) and replace this one.</p><span class="pv">code: byo_expiring</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">◇</span>&nbsp;Expires in 30 days</span></p><p>The uploaded certificate expires on 1 Jan 2027, 09:12 UTC. ServerDock can't renew uploaded certificates.</p><p><strong>Next step:</strong> Create a new certificate (for Origin certificates, in Cloudflare &gt; SSL/TLS &gt; Origin Server) and replace this one.</p><span class="pv">code: byo_expiring</span></div></dd></dl>
 
 
 </section>
 </section>
 <section class="state" aria-labelledby="h10"><p class="cap" id="h10">State: <b>Expires in 14 days (▲, in Needs attention)</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 14 days</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p12-h" class="block"><h2 id="p12-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 14 days</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p13-h" class="block"><h2 id="p13-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 14 days</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 14 days</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>Example Corp TLS CA</dd>
 <dt>Valid from</dt><dd>1 Jan 2026, 09:12 UTC</dd><dt>Expires</dt><dd>16 Dec 2026, 09:12 UTC</dd><dt>SHA-256</dt><dd><code class="hash">951623a26f8b3388802aa74907be0916ccafb0be58696a01d4c8d7b9876ea44e</code></dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 14 days</span></p><p>The uploaded certificate expires on 16 Dec 2026, 09:12 UTC. ServerDock can't renew uploaded certificates.</p><p>Create a new certificate (for Origin certificates, in Cloudflare &gt; SSL/TLS &gt; Origin Server) and replace this one.</p><span class="pv">code: byo_expiring</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 14 days</span></p><p>The uploaded certificate expires on 16 Dec 2026, 09:12 UTC. ServerDock can't renew uploaded certificates.</p><p><strong>Next step:</strong> Create a new certificate (for Origin certificates, in Cloudflare &gt; SSL/TLS &gt; Origin Server) and replace this one.</p><span class="pv">code: byo_expiring</span></div></dd></dl>
 
 
 </section>
 </section>
 <section class="state" aria-labelledby="h11"><p class="cap" id="h11">State: <b>Expires in 3 days (▲, urgent: first in Needs attention)</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 3 days</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p13-h" class="block"><h2 id="p13-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 3 days</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p14-h" class="block"><h2 id="p14-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 3 days</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 3 days</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>Example Corp TLS CA</dd>
 <dt>Valid from</dt><dd>1 Jan 2026, 09:12 UTC</dd><dt>Expires</dt><dd>5 Dec 2026, 09:12 UTC</dd><dt>SHA-256</dt><dd><code class="hash">951623a26f8b3388802aa74907be0916ccafb0be58696a01d4c8d7b9876ea44e</code></dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 3 days</span></p><p>The uploaded certificate expires on 5 Dec 2026, 09:12 UTC. ServerDock can't renew uploaded certificates.</p><p>Create a new certificate (for Origin certificates, in Cloudflare &gt; SSL/TLS &gt; Origin Server) and replace this one.</p><span class="pv">code: byo_expiring</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Expires in 3 days</span></p><p>The uploaded certificate expires on 5 Dec 2026, 09:12 UTC. ServerDock can't renew uploaded certificates.</p><p><strong>Next step:</strong> Create a new certificate (for Origin certificates, in Cloudflare &gt; SSL/TLS &gt; Origin Server) and replace this one.</p><span class="pv">code: byo_expiring</span></div></dd></dl>
 
 
 </section>
 </section>
 <section class="state" aria-labelledby="h12"><p class="cap" id="h12">State: <b>Expired (✕; an expired upload keeps being served)</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">✕</span>&nbsp;Expired</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p14-h" class="block"><h2 id="p14-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">✕</span>&nbsp;Expired</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p15-h" class="block"><h2 id="p15-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">✕</span>&nbsp;Expired</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">✕</span>&nbsp;Expired</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>Example Corp TLS CA</dd>
 <dt>Valid from</dt><dd>1 Jan 2026, 09:12 UTC</dd><dt>Expires</dt><dd>28 Nov 2026, 09:12 UTC</dd><dt>SHA-256</dt><dd><code class="hash">951623a26f8b3388802aa74907be0916ccafb0be58696a01d4c8d7b9876ea44e</code></dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">✕</span>&nbsp;Certificate expired</span></p><p>The uploaded certificate expired on 28 Nov 2026, 09:12 UTC. Browsers, and Cloudflare in Full (strict), reject it.</p><p>Replace it now, or switch to automatic HTTPS.</p><span class="pv">code: byo_expired</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">✕</span>&nbsp;Certificate expired</span></p><p>The uploaded certificate expired on 28 Nov 2026, 09:12 UTC. Browsers, and Cloudflare in Full (strict), reject it.</p><p><strong>Next step:</strong> Replace it now, or switch to automatic HTTPS.</p><span class="pv">code: byo_expired</span></div></dd></dl>
 
 
 </section>
 </section>
 <section class="state" aria-labelledby="h13"><p class="cap" id="h13">State: <b>Cloudflare Origin certificate, the name is not proxied</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Browsers will reject this certificate</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p15-h" class="block"><h2 id="p15-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Browsers will reject this certificate</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p16-h" class="block"><h2 id="p16-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Browsers will reject this certificate</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Browsers will reject this certificate</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>CloudFlare Origin SSL Certificate Authority</dd>
 <dt>Valid from</dt><dd>2 Dec 2026, 09:12 UTC</dd><dt>Expires</dt><dd>2 Dec 2041, 09:12 UTC</dd><dt>SHA-256</dt><dd><code class="hash">951623a26f8b3388802aa74907be0916ccafb0be58696a01d4c8d7b9876ea44e</code></dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Browsers will reject this certificate</span></p><p>This is a Cloudflare Origin certificate, which only Cloudflare trusts, but shop.example.com doesn't go through Cloudflare's proxy.</p><p>In Cloudflare DNS, turn the proxy on (orange cloud) for shop.example.com, or switch to automatic HTTPS.</p><span class="pv">code: byo_origin_not_proxied</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Browsers will reject this certificate</span></p><p>This is a Cloudflare Origin certificate, which only Cloudflare trusts, but shop.example.com doesn't go through Cloudflare's proxy.</p><p><strong>Next step:</strong> In Cloudflare DNS, turn the proxy on (orange cloud) for shop.example.com, or switch to automatic HTTPS.</p><span class="pv">code: byo_origin_not_proxied</span></div></dd></dl>
 
 
 </section>
 </section>
 <section class="state" aria-labelledby="h14"><p class="cap" id="h14">State: <b>Wrong certificate served</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Wrong certificate served</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p16-h" class="block"><h2 id="p16-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Wrong certificate served</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p17-h" class="block"><h2 id="p17-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Wrong certificate served</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Wrong certificate served</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>Example Corp TLS CA</dd>
 <dt>Valid from</dt><dd>1 Jan 2026, 09:12 UTC</dd><dt>Expires</dt><dd>16 Jan 2027, 09:12 UTC</dd><dt>SHA-256</dt><dd><code class="hash">951623a26f8b3388802aa74907be0916ccafb0be58696a01d4c8d7b9876ea44e</code></dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Wrong certificate served</span></p><p>This server sends a certificate for other.example.net when asked for shop.example.com.</p><p>Upload a certificate that covers shop.example.com, or switch to automatic HTTPS.</p><span class="pv">code: served_mismatch</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Wrong certificate served</span></p><p>This server sends a certificate for other.example.net when asked for shop.example.com.</p><p><strong>Next step:</strong> Upload a certificate that covers shop.example.com, or switch to automatic HTTPS.</p><span class="pv">code: served_mismatch</span></div></dd></dl>
 
 
 </section>
 </section>
 <section class="state" aria-labelledby="h15"><p class="cap" id="h15">State: <b>Key lost (after the master key was lost); no certificate until a new upload</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate key lost</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p17-h" class="block"><h2 id="p17-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate key lost</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p18-h" class="block"><h2 id="p18-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate key lost</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate key lost</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 
 <dt>Certificate</dt><dd>None yet</dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Certificate key lost</span></p><p>The private key was deleted with the lost master key. Visitors see a certificate warning, or Cloudflare error 526.</p><p>Upload the certificate and key again, or switch to automatic HTTPS.</p><span class="pv">code: cert_key_lost</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Certificate key lost</span></p><p>The private key was deleted with the lost master key. Visitors see a certificate warning, or Cloudflare error 526.</p><p><strong>Next step:</strong> Upload the certificate and key again, or switch to automatic HTTPS.</p><span class="pv">code: cert_key_lost</span></div></dd></dl>
 
 
 </section><p><a class="primary" href="#">Upload certificate<span class="sr"> for shop.example.com</span></a></p>
 </section>
 <section class="state" aria-labelledby="h15b"><p class="cap" id="h15b">State: <b>Certificate could not be loaded at start</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate couldn't be loaded</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p18-h" class="block"><h2 id="p18-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate couldn't be loaded</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p19-h" class="block"><h2 id="p19-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate couldn't be loaded</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">▲</span>&nbsp;Certificate couldn't be loaded</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 <dt>Issuer</dt><dd>Example Corp TLS CA</dd>
 <dt>Valid from</dt><dd>1 Jan 2026, 09:12 UTC</dd><dt>Expires</dt><dd>16 Jan 2027, 09:12 UTC</dd><dt>SHA-256</dt><dd><code class="hash">951623a26f8b3388802aa74907be0916ccafb0be58696a01d4c8d7b9876ea44e</code></dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Certificate couldn't be loaded</span></p><p>ServerDock couldn't load the stored certificate at start (the key does not match the certificate).</p><p>Upload the certificate again, or switch to automatic HTTPS.</p><span class="pv">code: cert_put_refused</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">▲</span>&nbsp;Certificate couldn't be loaded</span></p><p>ServerDock couldn't load the stored certificate at start (the key does not match the certificate).</p><p><strong>Next step:</strong> Upload the certificate again, or switch to automatic HTTPS.</p><span class="pv">code: cert_put_refused</span></div></dd></dl>
 
 
 </section>
 </section>
 <section class="state" aria-labelledby="h16"><p class="cap" id="h16">State: <b>Waiting for your certificate (nothing uploaded yet)</b></p>
-<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">…</span>&nbsp;Waiting for your certificate</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p19-h" class="block"><h2 id="p19-h">HTTPS</h2>
+<h2 style="margin-top:0">shop.example.com <span style="font-size:1rem;margin-left:.5rem"><span style="font-weight:600"><span><span aria-hidden="true">…</span>&nbsp;Waiting for your certificate</span></span></span></h2><p class="note"><a href="#">Services</a> / shop / <a href="#">api</a> / <a href="#">Domains</a> / shop.example.com</p><section aria-labelledby="p20-h" class="block"><h2 id="p20-h">HTTPS</h2>
 <p style="margin:0 0 .75rem;font-weight:600"><span style="font-weight:600"><span><span aria-hidden="true">…</span>&nbsp;Waiting for your certificate</span></span></p>
 <dl class="kv"><dt>State</dt><dd><span style="font-weight:600"><span><span aria-hidden="true">…</span>&nbsp;Waiting for your certificate</span></span></dd><dt>Source</dt><dd>Uploaded by you</dd>
 
 <dt>Certificate</dt><dd>None yet</dd>
-<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">…</span>&nbsp;Waiting for your certificate</span></p><p>This domain uses an uploaded certificate, and none is uploaded yet. Visitors see a certificate warning, or Cloudflare error 526.</p><p>Upload the certificate and key, or switch to automatic HTTPS.</p><span class="pv">code: byo_waiting</span></div></dd></dl>
+<dt>Last error</dt><dd><div class="msg"><p class="mh"><span><span aria-hidden="true">…</span>&nbsp;Waiting for your certificate</span></p><p>This domain uses an uploaded certificate, and none is uploaded yet. Visitors see a certificate warning, or Cloudflare error 526.</p><p><strong>Next step:</strong> Upload the certificate and key, or switch to automatic HTTPS.</p><span class="pv">code: byo_waiting</span></div></dd></dl>
 
 
 </section><p><a class="primary" href="#">Upload certificate<span class="sr"> for shop.example.com</span></a></p>
