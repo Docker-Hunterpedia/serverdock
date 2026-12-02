@@ -16,8 +16,10 @@ interface Props {
 	widths?: number[];
 	/** The sizes attribute; defaults follow the figure's place. */
 	sizes?: string;
+	/** Show the "Open the full-size image file" link (default true). */
+	fullLink?: boolean;
 }
-const { screen, eager = false, frame = 'plain', path, widths, sizes: sizesProp } = Astro.props;
+const { screen, eager = false, frame = 'plain', path, widths, sizes: sizesProp, fullLink = true } = Astro.props;
 const phone = screen.viewport === 'phone';
 const sizes = sizesProp ?? (phone ? '300px' : '(min-width: 64rem) 50rem, 100vw');
 const pick = (files: typeof screen.dark) => (widths ? files.filter((f) => widths.includes(f.width)) : files);
@@ -56,7 +58,7 @@ const day = screen.capturedAt.slice(0, 10);
 	</div>
 	<figcaption>{screen.shows} Captured <time datetime={day}>{date}</time>. {DEMO_SENTENCE}</figcaption>
 	{
-		!phone && (
+		!phone && fullLink && (
 			<p class="screen-full">
 				<a class="link-strong" href={`${screen.base}${full.name}`}>Open the full-size image file<span class="sr-only">: {screen.shows.replace(/\.$/, '')} (WebP)</span></a>
 			</p>

@@ -1,17 +1,33 @@
 ---
+import { MAIN_NAV } from '../nav';
 import { REPO } from '../config';
+import Logo from './Logo.astro';
 ---
 
 <footer class="site-footer">
 	<div class="site-footer-in">
-		<p>AGPL-3.0. No tracking, no cookies, no third-party scripts. Hosted on Cloudflare Pages.</p>
-		<p>Built with AI agents, led by a human.</p>
-		<nav aria-label="Footer">
+		<div class="footer-brand">
+			<a class="brand" href="/"><Logo />ServerDock</a>
+			<p>A lightweight, self-hosted server manager, built to run on a 1&nbsp;GB VPS.</p>
+		</div>
+		<nav class="footer-col" aria-labelledby="footer-product">
+			<h2 id="footer-product">Product</h2>
+			<ul>
+				{MAIN_NAV.map((i) => <li><a href={i.href}>{i.label}</a></li>)}
+			</ul>
+		</nav>
+		<nav class="footer-col" aria-labelledby="footer-project">
+			<h2 id="footer-project">Project</h2>
 			<ul>
 				<li><a href="/security/">Security</a></li>
 				<li><a href="/contributing/">Contributing</a></li>
+				<li><a href={REPO}>GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
 				<li><a href={`${REPO}/tree/main/site`}>Site source<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
 			</ul>
 		</nav>
+		<div class="footer-base">
+			<p>AGPL-3.0. No tracking, no cookies, no third-party scripts. Hosted on Cloudflare Pages.</p>
+			<p>Built with AI agents, led by a human.</p>
+		</div>
 	</div>
 </footer>

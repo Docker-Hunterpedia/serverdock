@@ -12,7 +12,23 @@ const start = await group(['docs/vision', 'docs/features', 'docs/architecture', 
 const security = await group(['docs/security']);
 const design = await group(['docs/ui']);
 const adrs = (await getCollection('docs')).filter((d) => d.id.startsWith('docs/decisions/')).map((d) => d.id).sort();
-const decisions = await group(adrs);
+const decisions = (await group(adrs)).map((d) => {
+	const m = /^(\d{4}) \u2014 (.+)$/.exec(d.title);
+	return { route: d.route, num: m?.[1] ?? '', title: m?.[2] ?? d.title };
+});
+// One short line per page. The docs' own excerpts begin with draft notes, which do not help someone choosing where to read.
+const about: Record<string, string> = {
+	'/docs/vision/': 'The problem, the promise, who it is for, and what we will not build.',
+	'/docs/features/': 'Every feature, grouped by area, and what we will not build.',
+	'/docs/architecture/': 'How the parts fit together, how deploys work, and the footprint budget.',
+	'/docs/roadmap/': 'The phases and milestones, and the exit check that ends each phase.',
+	'/docs/security/': 'The threat model: what we defend against, and the tests that pin it.',
+	'/docs/ui/': 'The screens and the principles behind them.',
+};
+const line = (d: { route: string; description: string }) => about[d.route] ?? d.description;
+// Names match the docs sidebar, so one link name never has two destinations ("Features" is the /features/ page).
+const LABELS: Record<string, string> = { 'Features': 'Feature list', 'UI': 'UI guide', 'Roadmap': 'Roadmap (full text)', 'Threat model': 'Threat model' };
+const name = (t: string) => { const n = t.replace(/^ServerDock \u2014 /, ''); return LABELS[n] ?? n; };
 const records = [
 	{ path: 'docs/plans/', label: 'Plans', text: 'The written plan behind each piece of work, with its review fixes.' },
 	{ path: 'docs/research/', label: 'Research', text: 'The sources and measurements behind the claims, with dates.' },
@@ -22,38 +38,55 @@ const records = [
 
 <Base title="Docs" description="The ServerDock docs, published from the repository at build time: vision, features, architecture, roadmap, the threat model, the UI guide and every architecture decision." path="/docs/" docs>
 	<DocsNav slot="sidebar" items={[...DOCS_NAV]} current="/docs/" />
-	<h1>Docs</h1>
-	<p>These pages are built from the files in the repository's <code>docs/</code> folder, so they match the repo. Each page links to its source on GitHub.</p>
+	<div class="page-head">
+		<h1>Docs</h1>
+		<p class="lead">These pages are built from the files in the repository's <code>docs/</code> folder, so they match the repo. Each page links to its source on GitHub.</p>
+	</div>
 
-	<h2 id="start-here">Start here</h2>
-	<ul class="doc-list" role="list">
-		{start.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
-	</ul>
+	<div class="hub">
+		<section class="card card--wide" aria-labelledby="start-here">
+			<h2 id="start-here">Start here</h2>
+			<ul class="hub-list hub-list--cols" role="list">
+				{start.map((d) => <li><a href={d.route}>{name(d.title)}</a><p>{line(d)}</p></li>)}
+			</ul>
+		</section>
 
-	<h2 id="security">Security</h2>
-	<ul class="doc-list" role="list">
-		{security.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
-		<li><a href="/security/">Security policy</a><p>How to report a vulnerability, and what is in scope.</p></li>
-	</ul>
+		<section class="card" aria-labelledby="security">
+			<h2 id="security">Security</h2>
+			<ul class="hub-list" role="list">
+				{security.map((d) => <li><a href={d.route}>{name(d.title)}</a><p>{line(d)}</p></li>)}
+				<li><a href="/security/">Security policy</a><p>How to report a vulnerability, and what is in scope.</p></li>
+			</ul>
+		</section>
 
-	<h2 id="design">Design</h2>
-	<ul class="doc-list" role="list">
-		{design.map((d) => <li><a href={d.route}>{d.title}</a><p>{d.description}</p></li>)}
-	</ul>
+		<section class="card" aria-labelledby="design">
+			<h2 id="design">Design</h2>
+			<ul class="hub-list" role="list">
+				{design.map((d) => <li><a href={d.route}>{name(d.title)}</a><p>{line(d)}</p></li>)}
+			</ul>
+		</section>
 
-	<h2 id="decisions">Decisions</h2>
-	<ul class="doc-list" role="list">
-		{decisions.map((d) => <li><a href={d.route}>{d.title}</a></li>)}
-	</ul>
+		<section class="card" aria-labelledby="reference">
+			<h2 id="reference">Reference</h2>
+			<ul class="hub-list" role="list">
+				<li><a href={gh('docs/api/openapi.json')}>REST API (OpenAPI 3.1)<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a><p>The machine-readable description of the REST API, generated from the code.</p></li>
+			</ul>
+		</section>
 
-	<h2 id="reference">Reference</h2>
-	<ul class="doc-list" role="list">
-		<li><a href={gh('docs/api/openapi.json')}>REST API (OpenAPI 3.1)<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a><p>The machine-readable description of the REST API, generated from the code.</p></li>
-	</ul>
+		<section class="card card--wide" aria-labelledby="decisions">
+			<h2 id="decisions">Decisions</h2>
+			<p class="card-lead">Every architecture decision, in the order it was made.</p>
+			<ol class="adr-list" role="list">
+				{decisions.map((d) => <li><a href={d.route}><span class="adr-n">{d.num}</span><span>{d.title}</span></a></li>)}
+			</ol>
+		</section>
 
-	<h2 id="records">Engineering records</h2>
-	<p>These are not published as pages. They are on GitHub.</p>
-	<ul class="doc-list" role="list">
-		{records.map((r) => <li><a href={gh(r.path)}>{r.label}<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a><p>{r.text}</p></li>)}
-	</ul>
+		<section class="card card--wide" aria-labelledby="records">
+			<h2 id="records">Engineering records</h2>
+			<p class="card-lead">These are not published as pages. They are on GitHub.</p>
+			<ul class="hub-list hub-list--cols" role="list">
+				{records.map((r) => <li><a href={gh(r.path)}>{r.label}<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a><p>{r.text}</p></li>)}
+			</ul>
+		</section>
+	</div>
 </Base>

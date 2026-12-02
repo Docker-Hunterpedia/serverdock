@@ -1,86 +1,107 @@
 ---
 import Base from '../layouts/Base.astro';
 import FeatureCard from '../components/FeatureCard.astro';
-import PreviewBadge from '../components/PreviewBadge.astro';
 import Screen from '../components/Screen.astro';
 import StatBand from '../components/StatBand.astro';
-import WireframeFigure from '../components/WireframeFigure.astro';
+import RoadCards from '../components/RoadCards.astro';
 import { IDLE_RAM_MB, REPO } from '../config';
 import { leadingInteger, rowA } from '../lib/benchmarks';
 import { getScreen } from '../lib/screens';
 import { STATUS } from '../lib/status';
+import stages from '../data/stages.json' with { type: 'json' };
 
 const hero = getScreen('deploy-live');
-const services = getScreen('services');
 const gh = (path: string) => `${REPO}/blob/main/${path}`;
 const early = STATUS.milestones.find((m) => m.id === STATUS.early_usable)!;
 const crashPoints = leadingInteger(rowA('crash-points').value);
 ---
 
 <Base title="Home" description="ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. Pre-release: there is no install script yet." path="/">
-	<section class="hero">
-		<p class="pill-status"><span class="dot-amber" aria-hidden="true"></span>Pre-release · {STATUS.phase} · not ready for production yet</p>
-		<h1><span class="h1-line">Ship apps to your own server.</span> <span class="h1-line h1-accent">Keep the server for the apps.</span></h1>
-		<p class="lead">A self-hosted server manager that idles at about {IDLE_RAM_MB}&nbsp;MB in our CI benchmark, built to run on a 1&nbsp;GB VPS next to what you run. Open source, AGPL-3.0.</p>
-		<div class="cta">
-			<a class="btn btn-primary" href="/docs/">Read the docs</a>
-			<a class="btn btn-secondary" href="/benchmarks/">See the benchmarks</a>
-		</div>
-	</section>
+	<div class="home">
+		<section class="hero">
+			<div class="hero-copy">
+				<p class="pill-status"><span class="dot-amber" aria-hidden="true"></span>Pre-release: not ready for production yet</p>
+				<h1><span class="h1-line">Your servers.</span> <span class="h1-line h1-accent">Under control.</span></h1>
+				<p class="lead">Deploy and manage your apps on the server you already own. ServerDock idles at about {IDLE_RAM_MB}&nbsp;MB in our CI benchmark and is built to run on a 1&nbsp;GB VPS next to your apps.</p>
+				<div class="cta">
+					<a class="btn btn-primary" href={REPO}>Explore on GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>
+					<a class="btn btn-secondary" href="/docs/">Read the docs</a>
+				</div>
+				<dl class="hero-facts">
+					<div><dt>License</dt><dd>AGPL-3.0</dd></div>
+					<div><dt>Idle RAM in CI</dt><dd>{IDLE_RAM_MB}&nbsp;MB</dd></div>
+					<div><dt>Built for</dt><dd>a 1&nbsp;GB VPS</dd></div>
+				</dl>
+			</div>
+			<div class="hero-fig">
+				<Screen screen={hero} eager frame="window" path="serverdock / demo / api / deploy #7" sizes="(min-width: 64rem) 38rem, 100vw" fullLink={false} />
+			</div>
+		</section>
 
-	<div class="hero-fig">
-		<Screen screen={hero} eager frame="window" path="serverdock / demo / api / deploy #7" sizes="(min-width: 50rem) 50rem, 100vw" />
+		<section class="section" aria-labelledby="small-box">
+			<header class="section-head">
+				<h2 id="small-box">More room for your apps.</h2>
+				<p class="section-lead">A server manager should not need a server of its own. These figures come from our own tests, and each one has a source.</p>
+			</header>
+			<StatBand />
+		</section>
+
+		<section class="section" aria-labelledby="details">
+			<header class="section-head">
+				<h2 id="details">Built for the moments that usually go wrong.</h2>
+				<p class="section-lead">Everything here works today, and each card links to its source.</p>
+			</header>
+			<ul class="features" role="list">
+				<FeatureCard icon="deploy" title="Blue-green deploys" subject="blue-green deploys: zero-downtime recording" href={gh('docs/research/05-phase0-measurements.md#zero-downtime-recording-plan-0004-exit-evidence')} external>Traffic moves to the new version only after its health check passes. A failing new version never takes traffic.</FeatureCard>
+				<FeatureCard icon="rollback" title="Automatic rollback" subject="automatic rollback: threat model, M3a" href="/docs/security/#m3a-surface-as-built-with-the-tests-that-pin-it">If the health check fails, the old version keeps serving and the deploy rolls back on its own. You can also roll back to an earlier deploy in one click.</FeatureCard>
+				<FeatureCard icon="crash" title="Survives a crash" subject="crash recovery: outage measurements" href={gh('docs/research/05-phase0-measurements.md#m3a-outage-while-serverdock-is-killed-and-restarted-qm3a-9')} external>In our tests, ServerDock is killed at {crashPoints} stages of blue-green and stop-first deploys, and it comes back to a correct state: finished, rolled back or cleaned up.</FeatureCard>
+				<FeatureCard icon="safe" title="Safe by default" subject="safe operations: threat model" href="/docs/security/">Typed Docker API calls, never shell strings. 2FA for dangerous actions, an audit log, and secrets kept out of logs.</FeatureCard>
+				<FeatureCard icon="status" title="Honest status" subject="honest state: project rules" href={gh('CLAUDE.md')} external>The UI says unknown when it doesn't know, and never reports success before the work is done.</FeatureCard>
+				<FeatureCard icon="anywhere" title="Works anywhere you are" subject="keyboard and zoom support: checklist" href={gh('docs/accessibility/m3a-screen-reader-checklist.md')} external>Works on a phone, at 200% zoom, with forced colours and with a keyboard only.</FeatureCard>
+			</ul>
+		</section>
+
+		<section class="section hood" aria-labelledby="hood">
+			<div class="hood-copy">
+				<h2 id="hood">Simple architecture.</h2>
+				<p class="section-lead">A small, dependable part of your infrastructure, not another stack to look after.</p>
+				<ul class="checks" role="list">
+					<li>One Go binary with the web UI built in</li>
+					<li>SQLite storage, with no Redis or Postgres to run</li>
+					<li>Built to run on a 1&nbsp;GB VPS</li>
+					<li>Open source under AGPL-3.0</li>
+				</ul>
+				<a class="link-strong" href="/docs/architecture/">Read the architecture</a>
+			</div>
+			<figure class="term" aria-labelledby="term-cap">
+				<figcaption id="term-cap">What a blue-green deploy does, in order</figcaption>
+				<ol class="term-body" role="list">
+					{stages.map((s) => <li>{s.label}</li>)}
+				</ol>
+				<p class="term-note">Traffic switches only after the health check passes.</p>
+			</figure>
+		</section>
+
+		<section class="section" aria-labelledby="shipping">
+			<header class="section-head">
+				<h2 id="shipping">Shipping carefully.</h2>
+				<p class="section-lead">The roadmap and the evidence are public. The first usable release comes with milestone {early.id}: {early.title}.</p>
+			</header>
+			<RoadCards />
+			<a class="link-strong" href="/roadmap/">See the full roadmap</a>
+		</section>
+
+		<section class="section">
+			<div class="prerelease-band">
+				<div class="text">
+					<h2 id="not-ready">Not ready for your production server yet.</h2>
+					<p>There is no install script yet. The first usable release comes with milestone {early.id}: {early.title}. Follow along on GitHub until then.</p>
+				</div>
+				<div class="band-links">
+					<a class="btn btn-primary" href={REPO}>Follow on GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>
+					<a class="link-strong" href="/contributing/">Build from source (contributors only)</a>
+				</div>
+			</div>
+		</section>
 	</div>
-
-	<section class="section" aria-label="Measured figures">
-		<StatBand />
-	</section>
-
-	<section class="section">
-		<h2 id="small-box">Built for the small box.</h2>
-		<p class="section-lead">Everything in this section works today. Planned work is marked as planned.</p>
-		<ul class="features" role="list">
-			<FeatureCard icon="deploy" title="Blue-green deploys" subject="blue-green deploys: zero-downtime recording" href={gh('docs/research/05-phase0-measurements.md#zero-downtime-recording-plan-0004-exit-evidence')} external>Traffic moves to the new version only after its health check passes. A failing new version never takes traffic.</FeatureCard>
-			<FeatureCard icon="rollback" title="Automatic rollback" subject="automatic rollback: threat model, M3a" href="/docs/security/#m3a-surface-as-built-with-the-tests-that-pin-it">If the health check fails, the old version keeps serving and the deploy rolls back on its own. You can also roll back to an earlier deploy in one click.</FeatureCard>
-			<FeatureCard icon="crash" title="Survives a crash" subject="crash recovery: outage measurements" href={gh('docs/research/05-phase0-measurements.md#m3a-outage-while-serverdock-is-killed-and-restarted-qm3a-9')} external>In our tests, ServerDock is killed at {crashPoints} stages of blue-green and stop-first deploys, and it comes back to a correct state: finished, rolled back or cleaned up.</FeatureCard>
-			<FeatureCard icon="safe" title="Safe by default" subject="safe operations: threat model" href="/docs/security/">Typed Docker API calls, never shell strings. 2FA for dangerous actions, an audit log, and secrets kept out of logs.</FeatureCard>
-			<FeatureCard icon="status" title="Honest status" subject="honest state: project rules" href={gh('CLAUDE.md')} external>The UI says unknown when it doesn't know, and never reports success before the work is done.</FeatureCard>
-			<FeatureCard icon="anywhere" title="Works anywhere you are" subject="keyboard and zoom support: checklist" href={gh('docs/accessibility/m3a-screen-reader-checklist.md')} external>Works on a phone, at 200% zoom, with forced colours and with a keyboard only.</FeatureCard>
-		</ul>
-	</section>
-
-	<section class="section split">
-		<div>
-			<h2 id="one-screen">One screen for every service.</h2>
-			<p>Deploy from an image and watch each stage live. Every service shows its true state, including unknown.</p>
-			<a class="link-strong" href="/features/">All features →</a>
-		</div>
-		<Screen screen={services} widths={[800]} sizes="(min-width: 64rem) 34rem, 100vw" />
-	</section>
-
-	<section class="section">
-		<PreviewBadge />
-		<h2 id="going">Where it's going.</h2>
-		<p class="section-lead">These are the approved wireframes for the finished product: layout and flows, drawn in grey before the visual design. Each one says which phase brings it. <strong>Names and numbers in them are placeholders, not measurements.</strong> What works today is shown above.</p>
-		<div class="wireframes">
-			<WireframeFigure id="overview" wide />
-			<WireframeFigure id="deploy-failed" />
-			<WireframeFigure id="servers" />
-		</div>
-		<p><a class="link-strong" href="/roadmap/">The full roadmap →</a></p>
-	</section>
-
-	<section class="section">
-		<div class="prerelease-band">
-			<div class="text">
-				<p class="label">Pre-release</p>
-				<h2 id="not-ready">Not ready for your production server yet.</h2>
-				<p>There is no install script yet. The first usable release comes with milestone {early.id}: {early.title}.</p>
-			</div>
-			<div class="band-links">
-				<a class="btn btn-secondary" href="/roadmap/#status">See the roadmap</a>
-				<a class="link-strong" href="/contributing/">Build from source (contributors only)</a>
-			</div>
-		</div>
-	</section>
 </Base>

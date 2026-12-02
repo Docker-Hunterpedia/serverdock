@@ -11,11 +11,13 @@ const date = doc.changed
 	: null;
 ---
 
+<div class={noHeading ? 'doc-head' : 'page-head doc-head'}>
 {!noHeading && <Fragment set:html={doc.h1Html} />}
 <ul class="doc-meta">
 	<li>Source: <a class="source" href={doc.sourceUrl}>{doc.repoPath}<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
 	{doc.changed && <li>Last changed <time datetime={doc.changed}>{date}</time></li>}
 	<li><a class="edit" href={doc.editUrl}>Edit {doc.title} on GitHub</a></li>
 </ul>
+</div>
 {toc.length > 0 && <Toc items={toc} />}
 <div class="doc"><Fragment set:html={doc.bodyHtml} /></div>

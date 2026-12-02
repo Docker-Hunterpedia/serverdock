@@ -7,7 +7,13 @@ import { expect, test } from './fixtures';
 // Extra per-page specs run on desktop and phone only (plan 0014, footprint rule 3); axe and structure.spec.ts
 // already run Home and Features in every project.
 const EXTRA = ['desktop', 'phone', 'phone-320'];
-const wireframes = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/wireframes.json'), 'utf8')) as Record<string, { alt: string; phase_label: string }>;
+const status = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/status.json'), 'utf8')) as { early_usable: string; milestones: { id: string; title: string; state: string }[] };
+const stages = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/stages.json'), 'utf8')) as { label: string }[];
+const early = status.milestones.find((m) => m.id === status.early_usable)!;
+const notDone = status.milestones.filter((m) => m.state !== 'done');
+// Next = every open milestone up to and including the early usable one; Later = the rest.
+const nextCut = notDone.findIndex((m) => m.id === status.early_usable) + 1;
+const H2 = ['More room for your apps.', 'Built for the moments that usually go wrong.', 'Simple architecture.', 'Shipping carefully.', 'Not ready for your production server yet.'];
 const nbsp = ' ';
 const CARDS = [
 	['Blue-green deploys', 'Traffic moves to the new version only after its health check passes. A failing new version never takes traffic.'],
@@ -34,22 +40,33 @@ test.describe('Home', () => {
 		expect(h.size, 'the h1 stays larger than body text').toBeGreaterThanOrEqual(28);
 	});
 
-	test('the pill, h1, lead and CTAs come before the hero image; then the band, then the section headings in order', async ({ page }) => {
+	test('hero order: pill, h1, lead and CTAs, then the hero image in the DOM; then the band, the five section headings and the footer from top to bottom', async ({ page }) => {
 		await page.goto('/');
-		const tops = await page.evaluate(() => {
+		// The hero is two columns on wide screens, so the image can sit above the CTAs on the page: the reading order is the DOM order.
+		const dom = await page.evaluate(() => {
+			const els = ['.pill-status', 'h1', '.lead', '.cta', '.hero-fig img'].map((s) => document.querySelector(s)!);
+			return els.slice(1).map((e, i) => !!(els[i].compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING));
+		});
+		expect(dom, 'pill, h1, lead, cta, hero image follow each other in the DOM').toEqual([true, true, true, true]);
+		// From the band onward the page is one column of sections, so the vertical order holds.
+		const tops = await page.evaluate((H) => {
 			const y = (s: string) => document.querySelector(s)!.getBoundingClientRect().top;
 			const h2 = (t: string) => [...document.querySelectorAll('h2')].find((h) => h.textContent === t)!.getBoundingClientRect().top;
-			return [y('.pill-status'), y('h1'), y('.lead'), y('.cta'), y('.hero-fig img'), y('.band'), h2('Built for the small box.'), h2('One screen for every service.'), h2("Where it's going."), h2('Not ready for your production server yet.'), y('footer')];
-		});
+			// The band sits inside the first section, under its heading.
+			return [Math.max(y('.cta'), y('.hero-fig img')), h2(H[0]), y('.band'), ...H.slice(1).map(h2), y('footer')];
+		}, H2);
+		expect(tops).toHaveLength(1 + H2.length + 1 + 1);
 		for (let i = 1; i < tops.length; i++) expect(tops[i], `block ${i} comes after block ${i - 1}`).toBeGreaterThan(tops[i - 1]);
 	});
 
 	test('the lead names the idle RAM from the data and does not say "fits"', async ({ page }) => {
 		await page.goto('/');
-		await expect(page.locator('.lead')).toContainText(`idles at about ${IDLE_RAM_MB}${nbsp}MB in our CI benchmark, built to run on a 1${nbsp}GB VPS`);
+		await expect(page.locator('.lead')).toContainText(`idles at about ${IDLE_RAM_MB}${nbsp}MB in our CI benchmark and is built to run on a 1${nbsp}GB VPS next to your apps`);
 		expect(await page.locator('main').innerText()).not.toMatch(/\bfits on a 1/);
-		await expect(page.locator('.pill-status')).toHaveText('Pre-release · Phase 1 · not ready for production yet');
-		await expect(page.locator('.cta a')).toHaveText(['Read the docs', 'See the benchmarks']);
+		await expect(page.locator('.pill-status')).toHaveText('Pre-release: not ready for production yet');
+		await expect(page.locator('.cta a')).toHaveText(['Explore on GitHub (on GitHub)', 'Read the docs']);
+		// The facts under the CTAs repeat the same figure: all derived from the one source.
+		await expect(page.locator('.hero-facts')).toContainText(`${IDLE_RAM_MB}${nbsp}MB`);
 	});
 
 	test('the number band: a list of four, figure first, each equal to its derived value', async ({ page }) => {
@@ -85,7 +102,7 @@ test.describe('Home', () => {
 		const names = await list.locator('a.evidence').evaluateAll((as) => as.map((a) => a.textContent!.replace(/\s+/g, ' ').trim()));
 		expect(new Set(names).size).toBe(6);
 		for (const n of names) expect(n).toMatch(/^Evidence for .+: .+/);
-		await expect(page.locator('.section-lead').first()).toHaveText('Everything in this section works today. Planned work is marked as planned.');
+		await expect(page.locator('section[aria-labelledby="details"] .section-lead')).toHaveText('Everything here works today, and each card links to its source.');
 	});
 
 	test('the Evidence arrow sits right after the last word, wrapped or not, and the link stays 44 px', async ({ page }) => {
@@ -118,54 +135,68 @@ test.describe('Home', () => {
 		}
 	});
 
-	test('three wireframes: Not built yet in the caption, a phase label, lazy, honest alt, a full-size link, no Demo data, at least 14 px labels', async ({ page }) => {
+	test('the roadmap cards match status.json: Done = done milestones, Next = open ones up to the early usable version, Later = the rest', async ({ page }) => {
 		await page.goto('/');
-		const figs = page.locator('figure.wireframe');
-		await expect(figs).toHaveCount(3);
-		const labels = Object.values(wireframes).map((w) => w.phase_label);
-		const alts = Object.values(wireframes).map((w) => w.alt);
-		for (const l of labels) await expect(page.locator('figure.wireframe', { hasText: l })).toHaveCount(1);
-		for (const f of await figs.all()) {
-			await expect(f.locator('figcaption')).toContainText('Not built yet');
-			await expect(f.locator('figcaption')).not.toContainText('Demo data');
-			await expect(f.locator('img')).toHaveAttribute('loading', 'lazy');
-			expect(alts).toContain(await f.locator('img').getAttribute('alt'));
-			expect(await f.locator('img').getAttribute('alt')).toMatch(/^Design preview of/);
-			expect(await f.locator('img').getAttribute('alt')).toMatch(/placeholder data/);
-			await expect(f.locator('figcaption strong')).toHaveText(/\.$/);
-			const full = f.locator('.screen-full a');
-			await expect(full).toHaveCount(1);
-			expect(await full.getAttribute('href')).toMatch(/^\/wireframes\/[a-z-]+-(1080|1440)\.webp$/);
-			expect((await full.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-			expect(await f.locator('.phase').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+		const cards = page.locator('ol.road > li');
+		await expect(cards).toHaveCount(3);
+		const want = [
+			['Done', status.milestones.filter((m) => m.state === 'done')],
+			['Next', notDone.slice(0, nextCut)],
+			['Later', notDone.slice(nextCut)],
+		] as const;
+		for (let i = 0; i < want.length; i++) {
+			const [title, items] = want[i];
+			await expect(cards.nth(i).locator('h3')).toContainText(title);
+			await expect(cards.nth(i).locator('h3 .road-count')).toHaveText(String(items.length));
+			await expect(cards.nth(i).locator('h3 .road-count')).toHaveAttribute('aria-hidden', 'true');
+			await expect(cards.nth(i).locator('h3 .sr-only')).toHaveText(`, ${items.length} ${items.length === 1 ? 'milestone' : 'milestones'}`);
+			const got = await cards.nth(i).locator('ol.milestones > li').evaluateAll((lis) => lis.map((l) => l.textContent!.replace(/\s+/g, ' ').trim()));
+			expect(got, title).toEqual(items.map((m) => `${m.id} ${m.title}${m.id === status.early_usable ? ' (the early usable version)' : ''}`));
+			expect(await cards.nth(i).locator('ol.milestones li b').allTextContents()).toEqual(items.map((m) => m.id));
 		}
-		await page.$$eval('main img', (is) => is.forEach((i) => ((i as HTMLImageElement).loading = 'eager')));
-		await page.waitForLoadState('load');
-		await expect.poll(() => page.$$eval('figure.wireframe img', (is) => is.filter((i) => !(i as HTMLImageElement).complete || (i as HTMLImageElement).naturalWidth === 0).length), 'every wireframe image decodes').toBe(0);
-		expect(await page.locator('figure.screen figure.wireframe, figure.wireframe figure.screen, figure.wireframe img[src*="/screens/"]').count()).toBe(0);
-		const badge = page.locator('.preview-badge');
-		await expect(badge).toHaveText('Design preview · the target product, not built yet');
-		expect(await badge.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
-		const before = await page.evaluate(() => document.querySelector('.preview-badge')!.compareDocumentPosition([...document.querySelectorAll('h2')].find((h) => h.textContent === "Where it's going.")!) & Node.DOCUMENT_POSITION_FOLLOWING);
-		expect(before).toBeTruthy();
-		await expect(page.locator('main')).toContainText('Names and numbers in them are placeholders, not measurements.');
-		await expect(page.locator('a.link-strong[href="/roadmap/"]')).toHaveText('The full roadmap →');
+		expect(want[0][1].length + want[1][1].length + want[2][1].length, 'every milestone is on exactly one card').toBe(status.milestones.length);
+		await expect(page.locator('a.link-strong[href="/roadmap/"]')).toHaveText('See the full roadmap');
+		await expect(page.locator('section[aria-labelledby="shipping"] .section-lead')).toContainText(`milestone ${early.id}: ${early.title}`);
 	});
 
-	test('the pre-release band is built from status.json and links to the roadmap and contributing', async ({ page }) => {
+	test('the architecture figure lists the stage labels from stages.json in order', async ({ page }) => {
 		await page.goto('/');
-		await expect(page.locator('.prerelease-band h2')).toHaveText('Not ready for your production server yet.');
-		await expect(page.locator('.prerelease-band .text > p').last()).toHaveText('There is no install script yet. The first usable release comes with milestone M7a: Install, lifecycle, signed releases.');
-		await expect(page.locator('.prerelease-band a[href="/roadmap/#status"]')).toHaveText('See the roadmap');
-		await expect(page.locator('.prerelease-band a[href="/contributing/"]')).toHaveText('Build from source (contributors only)');
+		await expect(page.locator('figure.term ol li')).toHaveText(stages.map((s) => s.label));
+		await expect(page.locator('figure.term')).toHaveAccessibleName('What a blue-green deploy does, in order');
 	});
 
-	test('the old pieces are gone, and the Home claims are carried by cards and captions', async ({ page }) => {
+	test('the hero figure has no full-size link; every other Screen figure keeps its link', async ({ page }) => {
 		await page.goto('/');
-		for (const sel of ['.chips', '.meter', '.stages', '.callout']) expect(await page.locator(sel).count(), sel).toBe(0);
+		await expect(page.locator('.hero-fig figure.screen')).toHaveCount(1);
+		await expect(page.locator('.hero-fig .screen-full')).toHaveCount(0);
+		await expect(page.locator('.hero-fig a')).toHaveCount(0);
+		// A Screen without fullLink={false} still offers the full-size file (Features has six).
+		await page.goto('/features/');
+		const figs = page.locator('figure.screen:not(.screen--phone)');
+		const n = await figs.count();
+		expect(n).toBeGreaterThan(0);
+		await expect(page.locator('figure.screen:not(.screen--phone) .screen-full a')).toHaveCount(n);
+	});
+
+	test('the pre-release band names the early-usable milestone from status.json and links to GitHub and contributing', async ({ page }) => {
+		await page.goto('/');
+		const band = page.locator('.prerelease-band');
+		await expect(band.locator('h2')).toHaveText('Not ready for your production server yet.');
+		await expect(band.locator('.text > p')).toHaveText(`There is no install script yet. The first usable release comes with milestone ${early.id}: ${early.title}. Follow along on GitHub until then.`);
+		const gh = band.locator('a.btn-primary');
+		await expect(gh).toHaveAccessibleName('Follow on GitHub (on GitHub)');
+		expect(await gh.getAttribute('href')).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+$/);
+		await expect(band.locator('a[href="/contributing/"]')).toHaveText('Build from source (contributors only)');
+	});
+
+	test('the old pieces are gone, and the hero caption says the screenshot is demo data', async ({ page }) => {
+		await page.goto('/');
+		for (const sel of ['.chips', '.meter', '.stages', '.callout', 'figure.wireframe', '.preview-badge']) expect(await page.locator(sel).count(), sel).toBe(0);
 		await expect(page.locator('figure.screen').first().locator('figcaption')).toContainText('Demo data: the states are staged with seeded rows and mocked API responses.');
-		await expect(page.locator('main')).toContainText('Every service shows its true state, including unknown');
-		expect(await page.locator('main').innerText()).not.toContain('what to do next');
+		const text = await page.locator('main').innerText();
+		expect(text).not.toContain('what to do next');
+		expect(text).not.toContain('One screen for every service');
+		expect(text).not.toContain('Design preview');
 	});
 
 	test('layout at every width: band, cards, CTAs and no overflow', async ({ page, viewport }) => {
@@ -184,23 +215,16 @@ test.describe('Home', () => {
 		expect(m.over).toBe(0);
 	});
 
-	test('exactly one eager image on Home, no style attributes, and the lazy images are far enough down at 320 px', async ({ page }, info) => {
+	test('exactly one eager image on Home (the hero), no style attributes, and no light file is fetched', async ({ page }) => {
+		const seen: string[] = [];
+		page.on('request', (r) => { if (/\/(screens|wireframes)\//.test(r.url())) seen.push(new URL(r.url()).pathname); });
 		await page.goto('/');
-		const eager = await page.$$eval('main img', (is) => is.filter((i) => i.getAttribute('loading') !== 'lazy').length);
-		expect(eager).toBe(1);
+		await page.waitForLoadState('load');
+		const imgs = await page.$$eval('main img', (is) => is.map((i) => ({ eager: i.getAttribute('loading') !== 'lazy', hero: !!i.closest('.hero-fig'), priority: i.getAttribute('fetchpriority') })));
+		expect(imgs.filter((i) => i.eager)).toEqual([{ eager: true, hero: true, priority: 'high' }]);
+		expect(imgs.filter((i) => !i.eager && !i.hero), 'any other image is lazy').toEqual([]);
 		expect(await page.locator('[style]').count()).toBe(0);
-		await expect(page.locator('figure.screen').nth(1).locator('img')).toHaveAttribute('srcset', /services-dark-800\.webp 800w$/);
-		if (info.project.name === 'phone-320') {
-			const seen: string[] = [];
-			page.on('request', (r) => { if (/\/(screens|wireframes)\//.test(r.url())) seen.push(new URL(r.url()).pathname); });
-			await page.goto('/');
-			await page.waitForLoadState('load');
-			await page.waitForTimeout(300);
-			const below = await page.$$eval('main img[loading="lazy"]', (is) => is.map((i) => i.getBoundingClientRect().top + window.scrollY - window.innerHeight));
-			// Chromium loads a lazy image within about 3,000 px of the viewport; the budget is by attributes (gate 11).
-			expect(seen.filter((u) => /-light-|services-dark-1600/.test(u)), 'no light file and no 1600 w services file is fetched (the hero is eager and may pick 1600 w)').toEqual([]);
-			expect(below.some((b) => b > 3000), 'the last lazy images are beyond the lazy-load distance').toBe(true);
-		}
+		expect(seen.filter((u) => /-light-/.test(u)), 'the light capture is for print only').toEqual([]);
 	});
 });
 
@@ -255,7 +279,7 @@ test.describe('Features', () => {
 		await expect(page.locator('main')).toContainText('Traffic switches only after the new version passes its health check');
 		const stagesBeforeImage = await page.evaluate(() => {
 			const s = document.querySelector('.stages')!.getBoundingClientRect();
-			const row = document.querySelector('.stages')!.closest('.row-split')!;
+			const row = document.querySelector('.stages')!.closest('.feature-row')!;
 			const img = row.querySelector('img')!.getBoundingClientRect();
 			return img.left > s.left + 1 ? s.right <= img.left + 1 : s.bottom <= img.top + 1;
 		});
@@ -267,8 +291,8 @@ test.describe('Features', () => {
 		await expect(page.getByRole('heading', { name: 'Built with AI, led by a human' })).toBeVisible();
 		await expect(page.locator('ol.pipeline li')).toHaveCount(8);
 		await expect(page.locator('.gh-links a')).toHaveCount(2);
-		await expect(page.locator('#next-title ~ ol li').first()).toContainText('M3b');
-		await expect(page.locator('#next-title ~ p a[href="/roadmap/#status"]')).toHaveCount(1);
+		await expect(page.locator('section[aria-labelledby="next-title"] ol.milestones li').first()).toContainText('M3b');
+		await expect(page.locator('section[aria-labelledby="next-title"] a.link-strong[href="/roadmap/#status"]')).toHaveCount(1);
 	});
 });
 
@@ -280,23 +304,22 @@ test('Home and Features have no style attributes in their HTML', ({}, info) => {
 	}
 });
 
-test('forced colours on Home: frames, band items, cards and buttons keep borders, dots are border-drawn, focus is an outline', async ({ page }, info) => {
+test('forced colours on Home: frames, band items, cards, roadmap cards, the stage figure and buttons keep borders, dots are border-drawn, focus is an outline', async ({ page }, info) => {
 	test.skip(info.project.name !== 'forced-colors', 'forced-colors project only');
 	await page.goto('/');
 	const m = await page.evaluate(() => {
 		const border = (sel: string) => { const s = getComputedStyle(document.querySelector(sel)!); return ['Top', 'Right', 'Bottom', 'Left'].some((d) => parseFloat((s as unknown as Record<string, string>)[`border${d}Width`]) > 0 && (s as unknown as Record<string, string>)[`border${d}Style`] !== 'none'); };
 		const dot = (sel: string) => parseFloat(getComputedStyle(document.querySelector(sel)!).borderTopWidth);
 		return {
-			band: border('.band > li'), card: border('.features > li'), wire: border('figure.wireframe'), wireStyle: getComputedStyle(document.querySelector('figure.wireframe')!).borderTopStyle,
-			frame: border('.frame'), primary: border('.btn-primary'), secondary: border('.btn-secondary'), band2: border('.prerelease-band'),
+			band: border('.band > li'), card: border('.features > li'), road: border('.road-card'), term: border('figure.term'), frame: border('.frame'), primary: border('.btn-primary'), secondary: border('.btn-secondary'), band2: border('.prerelease-band'),
 			pillDot: dot('.pill-status .dot-amber'), headerDot: dot('.prerelease .dot-amber'),
 		};
 	});
-	expect(m).toMatchObject({ band: true, card: true, wire: true, wireStyle: 'dashed', frame: true, primary: true, secondary: true, band2: true });
+	expect(m).toMatchObject({ band: true, card: true, road: true, term: true, frame: true, primary: true, secondary: true, band2: true });
 	expect(m.pillDot).toBeGreaterThan(0);
 	expect(m.headerDot).toBeGreaterThan(0);
-	await page.locator('.btn-primary').focus();
-	const f = await page.locator('.btn-primary').evaluate((el) => { const s = getComputedStyle(el); return { style: s.outlineStyle, width: parseFloat(s.outlineWidth), shadow: s.boxShadow }; });
+	await page.locator('.btn-primary').first().focus();
+	const f = await page.locator('.btn-primary').first().evaluate((el) => { const s = getComputedStyle(el); return { style: s.outlineStyle, width: parseFloat(s.outlineWidth), shadow: s.boxShadow }; });
 	expect(f.style).not.toBe('none');
 	expect(f.width).toBeGreaterThanOrEqual(2);
 	expect(f.shadow, 'the focus ring is an outline, never a box-shadow').toBe('none');
