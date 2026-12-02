@@ -1,6 +1,6 @@
 # Plan 0006 — Phase 1 M4a: domains and automatic HTTPS
 
-**Status:** **APPROVED (2026-12-02). Step 1 gate passed; the steps 10 and 11 review fixes are in [Revision 10, review fixes](#revision-10-review-fixes); ADR 0004 addendum B accepted. Steps 10 (panel domain) and 11 (Pebble integration suite) are implemented in [Revision 10](#revision-10-steps-10-and-11-implemented) (CI results and reviews pending; step 12, the first UI step, is next). Steps 8 and 9 are implemented in [Revision 9](#revision-9-steps-8-and-9-implemented) (CI results and reviews pending; step 10 is next). Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
+**Status:** **APPROVED (2026-12-02). Steps 12 and 13 (the UI) are implemented in [Revision 11](#revision-11-steps-12-and-13-implemented) (CI results and reviews pending; step 14 is next). Step 1 gate passed; the steps 10 and 11 review fixes are in [Revision 10, review fixes](#revision-10-review-fixes); ADR 0004 addendum B accepted. Steps 10 (panel domain) and 11 (Pebble integration suite) are implemented in [Revision 10](#revision-10-steps-10-and-11-implemented) (CI results and reviews pending; step 12, the first UI step, is next). Steps 8 and 9 are implemented in [Revision 9](#revision-9-steps-8-and-9-implemented) (CI results and reviews pending; step 10 is next). Steps 6 and 7 are implemented in [Revision 8](#revision-8-steps-6-and-7-implemented) (CI results and reviews pending; the Let's Encrypt paused-identifier fixture is synthetic and release stays blocked until step 14 records a real one). Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); the steps 4 and 5 review fixes are in [Revision 7, review fixes](#revision-7-review-fixes); steps 4 and 5 are approved.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
 
 **Author:** planner (AI) · **Date:** 2026-12-01, revised on 2026-12-01 (three times) and 2026-12-02 (Revisions 4 and 5)
 
@@ -48,6 +48,82 @@ This plan is AI-written and not confirmed by the maintainer.
 | F2 | footprint 2 | `TestIdleCPUWithTenFailingNames` ran 4 times in a row here (3 more than the one footprint saw fail): 4 of 4 pass (failing-name idle CPU 0.07 %, 0.07 %, 0.03 %, 0.07 % at 30 s). The failure footprint saw was not reproduced, so the cause is a best guess, and three things that could produce it are fixed: the earlier servers of the same test (no names, healthy names) kept running while the next one was measured, now each is stopped; the wait for "every failing name tried" was 60 s and is 3 min; the window could be set long enough to include certmagic's first retry of the failing names (a minute after the first failure) and the pause load that follows, now capped at 45 s. The measurement step runs nightly and by hand only, so a pull request cannot fail on it |
 | F3 | footprint 3 | The tripwire is worded as "50 names measured 61 MB; 200 not measured, about 80 MB extrapolated (about 0.13 MB per name)" in the budget table |
 | F4 | footprint 4 | The measurement step of the `pebble` job runs on the nightly schedule and `workflow_dispatch` only (it takes about 10 minutes); the functional suites run on every change |
+
+## Revision 11 (steps 12 and 13 implemented)
+
+2026-12-02. Steps 12 (Service > Domains, Domain details, Upload certificate, New service domain) and 13 (Settings > HTTPS, Settings > Panel address, the re-secure checklist, Overview, Services list, the refused IP sign-in page) were built on branch `m4a-ui` (from `m4a-mockups` at `0958920`), against the "M4a mockups" build spec in `docs/design/README.md`. **No plan decision changed.** `m4a` was merged in three times; the last merge brought in the M3b UI (see departure 1).
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `73bb6cb` | Domains UI: list, Add domain, details, upload, shared dialog changes (the M3b hunks of `ConfirmDialog`, `Field`, `StepUpDialog`, `app.css`, taken byte for byte so the later merge is clean) |
+| `2a5eb7a` | Settings > HTTPS, Settings > Panel address, the checklist, Overview, Services list column, the refused sign-in notice |
+| `c302419`, `a45414f` | the specs, the SPA fallback for domain pages (departure 2), fixes |
+| `1c22a8f`, `fa53755` | merges of `m4a` (the second one with the M3b UI; conflicts in the service sub-navigation, Settings tabs, Overview and the design README resolved by keeping both) |
+| (this commit) | Plan 0006 Revision 11 |
+
+### What was built (per screen)
+
+- **Service > Domains** (`(service)/domains`): ResponsiveTable (table from 768 px, cards below, "Scroll sideways" cue) with Domain, HTTPS (word and symbol, the reason, **Try again now for <domain>** on a paused row, **Upload certificate for <domain>** on an upload that needs one), Certificate, DNS, Details. Empty state, loading, "Status unknown". Polling in `DomainWatch` (`domainwatch.svelte.ts`): one timer, only while a domain is "Setting up" and the page is visible, 5 s for 2 minutes then 15 s, stops 10 minutes after it started and says so with a Refresh button; one announcement per state change in the layout's one status region. The toolbar Refresh of the service layout also reloads the list (`ServiceCtx.extraRefresh`).
+- **Add domain** (`domains/new`): name, Certificate radio group, test-certificate checkbox (automatic only), Check DNS (result block linked by `aria-describedby`, said once in the page's one status region, focus stays), confirmation dialog (target, consequence, the DNS-not-ready note and the other-name-failing note only when they apply, Cancel focused). Refusals go to the field and the summary, which takes focus.
+- **Domain details** (`domains/[domain]`): HTTPS (state, the server's message, the CA's last text, facts, **Try again now** when paused with the available time when not yet, the test-certificate switch: disabled with visible "Applying…", snaps back to the saved value on a refusal with the page alert linking to it), DNS (stored result, **Check again for <domain>**, every finding), What this server serves, Certificate (Upload/Replace, **Switch to automatic**), Remove (confirmation, then step-up when an upload exists).
+- **Upload certificate** (`domains/[domain]/certificate`, `PemField`): two labelled textareas (`autocomplete="off"`, `spellcheck="false"`), **Choose file for <box>** buttons announced through `aria-describedby`, the Cloudflare text and the key sentence of the plan, step-up on submit (button "Upload certificate"). The key and chain live only in the page's memory; the key is emptied on success, on every failed submit and on leaving (`beforeNavigate`, `onDestroy`, `pagehide`); a failed submit moves focus to the summary, empties the key box ("Add the private key again.") and keeps the chain. Success: the form is gone, focus on the heading, the facts and the server's warnings.
+- **New service**: the optional Domain field (needs a container port; server answers go to the field).
+- **Settings** gets **HTTPS** (contact email with the strict error path, the authority in use, this server's addresses, the no-roots and contact-problem messages) and **Panel address** (current access, domain form with Check DNS and the Cloudflare warning inside the one result, confirmation then step-up named "Use <domain>", states setting up / trusted ("Open the panel at …") / failed, Change and Clear (confirmation then step-up), the keep-IP switch with step-up, disabled with the flag text when set by the flag; polling only while setting up, same pacing). `SettingsNav` now lists Security, Registries, HTTPS, Panel address.
+- **Security**: the re-secure checklist (`panel.status`), links in place on the domain, absolute links to the domain with "at <domain>" on an IP host, **Dismiss** with a confirmation (Sensitive since Revision 10's fix, so step-up).
+- **Overview**: Needs attention gains Domains (expired, expiring 3 days or less, needs action, paused, expiring 30 days; urgent first, with Open details, Replace certificate and Try again now), Proxy (copy plus "Open Domains" only: **no Try again control**), Panel address (certificate, checklist, keep-IP info), and a "Domains setting up" list that is not an entry. One load, no requests afterwards.
+- **Services list**: a Domain column (primary domain with its state, "and N more", "No domain").
+- **Refused IP sign-in** (login page): 403 `sign_in_elsewhere` shows a plain notice with the link built from `sign_in_url` (validated to `https://host[:port]`), no form, no alert.
+
+### Departures and choices
+
+1. **The M3b UI was not in `m4a-ui`** when the work began (it lived on `phase-1-m3b`, with backend steps 10 to 14 that `m4a` lacked). The Domains tab, `SettingsNav` and the Overview changes were first written without it; the final merge of `m4a` (which now has it) was resolved by keeping both. The shared `ConfirmDialog`, `Field`, `StepUpDialog` and `app.css` hunks of M3b were applied byte for byte first, so they merged without a conflict.
+2. **A server change in `internal/api/spa.go`**: the SPA fallback answered 404 for any path with an extension, so `/services/shop/api/domains/shop.example.com` failed on a reload or a link. `isDomainRoute` lets the two domain page shapes through (`TestSPADomainPagesFallBackToIndex`, including paths that stay 404). `security` to confirm.
+3. **The shared step-up dialog keeps its status region** (the M2 security tests assert it, and the countdown steps use it) and says wrong codes in the field and in that region; the build spec said no region. The typed code is kept (the M3b change) and the confirm button is named for the action through a new `ask(why, verb)`. Recorded as the accepted departure the spec allowed for the region.
+4. **The Check DNS result is one block next to the button plus one string in the page's one status region** (not a second live region inside the form), so the page has exactly one `role="status"`.
+5. **"Last error" while paused**: the API gives one message per domain, so a paused name shows `acme_paused` and, under it, "From the certificate authority: <detail>" (the cleaned CA text), not the separate `acme_connection` heading the mockup showed. Follow-up: a `last_error` message in `domains.list`.
+6. **This server's addresses** are in no action except `domains.check`. The hints say "this server's IPv4 address" until a check has returned them (kept in memory for the tab), and Settings > HTTPS has a "Domain name to check" form for them. Follow-up: addresses in `acme.get` or `panel.status`.
+7. **The panel domain section shows no issuer or expiry**: `panel.status` has neither. Follow-up.
+8. **The Overview "Open Domains" for the proxy entry** links to the first domain's service (or Services).
+9. **Pebble in the browser**: the browser reaches `panel.example.com` and the IP through a small CONNECT proxy it is started with (port 443 goes to the test server); the server under test trusts Pebble's root through `SSL_CERT_FILE`; the browser ignores certificate errors as in every other spec (it is not given Pebble's root). The IP redirect is asserted with a request that carries the machine's own IPv4 as Host, because a browser at that address was dropped by the panel's host allowlist; the refused sign-in is asserted as the real 403 with `sign_in_url`, and the page that shows it with a faked 403 (a real browser at a non-loopback address is redirected first).
+10. **WebKit was not run locally** (no WebKit build here); the Pebble spec is Chromium only. CI runs the 8 projects.
+
+### Tests
+
+New files: `web/e2e/domains.spec.ts` (list, add, dialogs, Check DNS, every state, Try again now, polling 5 s / 15 s / stop / hidden, idle, keyboard, 44 px), `domain-details.spec.ts` (details states, the switch, Check again, remove, upload by paste and by file, no key text in DOM, history state or storage after success, a failed submit and leaving, step-up needed to upload and to remove an upload), `domains-settings.spec.ts` (HTTPS, Panel address, keep-IP, clear, checklist, Overview with every kind and no requests, Services column, refused sign-in, New service), `domains.pebble.spec.ts` (add a domain and see it Secure; set the panel domain with step-up and land on it; the IP redirects and loopback does not; the refusal body; the checklist clears after re-enrolling on the domain), helpers `domains-helpers.ts`, `pebble.ts`. Existing `security.spec.ts` and the shell tests were updated for the new Settings tabs.
+
+Commands (this machine, `E2E_CHROMIUM=/opt/pw-browsers/chromium_headless_shell`, `--trace off`):
+- `npm run check`, `npx tsc --noEmit -p tsconfig.e2e.json`, `npm run build` (size check passes), `make build`;
+- `E2E_SET=ui npx playwright test e2e/domains.spec.ts e2e/domain-details.spec.ts e2e/domains-settings.spec.ts e2e/security.spec.ts e2e/services.spec.ts e2e/shell.spec.ts --project=desktop`: see Results;
+- the same three new specs on phone-390, phone-320, zoom-200, dark, reduced-motion and forced-colors;
+- `PEBBLE_BIN=... CHALLTESTSRV_BIN=... PEBBLE_CERTS=... E2E_SET=ui npx playwright test e2e/domains.pebble.spec.ts --project=desktop` (binaries built from the module cache as in `spike/m4a/README.md`): both tests pass.
+- `go test ./internal/api ./internal/testpebble`, `go vet ./internal/api`, `gofmt -l`.
+
+**CI wiring of the Pebble UI test.** The `pebble` job (not a required check) gains a step after the control-plane suite: Node set up, `npm ci`, `npm run build`, the binary built with `-tags spa`, `npx playwright install --with-deps chromium`, then `E2E_SET=ui npx playwright test e2e/domains.pebble.spec.ts --project=desktop --project=phone-390 --project=dark --workers=1`, using the `PEBBLE_BIN`, `CHALLTESTSRV_BIN` and `PEBBLE_CERTS` the job already extracts from the pinned images. The job also runs when only `web/` changed (`web == 'true'`). In the ordinary `e2e-ui` shards the spec is listed and skips (no Pebble variables).
+
+### JS size (gzip, per route node; `npm run build`)
+
+Before (`m4a-ui` at `0958920`, no M3b UI): total 115.6 KB, first load 41.7 KB. After (with the M3b UI merged): **total 176.4 KB, first load 42.7 KB** (budget 250 KB). Per route, after: Domains list 2.7 KB, Add domain 3.5, Domain details 5.2, Upload 4.4, Settings HTTPS 3.1, Settings Panel address 5.1, Overview 6.8 (was 3.7), Services list 3.3 (was 2.3), Security 8.0 (was 7.2), New service 5.9 (was 5.0), service layout 5.2 (was 4.9). Shared chunks are the same; no new dependency.
+
+### Follow-ups
+
+- Screenshots: the `screens` check is stale until the orchestrator refreshes them from CI.
+- `domains.list` last-error message, server addresses and panel certificate facts in the API (departures 5 to 7).
+- Manual screen-reader pass (maintainer), as the plan says.
+- The Overview proxy "Try again" needs an action (the mockup note).
+
+### Open questions
+
+1. Departure 2 (the SPA fallback): accept, or serve domain pages under a dot-free path? (`security`, `reviewer`)
+2. Departure 3: does `accessibility` accept the status region in the step-up dialog?
+3. Departure 6: where should the server addresses come from?
+
+### Reviews required
+
+`reviewer`, `accessibility` (required), `security` (required: the key never leaves the page's memory, step-up on upload and removal, the sign-in link is validated, the SPA fallback).
+
+**CI:** (filled in by the orchestrator)
 
 ## Revision 10 (steps 10 and 11 implemented)
 

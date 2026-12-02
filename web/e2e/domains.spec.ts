@@ -8,6 +8,7 @@ import { seedService } from './seed';
 // that every state can be shown, and the flows that matter (add, upload, step-up, remove) run against the
 // real server. Each test runs in all 8 projects.
 test.use({ storageState: { cookies: [], origins: [] } });
+test.setTimeout(120_000);
 
 const SECURE = { name: 'shop.example.com', state: 'secure', primary: true, issuer: "Let's Encrypt (E7)", not_before: '2026-12-02T09:12:00Z', not_after: '2027-03-02T09:12:00Z', sha256: 'a'.repeat(64), dns: { checked_at: '2026-12-02T14:00:00Z', code: 'dns_ok', message: msg('dns_ok', '● DNS points here', 'shop.example.com points to 198.51.100.20, which is this server.', "Nothing. We can't test from inside whether your provider's firewall lets the internet reach ports 80 and 443.") } };
 const SETTING_UP = { name: 'new.example.com', state: 'setting_up' };

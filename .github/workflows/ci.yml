@@ -762,7 +762,7 @@ jobs:
   # "PEAK", "IDLECPU", "LAG" and "GOROUTINES" prefixes (in the log and the job summary).
   pebble:
     needs: [changes]
-    if: needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -813,6 +813,25 @@ jobs:
         run: |
           go test -race -count=1 -v -timeout 20m -run 'TestBackToBackLoadsWithTwoFailingNamesStayWithinBudget|TestFailingNameAuthorizationsStayUnderTheLimitAcrossReloadsAndBoot|TestBootWithAFailingDomainServesTheRest|TestPanelDomainServedWithDockerDown|TestFailingPanelDomainStaysWithinTheBudgetAcrossRestarts|TestRestartHealsContactDefault|TestCertFailureShowsInNeedsAttention|TestBaseConfigFailureFallsBackToPanelOnly|TestKill9DuringIssuanceThenRestart|TestKill9WhilePausedStaysPaused' ./cmd/serverdock 2>&1 | grep -v '^{' | tee pebble-cmd.log
           exit "${PIPESTATUS[0]}"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: "the UI over Pebble (plan 0006 steps 12 and 13, add a domain and see it Secure, set the panel domain and land on it)"
+        # The same Pebble binaries and certificates as the suites above (PEBBLE_BIN, CHALLTESTSRV_BIN, PEBBLE_CERTS).
+        # Names reach the test server through the browser's own proxy (web/e2e/pebble.ts); the server under test trusts
+        # Pebble's root through SSL_CERT_FILE. Chromium only. The SPA is built here so a web-only change runs it too.
+        run: |
+          cd web
+          npm ci --ignore-scripts
+          npm run build
+          cd ..
+          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          bin/serverdock version | grep -q ' ui=spa$'
+          cd web
+          npx playwright install --with-deps chromium
+          E2E_SET=ui npx playwright test e2e/domains.pebble.spec.ts --project=desktop --project=phone-390 --project=dark --workers=1
       - name: footprint measurements (issuance peaks for 1, 10 and 50 names, idle CPU with 10 failing names, goroutines)
         # Nightly and by hand only: it takes about 10 minutes and its numbers are for the record,
         # not for a pull request. The functional suites above run on every change.

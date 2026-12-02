@@ -28,7 +28,7 @@ export function totp(secret: string, at = Date.now()): string {
 	return (n % 1_000_000).toString().padStart(6, '0');
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
 	return new Promise((res, rej) => {
 		const s = createServer();
 		s.once('error', rej);
@@ -71,6 +71,12 @@ export type ServerOptions = {
 	allowLoopbackRegistry?: boolean;
 	/** --app-subnet. Default with a real Docker socket: a /24 in 10.233.0.0/16 derived from the worker's parallelIndex, so servers started side by side never share a subnet. */
 	appSubnet?: string;
+	/** The plain-HTTP port (default: a free one). The Pebble tests need to know it before the server starts. */
+	http?: number;
+	/** More server flags (--acme-directory and --acme-ca-root for Pebble). */
+	extraArgs?: string[];
+	/** More environment (SSL_CERT_FILE: the roots this server trusts). */
+	env?: Record<string, string>;
 };
 
 /**
@@ -90,7 +96,7 @@ export async function startServer(fixed?: ServerOptions): Promise<TestServer> {
 		throw new Error(`${bin} is missing or not built with -tags spa (version said: ${v.stdout || v.stderr}). Run 'make web build' first.`);
 	}
 	const https = fixed?.https ?? (await freePort());
-	const http = await freePort();
+	const http = fixed?.http ?? (await freePort());
 	const dir = mkdtempSync(join(tmpdir(), 'sdpw-'));
 	const data = join(dir, 'data');
 	const baseURL = `https://127.0.0.1:${https}`;
@@ -111,9 +117,10 @@ export async function startServer(fixed?: ServerOptions): Promise<TestServer> {
 			'--docker-socket',
 			fixed?.dockerSocket ?? join(dir, 'no-docker.sock'),
 			...(fixed?.allowLoopbackRegistry ? ['--allow-loopback-registry'] : []),
-			...(subnet ? ['--app-subnet', subnet] : [])
+			...(subnet ? ['--app-subnet', subnet] : []),
+			...(fixed?.extraArgs ?? [])
 		],
-		{ stdio: ['ignore', 'ignore', 'pipe'] }
+		{ stdio: ['ignore', 'ignore', 'pipe'], ...(fixed?.env ? { env: { ...process.env, ...fixed.env } } : {}) }
 	);
 	spawned.add(child);
 	if (realDocker) dockerOrigins.add(baseURL);
