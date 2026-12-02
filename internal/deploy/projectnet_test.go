@@ -245,7 +245,8 @@ func TestNoFreeSubnetRefusesOnlyThatProject(t *testing.T) {
 // hits and no other project's; the message says running apps are unaffected.
 func TestOverlapRefusesOnlyTheAffectedProject(t *testing.T) {
 	host := &fakeHost{}
-	g := newRRig(t, withProjectNets(&fakeNets{}, host, ""))
+	fnets := &fakeNets{}
+	g := newRRig(t, withProjectNets(fnets, host, ""))
 	p2 := addProject(t, g.st, "second")
 	s2 := addServiceTo(t, g.st, p2, "web2")
 	g.start(false)
@@ -258,6 +259,9 @@ func TestOverlapRefusesOnlyTheAffectedProject(t *testing.T) {
 	if first == subnetOfProject(t, g.st, p2) || first == "" {
 		t.Fatalf("ranges %q %q", first, subnetOfProject(t, g.st, p2))
 	}
+	// Both projects' networks exist by now (the fake Docker lists them).
+	fnets.nets = []dockerapi.NetworkSubnet{net1(policy.ProjectNetworkName(instance, 1), "aaaaaaaaaaaaaaaa", first),
+		net1(policy.ProjectNetworkName(instance, p2), "bbbbbbbbbbbbbbbb", subnetOfProject(t, g.st, p2))}
 	host.add("the VPN route via wg0", first)
 	d, job := g.deploy(g.svc)
 	if s := g.wait(job); s != jobs.StateFailed {
@@ -795,5 +799,76 @@ func TestSlowVolumeRemovalDoesNotBlockASiblingsDeploy(t *testing.T) {
 	close(block)
 	if s := g.wait(out.Job); s != jobs.StateSucceeded {
 		t.Fatalf("the delete: %s %s", s, g.jobError(out.Job))
+	}
+}
+
+// Stop-first: the old version is stopped, the create says the project network is gone, and
+// ensuring it again fails because Docker does not answer. That failure is NOT retried (the
+// retry would run the job again over a stopped service); the deploy ends start-failed and
+// the old container is started again.
+func TestReEnsureFailureAfterTheStopFirstGapIsNotRetried(t *testing.T) {
+	g := newRRig(t, withProjectNets(&fakeNets{}, &fakeHost{}, ""))
+	old := g.live(g.svc, 1, "10.250.0.2")
+	oldC := g.containerOf(old)
+	g.expose(g.svc, 9000)
+	var ensures int
+	g.ops.pnetEnsureFn = func(string, string, int64) error {
+		ensures++
+		if ensures >= 2 {
+			return &agent.OpError{Code: agent.CodeDocker, Msg: "the Docker request failed"}
+		}
+		return nil
+	}
+	g.ops.createFn = func(ctx context.Context, n string, spec dockerapi.CreateSpec, ip string) (agentops.CreateResult, error, bool) {
+		return agentops.CreateResult{}, &agent.OpError{Code: agent.CodeNotFound, Msg: agentops.MsgProjectNetworkMissing}, true
+	}
+	g.start(false)
+	d, job := g.deploy(g.svc, stopFirstMod)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	var attempt int
+	if err := g.st.R.QueryRow(`SELECT attempt FROM jobs WHERE id = ?`, job).Scan(&attempt); err != nil || attempt != 1 {
+		t.Errorf("the job ran %d attempts (%v), want 1", attempt, err)
+	}
+	r := g.row(d)
+	if r.status != StatusFailed || r.appSafe != AppSafeYes || !oldC.running {
+		t.Errorf("%+v old running=%v", r, oldC.running)
+	}
+	if g.ops.count("stop") != 1 || ensures != 2 {
+		t.Errorf("stops %d ensures %d", g.ops.count("stop"), ensures)
+	}
+}
+
+// A project's range that something else took before the project's network was ever made
+// is cleared and chosen again, once; when the project's own network exists the refusal
+// stands.
+func TestProjectRangeTakenBeforeItsNetworkExistedIsChosenAgain(t *testing.T) {
+	st := openStore(t)
+	ops := newFakeOps()
+	nets := &fakeNets{}
+	pn := newNets(t, st, ops, nets, &fakeHost{}, "10.250.0.0/24")
+	id := addProject(t, st, "x")
+	first := "10.250.0.0/25"
+	mustExec(t, st, `UPDATE projects SET subnet = ? WHERE id = ?`, first, id)
+	// Another install's network took that range; this project has no network of its own.
+	nets.nets = []dockerapi.NetworkSubnet{net1("serverdock-ffffffff-p9", "other0123456789", first)}
+	got, err := pn.Ensure(context.Background(), id)
+	if err != nil || got.String() != "10.250.0.128/25" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if subnetOfProject(t, st, id) != "10.250.0.128/25" || ops.pnets[pn.Name(id)] != "10.250.0.128/25" {
+		t.Errorf("recorded %q ensured %q", subnetOfProject(t, st, id), ops.pnets[pn.Name(id)])
+	}
+	// With the project's own network present the range is kept and the refusal says how it ends.
+	id2 := addProject(t, st, "y")
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.0.0/25' WHERE id = ?`, id2)
+	nets.nets = []dockerapi.NetworkSubnet{net1("serverdock-ffffffff-p9", "other0123456789", "10.250.0.0/25"), net1(pn.Name(id2), "own0123456789ab", "10.250.0.0/25")}
+	_, err = pn.Ensure(context.Background(), id2)
+	if err == nil || !strings.Contains(err.Error(), "overlaps") || !strings.Contains(err.Error(), "--project-pool") {
+		t.Fatalf("the refusal: %v", err)
+	}
+	if subnetOfProject(t, st, id2) != "10.250.0.0/25" {
+		t.Error("a range with a network was cleared")
 	}
 }

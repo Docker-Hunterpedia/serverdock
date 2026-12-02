@@ -976,6 +976,12 @@ func (rn *run) start(ctx context.Context) *failure {
 		if agentops.IsProjectNetworkMissing(err) && rn.r.cfg.Projects != nil && !projectTried && ctx.Err() == nil {
 			projectTried = true
 			if f := rn.ensureProjectNetwork(ctx); f != nil {
+				if rn.stopSent || rn.gap {
+					// The old version was stopped for the gap: a retry would run the whole
+					// job again over a service that is down. The failure ends the deploy, and
+					// finish starts the old container again (restoreOld).
+					f.retry = false
+				}
 				return f
 			}
 			continue

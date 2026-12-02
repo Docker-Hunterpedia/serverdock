@@ -123,7 +123,37 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 		return netip.Prefix{}, dockerNetErr(err)
 	}
 	if err := p.overlap(ctx, project, subnet, nets); err != nil {
-		return netip.Prefix{}, err
+		// A range that something else took BEFORE this project's network was ever created
+		// (another install that allocated at the same moment, say) leaves the project with a
+		// range it can never use. If its own network is not among Docker's, it holds nothing:
+		// the range is cleared and chosen again, once. When the network exists the refusal
+		// stands (running apps are on it).
+		own := false
+		for _, n := range nets {
+			if n.Name == p.Name(project) {
+				own = true
+			}
+		}
+		var oe *Error
+		if own || !errors.As(err, &oe) || oe.Code != CodeProjectNet {
+			return netip.Prefix{}, err
+		}
+		if uerr := p.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, e := tx.ExecContext(ctx, `UPDATE projects SET subnet = NULL WHERE id = ? AND subnet = ?`, project, subnet.String())
+			return e
+		}); uerr != nil {
+			return netip.Prefix{}, err
+		}
+		p.cfg.Log.Warn("a project's range was taken before its network was created; a new range is chosen", "project", project, "range", subnet.String())
+		if subnet, err = p.subnetOf(ctx, project); err != nil {
+			return netip.Prefix{}, err
+		}
+		if nets, err = p.cfg.Docker.NetworkSubnets(ctx); err != nil {
+			return netip.Prefix{}, dockerNetErr(err)
+		}
+		if err := p.overlap(ctx, project, subnet, nets); err != nil {
+			return netip.Prefix{}, err
+		}
 	}
 	if _, err := p.cfg.Ops.ProjectNetworkEnsure(ctx, p.Name(project), subnet.String(), project); err != nil {
 		return netip.Prefix{}, err
@@ -288,7 +318,7 @@ func (p *ProjectNets) overlap(ctx context.Context, project int64, subnet netip.P
 	}
 	name := p.projectName(ctx, project)
 	refuse := func(what string) error {
-		return &Error{Code: CodeProjectNet, Msg: fmt.Sprintf("the network range %s of project %s overlaps %s; running apps are not affected, but this project cannot be deployed until the overlap is gone (changing a project's range is not supported yet)", subnet, name, what)}
+		return &Error{Code: CodeProjectNet, Msg: fmt.Sprintf("the network range %s of project %s overlaps %s; running apps are not affected, but this project cannot be deployed until the overlap is gone (a project keeps the range it has; --project-pool applies only to projects that have none yet)", subnet, name, what)}
 	}
 	for _, u := range host {
 		if u.Prefix.Overlaps(subnet) {

@@ -240,6 +240,9 @@ func TestVolumeRemoveTimeoutIsUnknownNeverKept(t *testing.T) {
 	if err != nil || len(notes) != 2 || notes[0] != "volume "+v.data+" removed" {
 		t.Fatalf("notes %q %v", notes, err)
 	}
+	if v.routes.State().Unknown(v.svc) {
+		t.Error("a volume_remove timeout left the service marked unknown")
+	}
 	for _, n := range notes {
 		if strings.Contains(n, "kept") {
 			t.Errorf("a volume that timed out was reported kept: %q", n)

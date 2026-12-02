@@ -519,8 +519,7 @@ func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (
 		case agentops.IsCode(err, agent.CodeRefusedUnowned):
 			return "volume " + name + " kept: it is not ServerDock's volume for this service (no ServerDock labels, another driver, options or owner)", nil
 		case isDockerTrouble(err):
-			last = err
-			r.cfg.Tracker.State().MarkUnknown(service)
+			last = err // the outcome is unknown until it is asked again; the service's state is not touched
 			continue
 		}
 		return "", fmt.Errorf("volume %s could not be removed: %s", name, serviceOpText(ctx, r.cfg.ServiceSecrets, service, err, "Docker did not answer"))
