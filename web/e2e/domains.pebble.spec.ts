@@ -32,6 +32,8 @@ async function rig(browserName: string, projectUse: { viewport?: { width: number
 		env: { SSL_CERT_FILE: pebble.issuanceRoot }
 	});
 	const admin = await server.firstRun();
+	spent.clear();
+	spent.add(Math.floor(Date.now() / 30_000)); // the setup's code
 	seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
 	const proxy = await startConnectProxy(sp);
 	const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined, args: [`--proxy-server=http://127.0.0.1:${proxy.port}`, '--proxy-bypass-list=<-loopback>'] });
@@ -55,12 +57,29 @@ async function rig(browserName: string, projectUse: { viewport?: { width: number
 	};
 }
 
-async function signInUI(page: Page, origin: string, admin: Admin, secretAhead = 1) {
+/** Signs in at an address through the page, with a recovery code (they never collide with the TOTP codes the test uses). */
+/** The windows of the admin's authenticator already spent in this test (a code works once); waits for a new one when all three are. */
+const spent = new Set<number>();
+async function freshCode(secret: string): Promise<string> {
+	for (;;) {
+		const cur = Math.floor(Date.now() / 30_000);
+		for (const w of [cur, cur + 1, cur - 1]) {
+			if (!spent.has(w)) {
+				spent.add(w);
+				return totp(secret, w * 30_000 + 1000);
+			}
+		}
+		await new Promise((r) => setTimeout(r, 1000));
+	}
+}
+
+async function signInUI(page: Page, origin: string, admin: Admin, n: number) {
 	await page.goto(`${origin}/login`);
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill(PASSWORD);
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	await page.getByLabel(/code/i).first().fill(totp(admin.secret, Date.now() + 30_000 * secretAhead));
+	await page.getByRole('button', { name: /recovery code/i }).click();
+	await page.locator('#recovery').fill(admin.recoveryCodes[n]);
 	await page.getByRole('button', { name: /verify|sign in|confirm/i }).first().click();
 	await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
 }
@@ -118,8 +137,9 @@ test('set the panel domain with step-up and land on it; the IP redirects, loopba
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 		await expect(step).toBeVisible(); // the panel address needs a fresh code, every time
 		await expect(step.getByLabel('Code from your authenticator')).toBeFocused();
-		await step.getByLabel('Code from your authenticator').fill(totp(admin.secret, Date.now() + 30_000));
+		await step.getByLabel('Code from your authenticator').fill(await freshCode(admin.secret));
 		await step.getByRole('button', { name: 'Use panel.example.com' }).click();
+		await expect(step).toBeHidden();
 		await expect(page.getByRole('status').first()).toContainText('ServerDock is getting a certificate for panel.example.com', { timeout: 60_000 });
 		await expect(page.getByRole('status').first()).toContainText('now has a trusted certificate', { timeout: 150_000 });
 		const open = page.getByRole('link', { name: 'Open the panel at https://panel.example.com' });
@@ -154,8 +174,9 @@ test('set the panel domain with step-up and land on it; the IP redirects, loopba
 		const code = async () => {
 			const d = page.getByRole('dialog', { name: 'Confirm it is you' });
 			await expect(d).toBeVisible();
-			await d.getByLabel('Code from your authenticator').fill(totp(admin.secret, Date.now() + 60_000));
+			await d.getByLabel('Code from your authenticator').fill(await freshCode(admin.secret));
 			await d.getByRole('button', { name: 'Confirm' }).click();
+			await expect(d).toBeHidden();
 		};
 		await code();
 		const key = (await page.locator('#re-key').innerText()).replace(/\s/g, '');
