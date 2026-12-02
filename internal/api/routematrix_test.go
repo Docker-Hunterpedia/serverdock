@@ -573,6 +573,16 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		// localhost needs --allow-loopback-registry, which the fixture does not set: refused, and nothing is stored.
 		{"registries.set", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 400, "invalid_input"},
 		{"registries.delete", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 404, "not_found"},
+		// Domains (plan 0006 steps 6 and 7). The fixture has no embedded proxy, so an
+		// authorised change answers "unavailable" before it looks at anything. The Sensitive
+		// domains.set_certificate and the console-only actions are in the generic matrix.
+		{"domains.list", `{}`, actions.ScopeRead, 200, ""},
+		{"domains.add", `{"service":"p/nosuch","name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.remove", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.move", `{"name":"app.example.com","service":"p/x"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.set_test_certs", `{"name":"app.example.com","on":true}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.use_automatic", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.retry", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
 	}
 	before := dumpServices(t, f)
 	for _, a := range acts {

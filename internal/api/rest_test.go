@@ -285,6 +285,17 @@ func validInput(name string) string {
 		return `{"service":"p/x","public_port":9000}`
 	case "services.delete_result":
 		return `{"job":1}`
+	// The domain actions (plan 0006): bodies that validate.
+	case "domains.add":
+		return `{"service":"p/x","name":"app.example.com"}`
+	case "domains.remove", "domains.use_automatic", "domains.retry":
+		return `{"name":"app.example.com"}`
+	case "domains.move":
+		return `{"name":"app.example.com","service":"p/x"}`
+	case "domains.set_test_certs":
+		return `{"name":"app.example.com","on":true}`
+	case "domains.set_certificate":
+		return `{"name":"app.example.com","chain_pem":"x","key_pem":"y"}`
 	case "services.set_volumes":
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	}

@@ -727,6 +727,978 @@
         ],
         "type": "object"
       },
+      "DomainsAddInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "the domain name; Unicode names are converted",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "source": {
+            "description": "automatic (default) or upload",
+            "type": "string"
+          },
+          "test_certs": {
+            "description": "use Let's Encrypt's test service (automatic only)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "service",
+          "name"
+        ],
+        "type": "object"
+      },
+      "DomainsAddOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsListInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e; omit for every domain",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DomainsListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "attention": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "boot_error": {
+            "description": "why the proxy started with the panel alone",
+            "type": "string"
+          },
+          "config_error": {
+            "type": "string"
+          },
+          "domains": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cloudflare_origin": {
+                  "type": "boolean"
+                },
+                "code": {
+                  "description": "the row of the diagnostics table that explains the state",
+                  "type": "string"
+                },
+                "days_left": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "description": "the CA's cleaned problem text for the last failure",
+                  "type": "string"
+                },
+                "issuer": {
+                  "type": "string"
+                },
+                "name": {
+                  "description": "the ASCII name",
+                  "type": "string"
+                },
+                "not_after": {
+                  "type": "string"
+                },
+                "not_before": {
+                  "type": "string"
+                },
+                "obtained_at": {
+                  "type": "string"
+                },
+                "paused_until": {
+                  "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                  "type": "string"
+                },
+                "primary": {
+                  "description": "the service's oldest domain: what SD_FQDN is",
+                  "type": "boolean"
+                },
+                "retry_available_at": {
+                  "description": "when Try again now becomes available, if it is not available now",
+                  "type": "string"
+                },
+                "route_error": {
+                  "description": "why the proxy leaves this name out",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "automatic or upload",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                  "type": "string"
+                },
+                "test_certs": {
+                  "description": "uses Let's Encrypt's test service",
+                  "type": "boolean"
+                },
+                "unicode": {
+                  "description": "the Unicode form, when it differs from the ASCII one",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "service",
+                "source",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ignored_events": {
+            "type": "integer"
+          },
+          "no_roots": {
+            "description": "this server has no system CA certificates, so trust cannot be confirmed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "domains"
+        ],
+        "type": "object"
+      },
+      "DomainsMoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e to move it to",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "service"
+        ],
+        "type": "object"
+      },
+      "DomainsMoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DomainsRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsRetryInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DomainsRetryOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsSetCertificateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "chain_pem": {
+            "description": "the certificate and any intermediates, PEM, no private key",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "key_pem": {
+            "description": "the private key, PEM, without a passphrase; stored encrypted and never shown again",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "chain_pem",
+          "key_pem"
+        ],
+        "type": "object"
+      },
+      "DomainsSetCertificateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsSetTestCertsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "on"
+        ],
+        "type": "object"
+      },
+      "DomainsSetTestCertsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsUseAutomaticInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DomainsUseAutomaticOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
       "Error": {
         "properties": {
           "error": {
@@ -948,6 +1920,10 @@
             "description": "true queues the service's first deploy right after it is created",
             "type": "boolean"
           },
+          "domain": {
+            "description": "a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load",
+            "type": "string"
+          },
           "drain_s": {
             "description": "10 to 300, default 10",
             "type": [
@@ -1121,6 +2097,90 @@
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
+              },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "drain_s": {
                 "type": "integer"
@@ -1693,6 +2753,90 @@
             "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
             "type": "string"
           },
+          "domains": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cloudflare_origin": {
+                  "type": "boolean"
+                },
+                "code": {
+                  "description": "the row of the diagnostics table that explains the state",
+                  "type": "string"
+                },
+                "days_left": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "description": "the CA's cleaned problem text for the last failure",
+                  "type": "string"
+                },
+                "issuer": {
+                  "type": "string"
+                },
+                "name": {
+                  "description": "the ASCII name",
+                  "type": "string"
+                },
+                "not_after": {
+                  "type": "string"
+                },
+                "not_before": {
+                  "type": "string"
+                },
+                "obtained_at": {
+                  "type": "string"
+                },
+                "paused_until": {
+                  "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                  "type": "string"
+                },
+                "primary": {
+                  "description": "the service's oldest domain: what SD_FQDN is",
+                  "type": "boolean"
+                },
+                "retry_available_at": {
+                  "description": "when Try again now becomes available, if it is not available now",
+                  "type": "string"
+                },
+                "route_error": {
+                  "description": "why the proxy leaves this name out",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "automatic or upload",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                  "type": "string"
+                },
+                "test_certs": {
+                  "description": "uses Let's Encrypt's test service",
+                  "type": "boolean"
+                },
+                "unicode": {
+                  "description": "the Unicode form, when it differs from the ASCII one",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "service",
+                "source",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "drain_s": {
             "type": "integer"
           },
@@ -1930,6 +3074,90 @@
                 "dns_name": {
                   "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                   "type": "string"
+                },
+                "domains": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cloudflare_origin": {
+                        "type": "boolean"
+                      },
+                      "code": {
+                        "description": "the row of the diagnostics table that explains the state",
+                        "type": "string"
+                      },
+                      "days_left": {
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "description": "the CA's cleaned problem text for the last failure",
+                        "type": "string"
+                      },
+                      "issuer": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "the ASCII name",
+                        "type": "string"
+                      },
+                      "not_after": {
+                        "type": "string"
+                      },
+                      "not_before": {
+                        "type": "string"
+                      },
+                      "obtained_at": {
+                        "type": "string"
+                      },
+                      "paused_until": {
+                        "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                        "type": "string"
+                      },
+                      "primary": {
+                        "description": "the service's oldest domain: what SD_FQDN is",
+                        "type": "boolean"
+                      },
+                      "retry_available_at": {
+                        "description": "when Try again now becomes available, if it is not available now",
+                        "type": "string"
+                      },
+                      "route_error": {
+                        "description": "why the proxy leaves this name out",
+                        "type": "string"
+                      },
+                      "service": {
+                        "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "description": "automatic or upload",
+                        "type": "string"
+                      },
+                      "state": {
+                        "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                        "type": "string"
+                      },
+                      "test_certs": {
+                        "description": "uses Let's Encrypt's test service",
+                        "type": "boolean"
+                      },
+                      "unicode": {
+                        "description": "the Unicode form, when it differs from the ASCII one",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "service",
+                      "source",
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "drain_s": {
                   "type": "integer"
@@ -2302,6 +3530,90 @@
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
               },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "drain_s": {
                 "type": "integer"
               },
@@ -2653,6 +3965,90 @@
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
               },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "drain_s": {
                 "type": "integer"
               },
@@ -2949,6 +4345,90 @@
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
+              },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "drain_s": {
                 "type": "integer"
@@ -3275,6 +4755,90 @@
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
+              },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "drain_s": {
                 "type": "integer"
@@ -3632,6 +5196,90 @@
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
+              },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "drain_s": {
                 "type": "integer"
@@ -6337,6 +7985,1459 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.add": {
+      "post": {
+        "operationId": "domains.add",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsAddInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsAddOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Add a domain to a service. One proxy configuration load; the certificate is requested automatically unless the source is upload.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.list": {
+      "post": {
+        "operationId": "domains.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the domains with their certificate states. It never looks anything up on the network and never probes.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.move": {
+      "post": {
+        "operationId": "domains.move",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsMoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsMoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Move a domain to another service. The proxy's table is swapped; nothing is reloaded and the certificate stays.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.remove": {
+      "post": {
+        "operationId": "domains.remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept; an uploaded certificate and its key are deleted, which needs fresh two-factor confirmation (tokens cannot).",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.retry": {
+      "post": {
+        "operationId": "domains.retry",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsRetryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsRetryOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Try again now: resume a name that was paused to stay under Let's Encrypt's limits. Refused while a rate-limit window is open or the name already has two restarts in the last 70 minutes; the reply says when it becomes available.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.set_certificate": {
+      "post": {
+        "operationId": "domains.set_certificate",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsSetCertificateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsSetCertificateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Upload a certificate and private key for a domain, or replace the one it has. Switches the domain to an uploaded certificate. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.set_test_certs": {
+      "post": {
+        "operationId": "domains.set_test_certs",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsSetTestCertsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsSetTestCertsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn Let's Encrypt's test certificates on or off for an automatic domain. Turning them on is refused while the domain has a trusted certificate. Turning them off is two proxy configuration loads, so the test certificate is replaced.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.use_automatic": {
+      "post": {
+        "operationId": "domains.use_automatic",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsUseAutomaticInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsUseAutomaticOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Switch a domain from an uploaded certificate to an automatic one. The uploaded certificate and its key are deleted (the proxy keeps serving them until the new configuration loads), which needs fresh two-factor confirmation; API tokens cannot.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

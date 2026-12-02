@@ -365,7 +365,6 @@ func TestConfigHashIgnoresUpstreamsAndPages(t *testing.T) {
 	}
 }
 
-
 // checkCatchAll asserts the last policy is the catch-all of Revision 8: no subjects,
 // the serverdock manager (so it is on-demand and maintenance skips it), an explicit
 // issuer, and that no other policy lacks subjects (a second one would shadow it).
