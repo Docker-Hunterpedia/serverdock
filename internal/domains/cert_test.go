@@ -3,14 +3,17 @@ package domains
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
+	"math/big"
 	"os"
 	"regexp"
 	"strings"
@@ -755,4 +758,44 @@ func FuzzCertUpload(f *testing.F) {
 		_, err = CheckStructure(chain, key)
 		check("CheckStructure", err)
 	})
+}
+
+// The stored form is the re-encoded chain: its cap is checked after the re-encoding,
+// so the agent never refuses what the control plane accepted (security L3).
+func TestCanonicalChainOverTheCapIsRefusedByTheValidator(t *testing.T) {
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	var names []string
+	for i := 0; len(names) < 900; i++ {
+		names = append(names, fmt.Sprintf("n%05d.example-filler-domain.com", i))
+	}
+	names[0] = "up.example.com"
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "x"}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(90 * 24 * time.Hour), DNSNames: names, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	var chain []byte
+	for n := 600; n <= 900; n += 4 {
+		tpl.DNSNames = names[:n]
+		der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		one := []byte("-----BEGIN CERTIFICATE-----\n" + base64.StdEncoding.EncodeToString(der) + "\n-----END CERTIFICATE-----\n") // one long line
+		kb, _ := x509.MarshalPKCS8PrivateKey(k)
+		key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb})
+		v, err := Validate(Params{Domain: "up.example.com", ChainPEM: one, KeyPEM: key, Now: time.Now()})
+		if err != nil {
+			continue
+		}
+		chain = []byte(v.ChainPEM)
+		// Whatever the validator accepts, the agent's re-check accepts.
+		if _, err := CheckStructure(chain, v.KeyPEM()); err != nil {
+			t.Fatalf("n=%d: validated, but the agent refuses the stored form (%d bytes): %v", n, len(chain), err)
+		}
+		if len(chain) > MaxChainPEM {
+			t.Fatalf("n=%d: the stored chain is %d bytes, over the cap", n, len(chain))
+		}
+	}
+	if chain == nil {
+		t.Fatal("no certificate was accepted: the test does not reach the cap")
+	}
 }

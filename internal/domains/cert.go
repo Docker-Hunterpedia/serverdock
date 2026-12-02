@@ -184,6 +184,12 @@ func Validate(p Params) (*Validated, error) {
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: canonKey})
 	chainPEM := encodeChain(ordered)
+	// The agent re-checks the stored (re-encoded) form against the same cap, and the
+	// re-encoding wraps lines at 64 columns, so it can be longer than the upload was:
+	// refuse here what the agent would refuse later.
+	if len(chainPEM) > MaxChainPEM {
+		return nil, refuse(CodeChainTooLarge, "The certificate chain is too large (the limit is %d KiB).", MaxChainPEM>>10)
+	}
 	if err := keyMatches(key, leaf, chainPEM, keyPEM); err != nil {
 		return nil, err
 	}

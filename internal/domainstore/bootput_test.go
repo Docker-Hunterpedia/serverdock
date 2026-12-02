@@ -71,3 +71,30 @@ func TestBootPutPassSurvivesAnUnreadableRow(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// A successful put clears what an earlier start flagged (review fix 9).
+func TestBootPutPassClearsFlagsAfterASuccessfulPut(t *testing.T) {
+	s := newStore(t, 1)
+	ctx := context.Background()
+	uploadDomain(t, s, "back.example.com")
+	if err := s.PutCertificate(ctx, "back.example.com", validated(t, "back.example.com"), actor); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, s.DB, `UPDATE domains SET cert_key_lost = 1, cert_put_refused = 1 WHERE name = 'back.example.com'`)
+	rep, err := s.BootPutPass(ctx, func(_ context.Context, host, chain, key string) (string, error) {
+		c, _ := s.LoadCertificate(ctx, host)
+		return c.SHA256, nil
+	})
+	if err != nil || rep.Put != 1 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if d, _ := s.Get(ctx, "back.example.com"); d.CertKeyLost || d.CertPutRefused {
+		t.Errorf("flags %v %v after a good put", d.CertKeyLost, d.CertPutRefused)
+	}
+	// A mismatching answer clears nothing.
+	exec(t, s.DB, `UPDATE domains SET cert_put_refused = 1 WHERE name = 'back.example.com'`)
+	_, _ = s.BootPutPass(ctx, func(context.Context, string, string, string) (string, error) { return "00", nil })
+	if d, _ := s.Get(ctx, "back.example.com"); !d.CertPutRefused {
+		t.Error("a mismatching answer cleared the flag")
+	}
+}

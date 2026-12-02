@@ -76,6 +76,10 @@ func (s *Store) BootPutPass(ctx context.Context, put CertPutter) (BootPutReport,
 			rep.Mismatch = append(rep.Mismatch, d.Name)
 		default:
 			rep.Put++
+			// The agent accepted it: whatever an earlier start flagged is no longer true.
+			if err := s.clearFlags(ctx, d.Name); err != nil {
+				return rep, err
+			}
 		}
 	}
 	return rep, nil
@@ -88,6 +92,14 @@ func (s *Store) setFlag(ctx context.Context, name, col string) error {
 	}
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE domains SET `+col+` = 1 WHERE name = ?`, name)
+		return err
+	})
+}
+
+// clearFlags clears cert_key_lost and cert_put_refused after a successful put.
+func (s *Store) clearFlags(ctx context.Context, name string) error {
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 0, cert_put_refused = 0 WHERE name = ? AND (cert_key_lost <> 0 OR cert_put_refused <> 0)`, name)
 		return err
 	})
 }
