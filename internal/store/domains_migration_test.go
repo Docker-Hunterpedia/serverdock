@@ -250,3 +250,48 @@ func TestDomainsCascadeWithTheService(t *testing.T) {
 		t.Errorf("after deleting the service: app domains %d, certificates %d, panel domains %d", d, c, p)
 	}
 }
+
+func TestKeyLostAndPutRefusedOnlyForUploadDomains(t *testing.T) {
+	s := seedService(t)
+	insDomain(t, s, "a.example.com", "app", 1, "")
+	insDomain(t, s, "u.example.com", "app", 1, "cert_source='upload'")
+	insDomain(t, s, "panel.example.com", "panel", nil, "")
+	for _, q := range []string{
+		`UPDATE domains SET cert_key_lost = 1 WHERE name = 'a.example.com'`,
+		`UPDATE domains SET cert_put_refused = 1 WHERE name = 'a.example.com'`,
+		`UPDATE domains SET cert_key_lost = 1 WHERE kind = 'panel'`,
+		`INSERT INTO domains(name, kind, service_id, cert_key_lost, created_at) VALUES ('b.example.com', 'app', 1, 1, '` + ts + `')`,
+	} {
+		wantErr(t, s, q, q)
+	}
+	mustExec(t, s.W, `UPDATE domains SET cert_key_lost = 1, cert_put_refused = 1 WHERE name = 'u.example.com'`)
+	// Switching an uploaded domain that carries the flags to automatic needs them cleared in the same statement.
+	wantErr(t, s, "switch with flags", `UPDATE domains SET cert_source = 'acme' WHERE name = 'u.example.com'`)
+	mustExec(t, s.W, `UPDATE domains SET cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0 WHERE name = 'u.example.com'`)
+}
+
+func TestDomainNameIsNeverEdited(t *testing.T) {
+	s := seedService(t)
+	insDomain(t, s, "a.example.com", "app", 1, "")
+	wantErr(t, s, "rename", `UPDATE domains SET name = 'b.example.com' WHERE name = 'a.example.com'`)
+	wantErr(t, s, "rename to itself", `UPDATE domains SET name = name`)
+	mustExec(t, s.W, `UPDATE domains SET route_error = 'x' WHERE name = 'a.example.com'`)
+}
+
+func TestCertificateRowsOnlyForUploadAppDomains(t *testing.T) {
+	s := seedService(t)
+	insDomain(t, s, "a.example.com", "app", 1, "")
+	insDomain(t, s, "u.example.com", "app", 1, "cert_source='upload'")
+	insDomain(t, s, "panel.example.com", "panel", nil, "")
+	ins := `INSERT INTO domain_certificates(domain_id, chain_pem, key_ciphertext, sha256, issuer, sans_json, not_before, not_after, cloudflare_origin, actor_kind, actor_id, uploaded_at)
+		VALUES (?, 'c', x'01', 'ab', 'ca', '[]', '` + ts + `', '` + ts + `', 0, 'user', '1', '` + ts + `')`
+	for _, id := range []int{1, 3, 99} {
+		if _, err := s.W.Exec(ins, id); err == nil {
+			t.Errorf("a certificate row for domain %d was accepted", id)
+		}
+	}
+	mustExec(t, s.W, ins, 2)
+	wantErr(t, s, "switch to automatic with the certificate row present", `UPDATE domains SET cert_source = 'acme' WHERE name = 'u.example.com'`)
+	mustExec(t, s.W, `DELETE FROM domain_certificates`)
+	mustExec(t, s.W, `UPDATE domains SET cert_source = 'acme' WHERE name = 'u.example.com'`)
+}

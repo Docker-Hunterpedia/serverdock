@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -158,6 +159,39 @@ func TestWildcardCoversOneLabelOnly(t *testing.T) {
 	// A certificate with only a common name (no SAN) covers nothing.
 	cn := newHier(t, certOpt{cn: "www.example.com", dns: []string{}})
 	mustRefuse(t, validParams(t, cn, "www.example.com"), CodeHostname)
+}
+
+func TestWildcardOverAWholeSuffixRefused(t *testing.T) {
+	for _, dns := range [][]string{{"*.com"}, {"*.com", "www.example.com"}, {"www.example.com", "*.co"}} {
+		h := newHier(t, certOpt{cn: "www.example.com", dns: dns})
+		mustRefuse(t, validParams(t, h, "www.example.com"), CodeWildcardBroad)
+	}
+	mustAccept(t, validParams(t, newHier(t, certOpt{dns: []string{"*.example.com", "www.example.com"}}), "www.example.com"))
+	// Two labels remain: accepted (the plan's rule is "at least 2 labels").
+	mustAccept(t, validParams(t, newHier(t, certOpt{dns: []string{"*.co.uk"}}), "a.co.uk"))
+}
+
+func TestValidatedRecordsItsDomain(t *testing.T) {
+	v := mustAccept(t, validParams(t, newHier(t, certOpt{}), "www.example.com"))
+	if v.Domain() != "www.example.com" {
+		t.Errorf("%q", v.Domain())
+	}
+}
+
+// originroots/ holds exactly the two roots and the README: a stray file fails the build.
+func TestOriginRootsDirectoryHoldsOnlyTheTwoRoots(t *testing.T) {
+	ents, err := os.ReadDir("originroots")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	want := "README.md origin_ca_ecc_root.pem origin_ca_rsa_root.pem"
+	if strings.Join(names, " ") != want {
+		t.Errorf("originroots/ holds %v, want %s", names, want)
+	}
 }
 
 func TestUploadRefusesExpiredAndNotYetValid(t *testing.T) {

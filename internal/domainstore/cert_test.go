@@ -8,8 +8,11 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -75,7 +78,7 @@ func TestPutAndLoadCertificateRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ChainPEM != v.ChainPEM || !bytes.Equal(c.KeyPEM, v.KeyPEM()) || c.SHA256 != v.SHA256 || c.Issuer != v.Issuer || len(c.SANs) != 1 || c.SANs[0] != "files.example.com" ||
+	if c.ChainPEM != v.ChainPEM || !bytes.Equal(c.KeyPEM(), v.KeyPEM()) || c.SHA256 != v.SHA256 || c.Issuer != v.Issuer || len(c.SANs) != 1 || c.SANs[0] != "files.example.com" ||
 		!c.NotBefore.Equal(v.NotBefore.Truncate(time.Millisecond)) || !c.NotAfter.Equal(v.NotAfter.Truncate(time.Millisecond)) || c.CloudflareOrigin || c.UploadedAt == "" {
 		t.Errorf("round trip: %+v", c.CertInfo)
 	}
@@ -89,7 +92,7 @@ func TestPutAndLoadCertificateRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	c2, err := s.LoadCertificate(ctx, "files.example.com")
-	if err != nil || c2.SHA256 != v2.SHA256 || c2.SHA256 == c.SHA256 || !bytes.Equal(c2.KeyPEM, v2.KeyPEM()) {
+	if err != nil || c2.SHA256 != v2.SHA256 || c2.SHA256 == c.SHA256 || !bytes.Equal(c2.KeyPEM(), v2.KeyPEM()) {
 		t.Errorf("replace: %v", err)
 	}
 	var n int
@@ -118,16 +121,16 @@ func TestPutCertificateNeedsAnUploadDomainAndAnActor(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, s.DB, `INSERT INTO domains(name, kind, created_at) VALUES ('panel.example.com', 'panel', ?)`, ts)
-	v := validated(t, "auto.example.com")
 	for _, name := range []string{"auto.example.com", "panel.example.com"} {
-		if err := s.PutCertificate(ctx, name, v, actor); !errors.Is(err, ErrNotUploadDomain) {
+		if err := s.PutCertificate(ctx, name, validated(t, name), actor); !errors.Is(err, ErrNotUploadDomain) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := s.PutCertificate(ctx, "nope.example.com", v, actor); !errors.Is(err, ErrNotFound) {
+	if err := s.PutCertificate(ctx, "nope.example.com", validated(t, "nope.example.com"), actor); !errors.Is(err, ErrNotFound) {
 		t.Error(err)
 	}
 	uploadDomain(t, s, "up.example.com")
+	v := validated(t, "up.example.com")
 	for _, who := range []Actor{{}, {Kind: "user"}, {ID: "1"}} {
 		if err := s.PutCertificate(ctx, "up.example.com", v, who); err == nil {
 			t.Errorf("actor %+v accepted", who)
@@ -301,5 +304,129 @@ func TestUploadedKeyIsAnAppColumn(t *testing.T) {
 	}
 	if ok, _ := secretbox.CiphertextsExist(ctx, s.DB.R, secretbox.AppColumns()); ok {
 		t.Error("still counted after delete")
+	}
+}
+
+// A certificate checked for one domain cannot be stored under another, even one it would
+// also cover: the key's AAD and the audit trail both name the domain.
+func TestPutCertificateRefusesAMismatchedDomain(t *testing.T) {
+	s := newStore(t, 1)
+	ctx := context.Background()
+	uploadDomain(t, s, "a.example.com")
+	uploadDomain(t, s, "b.example.com")
+	va := validated(t, "a.example.com")
+	if err := s.PutCertificate(ctx, "b.example.com", va, actor); !errors.Is(err, ErrWrongDomain) {
+		t.Fatalf("a's certificate stored under b: %v", err)
+	}
+	if _, err := s.LoadCertificate(ctx, "b.example.com"); !errors.Is(err, ErrNotFound) {
+		t.Error("something was stored")
+	}
+	if err := s.PutCertificate(ctx, "A.example.com.", va, actor); err != nil {
+		t.Errorf("another spelling of the same name: %v", err)
+	}
+	// An upload that did not come from Validate has no domain and is refused.
+	fake := &domains.Validated{ChainPEM: "x"}
+	if err := s.PutCertificate(ctx, "a.example.com", fake, actor); err == nil {
+		t.Error("an unvalidated upload was stored")
+	}
+}
+
+func TestStoredCertNeverPrintsOrSerialisesTheKey(t *testing.T) {
+	s := newStore(t, 1)
+	ctx := context.Background()
+	uploadDomain(t, s, "files.example.com")
+	if err := s.PutCertificate(ctx, "files.example.com", validated(t, "files.example.com"), actor); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.LoadCertificate(ctx, "files.example.com")
+	if err != nil || len(c.KeyPEM()) == 0 {
+		t.Fatalf("%v", err)
+	}
+	for _, out := range []string{fmt.Sprintf("%v", c), fmt.Sprintf("%+v", c), fmt.Sprintf("%#v", c), fmt.Sprintf("%s", *c), fmt.Sprint(c)} {
+		if strings.Contains(out, "PRIVATE KEY") || strings.Contains(out, "BEGIN") || !strings.Contains(out, c.SHA256) {
+			t.Errorf("formatted: %q", out)
+		}
+	}
+	for _, v := range []any{c, *c} {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "PRIVATE") || strings.Contains(strings.ToLower(string(b)), "keypem") {
+			t.Errorf("json: %s", b)
+		}
+	}
+}
+
+// secure_delete: a replaced or deleted key ciphertext is not left in the database file.
+func TestRetiredSealedKeysAreOverwritten(t *testing.T) {
+	s := newStore(t, 1)
+	ctx := context.Background()
+	uploadDomain(t, s, "files.example.com")
+	if err := s.PutCertificate(ctx, "files.example.com", validated(t, "files.example.com"), actor); err != nil {
+		t.Fatal(err)
+	}
+	var first []byte
+	if err := s.DB.R.QueryRow(`SELECT key_ciphertext FROM domain_certificates`).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutCertificate(ctx, "files.example.com", validated(t, "files.example.com"), actor); err != nil { // replaced
+		t.Fatal(err)
+	}
+	var second []byte
+	if err := s.DB.R.QueryRow(`SELECT key_ciphertext FROM domain_certificates`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteCertificate(ctx, "files.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.W.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(filepath.Join(s.DB.Dir, "serverdock.db*"))
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(b, first) || bytes.Contains(b, second) {
+			t.Errorf("%s still holds a retired sealed key", filepath.Base(f))
+		}
+	}
+	var on int
+	if err := s.DB.W.QueryRow(`PRAGMA secure_delete`).Scan(&on); err != nil || on != 1 {
+		t.Errorf("secure_delete = %d %v", on, err)
+	}
+}
+
+// The source switch deletes the certificate in the SAME transaction: the helpers compose.
+func TestSwitchToAutomaticDeletesTheRowInTheSameTransaction(t *testing.T) {
+	s := newStore(t, 1)
+	ctx := context.Background()
+	uploadDomain(t, s, "files.example.com")
+	if err := s.PutCertificate(ctx, "files.example.com", validated(t, "files.example.com"), actor); err != nil {
+		t.Fatal(err)
+	}
+	// Switching with the row still there is refused by the schema.
+	if _, err := s.DB.W.Exec(`UPDATE domains SET cert_source = 'acme' WHERE name = 'files.example.com'`); err == nil {
+		t.Fatal("switched to automatic with a certificate row")
+	}
+	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := s.deleteCertTx(ctx, tx, "files.example.com"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE domains SET cert_source = 'acme' WHERE name = 'files.example.com'`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.R.QueryRow(`SELECT count(*) FROM domain_certificates`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d rows %v", n, err)
+	}
+	// And an automatic domain's name finds no certificate even if a row were forced in.
+	if _, err := s.LoadCertificate(ctx, "files.example.com"); !errors.Is(err, ErrNotFound) {
+		t.Error(err)
 	}
 }

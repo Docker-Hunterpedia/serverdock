@@ -237,7 +237,7 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 			res.RegistriesCleared, _ = r.RowsAffected()
 			// Uploaded certificates: flag first, then delete (the flag is found through the row).
 			if r, err = tx.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 1, cert_put_refused = 0
-				WHERE id IN (SELECT domain_id FROM domain_certificates)`); err != nil {
+				WHERE cert_source = 'upload' AND id IN (SELECT domain_id FROM domain_certificates)`); err != nil {
 				return err
 			}
 			res.DomainsFlagged, _ = r.RowsAffected()

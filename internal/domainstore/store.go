@@ -38,7 +38,9 @@ var (
 	ErrNoService         = errors.New("domainstore: no such service")
 	ErrTooManyForService = errors.New("domainstore: this service already has the most domains it can have (10)")
 	ErrTooMany           = errors.New("domainstore: this server already has the most domains it can have (200)")
-	ErrNotUploadDomain   = errors.New("domainstore: this domain does not use an uploaded certificate")
+	// ErrWrongDomain: the upload was validated for another domain name.
+	ErrWrongDomain     = errors.New("domainstore: this certificate was checked for a different domain")
+	ErrNotUploadDomain = errors.New("domainstore: this domain does not use an uploaded certificate")
 	// ErrKeyUnavailable is returned when a key cannot be sealed or opened: no master
 	// key box, a key that is not the one the ciphertext was sealed with, or a
 	// ciphertext that belongs to another domain. It never says which.
@@ -121,10 +123,24 @@ type AddIn struct {
 }
 
 // Add validates the name (D16, including "not a --panel-host name"), enforces the caps
-// (10 per service, 200 rows in total) and inserts an app domain in one write
-// transaction. An automatic domain gets acme_started_at = now (D10's "Setting up"
-// clock). A name already used, by an app domain or by the panel domain, is ErrExists.
+// and inserts an app domain in one write transaction. An automatic domain gets
+// acme_started_at = now (D10's "Setting up" clock). A name already used, by an app
+// domain or by the panel domain, is ErrExists.
 func (s *Store) Add(ctx context.Context, in AddIn) (Domain, error) {
+	var out Domain
+	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = s.addTx(ctx, tx, in)
+		return err
+	})
+	if err != nil {
+		return Domain{}, err
+	}
+	return out, nil
+}
+
+// addTx is Add inside the caller's write transaction (step 6's services.create adds a
+// service and its domain in one).
+func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error) {
 	n, err := domains.CheckAppDomain(in.Raw, in.PanelHosts)
 	if err != nil {
 		return Domain{}, err
@@ -151,52 +167,66 @@ func (s *Store) Add(ctx context.Context, in AddIn) (Domain, error) {
 	if in.TestCerts {
 		test = 1
 	}
-	var out Domain
-	err = s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var svcExists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services WHERE id = ?)`, in.ServiceID).Scan(&svcExists); err != nil {
-			return err
+	var svcExists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services WHERE id = ?)`, in.ServiceID).Scan(&svcExists); err != nil {
+		return Domain{}, err
+	}
+	if !svcExists {
+		return Domain{}, ErrNoService
+	}
+	if err := s.checkCaps(ctx, tx, in.ServiceID); err != nil {
+		return Domain{}, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at)
+		VALUES (?, 'app', ?, ?, ?, ?, ?)`, n.ASCII, in.ServiceID, src, test, started, stamp)
+	if err != nil {
+		if isUnique(err) {
+			return Domain{}, ErrExists
 		}
-		if !svcExists {
-			return ErrNoService
-		}
-		var total, forService int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(service_id = ?), 0) FROM domains`, in.ServiceID).Scan(&total, &forService); err != nil {
-			return err
-		}
-		if forService >= domains.MaxPerService {
-			return ErrTooManyForService
-		}
-		if total >= domains.MaxTotal {
-			return ErrTooMany
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at)
-			VALUES (?, 'app', ?, ?, ?, ?, ?)`, n.ASCII, in.ServiceID, src, test, started, stamp)
-		if err != nil {
-			if isUnique(err) {
-				return ErrExists
-			}
-			return err
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		out, err = scanDomain(tx.QueryRowContext(ctx, `SELECT `+domainCols+` FROM domains WHERE id = ?`, id))
-		return err
-	})
+		return Domain{}, err
+	}
+	id, err := res.LastInsertId()
 	if err != nil {
 		return Domain{}, err
 	}
-	return out, nil
+	return scanDomain(tx.QueryRowContext(ctx, `SELECT `+domainCols+` FROM domains WHERE id = ?`, id))
 }
 
-// Get returns the domain with that ASCII name. The name is normalised with the shared
-// Host function first, so a trailing dot or capitals find the same row.
+// checkCaps refuses a new row for serviceID when the service has MaxPerService domains
+// or the table has MaxTotal rows (the panel domain counts). The one place the caps are
+// read: a later "move to another service" or "set the panel domain" calls it too.
+// serviceID 0 checks the total only (the panel domain has no service).
+func (s *Store) checkCaps(ctx context.Context, tx *sql.Tx, serviceID int64) error {
+	var total, forService int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(service_id = ?), 0) FROM domains`, serviceID).Scan(&total, &forService); err != nil {
+		return err
+	}
+	if serviceID > 0 && forService >= domains.MaxPerService {
+		return ErrTooManyForService
+	}
+	if total >= domains.MaxTotal {
+		return ErrTooMany
+	}
+	return nil
+}
+
+// dbName is the key of every database lookup: the ASCII form ParseName gives. It does
+// not strip a port or a bracket (that is NormaliseHost's job, for Host headers), so
+// "a.example.com:8080" finds nothing, and a Unicode name finds its Punycode row.
+func dbName(name string) (string, error) {
+	n, err := domains.ParseName(name)
+	if err != nil {
+		return "", ErrNotFound
+	}
+	return n.ASCII, nil
+}
+
+// Get returns the domain with that name, written in ASCII or Unicode, in any case, with
+// at most one trailing dot (domains.ParseName). A port or anything else is not found.
 func (s *Store) Get(ctx context.Context, name string) (Domain, error) {
-	key, ok := domains.NormaliseHost(name)
-	if !ok {
-		return Domain{}, ErrNotFound
+	key, err := dbName(name)
+	if err != nil {
+		return Domain{}, err
 	}
 	d, err := scanDomain(s.DB.R.QueryRowContext(ctx, `SELECT `+domainCols+` FROM domains WHERE name = ?`, key))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -237,9 +267,9 @@ func (s *Store) list(ctx context.Context, q string, args ...any) ([]Domain, erro
 // touches acme_restart_log: the restart budget is keyed by name (D10a). The check
 // that an uploaded certificate needs fresh two-factor sign-in is the action's (step 7).
 func (s *Store) Remove(ctx context.Context, name string) error {
-	key, ok := domains.NormaliseHost(name)
-	if !ok {
-		return ErrNotFound
+	key, err := dbName(name)
+	if err != nil {
+		return err
 	}
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE name = ?`, key)

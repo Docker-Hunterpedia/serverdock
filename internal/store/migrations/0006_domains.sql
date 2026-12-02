@@ -40,7 +40,8 @@ CREATE TABLE domains (
 	created_at        TEXT NOT NULL,
 	CHECK ((kind = 'panel') = (service_id IS NULL)),
 	CHECK (kind = 'app' OR (cert_source = 'acme' AND test_certs = 0)),
-	CHECK (cert_source = 'acme' OR (test_certs = 0 AND acme_paused = 0 AND acme_le_paused = 0))
+	CHECK (cert_source = 'acme' OR (test_certs = 0 AND acme_paused = 0 AND acme_le_paused = 0)),
+	CHECK (cert_source = 'upload' OR (cert_key_lost = 0 AND cert_put_refused = 0))
 ) STRICT;
 CREATE UNIQUE INDEX domains_one_panel ON domains(kind) WHERE kind = 'panel';
 CREATE INDEX domains_service ON domains(service_id);
@@ -62,6 +63,24 @@ CREATE TABLE domain_certificates (
 
 -- D10a restart budget: keyed by ASCII name, no foreign key, so removing a domain or
 -- switching its source never clears it. Pruned to W (70 min) by the same transaction.
+-- The sealed key's AAD contains domains.name, so the name must never change.
+CREATE TRIGGER domains_name_immutable BEFORE UPDATE OF name ON domains
+BEGIN
+	SELECT RAISE(ABORT, 'a domain name is never edited');
+END;
+-- A certificate row exists only for an app domain that uses an upload. The switch to
+-- automatic must delete the row in the same transaction, before it changes cert_source.
+CREATE TRIGGER domain_certificates_upload_only BEFORE INSERT ON domain_certificates
+WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id = NEW.domain_id AND kind = 'app' AND cert_source = 'upload')
+BEGIN
+	SELECT RAISE(ABORT, 'a certificate belongs to an app domain that uses an upload');
+END;
+CREATE TRIGGER domains_source_needs_no_certificate BEFORE UPDATE OF cert_source ON domains
+WHEN NEW.cert_source <> 'upload' AND EXISTS (SELECT 1 FROM domain_certificates WHERE domain_id = OLD.id)
+BEGIN
+	SELECT RAISE(ABORT, 'delete the certificate in the same transaction before switching to automatic');
+END;
+
 CREATE TABLE acme_restart_log (
 	name              TEXT NOT NULL,              -- ASCII form, lowercase, no trailing dot (same normaliser as domains.name)
 	at                TEXT NOT NULL               -- load time

@@ -88,8 +88,8 @@ func TestNameRefusalsNeverEchoTheInput(t *testing.T) {
 }
 
 func TestAppDomainCannotBeAPanelHost(t *testing.T) {
-	panel := []string{"Panel.Example.com", "203.0.113.7", "[2001:db8::1]:8443", "host.example.net.", "bad host"}
-	for _, in := range []string{"panel.example.com", "PANEL.example.COM.", "host.example.net"} {
+	panel := []string{"Panel.Example.com", "203.0.113.7", "[2001:db8::1]:8443", "host.example.net.", "bad host", "Büro.Example.de"}
+	for _, in := range []string{"panel.example.com", "PANEL.example.COM.", "host.example.net", "büro.example.de", "xn--bro-kka.example.de"} {
 		if _, err := CheckAppDomain(in, panel); err == nil {
 			t.Errorf("%q accepted although it is a --panel-host name", in)
 		}
