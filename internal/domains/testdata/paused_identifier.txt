@@ -1,0 +1,15 @@
+# Let's Encrypt "paused identifier" problem document.
+#
+# SYNTHETIC FIXTURE, built from Boulder's source, NOT a recorded response.
+# Sources (fetched 2026-12-02, branch main, commit not recorded because the
+# GitHub API was unreachable from the build host):
+#   probs/probs.go        PausedProblem = ProblemType("rateLimited"); Paused() is HTTP 429
+#   wfe2/wfe.go           the detail: "Your account is temporarily prevented from
+#                         requesting certificates for %s and possibly others. Please
+#                         visit: %s%s?jwt=%s"
+#   unpause/unpause.go    GetForm = "/sfe/v1/unpause"
+# The portal host (acme-v02.api.letsencrypt.org) is NOT in Boulder: it is its
+# configured unpauseURL. Step 14 must replace this file with a recorded response
+# (or Let's Encrypt's published text) and confirm the host. Release is blocked until then.
+type: urn:ietf:params:acme:error:rateLimited
+detail: Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: https://acme-v02.api.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl

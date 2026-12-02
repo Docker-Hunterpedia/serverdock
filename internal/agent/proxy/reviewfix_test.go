@@ -313,9 +313,11 @@ func TestBootBufferDrainsBeforePublishingAndSharesOneDeadline(t *testing.T) {
 		deliver(CertEvent{Kind: EventObtained, Identifier: "a.example.com", Renewal: i == 0})
 	}
 	var order []bool
+	var ids []string
 	published := false
 	SetEventWriter(func(ctx context.Context, e CertEvent) error {
 		order = append(order, e.Renewal)
+		ids = append(ids, e.Identifier)
 		if len(order) == 3 {
 			deliver(CertEvent{Kind: EventObtained, Identifier: "late.example.com"}) // arrives mid-drain
 		}
@@ -324,6 +326,9 @@ func TestBootBufferDrainsBeforePublishingAndSharesOneDeadline(t *testing.T) {
 	})
 	if len(order) != 11 || !order[0] {
 		t.Fatalf("%d events written: the late one must queue behind the old ones", len(order))
+	}
+	if ids[len(ids)-1] != "late.example.com" {
+		t.Errorf("the late event was written at %v, it must be written last", ids)
 	}
 	// A slow writer: the whole drain shares EventDeadline, the rest is dropped.
 	resetSink(t)
