@@ -87,8 +87,15 @@ func startPebble(t *testing.T, o pebbleOpts) *pebble {
 	}
 	p := &pebble{t: t, log: &syncBuf{}, root: filepath.Join(certs, "pebble.minica.pem"),
 		dirURL: fmt.Sprintf("https://localhost:%d/dir", api), chalMgm: fmt.Sprintf("127.0.0.1:%d", chal)}
-	cs := exec.Command(chalBin, "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "",
-		"-dnsserver", fmt.Sprintf("127.0.0.1:%d", dns), "-management", p.chalMgm)
+	args := []string{"-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "",
+		"-dnsserver", fmt.Sprintf("127.0.0.1:%d", dns), "-management", p.chalMgm}
+	if ln, err := net.Listen("tcp6", "[::1]:0"); err != nil {
+		// No IPv6 on this host: do not hand Pebble a default AAAA record (::1) it cannot reach.
+		args = append(args, "-defaultIPv6", "")
+	} else {
+		ln.Close()
+	}
+	cs := exec.Command(chalBin, args...)
 	cs.Stdout, cs.Stderr = io.Discard, io.Discard
 	if err := cs.Start(); err != nil {
 		t.Fatal(err)

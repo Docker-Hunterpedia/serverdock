@@ -62,6 +62,14 @@ func newSite(t *testing.T, tlsPart TLSPart, edit func(*Config)) *site {
 	if edit != nil {
 		edit(&s.cfg)
 	}
+	// The addresses tests dial: a wildcard listener is dialed on loopback.
+	dial := func(l string) string {
+		if h, p, _ := net.SplitHostPort(l); h == "" {
+			return "127.0.0.1:" + p
+		}
+		return l
+	}
+	s.httpAddr, s.tlsAddr = dial(s.cfg.Listen), dial(s.cfg.Panel.Listen)
 	s.ap = NewApplier(s.cfg)
 	if err := s.ap.Start(); err != nil {
 		t.Fatal(err)
@@ -564,6 +572,21 @@ func TestNeverReadsTLSManaging(t *testing.T) {
 			if strings.Contains(line, "HasCertificateForSubject(") || strings.Contains(line, ".managing") {
 				t.Errorf("%s:%d reads caddytls.TLS.managing: %s", f, i+1, line)
 			}
+		}
+	}
+}
+
+// The bench's burst (S2 and its M4a siblings) requests the server by IP address,
+// with and without a port in Host: that must stay a panel host with domains present
+// (plan 0006 step 4; the S4 burst itself goes through the remote agent's Caddy, whose
+// config is unchanged, TestAgentBuildConfigGolden).
+func TestS4BurstHostIsAPanelHost(t *testing.T) {
+	s := newSite(t, TLSPart{}, nil)
+	s.apply(t, Desired{TLS: s.domains(false, "app.example.com")})
+	port := portOfAddr(s.tlsAddr)
+	for _, host := range []string{"127.0.0.1", "127.0.0.1:" + port, "172.17.0.1:443", "[::1]:" + port} {
+		if resp, body := s.tlsDo(t, "localhost", host, "/healthz?n=1", nil); resp.StatusCode != 200 || body != "control plane" {
+			t.Errorf("%s: %d %q", host, resp.StatusCode, body)
 		}
 	}
 }
