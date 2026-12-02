@@ -80,6 +80,22 @@ func bootDomains(ctx context.Context, st *store.Store, acme acmeFlags, routes *d
 	return part, keep
 }
 
+// bootErrorer is what bootLoaded needs of the proxy applier.
+type bootErrorer interface{ BootError() error }
+
+// bootLoaded reports how Start went to the domain part (plan 0006 Revision 8, review
+// fix 9): a clean boot seeds the applied set and the committed uploads from the base
+// part; a fallback to the panel alone clears them and shows the fixed reason.
+func bootLoaded(a bootErrorer, routes *deploy.Routes, log *slog.Logger) {
+	berr := a.BootError()
+	reason := ""
+	if berr != nil {
+		reason = proxy.ConfigReason(berr)
+		log.Warn("the proxy started with the panel alone: the domain settings could not be loaded", "reason", reason)
+	}
+	routes.BootLoaded(berr, reason)
+}
+
 // wireDomainJobs gives the domain store the scheduler's jobs table, so a pause and its
 // resume row (and the event that asks for a pause) are one commit (review fix 4).
 func wireDomainJobs(ds *domainstore.Store, js *jobs.Store, sched *jobs.Scheduler) {
