@@ -1,6 +1,6 @@
 # Plan 0006 — Phase 1 M4a: domains and automatic HTTPS
 
-**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted. Steps 1, 2 and 3 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); CI result and reviews pending); step 4 is next.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
+**Status:** **APPROVED (2026-12-02). Step 1 gate passed; ADR 0004 addendum B accepted. Steps 1 to 5 are implemented (steps 2 and 3 in [Revision 6](#revision-6-steps-2-and-3-implemented); steps 4 and 5 in [Revision 7](#revision-7-steps-4-and-5-implemented); CI results and reviews pending); step 6 is next, once the step 5 S4 checkpoint passes.** In the Revision 5 re-review, `security` APPROVES and `systems` (also covering footprint) approves once the [final re-review fixes](#revision-5-final-re-review-fixes) land; they are applied in this revision. Before that: APPROVED (2026-12-01) by `reviewer`, `security`, `footprint` and `systems` in round 3, with conditions, all applied in [Revision 3](#revision-3-final-review-fixes). The step 1 spike ([Revision 4](#revision-4-step-1-spike-results)) was reviewed by `systems` (REVISE) and `security` (APPROVE with conditions); neither found a STOP item. Round 1: all four REVISE ([Revision 1](#revision-1-review-fixes)). Round 2: `footprint` APPROVES; the others REVISE ([Revision 2](#revision-2-review-fixes)). The maintainer answered QM4a-1 to QM4a-5 (all as recommended). The maintainer decided on 2026-12-02: the Provision-time event subscription, and acceptance of ADR 0004 addendum B with Revision 5 (the ADR is marked accepted).
 
 **Author:** planner (AI) · **Date:** 2026-12-01, revised on 2026-12-01 (three times) and 2026-12-02 (Revisions 4 and 5)
 
@@ -21,6 +21,129 @@ This plan is AI-written and not confirmed by the maintainer.
 - **[`docs/security.md`](../security.md) Draft 4:** the A1 row "ACME on-demand abuse"; rules 10 and 12; gaps G5 and G15; SEC6; the accepted risks "public panel domain with phishable sign-in until M4b" and "no out-of-band sign-in notice".
 - **Code at `main` (3aff830):** `internal/agent/proxy/proxy.go`, `app.go`, `applier.go`; `internal/api/routes.go` (the auth routes: `POST /api/v1/setup/enroll`, `/api/v1/setup/complete`, `/api/v1/auth/login`, `/api/v1/auth/2fa`, `/api/v1/auth/reauth`, `/api/v1/auth/logout`); `internal/auth/authactions.go` (`auth.password_change`, `auth.totp_reenroll_begin`, `auth.totp_reenroll_confirm`, `auth.recovery_regenerate`, `auth.sessions_revoke`).
 - **Pinned sources** (module cache, read by `systems` in rounds 1 and 2): Caddy v2.11.9 and certmagic v0.25.6. Facts taken from them are cited with file and line; step 1 re-checks each one in a run.
+
+## Revision 7 (steps 4 and 5 implemented)
+
+2026-12-02. Steps 4 (proxy config, `:80` handler, host table, policies, the deny permission, the applier's last-attempted rule, the ticker amendment) and 5 (certificates in the agent: the manager, the uploaded policy and map, `cert_status`, `tls_cert_*`, the D7 subscription) were implemented as one batch on branch `m4a-b2` (based on `m4a`, with the steps 2-3 review fixes merged). **No plan decision changed.** The step 1 gate is not reopened. This section records what was built, the choices where the plan left room, the tests, the mutation checks, what was and was not run, and what the later steps must do.
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `cbc924a` | Step 4: `Config.TLS` (domains, panel domain, ACME, uploaded), `BuildConfig` with the tls app, the deny permission, `serverdock_http` on `:80`, route 0/A/B on `:443`, the generator invariants and the brace walk; `Applier.ApplyDesired` with the two hashes and D3's fallback; the trust functions (D6); the goldens |
+| `b69a14d` | Step 4: `proxy_apply` carries `domains`, `panel`, `acme`, `uploaded` (D13), with the brace refusals, the name gate and the app-network check for domain upstreams; `config_error` and `loads` in the result |
+| `3781911` | Step 4: the real-Caddy tests, the local Pebble harness, plan 0002 rule 3 amendment and the lock-refresher exception, `docs/architecture.md` Background work rows; `certmagic` direct in `go.mod` |
+| `7491052` | Step 5: the manager, `PutCertificate` and the map, `CertStatus`, the ops `tls_cert_put`, `tls_cert_drop`, `tls_cert_list`, `cert_status`, the D7 subscription and its writer adapter, the boot put pass (`domainstore.BootPutPass`) |
+| `6d41086` | Step 5: the production-shape reload test with the manager; the IP redirect test |
+| (this commit) | Plan 0006 Revision 7 |
+
+The merge commits (`de0b50e` for the Origin CA roots, `70dfae1` for the steps 2-3 review fixes) are the orchestrator's requests.
+
+### What was built
+
+**`internal/agent/proxy`**
+- `domains.go`: `Domain`, `ACME`, `TLSPart` (`Hash`, `Validate`, the generator gate `automated`), `ValidName` (braces refused, the ASCII form, `certmagic.SubjectQualifiesForPublicCert`, and D16's rules through `domains.ParseName`), `ValidateACME`.
+- `tlsgen.go`: the tls app (`automate`, a production and a staging policy with explicit issuers, the manager policy for uploaded names, the global `serverdock_deny` permission, `disable_ocsp_stapling`, `disable_storage_clean`), `alternate_port` from the listen ports, the pki app only with the hidden internal issuer (`install_trust: false`), the CA-root precheck, the brace walk over the marshalled config.
+- `httpmods.go`: `serverdock_http` (the probe, M2's redirects, the panel domain and app-domain answers, 421) and `serverdock_panel` (route 0: HSTS on the panel domain only, the IP to domain redirect, the `sd_panel` variable that route A matches). `ProbeAnswer` is exported for step 9.
+- `hosttable.go`: the host table (one atomic pointer, swapped beside the port table) and the host mode of the `serverdock_app` handler (`Mode: "host"`; the port mode's config is byte-identical).
+- `trust.go`: D6's `present` and `trusted` through `caddytls.AllMatchingCertificates` (the panel leaf excluded by its DER, the trust cache cleared on every successful load, never `HasCertificateForSubject`).
+- `applier.go`: `ApplyDesired(ctx, Desired{Routes, TLS, KeepIP}, retry) (Result{Failed, ConfigError, Loads}, error)`; `Apply` is the routes-only wrapper that keeps the last desired domain part. `Start` loads the base config with the domain part from `Config.TLS` and falls back to the panel alone if that fails (`BootError`).
+- `deny.go`, `events.go`: the permission and the D7 subscription (`ctx.App("events")` and `On` in `Provision`, once per instance, server mode only), the handler, the writer adapter with the 2 s deadline, the 64-entry boot buffer, the dropped counter.
+- `manager.go`, `uploads.go`, `status.go`: the manager module, `PutCertificate` (`domains.CheckStructure`, `tls.X509KeyPair`, `Leaf` set), `DropCertificate`, `ListCertificates`, `CertStatus`.
+
+**Elsewhere:** `internal/agentops` (the four new ops and the domain part of `proxy_apply`, `Client.ProxyApplyArgs`, `CertPut`, `CertDrop`, `CertList`, `CertStatus`), `internal/agent/protocol.go` (the op specs, local-only), `internal/domainstore/bootput.go`, `internal/deploy/routes.go` (one log line for `config_error`; step 6 shows it), `go.mod` (`certmagic` and `acmez` direct, same versions).
+
+### Departures and choices (the plan left room, or the code had to differ)
+
+1. **Two shapes of the `:443` route list.** With no app domain and no panel domain the panel server's routes are the one `reverse_proxy` to the control plane, byte for byte as before M4a; with either, they are route 0 (`serverdock_panel`), route A (`vars: sd_panel = 1`, terminal) and route B (only with an app domain). This keeps the no-domain S2 shape and every M2/M3 test as they were. Without domains an unknown Host still gets 421 from the control plane, not from Caddy. `:80` is always `serverdock_http` in server mode (the probe needs it before the first domain); that changed the `:80` part of two goldens and `TestPanelConfig` (the redirect regexes are Go code now).
+2. **The last-attempted rule covers the TLS/domain part.** A failed domain-part hash is never tried again on a deploy; it is tried again when the part changes or on the retry path. A failed port-set load keeps M3a's behaviour (nothing remembered; the control plane clears its own hash and resends). Reason: M3a's tests and the control plane's resend rely on it, and the plan's examples are all domain-part failures. If the fallback also fails, the error is returned and the hash is not recorded as failed.
+3. **The fallback can cost no second load.** When the failed part changed only the domain part, the running config is already the last committed one, so D3's fallback has nothing to load: `Loads` is 1. A port change after a failed domain part skips the known-failed part and loads the new ports with the committed part in one load.
+4. **`ConfigError` is a fixed sentence** (`the CA root file could not be read`, `a listen address is already in use`, `Caddy refused the configuration`), never Caddy's text, which can name paths.
+5. **A failed load with a fallback that worked returns no error.** The table swap goes ahead and `config_error` is set (the plan's "shown in Needs attention"). The control plane only logs it until step 6.
+6. **The generator gate leaves a name out silently**, and `Applier`/`proxy_apply` refuse it with an error first; so the gate is a second line. A `route_error` for the name is the control plane's job in step 6.
+7. **`present()` and `trusted()` are lookups, not trackers.** `trusted(panel domain)` is what the redirect uses; D14's failure condition (a newer `cert_failed` of kind `unauthorized`, `dns` or `connection`) needs the control plane's events and lands in step 10 as a host-table field.
+8. **The `Applier` does not prune the upload map.** The control plane puts before it applies a list naming the upload and drops with `tls_cert_drop`; a domain removal leaves the managed certificate to certmagic's `Cleanup` (tested) and the upload to the explicit drop (tested). Pruning inside the agent would lose uploads when the boot base falls back to the panel alone.
+9. **The boot put pass lives in `domainstore.BootPutPass`** (the control plane's side) and takes a put function; it needs the proxy's `tls_cert_put` wired in step 6. Per the steps 2-3 review fixes: an unopenable key sets `cert_key_lost`, an unreadable row or a refused put sets `cert_put_refused`, an unreachable agent changes nothing, and the pass never fails boot.
+10. **The `Loads` count in the result** is not in the plan: step 7 needs it to record restarts for bind-isolation retries that happen inside one `proxy_apply`.
+11. **Pebble was built from the module cache and run locally** (`spike/m4a/README.md`), as the spike did; there is no Pebble in CI until step 11. The harness (`pebble_test.go`) skips with a message unless `PEBBLE_BIN`, `CHALLTESTSRV_BIN` and `PEBBLE_CERTS` are set. On a host with no `::1` it starts challtestsrv with `-defaultIPv6 ""`; otherwise Pebble dials the default `::1` first and the validation fails.
+12. **`zz_secreview_test.go` was not available** in any worktree or branch I could read; `TestEventSubscribedOnceDeliveredOnce` is modelled on the spike's `TestV16ShortValidityRenewal` and `TestEventsSubscribedInProvisionHaveNoRace` (`renew_interval` 500 ms by editing the generated JSON in the test only, 20 s Pebble certificates, 14 reloads without `Stop`, `-race`).
+13. **`TestRemoteAgentServesNoNewOp` already exists** (plan 0005, volumes); the certificate version is `TestRemoteAgentServesNoCertificateOp` (it also calls the ops on a remote-mode agent and a remote session).
+14. **`present(name)` for a managed certificate** counts only one in date (D6); `CertStatus` shows the one that lasts longest.
+15. **Test-only:** `lateTempDir` (Caddy's storage setup is asynchronous, so `t.TempDir` removal failed with "directory not empty" about one run in five), `testPKI`, and package-level replaceable `matchingCerts`, `systemRoots` and `now`.
+16. **A real bug found and fixed by a test:** `caddytls.AllMatchingCertificates` panics when the tls app has not been provisioned (its cache is nil before the first load and after `Stop`). `matchingCerts` recovers and answers "none" (`TestCertStatusReturnsPublicDataOnly`).
+17. **`go.mod`:** `certmagic` and `acmez` are direct requirements (same versions, `go.sum` unchanged).
+
+### Tests
+
+**Named by the plan, step 4 (all present and passing):** `TestNoDomainGolden`, `TestDomainGoldens` (domains, test domains, an applied pause, the panel domain), `TestDenyModulePresentWheneverAutomateIsNonEmpty`, `TestGeneratorInvariants`, `TestNoBracesInGeneratedConfigExceptOwnPlaceholders` and `FuzzGeneratedConfigHasNoBraces`, `TestGeneratorNeverEmitsANameCaddyTreatsAsLocal`, `TestCARootPrecheck`, `TestProxyApplyRefusesBraces` (`internal/agentops`), `TestProductionShapeReloadsRaceFree`, `TestAgentBuildConfigGolden` (unchanged), `TestNoPKIAppUnlessInternalIssuer`, `TestS4BurstHostIsAPanelHost`, `TestUnknownHostIs421FromCaddy`, `TestAppDomainNeverReachesTheControlPlane`, `TestDeploySwitchUpdatesPortAndDomainsWithoutALoad`, `TestFailedConfigLoadDoesNotBlockDeploySwitch`, `TestFailedConfigHashIsNotRetriedOnDeploy`, `TestBaseConfigFailureFallsBackToPanelOnly`, `TestBadACMESettingsAtBootStillServePublicPorts`, `TestPortChangeAfterFailedDomainLoadStillApplies`, `TestNoTrustedProxiesInAnyServerWithDomains`, `TestForgedXFFOnSocketIgnoredByCaddyOverHTTPS`, `TestAddDomainIsOneLoad`, `TestGeneratorRejectedDomainCostsNoLoad`, `TestHTTPRedirectOnlyWhenPresent`, `TestTrustedNeedsSystemRootsAndTheName`, `TestTrustCacheClearedOnLoad`, `TestNeverReadsTLSManaging`, `TestProbeAnswersOnlyTheNonceShape`, `TestRedirectTargetsIgnoreAbsoluteFormAndDoubleSlash`, `TestHSTSOnlyOnThePanelDomainWithoutIncludeSubDomainsOrPreload`, `TestChallengeAnsweredOnTheHTTPSServer` (Pebble), `TestListenersAcceptIPv6` (**skipped locally: this host has no `::1`**; it fails rather than skips where `::1` exists), `TestAppTickerCountsPerState`, `TestFailedDomainChangeKeepsWorkingDomainsServing` (Pebble), `nopkginit` (`internal/auth`, covers `internal/agent/proxy`), and "the M2 redirect tests" as `TestPlainHTTPRedirectsForPanelHostsAnd421ForTheRest`.
+
+**Named by the plan, step 5 (all present and passing):** `TestUploadedCertServedWithoutALoad`, `TestReplaceSwapsForNewHandshakesOnly`, `TestDenyPermissionNeverIssuesOnDemand`, `TestWaitingUploadNameServesFallbackLeaf`, `TestManagerMatchesExactNamesOnly`, `TestManagerCertHasLeafSet`, `TestNoUploadedNameHandshakesAgainstAnEmptyMapAtBoot`, `TestUploadedCertServedFromTheFirstDomainLoad`, `TestCertPutChecksStructureOnly`, `TestCertPutKeyNeverInLogsOrErrors` (`internal/agentops`, with a debug log and the replies), `TestWorstCaseCertPutFitsTheRequestLine` (50,233 of the 65,536-byte line), `TestCertStatusReturnsPublicDataOnly`, `TestRemovedDomainLeavesCacheAndMap`, `TestManagerNormalisesSNI`, `TestManagerNeverReturnsNil`, `TestManagerPolicyHasExplicitIssuersAndGlobalDeny` (golden `server_uploaded.golden.json`), `TestNoEventSubscriptionInAgentMode`, `TestEventSubscribedOnceDeliveredOnce` (Pebble, `-race`), `TestEventHandlerNeverReturnsAnError`, `TestEventPayloadDropsCSRAndPaths`, `TestCertEventWriteGivesUpWithin2s` (a real SQLite write lock), `TestBootBufferHolds64AndCountsOverflow`, `TestRemoteAgentServesNoCertificateOp` (departure 13), goleak as `TestStopLeavesNoGoroutinesOfOurs`, and `TestBootPutPassSurvivesAnUnreadableRow` (`internal/domainstore`, required by the steps 2-3 review notes).
+
+**Extra tests:** `TestConfigHashIgnoresUpstreamsAndPages`, `TestInternalIssuerNeverInstallsTrust`, `TestApplyWithoutDomainsKeepsTheDesiredDomainPart`, `TestFailedDomainChangeKeepsWorkingDomainsServingInTheLogic`, `TestPanelLeafIsNeverAManagedCertificate`, `TestPutErrorsNeverEchoTheKey`, `TestSecondSubscriptionInOneInstanceIsRefused`, `TestIPRedirectsToThePanelDomainOnlyWhileTrusted`, `TestCertOpsPutListStatusDrop`, `TestProxyApplyConvertsDomains`, `TestProxyApplyDomainRules`, `TestProxyApplyWithAnOldApplierRefusesDomains`, `TestProxyApplyDomainFieldsAreStrict`, `FuzzProxyApplyDomains`.
+
+**Mutations checked by hand** (each applied, the named tests run, the code restored; every mutated run is a `go test -run` of the tests named):
+
+| Mutation | Result |
+|---|---|
+| the deny permission left out of a config with automate names | killed: `TestDenyModulePresentWheneverAutomateIsNonEmpty` |
+| a deploy triggers a load (`force` always, and the "identical config" skip removed) | killed: `TestDeploySwitchUpdatesPortAndDomainsWithoutALoad`, `TestAddDomainIsOneLoad`, `TestFailedConfigHashIsNotRetriedOnDeploy`. **`force` alone survives by design:** the identical-config skip in `tryOrSkip` also prevents the load, so each check alone is sufficient |
+| a failed hash is retried on a deploy (`attempt` always) | killed: `TestFailedConfigHashIsNotRetriedOnDeploy`, `TestFailedConfigLoadDoesNotBlockDeploySwitch` |
+| the manager returns `(nil, nil)` | killed: `TestManagerNeverReturnsNil`, `TestDenyPermissionNeverIssuesOnDemand`, `TestWaitingUploadNameServesFallbackLeaf` |
+| the manager does not normalise SNI | killed: `TestManagerNormalisesSNI` |
+| an uploaded name also goes into `automate` | killed: `TestManagerPolicyHasExplicitIssuersAndGlobalDeny` |
+| the brace walk disabled | killed: `TestNoBracesInGeneratedConfigExceptOwnPlaceholders` |
+| HSTS on every panel host | killed: `TestHSTSOnlyOnThePanelDomainWithoutIncludeSubDomainsOrPreload` |
+| an unknown host handed to route A | killed: `TestUnknownHostIs421FromCaddy`, `TestAppDomainNeverReachesTheControlPlane` |
+| the CA-root precheck removed | killed: `TestCARootPrecheck` |
+| the generator's name gate removed | killed: `TestGeneratorNeverEmitsANameCaddyTreatsAsLocal` |
+| braces allowed in the e-mail | killed: `TestProxyApplyRefusesBraces` |
+| `PutCertificate` leaves `Leaf` unset | killed: `TestManagerCertHasLeafSet`. (Only because the mutant clears it: Go 1.27's `tls.X509KeyPair` already sets `Leaf`, so the explicit assignment is a second line.) |
+| the event subscribed twice | killed: `TestEventSubscribedOnceDeliveredOnce` (20 deliveries for 10 issuances) |
+| the trust cache not cleared on load | killed: `TestTrustCacheClearedOnLoad` |
+| the handler returns an error | killed: `TestEventHandlerNeverReturnsAnError` |
+| `csr_pem` appended to the detail | killed: `TestEventPayloadDropsCSRAndPaths` |
+| the writer deadline 30 s instead of 2 s | killed: `TestCertEventWriteGivesUpWithin2s` |
+| the boot buffer unbounded | killed: `TestBootBufferHolds64AndCountsOverflow` |
+
+### Local results (linux/amd64, Go 1.27.0)
+
+- `gofmt -l .` empty; `go vet ./...` clean.
+- `go test -race -count=1 ./...`: **all 26 packages ok, no failure** (`internal/agent/proxy` 12 s, `internal/agentops` 10 s, `cmd/serverdock` 87 s, `internal/deploy` 143 s); `go test -race -tags testhooks -count=1 ./internal/deploy`: ok (141 s). Run on the code of `6d41086`; the later commit changes only this plan.
+- With Pebble (built from the module cache, `PEBBLE_BIN=... CHALLTESTSRV_BIN=... PEBBLE_CERTS=...` as in `spike/m4a/README.md`): `go test -race -count=1 -run 'TestChallengeAnsweredOnTheHTTPSServer|TestFailedDomainChangeKeepsWorkingDomainsServing$|TestEventSubscribedOnceDeliveredOnce' ./internal/agent/proxy` passes: **14 loads, 14 subscriptions, 10 certificates issued by Pebble, 10 `cert_obtained` delivered (5 of them renewals by the maintenance goroutine), 0 dropped**, 0 race reports, in 36 s.
+- **Needs Pebble in CI (step 11 adds the harness):** `TestChallengeAnsweredOnTheHTTPSServer`, `TestFailedDomainChangeKeepsWorkingDomainsServing`, `TestEventSubscribedOnceDeliveredOnce`. They skip with "Pebble is not available" in today's CI. **Run on the Linux CI as they are:** `TestListenersAcceptIPv6` (skips here for want of `::1`).
+- Fuzz, 20 to 30 s each, no crasher: `go test -run xxx -fuzz FuzzGeneratedConfigHasNoBraces -fuzztime 30s ./internal/agent/proxy` (80 k executions), `-fuzz FuzzProxyApplyDomains -fuzztime 20s ./internal/agentops` (56 k). The plan's five minutes were not run.
+- **Not run locally:** `govulncheck`, the `-tags integration` suites, the web tests, the bench (no `web/`, OpenAPI or screenshot change, so no screenshot refresh is due).
+
+### Footprint
+
+- `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o <out> ./cmd/serverdock`.
+- **Before** (`c3eef3c`): 54,919,328 bytes; `gzip -9 -c <out> | wc -c` = 19,859,602.
+- **After** (this branch): 55,079,072 bytes (+159,744, +0.29 %); gzip -9 = 19,920,373 (**+60,771 bytes, +0.31 %**), inside the plan's +0.2 to 0.4 MB. No new module: `certmagic` and `acmez` were already linked.
+- **Informational, one local machine, no Docker (`--docker-socket /nonexistent.sock`), 20 s idle, `VmRSS`:** before 49.6 and 49.2 MB, after 49.9 and 50.7 MB (**+0.3 to +1.4 MB**, two runs each, so noisy; the plan's estimate is +0.3 to 0.6); OS threads 9 to 10. The judged S2 and S4 medians are measured by CI. **Step 5 is the S4 checkpoint: stop before step 6 if the CI full-run S4 median is above 47.4 MB.**
+- No goroutine, timer or cache of ours: the event adapter and the manager start nothing (`TestBootBufferHolds64AndCountsOverflow`, `TestStopLeavesNoGoroutinesOfOurs`); the trust cache is bounded (1,024 verdicts) and cleared on every load.
+- Docs: plan 0002 rule 3 gets the two written exceptions (the app-domain ticker; certmagic's 5 s lock refresher); `docs/architecture.md` Background work gets the rows (maintenance with real work, `doWithRetry` and `keepLockfileFresh` per failing name, the `pki` timer) and the corrected ticker row.
+
+### Follow-ups for later steps
+
+- **Step 6:** build `Desired` from the database (`Config.TLS` for the base config at `Start`: no Docker call, every domain "not running"); run `BootPutPass` with `Client.CertPut` before `Start` and compare `CertList`; plug `domains.record_cert_event` into `proxy.SetEventWriter` (the writer must bound its SQLite busy timeout by the context's remaining time, as the test's writer does); show `Result.ConfigError` and `Applier.BootError()` in "Needs attention"; never hold a write transaction across `proxy_apply`.
+- **Step 7:** the restart budget runs before every load; `Result.Loads` says how many loads one `proxy_apply` made, so bind-isolation retries inside it can be recorded. Pauses go into `Domain.Paused`.
+- **Step 9:** `proxy.ProbeAnswer(nonce, host)` is the `:80` answer.
+- **Step 10:** add D14's `cert_failed` condition to `trustedForRedirects` through the host table (a pushed flag, table-only); the loopback-peer exemption for the sign-in refusal stays in the control plane.
+- **Step 11:** the pinned Pebble image; the real-Caddy versions of the D3 fallback tests; the 50-name peak; idle CPU with 10 failing names.
+- **Step 14:** the Caddy upgrade checklist (the provisioning order in `tls.go`; the subscription `-race` test is `TestEventSubscribedOnceDeliveredOnce`).
+
+### Open questions
+
+1. **Departure 2** (the last-attempted rule covers the domain part only, not failed port loads): confirm, or extend it to port loads (M3a's tests and the control plane's resend would change). (`reviewer`, `systems`)
+2. **Departure 1** (two shapes of the `:443` routes): confirm that no-domain installs may keep the control plane answering 421 for an unknown Host. (`systems`)
+3. **Departure 8** (the agent never prunes the upload map): confirm that step 6 and 7 own the drops. (`security`, `systems`)
+4. The local S2 RSS delta (+0.3 to +1.4 MB) is above the plan's +0.6 estimate at its top; CI decides. (`footprint`)
+
+### Reviews required
+
+`reviewer`, `security` (required), `systems` and `footprint` (required) for step 4; `reviewer`, `security` (required), `systems` and `footprint` (required) for step 5; `accessibility` is not due (no UI change).
+
+**CI:** (filled in by the orchestrator)
 
 ## Revision 6 (steps 2 and 3 implemented)
 
