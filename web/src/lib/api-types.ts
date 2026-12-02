@@ -149,7 +149,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Dismiss the re-secure checklist without doing it. Audited. */
+        /** Dismiss the re-secure checklist without doing it. Audited; needs fresh two-factor confirmation. */
         post: operations["auth.totp_reenrol_dismiss"];
         delete?: never;
         options?: never;
@@ -3101,6 +3101,58 @@ export interface components {
                 }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
+                domains?: {
+                    cloudflare_origin?: boolean;
+                    /** @description the row of the diagnostics table that explains the state */
+                    code?: string;
+                    days_left?: number;
+                    /** @description the CA's cleaned problem text for the last failure */
+                    detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
+                    issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
+                    /** @description the ASCII name */
+                    name: string;
+                    not_after?: string;
+                    not_before?: string;
+                    obtained_at?: string;
+                    /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                    paused_until?: string;
+                    /** @description the service's oldest domain: what SD_FQDN is */
+                    primary?: boolean;
+                    /** @description when Try again now becomes available, if it is not available now */
+                    retry_available_at?: string;
+                    /** @description why the proxy leaves this name out */
+                    route_error?: string;
+                    /** @description <project>/<service> the domain belongs to */
+                    service: string;
+                    sha256?: string;
+                    /** @description automatic or upload */
+                    source: string;
+                    /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                    state: string;
+                    /** @description uses Let's Encrypt's test service */
+                    test_certs?: boolean;
+                    /** @description the Unicode form, when it differs from the ASCII one */
+                    unicode?: string;
+                }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
                 effective_strategy?: string;
