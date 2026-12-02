@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -25,6 +26,13 @@ func TestRedactEncoderMasksTheACMEContact(t *testing.T) {
 		zap.Error(errors.New("invalid contact mailto:" + addr)),
 		zap.Any("account", map[string]any{"email": addr, "note": addr}),
 		zap.String("kept", "app.example.com"),
+		zap.Strings("account_contact", []string{"mailto:" + addr}),
+		zap.Strings("anything", []string{"x " + addr, "mailto:" + addr}),
+		zap.ByteString("raw", []byte("contact mailto:"+addr)),
+		zap.Any("problem", struct {
+			Type   string `json:"type"`
+			Detail string `json:"detail"`
+		}{"urn:x", "invalid contact mailto:" + addr}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +40,13 @@ func TestRedactEncoderMasksTheACMEContact(t *testing.T) {
 	out := buf.String()
 	if strings.Contains(out, "private.person") || strings.Contains(out, addr) {
 		t.Errorf("the address reached the log: %s", out)
+	}
+	if !strings.HasPrefix(out, "{") || !strings.HasSuffix(strings.TrimSpace(out), "}") {
+		t.Errorf("not a JSON line: %s", out)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &v); err != nil {
+		t.Errorf("masking broke the JSON: %v\n%s", err, out)
 	}
 	if !strings.Contains(out, "app.example.com") {
 		t.Errorf("ordinary text was lost: %s", out)
