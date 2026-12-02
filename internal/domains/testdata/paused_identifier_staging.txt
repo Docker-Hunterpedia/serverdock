@@ -1,0 +1,10 @@
+# The same pause as Let's Encrypt STAGING words it (plan 0006 step 14, retrieved 2026-12-02).
+# Source: https://community.letsencrypt.org/t/243245 (traefik log, 2025-11-22, "429 :: POST ::
+# https://acme-staging-v02.api.letsencrypt.org/acme/new-order :: urn:ietf:params:acme:error:rateLimited ::
+# Your account is temporarily prevented ..."); the domain and the JWT are replaced.
+# The host is portal-staging.letsencrypt.org, which is NOT on the allowlist, so ServerDock
+# classifies it as an ordinary rate limit (never "paused identifier"). certmagic sends every
+# retry of a Let's Encrypt order to staging first (plan 0006 V9), so this can be seen. The
+# maintainer decides whether the staging host joins the allowlist.
+type: urn:ietf:params:acme:error:rateLimited
+detail: Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: https://portal-staging.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl

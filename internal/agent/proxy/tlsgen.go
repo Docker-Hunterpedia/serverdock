@@ -96,8 +96,13 @@ func (c Config) tlsApp() m {
 	app := m{
 		"certificates":          certs,
 		"disable_ocsp_stapling": true, // invariant (g): an upload's AIA URL would be an SSRF
-		// Managed certificates exist only for listed names and are kept after a
-		// domain is removed, so the storage clean-up pass stays off (D19).
+		// Managed certificates exist only for the names an admin listed (plan 0006 D1),
+		// and since M4a that is real work: certmagic's storage clean-up pass would delete
+		// the stored certificate and key of a name that is removed or that a pause leaves
+		// out. They are kept on purpose, so a re-added or resumed name reuses what was
+		// issued instead of spending a new order against Let's Encrypt's limits; the
+		// files stay in DATA/caddy (unsealed, a secret path) until housekeeping removes
+		// them (plans 0006 D19 and 0010).
 		"disable_storage_clean": true,
 	}
 	skip := panelSet(c.Panel.Hosts)

@@ -37,9 +37,10 @@ const (
 // pausedPortalHosts is the allowlist of portal hosts a Let's Encrypt "paused
 // identifier" message may name. The match is exact; anything else is an ordinary
 // rate limit. Boulder takes the host from its configuration (wfe2 `unpauseURL`), so
-// the host is not in its source: portal.letsencrypt.org is what Let's Encrypt
-// community reports show (community.letsencrypt.org/t/unpause-url-does-not-function/248416).
-// Step 14 must still confirm it against a recorded response.
+// the host is not in its source: portal.letsencrypt.org is what real production error
+// texts show (confirmed in plan 0006 step 14; the sources are in
+// testdata/paused_identifier.txt). Staging uses portal-staging.letsencrypt.org, which is
+// deliberately not listed (testdata/paused_identifier_staging.txt).
 var pausedPortalHosts = [...]string{"portal.letsencrypt.org"}
 
 // pausedPrefix and pausedPath are fixed by Boulder's wfe2/wfe.go (the message built

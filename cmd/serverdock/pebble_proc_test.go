@@ -415,9 +415,19 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 	if os.Getenv("SD_PEBBLE_MEASURE") == "" {
 		t.Skip("SD_PEBBLE_MEASURE is not set (the pebble CI job sets it)")
 	}
+	// SD_PEBBLE_LAG_NAMES (test only, default 50, at most 200) runs the same measurement with
+	// another count; plan 0006 step 14 ran it once with 200, the cap, to replace the linear
+	// extrapolation with a number. Ten names fit one service, so the services follow the count.
+	n := 50
+	if v := os.Getenv("SD_PEBBLE_LAG_NAMES"); v != "" {
+		c, err := strconv.Atoi(v)
+		if err != nil || c < 1 || c > 200 {
+			t.Fatalf("SD_PEBBLE_LAG_NAMES must be a number from 1 to 200, got %q", v)
+		}
+		n = c
+	}
 	r := newPebbleRig(t, testpebble.Opts{})
-	r.moreServices(5)
-	const n = 50
+	r.moreServices(max(5, (n+9)/10))
 	names := make([]string, n)
 	for i := range names {
 		names[i] = fmt.Sprintf("lag%03d.example.com", i)
@@ -426,7 +436,7 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 	}
 	t0 := time.Now()
 	r.start()
-	r.waitFor("every name to be validated", 8*time.Minute, func() bool {
+	r.waitFor("every name to be validated", 8*time.Minute+time.Duration(n)*5*time.Second, func() bool {
 		for _, nm := range names {
 			if r.p.FailedValidations(nm) < 2 {
 				return false
@@ -445,8 +455,13 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 	}
 	// Linear scaling from 50 to 200 names is about 12 % low (a fixed start-up share), so the
 	// figure for the cap is the linear one plus 12 %, and it is an extrapolation, not a run.
-	at200 := worst * 200 / n * 112 / 100
-	t.Logf("LAG names=%d worst_last_validation_after_load=%s extrapolated_to_200=%s (linear plus 12 %%, NOT measured; W - 60 min = 10m0s)", n, worst.Round(time.Second), at200.Round(time.Second))
+	at200 := worst * 200 / time.Duration(n) * 112 / 100
+	if n == 200 {
+		t.Logf("LAG names=%d worst_last_validation_after_load=%s measured_at_200=yes (W - 60 min = 10m0s)", n, worst.Round(time.Second))
+		at200 = worst
+	} else {
+		t.Logf("LAG names=%d worst_last_validation_after_load=%s extrapolated_to_200=%s (linear plus 12 %%, NOT measured; W - 60 min = 10m0s)", n, worst.Round(time.Second), at200.Round(time.Second))
+	}
 	if at200 > 10*time.Minute {
 		t.Errorf("the extrapolated lag at 200 names exceeds W - 60 min: W must grow to 60 + lag + 5 min")
 	}
