@@ -234,10 +234,7 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	var deleteService int64
 	if j.Kind == jobs.KindServiceDelete {
 		// The target (the Confirm value) is in the job's payload.
-		var p struct {
-			Service int64  `json:"service"`
-			Target  string `json:"target"`
-		}
+		var p deletePayload
 		if err := agent.DecodeArgs(j.Payload, &p); err != nil {
 			return errors.New("the delete job has no target")
 		}

@@ -324,6 +324,10 @@ type NewDelete struct {
 	Target     string // "<project>/<service>": the Confirm value and the audit target
 	Actor      Actor
 	StopGraceS int // derives timeout_s
+	// DeleteVolumes asks the delete to remove the service's named volumes too. It
+	// travels in the payload of this one job and nowhere else: a "delete again" is a
+	// new request that asks again.
+	DeleteVolumes bool
 }
 
 // Deleted is the result of EnqueueDelete.
@@ -399,9 +403,10 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 			out.CancelRunning = append(out.CancelRunning, j.id)
 		}
 		payload, _ := json.Marshal(struct {
-			Service int64  `json:"service"`
-			Target  string `json:"target"`
-		}{n.ServiceID, n.Target})
+			Service       int64  `json:"service"`
+			Target        string `json:"target"`
+			DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+		}{n.ServiceID, n.Target, n.DeleteVolumes})
 		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
 			MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS)}, now)
 		return err

@@ -564,10 +564,10 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 			return d.rollback(ctx, c, in)
 		},
 	})
-	actions.Register(r, actions.Def[ServiceRefIn, DeleteOut]{
-		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, delete its deploy logs and records (and its project if it was the last service). Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
-		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: refTarget,
-		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (DeleteOut, error) {
+	actions.Register(r, actions.Def[ServiceDeleteIn, DeleteOut]{
+		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in ServiceDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
 			return d.delete(ctx, c, in)
 		},
 	})
