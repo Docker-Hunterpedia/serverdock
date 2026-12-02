@@ -75,6 +75,11 @@ func New(socket string) *Client {
 		// same moment, which then fails with "putIdleConn: too many idle connections".
 		// A POST (container start, say) is never retried, so a deploy failed on it in
 		// CI (TestIdleLimitDoesNotBreakConcurrentPosts reproduces it).
+		// Why: for a bodyless response (204, as a container start answers), Go's readLoop
+		// puts the connection back in the idle pool BEFORE it hands the response to the
+		// caller, and the global MaxIdleConns LRU eviction triggered by another goroutine's
+		// put can close it in that window. MaxIdleConnsPerHost lets the owning readLoop
+		// decide after the delivery. Never add MaxIdleConns back "for safety".
 		MaxIdleConnsPerHost: 1,
 		IdleConnTimeout:     0,
 	}
