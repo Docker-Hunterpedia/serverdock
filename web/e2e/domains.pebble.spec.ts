@@ -13,6 +13,8 @@ import { connect } from 'node:tls';
 // (SSL_CERT_FILE) and, in the browser, by ignoring certificate errors; names resolve to the test server
 // through a small CONNECT proxy the browser is started with (port 443 goes to the test server). Needs PEBBLE_BIN, CHALLTESTSRV_BIN and PEBBLE_CERTS (the `pebble`
 // CI job sets them) and Docker; skipped otherwise, and in WebKit (the proxy flags are Chromium's).
+// With SD_PEBBLE_REQUIRED=1 (the pebble CI job) a missing Pebble is a failure, as in the Go suites: the job must not pass with nothing run.
+if (process.env.SD_PEBBLE_REQUIRED === '1' && !pebbleAvailable()) throw new Error('SD_PEBBLE_REQUIRED=1 but PEBBLE_BIN, CHALLTESTSRV_BIN and PEBBLE_CERTS are not all set');
 test.skip(!pebbleAvailable(), 'Pebble is not available: set PEBBLE_BIN, CHALLTESTSRV_BIN and PEBBLE_CERTS');
 test.setTimeout(300_000);
 test.use({ storageState: { cookies: [], origins: [] } });

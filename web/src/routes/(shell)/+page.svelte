@@ -217,26 +217,33 @@
 	async function retryNow(d: Domain) {
 		if (retryBusy) return;
 		retryBusy = true;
+		let out: { applied: boolean; notice?: string };
 		try {
-			const out = await runAction<{ applied: boolean; notice?: string }>('domains.retry', { name: d.name });
-			dlist = await listDomains();
-			error = null;
-			status = '';
-			await tick();
-			status = out.applied ? `Trying again for ${d.name}.` : (out.notice ?? `Saved, but not applied yet for ${d.name}.`);
-			// The button may be gone now: focus goes to the section's heading.
-			await tick();
-			attentionHeading?.focus();
+			out = await runAction<{ applied: boolean; notice?: string }>('domains.retry', { name: d.name });
 		} catch (e) {
+			retryBusy = false;
 			if (e instanceof ApiError && e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 			if (e instanceof Cancelled) return;
 			status = '';
 			error = e instanceof ApiError ? e.message : 'Could not try again.';
 			await tick();
 			alerts?.focus();
-		} finally {
-			retryBusy = false;
+			return;
 		}
+		// The retry was applied; a failed refresh of the list is said separately.
+		let said = out.applied ? `Trying again for ${d.name}.` : (out.notice ?? `Saved, but not applied yet for ${d.name}.`);
+		try {
+			dlist = await listDomains();
+		} catch {
+			said += ' The list could not be refreshed: use Refresh to see the new state.';
+		}
+		error = null;
+		status = '';
+		await tick();
+		status = said;
+		await tick();
+		attentionHeading?.focus(); // the button may be gone now: focus goes to the section's heading
+		retryBusy = false;
 	}
 
 	const shownContainers = $derived((exposure?.containers ?? []).slice(0, 10));

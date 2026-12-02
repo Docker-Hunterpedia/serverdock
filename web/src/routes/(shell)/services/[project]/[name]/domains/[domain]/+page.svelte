@@ -93,13 +93,23 @@
 	}
 	watch.announce = (t) => void speak(t);
 	// A failed first load focuses the alert; a failed poll never moves focus.
+	let loadMsg: string | null = null;
 	watch.fail = (m, focus) => {
+		loadMsg = m;
 		if (focus) void alert(m);
 		else {
 			status = '';
 			error = m;
 			links = [];
 		}
+	};
+	watch.recovered = () => {
+		const was = loadMsg;
+		loadMsg = null;
+		if (was === null || error !== was) return; // an action's alert stays
+		error = null;
+		links = [];
+		void speak('Status is up to date.');
 	};
 	watch.onStopped = () => void speak('Not checking any more. This domain is still setting up. Use Refresh to check again.');
 	onMount(() => setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb)));

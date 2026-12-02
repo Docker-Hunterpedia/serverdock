@@ -3,7 +3,7 @@
 	// HTTPS state. Loaded on navigation and by Refresh, and polled only while a domain is
 	// "Setting up" and the page is visible (DomainWatch): one status region, no focus moves.
 	import { page } from '$app/state';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import DomainState from '../../../../../../../lib/DomainState.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import { runAction } from '../../../../../../../lib/api';
@@ -26,9 +26,18 @@
 		{ key: 'details', label: 'Details' }
 	];
 
-	watch.announce = (t) => ctx.say(t);
-	// A failed first load focuses the alert; a failed poll never moves focus (the alert is set in place).
+	/** A poll's line goes to the status region only: it never clears an alert that is standing. */
+	async function speak(text: string) {
+		ctx.status = '';
+		await tick();
+		ctx.status = text;
+	}
+	// The alert that says a load failed (and only that one) goes when a load works again.
+	let loadMsg: string | null = null;
+	watch.announce = (t) => void speak(t);
+	// A failed first load, started by the user, focuses the alert; a failed poll never moves focus (the alert is set in place).
 	watch.fail = (m, focus) => {
+		loadMsg = m;
 		if (focus) void ctx.alert(m);
 		else {
 			ctx.status = '';
@@ -36,7 +45,15 @@
 			ctx.links = [];
 		}
 	};
-	watch.onStopped = () => ctx.say('Not checking any more. A domain is still setting up. Use Refresh to check again.');
+	watch.recovered = () => {
+		const was = loadMsg;
+		loadMsg = null;
+		if (was === null || ctx.error !== was) return; // an action's alert stays
+		ctx.error = null;
+		ctx.links = [];
+		void speak('Status is up to date.');
+	};
+	watch.onStopped = () => void speak('Not checking any more. A domain is still setting up. Use Refresh to check again.');
 	ctx.extraRefresh = () => void watch.refresh(true);
 	onDestroy(() => {
 		watch.destroy();

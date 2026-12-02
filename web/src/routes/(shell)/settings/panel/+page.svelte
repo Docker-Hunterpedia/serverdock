@@ -39,7 +39,7 @@
 	let ctrl: AbortController | undefined;
 	let destroyed = false;
 	const poller = new Poller(
-		(a) => load(a),
+		(a, auto) => load(a, auto),
 		() => settingUp,
 		() => !st,
 		() => void speak('Not checking any more. The domain is still setting up. Use Refresh to check again.')
@@ -81,7 +81,11 @@
 		status = t;
 	}
 
-	async function load(announce: boolean) {
+	// The text of the alert that says a load failed: only that alert goes when a load works again.
+	let loadMsg: string | null = null;
+
+	/** `auto`: the page started this load itself (a timer, the tab becoming visible): it never moves focus. */
+	async function load(announce: boolean, auto = false) {
 		poller.clear();
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
@@ -91,19 +95,39 @@
 			const was = st;
 			st = out;
 			stale = false;
+			if (loadMsg !== null) {
+				const was = loadMsg;
+				loadMsg = null;
+				if (error === was) {
+					error = null;
+					links = [];
+					void speak('Status is up to date.');
+				}
+			}
 			keepOn = out.keep_ip;
 			if (announce && was && !was.trusted && out.trusted && out.domain) await speak(`${out.domain} now has a trusted certificate.`);
 			else if (announce && was && was.state !== out.state && out.domain) await speak(`${out.domain}: ${out.message ? out.message.heading.replace(/^\S+\s+/, '') : out.state}.`);
 		} catch (e) {
 			if (c !== ctrl || destroyed) return;
 			if (e instanceof DOMException && e.name === 'AbortError') return;
-			if (!st) return void (await fail(e, 'Could not load the panel address. '));
+			if (!st) {
+				if (e instanceof ApiError && e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
+				const m = 'Could not load the panel address. ' + (e instanceof ApiError ? mutationMessage(e) : '');
+				loadMsg = m.trim();
+				if (auto) {
+					status = '';
+					error = loadMsg;
+					links = [];
+				} else await stop(loadMsg);
+				return;
+			}
 			// A failed poll: keep the last state, say it may be out of date, move no focus, and stop polling.
 			if (e instanceof ApiError && e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 			if (!stale) {
 				stale = true;
 				status = '';
-				error = 'Status unknown: could not check again. What is shown may be out of date.';
+				loadMsg = 'Status unknown: could not check again. What is shown may be out of date.';
+				error = loadMsg;
 				links = [];
 			}
 			poller.halt();

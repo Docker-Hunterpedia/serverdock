@@ -53,6 +53,22 @@ This plan is AI-written and not confirmed by the maintainer.
 | F3 | footprint 3 | The tripwire is worded as "50 names measured 61 MB; 200 not measured, about 80 MB extrapolated (about 0.13 MB per name)" in the budget table |
 | F4 | footprint 4 | The measurement step of the `pebble` job runs on the nightly schedule and `workflow_dispatch` only (it takes about 10 minutes); the functional suites run on every change |
 
+## Revision 11, re-review fixes
+
+2026-12-02. One round for the re-reviews (`accessibility` APPROVE with should-fix items, `reviewer` REVISE). `m4a` (the M3b step 15 fix round) was merged first.
+
+| Item | What changed |
+|---|---|
+| 1 | The pacing test reads the page clock inside the page when a `domains.list` request starts (a `fetch` wrapper added with `addInitScript`), counts a request as in flight until its answer was read, and advances the clock (100 ms steps) only when none is. It asserts exactly 24 gaps of 5 s and 32 of 15 s (each within 200 ms), the last poll at 10 minutes, and no poll after it stopped once the page has settled. No real-time sleeps. |
+| 2 | A load that works again clears the alert that said the load failed, and only that one (the page remembers its text; an action's alert stays), and says "Status is up to date." once: Domains list, Domain details, Panel address |
+| 3 | New `domains-recovery.spec.ts`: a failed poll (no focus move, one alert, "Status unknown", polling stops, Refresh recovers and clears the alert), a failed first load then Try again, an action alert that stays, and a hidden tab that loads when visible, on the Domains list and the Panel address page |
+| 4 | Only a load the user started may move focus: `Poller` passes `auto` for timers and the tab becoming visible, on the panel page and in `DomainWatch` |
+| 5 | The Domains list speaks poll lines (and "Not checking any more") through its own `speak()`, which does not clear a standing error (`ctx.say` does) |
+| 6 | Overview Try again now: the retry and the refresh of the list are separate; a failed refresh is said as "The list could not be refreshed", not as a failed retry |
+| 7 | This table, and row U above |
+| 8 | `domains.pebble.spec.ts` throws when `SD_PEBBLE_REQUIRED=1` and Pebble is not set up (the `pebble` job sets it) |
+| 9 | See the note under this table |
+
 ## Revision 11, review fixes
 
 2026-12-02. One round for the four reviews of steps 12 and 13 (`reviewer` REVISE, `accessibility` REVISE, `security` APPROVE with three lows, `footprint` APPROVE). `m4a` (1f0709a) was merged first. Every departure of Revision 11 was accepted. Letters are the coordinator's list.
@@ -78,7 +94,7 @@ This plan is AI-written and not confirmed by the maintainer.
 | R | The Pebble spec makes a Node TLS handshake with SNI `shop.example.com` against Pebble's root |
 | S | The `.catch` on an assertion is gone |
 | T | `TestSPADomainPagesFallBackToIndex` asserts HTML, `Cache-Control: no-store` (what the handler chain sends, not `no-cache`) and a CSP, and that `/api/...` with a dotted name is still the JSON 404 |
-| U | `pebble` job: the Go suites and the numbers step run only on `go == 'true'`; the UI step uses the `web-build` artifact when the `web` job ran and builds when it did not. **Not done: the Playwright browser cache** (it needs a pinned `actions/cache` commit that could not be verified from this session) |
+| U | `pebble` job: the Go suites and the numbers step run only on `go == 'true'`; the UI step uses the `web-build` artifact when the `web` job ran and builds when it did not; the Playwright browser is cached (`actions/cache`, keyed on the lockfile, the same pinned commit as `site.yml`, added in `3a04c5a`) |
 | V | The panel page and `DomainWatch` share one `Poller` (pacing, visibility, stop) |
 | W | The size record above |
 

@@ -195,45 +195,78 @@ test.describe('Service > Domains', () => {
 	});
 
 	test('polling: every 5 s for 2 minutes, then every 15 s, none after 10 minutes, then a Refresh button', async ({ page, server, admin }) => {
+		test.setTimeout(240_000);
 		seedApi(server);
 		await signIn(page, server, admin);
-		const times: number[] = []; // the page's clock at each poll
-		await page.route('**/api/v1/actions/domains.list', async (r) => {
-			times.push(await page.evaluate(() => Date.now()));
-			return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { domains: [dom(SETTING_UP)] } }) });
+		await mockDomains(page, [SETTING_UP]);
+		// The page's own clock is read INSIDE the page when a domains.list request starts, and a request counts as in
+		// flight until the page has read its answer: the test advances the clock only when nothing is in flight.
+		await page.addInitScript(() => {
+			const w = window as unknown as { __polls: { times: number[]; inflight: number } };
+			w.__polls = { times: [], inflight: 0 };
+			const orig = window.fetch;
+			window.fetch = async function (this: unknown, ...args: Parameters<typeof fetch>) {
+				const url = typeof args[0] === 'string' ? args[0] : args[0] instanceof Request ? args[0].url : String(args[0]);
+				if (!url.includes('/actions/domains.list')) return orig.apply(this, args);
+				w.__polls.times.push(Date.now());
+				w.__polls.inflight++;
+				let done = false;
+				const finish = () => {
+					if (!done) {
+						done = true;
+						w.__polls.inflight--;
+					}
+				};
+				try {
+					const res = await orig.apply(this, args);
+					const json = res.json.bind(res);
+					res.json = async () => {
+						try {
+							return await json();
+						} finally {
+							finish();
+						}
+					};
+					return res;
+				} catch (e) {
+					finish();
+					throw e;
+				}
+			};
 		});
 		await page.clock.install();
 		await page.goto(`${server.baseURL}/services/shop/api/domains`);
 		await expect(page.locator('[data-row="new.example.com"]:visible')).toBeVisible();
-		const t0 = times[0];
-		// The clock runs in half-second steps; after a poll is seen the page gets a moment (real time, once) to set the next timer.
-		let seen = times.length;
-		for (let t = 0; t < 780_000 && !(await page.getByTestId('polling-stopped').isVisible()); t += 500) {
-			await page.clock.runFor(500);
-			if (times.length !== seen) {
-				seen = times.length;
-				await page.waitForTimeout(100);
-			}
+		const state = () => page.evaluate(() => (window as unknown as { __polls: { times: number[]; inflight: number } }).__polls);
+		const settle = () => expect.poll(async () => (await state()).inflight, { message: 'no request in flight' }).toBe(0);
+		const stopped = page.getByTestId('polling-stopped');
+		for (let i = 0; i < 20_000 && !(await stopped.isVisible()); i++) {
+			await settle();
+			await page.clock.runFor(100);
 		}
-		await expect(page.getByTestId('polling-stopped')).toContainText('Not checking any more');
-		const rel = times.map((t) => t - t0);
-		const gaps = rel.slice(1).map((t, i) => t - rel[i]);
-		const fast = gaps.filter((_, i) => rel[i + 1] <= 120_000);
-		const slow = gaps.filter((_, i) => rel[i + 1] > 125_000);
-		expect(fast.length).toBeGreaterThanOrEqual(18); // the page clock also runs by itself while the test waits
-		for (const g of fast) expect(g, 'a 5 s gap in the first 2 minutes').toBeLessThanOrEqual(5_700);
-		for (const g of fast) expect(g).toBeGreaterThanOrEqual(4_900);
-		expect(slow.length).toBeGreaterThanOrEqual(20);
-		for (const g of slow) expect(g, 'a 15 s gap afterwards').toBeGreaterThanOrEqual(14_900);
-		for (const g of slow) expect(g).toBeLessThanOrEqual(15_700);
-		expect(rel[rel.length - 1], 'the last poll is within 10 minutes plus one interval').toBeLessThan(600_000 + 15_600);
-		const stopped = times.length;
-		await page.clock.runFor(60_000);
-		expect(times.length, 'no poll after it stopped').toBe(stopped);
+		await settle();
+		await expect(stopped).toContainText('Not checking any more');
+		const { times } = await state();
+		const gaps = times.slice(1).map((t, i) => t - times[i]);
+		const fast = gaps.slice(0, 24);
+		const slow = gaps.slice(24);
+		expect(gaps.length, '24 polls of 5 s, then 32 of 15 s').toBe(56);
+		for (const g of fast) expect(g, 'a 5 s gap in the first 2 minutes').toBeGreaterThanOrEqual(5_000);
+		for (const g of fast) expect(g).toBeLessThan(5_200);
+		for (const g of slow) expect(g, 'a 15 s gap afterwards').toBeGreaterThanOrEqual(15_000);
+		for (const g of slow) expect(g).toBeLessThan(15_200);
+		expect(times[24] - times[0], 'the fast part lasts 2 minutes').toBeLessThan(121_000);
+		expect(times[times.length - 1] - times[0], 'the last poll is at 10 minutes').toBeLessThan(603_000);
+		// After it stopped, the page settles and then no request is made however long the clock runs.
+		const n = times.length;
+		await settle();
+		await page.clock.runFor(120_000);
+		await settle();
+		expect((await state()).times.length, 'no poll after it stopped').toBe(n);
 		await expectNoAxeViolations(page, 'Domains, polling stopped');
 		await expect(status(page)).toContainText('Not checking any more. A domain is still setting up. Use Refresh to check again.');
 		await page.getByRole('button', { name: 'Refresh' }).last().click();
-		await expect.poll(() => times.length).toBeGreaterThan(stopped);
+		await expect.poll(async () => (await state()).times.length).toBeGreaterThan(n);
 	});
 
 	test('polling stops while the page is hidden', async ({ page, server, admin }) => {

@@ -36,7 +36,7 @@ export class Poller {
 	private visible = true;
 	private destroyed = false;
 	constructor(
-		private run: (announce: boolean) => Promise<void>,
+		private run: (announce: boolean, auto: boolean) => Promise<void>,
 		private want: () => boolean,
 		private empty: () => boolean,
 		private onStopped?: () => void
@@ -49,7 +49,7 @@ export class Poller {
 		if (v === this.visible || this.destroyed) return;
 		this.visible = v;
 		if (!v) return void this.clear();
-		if (this.empty() || (this.want() && !this.stopped)) void this.run(!this.empty());
+		if (this.empty() || (this.want() && !this.stopped)) void this.run(!this.empty(), true);
 	};
 	start() {
 		this.destroyed = false;
@@ -88,7 +88,7 @@ export class Poller {
 			this.onStopped?.();
 			return;
 		}
-		this.timer = setTimeout(() => void this.run(true), wait);
+		this.timer = setTimeout(() => void this.run(true, true), wait);
 	}
 }
 
@@ -108,13 +108,15 @@ export class DomainWatch {
 	 * poll never moves focus (the page keeps the last list and says it may be out of date).
 	 */
 	fail: ((msg: string, focus: boolean) => void) | undefined;
+	/** Set by the page: a load worked again after a failure (the page clears the alert that said so, and only that one). */
+	recovered: (() => void) | undefined;
 	/** Set by the page: polling gave up after 10 minutes while a domain was still setting up. */
 	onStopped: (() => void) | undefined;
 
 	private ctrl: AbortController | undefined;
 	private known = new Map<string, string>();
 	private poller = new Poller(
-		(a) => this.load(a),
+		(a, auto) => this.load(a, auto),
 		() => this.settingUp,
 		() => !this.list,
 		() => this.onStopped?.()
@@ -151,7 +153,8 @@ export class DomainWatch {
 		await this.refresh(false);
 	}
 
-	private async load(announceChanges: boolean) {
+	/** `auto` is a load the page started by itself (a timer, the tab becoming visible): it never moves focus. */
+	private async load(announceChanges: boolean, auto = false) {
 		this.poller.clear();
 		this.ctrl?.abort();
 		const c = (this.ctrl = new AbortController());
@@ -159,8 +162,10 @@ export class DomainWatch {
 		try {
 			const out = await listDomains(this.service || undefined, c.signal);
 			if (c !== this.ctrl || this.poller.isDestroyed()) return;
+			const recovered = this.loadError !== null;
 			this.loadError = null;
 			this.list = out;
+			if (recovered) this.recovered?.();
 			const lines: string[] = [];
 			for (const d of out.domains) {
 				const key = `${d.state}/${d.code ?? ''}`;
@@ -180,7 +185,7 @@ export class DomainWatch {
 			const first = this.loadError === null;
 			const hadList = !!this.list;
 			this.loadError = msg;
-			if (first) this.fail?.(msg, !hadList);
+			if (first) this.fail?.(msg, !hadList && !auto);
 			if (hadList) this.poller.halt(); // the page offers Refresh
 			return;
 		} finally {
