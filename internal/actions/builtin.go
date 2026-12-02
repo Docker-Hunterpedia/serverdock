@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"syscall"
 	"time"
 
@@ -19,6 +20,13 @@ type Deps struct {
 	Docker interface {
 		Info(ctx context.Context) (engine, api string, err error)
 	}
+	// Engine, if set, adds what ServerDock remembers about the engine to system.docker
+	// (the acknowledged version, the pre-28 and changed flags, the host's memory and
+	// CPUs) and registers system.docker_ack (plan 0005 step 11). Nil leaves both out.
+	Engine EngineSource
+	// BindFacts, if set, adds whether bind mounts are on and the start's warnings about the
+	// bind roots to system.docker.
+	BindFacts func() BindFacts
 	// DB is a reader on the database, for audit.verify.
 	DB *sql.DB
 	// PanelCert returns the panel certificate's public data; nil when the server
@@ -35,6 +43,13 @@ type PanelCert struct {
 	NotAfter    time.Time `json:"not_after"`
 	// RenewSoon is true when fewer than 60 days remain; restarting renews it.
 	RenewSoon bool `json:"renew_soon"`
+}
+
+// BindFacts is what the server's start found out about bind mounts.
+type BindFacts struct {
+	Enabled bool
+	// Warnings are the start's warnings about the bind roots (nosuid,nodev, group members).
+	Warnings []string
 }
 
 // None is the input of an action that takes no arguments.
@@ -56,12 +71,73 @@ type SystemInfo struct {
 	AuditRows int64  `json:"audit_rows"`
 }
 
+// EngineSource is what the control plane remembers about the Docker engine
+// (*deploy.Engine): the facts it read when the events stream last connected, and
+// the version an admin acknowledged.
+type EngineSource interface {
+	// Status is what is known now. live is the engine version the caller just read from
+	// Docker ("" if it could not): the flags always describe the engine in use, so what
+	// is shown and what an ack names agree. Known is false until a read worked.
+	Status(ctx context.Context, live string) (EngineStatus, error)
+	// Ack records version as acknowledged. It refuses (a conflict) when version is not the
+	// one the engine has now (live, when given), so an admin never acknowledges a change
+	// they have not seen.
+	Ack(ctx context.Context, live, version string) (EngineStatus, error)
+}
+
+// EngineStatus is the engine as ServerDock last read it.
+type EngineStatus struct {
+	Known bool
+	// Version is the engine's version string, as read at the last (re)connect.
+	Version string
+	// Acknowledged is the last acknowledged version ("" before the first read).
+	Acknowledged string
+	// Pre28 is true only for a recognised version below 28.0.0.
+	Pre28 bool
+	// Unrecognised is true when the version string has no recognisable start: no claim
+	// is made about it.
+	Unrecognised bool
+	// Changed is true when Version is not the acknowledged one.
+	Changed    bool
+	MemTotalMB int64
+	NCPU       int
+}
+
 // DockerInfo is the output of system.docker.
 type DockerInfo struct {
 	Available bool   `json:"available"`
 	Engine    string `json:"engine,omitempty"`
 	API       string `json:"api,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// What ServerDock remembers (plan 0005 step 11). Empty or false until the engine
+	// has been read once.
+	Acknowledged string `json:"acknowledged,omitempty" doc:"the engine version an admin last acknowledged; recorded silently on the first run"`
+	Pre28        bool   `json:"pre_28,omitempty" doc:"the engine is a recognised version older than 28.0.0: other machines on the local network may be able to reach app ports directly (docs/security.md N13)"`
+	Unrecognised bool   `json:"version_unrecognised,omitempty" doc:"the engine's version string was not recognised, so nothing is claimed about it"`
+	Changed      bool   `json:"changed,omitempty" doc:"the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack"`
+	MemTotalMB   int64  `json:"mem_total_mb,omitempty" doc:"the host's memory as Docker reports it, in MB"`
+	NCPU         int    `json:"ncpu,omitempty" doc:"the host's CPUs as Docker reports them"`
+	// BindsEnabled is false when ServerDock was started with no --bind-root (bind mounts are refused).
+	BindsEnabled *bool    `json:"binds_enabled,omitempty" doc:"whether bind mounts are on: false when ServerDock was started with no --bind-root"`
+	BindWarnings []string `json:"bind_warnings,omitempty" doc:"admin callers only: what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group"`
+}
+
+// DockerAckIn is the input of system.docker_ack.
+type DockerAckIn struct {
+	Version string `json:"version" doc:"the engine version being acknowledged: the engine field of system.docker"`
+}
+
+// Validate implements Validator.
+func (in DockerAckIn) Validate() error {
+	if in.Version == "" || len(in.Version) > 64 {
+		return errors.New("version must be the engine version, 1 to 64 characters")
+	}
+	return nil
+}
+
+// DockerAckOut is the output of system.docker_ack.
+type DockerAckOut struct {
+	Acknowledged string `json:"acknowledged"`
 }
 
 // AuditVerifyResult is the output of audit.verify.
@@ -97,19 +173,61 @@ func RegisterBuiltins(r *Registry, d Deps) {
 		},
 	})
 	Register(r, Def[None, DockerInfo]{
-		Name: "system.docker", Summary: "Docker engine version and the negotiated API version.",
+		Name: "system.docker", Summary: "Docker engine version, the negotiated API version, and what ServerDock remembers: the acknowledged version, whether it is older than 28 or changed, and the host's memory and CPUs.",
 		Risk: RiskRead, Scope: ScopeRead,
-		Execute: func(ctx context.Context, _ Call, _ None) (DockerInfo, error) {
+		Execute: func(ctx context.Context, c Call, _ None) (DockerInfo, error) {
+			var out DockerInfo
 			if d.Docker == nil {
-				return DockerInfo{Error: "no docker client"}, nil
+				out.Error = "no docker client"
+			} else if engine, api, err := d.Docker.Info(ctx); err != nil {
+				out.Error = err.Error() // an unreachable Docker is a result, not a failure
+			} else {
+				out.Available, out.Engine, out.API = true, engine, api
 			}
-			engine, api, err := d.Docker.Info(ctx)
-			if err != nil {
-				return DockerInfo{Error: err.Error()}, nil // an unreachable Docker is a result, not a failure
+			if d.Engine != nil {
+				st, err := d.Engine.Status(ctx, out.Engine)
+				if err != nil {
+					return out, err
+				}
+				if st.Known {
+					// The flags describe st.Version, which is the version shown (the live one when
+					// Docker answers); with no Docker it is the last version read.
+					out.Engine = st.Version
+					out.Acknowledged, out.Pre28, out.Unrecognised, out.Changed = st.Acknowledged, st.Pre28, st.Unrecognised, st.Changed
+					out.MemTotalMB, out.NCPU = st.MemTotalMB, st.NCPU
+				}
 			}
-			return DockerInfo{Available: true, Engine: engine, API: api}, nil
+			if d.BindFacts != nil {
+				f := d.BindFacts()
+				out.BindsEnabled = &f.Enabled
+				// The warnings name bind-root paths, mount points and host account names: admin
+				// actors only (a read-scope token or MCP client sees whether binds are on, no more).
+				if c.Actor.Scope() >= ScopeAdmin {
+					out.BindWarnings = f.Warnings
+				}
+			}
+			return out, nil
 		},
 	})
+	if d.Engine != nil {
+		Register(r, Def[DockerAckIn, DockerAckOut]{
+			Name: "system.docker_ack", Summary: "Acknowledge the Docker engine's current version, which clears the \"engine version changed\" entry. The version must be the one system.docker shows now.",
+			Risk: RiskMutate, Scope: ScopeAdmin, Target: func(DockerAckIn) string { return "docker_engine" },
+			Execute: func(ctx context.Context, _ Call, in DockerAckIn) (DockerAckOut, error) {
+				live := ""
+				if d.Docker != nil {
+					if v, _, err := d.Docker.Info(ctx); err == nil {
+						live = v
+					}
+				}
+				st, err := d.Engine.Ack(ctx, live, in.Version)
+				if err != nil {
+					return DockerAckOut{}, err
+				}
+				return DockerAckOut{Acknowledged: st.Acknowledged}, nil
+			},
+		})
+	}
 	if d.PanelCert != nil {
 		Register(r, Def[None, PanelCert]{
 			Name: "system.panel_cert", Summary: "The panel certificate's fingerprint and dates.",

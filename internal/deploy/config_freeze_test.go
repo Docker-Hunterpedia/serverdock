@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -30,6 +31,8 @@ func newCfgRig(t *testing.T) *cfgRig {
 	t.Helper()
 	g := newRRig(t)
 	g.start(true) // the gate stays closed: queued deploys are looked at, not run
+	g.host = &fakeFacts{facts: dockerapi.HostFacts{Version: "29.9.3", MemTotal: 2 << 30, NCPU: 4}}
+	g.runner.cfg.Host = g.host
 	g.services()
 	box := testBox(t, 7)
 	RegisterEnvActions(g.reg, EnvDeps{DB: g.st, Box: box, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})

@@ -3,7 +3,9 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
+	import EnvEditor from '../../../../lib/EnvEditor.svelte';
 	import Field from '../../../../lib/Field.svelte';
+	import { checkRows, createVars, envFieldId, hasProblems, mapServerError, type EnvRow, type RowErrors } from '../../../../lib/env';
 	import { created } from '../../../../lib/flow.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import { recordsHint } from '../../../../lib/domains';
@@ -35,6 +37,11 @@
 	let drainS = $state('');
 	let graceS = $state('');
 	let advancedOpen = $state(false);
+	// The optional variables of the new service (saved with it as version 1). Nothing here is saved before Create.
+	let envRows: EnvRow[] = $state([]);
+	let envOpen = $state(false);
+	let envErrors: Record<number, RowErrors> = $state({});
+	let envShowTyped = $state(false);
 
 	let projects: string[] = $state([]);
 	let errors: Record<string, string> = $state({});
@@ -96,7 +103,7 @@
 	}
 
 	/** Checks what the browser can check; the server stays the authority and its answers are mapped back to fields. */
-	function validate(): { input?: CreateInput; errs: Record<string, string> } {
+	function validate(): { input?: CreateInput; errs: Record<string, string>; env?: ReturnType<typeof checkRows> } {
 		const errs: Record<string, string> = {};
 		if (!/^[a-z][a-z0-9-]{0,29}$/.test(project.trim()) || project.trim().endsWith('-')) errs.project = 'Use 1 to 30 lowercase letters, digits or -, starting with a letter.';
 		if (!/^[a-z][a-z0-9-]{0,29}$/.test(name.trim()) || name.trim().endsWith('-')) errs.name = 'Use 1 to 30 lowercase letters, digits or -, starting with a letter.';
@@ -120,7 +127,10 @@
 		const kind = effectiveKind;
 		if (kind !== 'running' && cp === undefined) errs.containerPort = 'This health check needs the port your app listens on. Fill it in, or choose "Stays running".';
 		if (kind === 'http' && !/^\/\S{0,255}$/.test(healthPath.trim())) errs.healthPath = 'Enter a path that starts with /, for example /health.';
-		if (Object.keys(errs).length) return { errs };
+		// A row left blank is not a variable: only filled rows are checked and sent.
+		const filled = envRows.filter((r) => r.name.trim() !== '' || r.value !== '');
+		const env = checkRows(filled);
+		if (Object.keys(errs).length || hasProblems(env)) return { errs, env };
 		const input: CreateInput = {
 			project: project.trim(),
 			name: name.trim(),
@@ -134,6 +144,7 @@
 		if (dom) input.domain = dom;
 		if (typeof dr === 'number') input.drain_s = dr;
 		if (typeof gr === 'number') input.stop_grace_s = gr;
+		if (filled.length) input.env = createVars(filled);
 		return { input, errs };
 	}
 
@@ -150,10 +161,16 @@
 		return undefined;
 	}
 
-	async function fail(msg: string, errs: Record<string, string>) {
+	async function fail(msg: string, errs: Record<string, string>, env?: ReturnType<typeof checkRows>) {
 		errors = errs;
+		envErrors = env?.rows ?? {};
 		summary = msg;
-		links = Object.keys(errs).map((k) => ({ id: FIELD_IDS[k], text: `${FIELD_LABELS[k]}: ${errs[k]}` }));
+		links = [
+			...Object.keys(errs).map((k) => ({ id: FIELD_IDS[k], text: `${FIELD_LABELS[k]}: ${errs[k]}` })),
+			...(env?.summary ?? []).map((p) => ({ id: p.key === null ? 'nenv-add' : envFieldId('nenv', p.key, p.field === 'form' ? 'value' : p.field), text: p.text }))
+		];
+		// A field inside the closed disclosure must be reachable from the summary: it opens by itself.
+		if (env && hasProblems(env)) envOpen = true;
 		// A field inside the closed Advanced disclosure must be reachable from the summary.
 		if (['timeoutS', 'passes', 'drainS', 'graceS'].some((k) => k in errs)) advancedOpen = true;
 		await tick();
@@ -183,13 +200,15 @@
 		e.preventDefault();
 		if (busy) return;
 		status = ''; // a stale "Port set to 80." must not sit above a new alert
-		const { input, errs } = validate();
+		const { input, errs, env } = validate();
 		if (!input) {
-			await fail(Object.keys(errs).length === 1 ? 'One field needs fixing before the service can be created.' : `${Object.keys(errs).length} fields need fixing before the service can be created.`, errs);
+			const n = Object.keys(errs).length + (env?.summary.length ?? 0);
+			await fail(n === 1 ? 'One field needs fixing before the service can be created.' : `${n} fields need fixing before the service can be created.`, errs, env);
 			return;
 		}
 		busy = true;
 		errors = {};
+		envErrors = {};
 		summary = null;
 		links = [];
 		status = 'Creating the service and queueing the first deploy…';
@@ -216,6 +235,14 @@
 				return;
 			}
 			const msg = actionMessage(err.message);
+			// A refused variable names itself ("variable "NAME": ..."): it goes back to its row, and the disclosure opens.
+			if (err.status === 400 && /variable "/.test(err.message)) {
+				const m = mapServerError(err.message, envRows);
+				if (m.key !== null) {
+					await fail('1 problem. The service was not created.', {}, { rows: { [m.key]: { [m.field === 'name' ? 'name' : 'value']: m.text } }, summary: [{ ...m, text: `${envRows.find((r) => r.key === m.key)?.name || 'Variable'}: ${m.text}` }] });
+					return;
+				}
+			}
 			const f = err.status === 400 || err.status === 409 ? fieldOf(err.message) : undefined;
 			if (f) {
 				// The field shows the server's words once; the summary only says where to look.
@@ -318,6 +345,31 @@
 		<Field id="f-passes" label="Health passes" bind:value={passes} inputmode="numeric" error={errors.passes} hint="Consecutive passing checks needed. 1 to 10, default 3." />
 		<Field id="f-drain" label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={errors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300, default 10." />
 		<Field id="f-grace" label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={errors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300, default 10." />
+	</details>
+
+	<details bind:open={envOpen}>
+		<summary>Environment variables (optional)</summary>
+		<p class="hint">Saved with the service as version 1 and used by the first deploy. Secrets are hidden after the service is created.</p>
+		<EnvEditor
+			bind:rows={envRows}
+			bind:showTyped={envShowTyped}
+			idp="nenv"
+			caption="Environment variables of the new service"
+			errors={envErrors}
+			onedit={() => {}}
+			say={(m) => (status = m)}
+			onfielderror={(key, field, text) => {
+				envErrors = { ...envErrors, [key]: { ...envErrors[key], [field]: text } };
+				status = text;
+				document.getElementById(envFieldId('nenv', key, field))?.focus();
+			}}
+			onclearerror={(key, field) => {
+				const e = envErrors[key];
+				if (!e || !(field in e)) return;
+				const { [field]: _gone, ...rest } = e;
+				envErrors = { ...envErrors, [key]: rest };
+			}}
+		/>
 	</details>
 
 	<div class="actions">

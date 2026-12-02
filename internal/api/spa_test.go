@@ -99,8 +99,8 @@ func TestSPACacheHeaders(t *testing.T) {
 		"/_app/immutable/entry/app.abc.js":   "public, max-age=31536000, immutable",
 		"/_app/immutable/assets/app.abc.css": "public, max-age=31536000, immutable",
 		"/_app/immutable/chunks/nogz.js":     "public, max-age=31536000, immutable",
-		"/":                                  "no-cache",
-		"/settings/security":                 "no-cache", // the fallback
+		"/":                                  "no-store",
+		"/settings/security":                 "no-store", // the fallback
 		"/_app/version.json":                 "no-cache",
 	} {
 		rec := serve(t, h, path, map[string]string{"Accept-Encoding": "gzip"})

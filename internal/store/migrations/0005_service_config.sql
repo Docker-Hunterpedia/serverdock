@@ -77,6 +77,10 @@ ALTER TABLE services ADD COLUMN memory_mb INTEGER CHECK (memory_mb IS NULL OR me
 ALTER TABLE services ADD COLUMN cpus_milli INTEGER CHECK (cpus_milli IS NULL OR (cpus_milli >= 50 AND cpus_milli % 50 = 0));
 ALTER TABLE services ADD COLUMN no_new_privileges INTEGER NOT NULL DEFAULT 0 CHECK (no_new_privileges IN (0, 1));
 ALTER TABLE services ADD COLUMN last_oom_at TEXT;
+-- The deploy whose container was killed (the event's serverdock.deploy label), so the
+-- entry names THAT deploy's memory limit and says whether it is the live version.
+-- NULL when the event carried none. SET NULL: a pruned deploy leaves the entry without a limit.
+ALTER TABLE services ADD COLUMN last_oom_deploy_id INTEGER REFERENCES deploys(id) ON DELETE SET NULL;
 
 -- A plain column (SQLite cannot ADD COLUMN ... UNIQUE); the partial index makes it
 -- unique where it is set.

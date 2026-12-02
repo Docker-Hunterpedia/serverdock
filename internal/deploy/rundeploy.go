@@ -188,6 +188,13 @@ type run struct {
 	rdFailed     bool
 	create       agentops.CreateArgs
 
+	// The candidate's restart count when its health gate began (plan 0005 step 10): with
+	// unless-stopped Docker restarts an OOM-killed container within about 100 ms and
+	// clears OOMKilled, so a count that grows is how the gate sees it.
+	restartBase  int
+	restartKnown bool
+	grewWaited   bool // the gate has waited one interval for the oom event of a restart it saw
+
 	// unlockProject releases the shared project lock (nil: not held, or already released).
 	unlockProject func()
 }
@@ -782,6 +789,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	if _, err := policy.ValidateImageRef(rn.snap.ImageRef, rn.r.cfg.Policy); err != nil { // again, at the check stage
 		return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
 	}
+	if f := rn.checkHostLimits(ctx); f != nil {
+		return f
+	}
 	if f := rn.networkReady(ctx); f != nil {
 		return f
 	}
@@ -852,6 +862,40 @@ func (rn *run) check(ctx context.Context) *failure {
 		detail += "; " + rep.Warnings[0]
 	}
 	return rn.leave(ctx, StageCheck, detail)
+}
+
+// checkHostLimits refuses a memory or CPU limit that is more than the host has (plan
+// 0005 step 10; the same helpers as services.set_resources, called again here because
+// the host may have changed since the limit was saved). The totals come from the
+// engine facts. A deploy with no limit asks for nothing. When the totals cannot be had
+// the deploy fails closed: a transient Docker trouble is retried, a server with no
+// source is a policy failure.
+func (rn *run) checkHostLimits(ctx context.Context) *failure {
+	mem, cpus := rn.snap.MemoryMB, rn.snap.CPUsMilli
+	if mem == 0 && cpus == 0 {
+		return nil
+	}
+	if rn.r.cfg.Host == nil {
+		return &failure{code: CodePolicy, msg: "this deploy has a memory or CPU limit, and this server cannot read the host's totals to check it"}
+	}
+	f, err := rn.r.cfg.Host.Facts(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return rn.ctxFailure(ctx)
+		}
+		return &failure{code: CodeDocker, msg: "Docker did not answer, so the memory and CPU limits could not be checked against the host", retry: rn.canRetry()}
+	}
+	if mem != 0 {
+		if err := policy.ValidateMemoryAgainstHost(mem, f.MemTotal); err != nil {
+			return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+		}
+	}
+	if cpus != 0 {
+		if err := policy.ValidateCPUsAgainstHost(cpus, f.NCPU); err != nil {
+			return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+		}
+	}
+	return nil
 }
 
 // loadEnv decrypts the env version the snapshot froze. It fails closed: a service
@@ -1065,9 +1109,37 @@ func (rn *run) confirm(ctx context.Context) *failure {
 		rn.cid = ""
 		return &failure{code: CodeStartFailed, msg: "the container that was started is not the one this deploy created"}
 	}
+	if rn.restartKnown {
+		// A second look (right before the switch): the baseline from the first one stands, so
+		// a restart since the gate began is a failure, never forgotten.
+		if st.RestartCount > rn.restartBase {
+			return rn.restarted(ctx, st, true)
+		}
+	} else {
+		rn.restartBase, rn.restartKnown = st.RestartCount, true // the health gate begins here
+	}
 	rn.r.cfg.Tracker.Track(c)
 	rn.started = true
 	return nil
+}
+
+// restarted is the failure of a candidate that Docker restarted after the baseline: oom,
+// naming the limit, when the events stream saw an oom event for the container, else a
+// crash. wait gives the event one health interval to arrive when it has not yet (the
+// event leaves Docker before the restart, so this is the slow-pipe case).
+func (rn *run) restarted(ctx context.Context, st agentops.ContainerState, wait bool) *failure {
+	if wait && !st.OOMKilled && !rn.r.cfg.OOM.Seen(rn.cid) {
+		t := time.NewTimer(rn.r.cfg.HealthInterval)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+		}
+	}
+	if st.OOMKilled || rn.r.cfg.OOM.Seen(rn.cid) {
+		return &failure{code: CodeOOM, msg: oomReason(rn.snap.MemoryMB)}
+	}
+	return &failure{code: CodeExited, msg: fmt.Sprintf("the new version keeps crashing (it restarted %d time(s); the last exit code was %d)", st.RestartCount-rn.restartBase, st.ExitCode)}
 }
 
 func shownAddr(cfg, live string) string {
@@ -1179,9 +1251,23 @@ func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure
 		rn.cid = ""
 		return &failure{code: CodeStartFailed, msg: "the container is not the one this deploy created"}, true
 	}
+	if !rn.restartKnown {
+		rn.restartBase, rn.restartKnown = st.RestartCount, true
+	}
+	grew := st.RestartCount > rn.restartBase
+	if grew && !st.OOMKilled && !rn.r.cfg.OOM.Seen(rn.cid) && !rn.grewWaited {
+		// The count grew and no oom event has arrived: the event left Docker before the
+		// restart, so it is on its way. Wait one interval (no check this round) and decide
+		// on the next inspect.
+		rn.grewWaited = true
+		return nil, false
+	}
 	switch {
-	case st.OOMKilled:
-		return &failure{code: CodeOOM, msg: "the new version was killed for using too much memory"}, true
+	case grew || st.OOMKilled:
+		// Docker restarts an OOM-killed candidate and clears OOMKilled, so the reason is
+		// oom only when the events stream saw the event for this container (or the
+		// inspect still shows the flag, the backstop). The reason names the limit.
+		return rn.restarted(ctx, st, false), true
 	case st.Restarting:
 		return &failure{code: CodeExited, msg: fmt.Sprintf("the new version keeps crashing (it restarted after exit code %d)", st.ExitCode)}, true
 	case !st.Running:

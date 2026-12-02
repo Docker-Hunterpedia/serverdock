@@ -39,7 +39,7 @@ test.describe('Service > Domains', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/shop/api/domains`);
 		await expect(page.getByRole('heading', { name: 'No domains yet' })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link')).toHaveText(['Deploys', 'Domains', 'Settings']);
+		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link')).toHaveText(['Deploys', 'Environment', 'Domains', 'Settings']);
 		await expect(page.getByRole('link', { name: 'Domains' }).and(page.locator('[aria-current=page]'))).toBeVisible();
 		await expectNoAxeViolations(page, 'Domains, empty');
 		await page.getByRole('link', { name: 'Add domain' }).first().click();

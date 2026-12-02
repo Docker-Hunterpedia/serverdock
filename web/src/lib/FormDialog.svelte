@@ -15,6 +15,14 @@
 		working?: string;
 		/** A hint linked to the confirm button while it is not usable yet. */
 		confirmHint?: string;
+		/** The destructive confirm: the danger style, never the primary one. */
+		danger?: boolean;
+		/** A list shown after the lines (the volumes of a service being deleted), with an optional closing line. */
+		list?: { heading: string; items: string[]; after?: string };
+		/** A checkbox, off at first. Ticked, the title and the confirm button name the heavier consequence and `warning` is said once. */
+		check?: { label: string; hint: string; warning: string; confirmChecked: string; titleChecked: string };
+		/** Lines after the checkbox (what the confirm needs next). */
+		after?: string[];
 	};
 </script>
 
@@ -40,7 +48,8 @@
 	const uid = Math.random().toString(36).slice(2, 8);
 	let opener: HTMLElement | null = null;
 	onMount(trackOpener);
-	let resolve: ((r: { ok: boolean; value: string }) => void) | undefined;
+	let checked = $state(false);
+	let resolve: ((r: { ok: boolean; value: string; checked: boolean }) => void) | undefined;
 	let run: ((value: string) => Promise<string | undefined>) | undefined;
 
 	const matches = $derived(spec.match === undefined || value.trim() === spec.match);
@@ -51,17 +60,18 @@
 		finish(false);
 	}
 
-	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<string | undefined>): Promise<{ ok: boolean; value: string }> {
+	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<string | undefined>): Promise<{ ok: boolean; value: string; checked: boolean }> {
 		opener = currentOpener();
 		spec = s;
 		value = s.value;
+		checked = false;
 		error = '';
 		status = '';
 		busy = false;
 		forced = false;
 		run = onConfirm;
 		await tick();
-		const answer = new Promise<{ ok: boolean; value: string }>((r) => (resolve = r));
+		const answer = new Promise<{ ok: boolean; value: string; checked: boolean }>((r) => (resolve = r));
 		dialog?.showModal();
 		cancelButton?.focus();
 		return answer;
@@ -71,7 +81,7 @@
 		resolve = undefined;
 		if (dialog?.open) dialog.close();
 		if (!r) return;
-		r({ ok, value: value.trim() });
+		r({ ok, value: value.trim(), checked });
 		const back = opener;
 		if (back?.isConnected) back.focus(); // callers may move focus again afterwards
 	}
@@ -112,15 +122,26 @@
 
 <dialog bind:this={dialog} aria-labelledby="form-title-{uid}" aria-describedby="form-body-{uid}" oncancel={(e) => { e.preventDefault(); if (!busy) finish(false); }} onclose={() => (busy && !forced ? dialog?.showModal() : finish(false))}>
 	<form onsubmit={submit} novalidate aria-busy={busy}>
-		<h2 id="form-title-{uid}">{spec.title}</h2>
+		<h2 id="form-title-{uid}">{checked && spec.check ? spec.check.titleChecked : spec.title}</h2>
 		<div id="form-body-{uid}">
 			{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
+			{#if spec.list}
+				<p>{spec.list.heading}</p>
+				<ul class="vols">{#each spec.list.items as item, i (i)}<li>{item}</li>{/each}</ul>
+				{#if spec.list.after}<p>{spec.list.after}</p>{/if}
+			{/if}
+			{#if spec.check}
+				<label class="chk"><input type="checkbox" bind:checked aria-describedby="form-check-hint-{uid}{checked ? ` form-check-warn-${uid}` : ''}" /> {spec.check.label}</label>
+				<p id="form-check-hint-{uid}" class="hint">{spec.check.hint}</p>
+				<div role="status" id="form-check-warn-{uid}" class="warnline">{#if checked}<span aria-hidden="true">▲</span> {spec.check.warning}{/if}</div>
+			{/if}
+			{#each spec.after ?? [] as line, i (i)}<p>{line}</p>{/each}
 		</div>
 		<div role="status" class="sr">{status}</div>
 		<Field id="form-field-{uid}" label={spec.label} bind:value bind:el={field} hint={spec.hint} {error} />
 		<div class="actions">
 			<button type="button" bind:this={cancelButton} aria-disabled={busy ? 'true' : undefined} onclick={() => !busy && finish(false)}>Cancel</button>
-			<button type="submit" class="primary" aria-disabled={busy || !matches ? 'true' : undefined} aria-describedby={!matches && spec.confirmHint ? `form-hint-${uid}` : undefined}>{busy ? 'Working…' : spec.confirm}</button>
+			<button type="submit" class={spec.danger ? 'danger-confirm' : 'primary'} aria-disabled={busy || !matches ? 'true' : undefined} aria-describedby={!matches && spec.confirmHint ? `form-hint-${uid}` : undefined}>{busy ? 'Working…' : checked && spec.check ? spec.check.confirmChecked : spec.confirm}</button>
 		</div>
 		{#if spec.confirmHint}<p id="form-hint-{uid}" class="hint">{spec.confirmHint}</p>{/if}
 	</form>
@@ -142,5 +163,25 @@
 	}
 	h2 {
 		margin-top: 0;
+	}
+	.vols {
+		margin: 0 0 0.75rem;
+		padding-left: 1.25rem;
+	}
+	.chk {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+		font-weight: 600;
+	}
+	.chk input {
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+	}
+	.warnline:not(:empty) {
+		font-weight: 600;
+		margin: 0 0 0.75rem;
 	}
 </style>

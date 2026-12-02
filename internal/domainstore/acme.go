@@ -542,8 +542,9 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 			p.Code, detail, fmtT(at), retry, string(js), leFlag, key); err != nil {
 			return err
 		}
-		// The panel domain is never paused (plan 0006 step 10, departure 1): no pause job
-		// is asked for it, only its error is recorded.
+		// The panel domain is budgeted like an app name (the restart budget pauses it,
+		// Revision 10 review fixes), but this event trigger never queues a pause job for it:
+		// only its error is recorded here.
 		// The panel domain's redirect rule (D14) needs the last failure of kind unauthorized,
 		// dns or connection to survive a later error of another kind (a rate limit): it is
 		// kept apart from the row's last error, until a certificate is obtained or the

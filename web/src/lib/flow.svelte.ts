@@ -37,9 +37,11 @@ export function takeCreated(service: string, number: number): Created | undefine
  * A message for the Services list, set when a page sends the user there (a delete that
  * was queued). The list takes it once and clears it.
  */
-export const listNotice = $state<{ message?: string }>({});
-export function takeListNotice(): string {
-	const m = listNotice.message ?? '';
+export const listNotice = $state<{ message?: string; job?: number; ref?: string }>({});
+export function takeListNotice(): { message: string; job?: number; ref?: string } {
+	const m = { message: listNotice.message ?? '', job: listNotice.job, ref: listNotice.ref };
 	delete listNotice.message;
+	delete listNotice.job;
+	delete listNotice.ref;
 	return m;
 }

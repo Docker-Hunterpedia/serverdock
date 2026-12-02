@@ -18,6 +18,8 @@ import (
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
 // Plan 0004 step 6b: an upstream switch swaps a table and makes no caddy.Load.
@@ -559,8 +561,17 @@ func TestOneTickerForAllAppRoutes(t *testing.T) {
 func TestFailingAppDoesNotAffectAnother(t *testing.T) {
 	ap, _ := countingApplier(t)
 	good := newRecorder(t, "good")
-	dead := freePort(t) // nothing listens: connection refused
-	pBad, pGood := freePort(t), freePort(t)
+	// Three distinct ports, held until all are chosen: with one free port per call
+	// the "dead" upstream could be handed out again as pGood, and the bad route
+	// would then reach Caddy's good listener (seen in CI: 240 answers).
+	addrs, release := testbin.ReserveAddrs(t, 3)
+	port := func(a string) int {
+		_, p, _ := net.SplitHostPort(a)
+		n, _ := strconv.Atoi(p)
+		return n
+	}
+	dead, pBad, pGood := port(addrs[0]), port(addrs[1]), port(addrs[2])
+	release() // nothing listens on dead: connection refused
 	if failed, err := ap.Apply(context.Background(), []AppRoute{up(pBad, "127.0.0.1:"+strconv.Itoa(dead)), up(pGood, good.addr)}, false); err != nil || len(failed) != 0 {
 		t.Fatalf("%v %v", failed, err)
 	}

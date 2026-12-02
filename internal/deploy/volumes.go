@@ -321,6 +321,7 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 	var real []string
 	var containerDeploys []int64
 	var raw0 []rawBind
+	now := d.Now() // one clock for both reads of the recorded binds
 	var svcID int64
 	if len(binds) > 0 {
 		if d.Binds == nil || !d.Binds.On() {
@@ -358,7 +359,7 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 			return ServiceChangeOut{}, err
 		}
 		svcID = row.id
-		if raw0, err = bindRaw(ctx, d.DB.R, svcID, 0, containerDeploys, d.Now()); err != nil {
+		if raw0, err = bindRaw(ctx, d.DB.R, svcID, 0, containerDeploys, now); err != nil {
 			return ServiceChangeOut{}, err
 		}
 		if err := checkBindOverlap(real, resolveSeen(d.Binds, raw0, svcID)); err != nil {
@@ -375,7 +376,7 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 		if len(real) > 0 {
 			// Judged on what the transaction sees: the recorded sources must be the ones the
 			// check above resolved, or another save or deploy slipped in between.
-			raw1, err := bindRaw(ctx, tx, cur.id, 0, containerDeploys, d.Now())
+			raw1, err := bindRaw(ctx, tx, cur.id, 0, containerDeploys, now)
 			if err != nil {
 				return err
 			}

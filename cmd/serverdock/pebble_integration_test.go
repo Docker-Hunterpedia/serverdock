@@ -579,7 +579,9 @@ func TestRestartHealsContactDefault(t *testing.T) {
 	}
 	r.addDomain(second)
 	p2, _ := r.procServer()
-	r.waitFor("the account to be registered as the contact default", 60*time.Second, func() bool { return strings.Count(r.p.Log(), "POST /sign-me-up") >= 1 })
+	// The first start registered once; the poisoned start must register again (as the
+	// contact default) for this test to prove anything.
+	r.waitFor("the account to be registered as the contact default", 60*time.Second, func() bool { return strings.Count(r.p.Log(), "POST /sign-me-up") >= 2 })
 	r.settle(6*time.Second, second)
 	if r.hasCert(second) {
 		t.Fatal("the second name was issued although its account contact is the refused one")

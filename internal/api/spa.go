@@ -68,7 +68,7 @@ func spaHandler(spa fs.FS) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", "no-store") // a page is never kept for Back (the browser's back-forward cache): a shown secret must not come back with it
 		w.Header().Set("Content-Security-Policy", csp())
 		_, _ = w.Write(index)
 	})
@@ -77,6 +77,10 @@ func spaHandler(spa fs.FS) http.Handler {
 func setCacheControl(w http.ResponseWriter, p string) {
 	if strings.HasPrefix(p, "_app/immutable/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		return
+	}
+	if strings.HasSuffix(p, ".html") {
+		w.Header().Set("Cache-Control", "no-store")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")

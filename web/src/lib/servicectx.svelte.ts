@@ -4,8 +4,8 @@
 // Refresh; nothing here polls and nothing runs on a timer.
 import { goto } from '$app/navigation';
 import { getContext, setContext, tick } from 'svelte';
-import { ApiError, Cancelled, signedOutReason } from './api';
-import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type Service } from './services';
+import { ApiError, Cancelled, runAction, signedOutReason } from './api';
+import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service } from './services';
 
 const KEY = Symbol('service-detail');
 
@@ -123,6 +123,27 @@ export class ServiceCtx {
 		this.links = links;
 		await tick();
 		this.focusAlert?.();
+	}
+
+	/**
+	 * "Deploy now" after a save (variables, limits, storage): a redeploy when something is live (it reuses the live image with
+	 * the saved settings), the first deploy otherwise. It is queued, not done: the message says so.
+	 */
+	async deployNow() {
+		const live = this.live;
+		const ref = this.ref;
+		const end = this.begin(live ? 'Redeploy request sent, waiting for the answer…' : 'Deploy request sent, waiting for the answer…');
+		if (!end) return;
+		try {
+			const out = await runAction<QueuedDeploy>(live ? 'services.redeploy' : 'services.deploy', { service: ref });
+			if (this.ref !== ref) return;
+			await this.load(false);
+			if (this.ref === ref) this.say(queuedMessage(live ? 'Redeploy' : 'Deploy', out));
+		} catch (e) {
+			if (this.ref === ref) await this.fail(e);
+		} finally {
+			end();
+		}
 	}
 
 	clearMessages() {
