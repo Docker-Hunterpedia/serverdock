@@ -57,7 +57,7 @@ func (g *checkGate) admit(credential string) (release func(), err error) {
 		return nil, actions.RateLimited("domain checks are limited to %d a minute on this server; try again in a moment", checkPerInstallPerMinute)
 	}
 	if blocked, _ := g.cred.Blocked(credential); blocked {
-		return nil, actions.RateLimited("domain checks are limited to %d a minute per sign-in or token; try again in a moment", checkPerCredentialPerMinute)
+		return nil, actions.RateLimited("domain checks are limited per sign-in or token to a burst of %d, then one every 10 seconds; try again in a moment", checkPerCredentialPerMinute)
 	}
 	select {
 	case g.sem <- struct{}{}:
@@ -95,7 +95,7 @@ type DomainCheckOut struct {
 func registerDomainCheck(r *actions.Registry, d *svcDeps) {
 	gate := &checkGate{}
 	actions.Register(r, actions.Def[DomainCheckIn, DomainCheckOut]{
-		Name: "domains.check", Summary: "Check a domain's DNS records and whether they reach this server: A and AAAA lookups, a test request to at most two IPv4 and two IPv6 public addresses, CAA records, Cloudflare, and the certificate this server serves for an uploaded one. Admin only, at most 6 a minute per sign-in or token. It never sends a request to a private or special address.",
+		Name: "domains.check", Summary: "Check a domain's DNS records and whether they reach this server: A and AAAA lookups, a test request to at most two IPv4 and two IPv6 public addresses, CAA records, Cloudflare, and the certificate this server serves for an uploaded one. Admin only, 6 in a burst per sign-in or token, then one every 10 seconds (20 a minute for the whole server). It never sends a request to a private or special address.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, AuditRead: true, Target: func(in DomainCheckIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in DomainCheckIn) (DomainCheckOut, error) {
 			if d.Check == nil || d.DomainStore == nil {

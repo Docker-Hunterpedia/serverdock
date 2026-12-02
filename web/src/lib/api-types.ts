@@ -285,7 +285,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check a domain's DNS records and whether they reach this server: A and AAAA lookups, a test request to at most two IPv4 and two IPv6 public addresses, CAA records, Cloudflare, and the certificate this server serves for an uploaded one. Admin only, at most 6 a minute per sign-in or token. It never sends a request to a private or special address. */
+        /** Check a domain's DNS records and whether they reach this server: A and AAAA lookups, a test request to at most two IPv4 and two IPv6 public addresses, CAA records, Cloudflare, and the certificate this server serves for an uploaded one. Admin only, 6 in a burst per sign-in or token, then one every 10 seconds (20 a minute for the whole server). It never sends a request to a private or special address. */
         post: operations["domains.check"];
         delete?: never;
         options?: never;
@@ -1421,7 +1421,7 @@ export interface components {
                 addr: string;
                 /** @description ipv4 or ipv6 */
                 family: string;
-                /** @description this_server, reaches, elsewhere, cloudflare, not_tested or unknown */
+                /** @description this_server, private_here, reaches, elsewhere, cloudflare, not_tested or unknown */
                 verdict: string;
             }[];
             caa?: {

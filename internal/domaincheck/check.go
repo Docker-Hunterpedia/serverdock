@@ -49,6 +49,9 @@ const (
 	MaxProbedPerFamily = 2
 	// MaxAddrsPerFamily is how many addresses of each family are listed.
 	MaxAddrsPerFamily = 8
+	// EnvDeadline bounds reading the host's networks (a hung Docker must not use up the
+	// check's time): past it the view is incomplete and nothing is probed.
+	EnvDeadline = 1 * time.Second
 	// probeBody is how much of a probe answer is read.
 	probeBody = 256
 )
@@ -58,12 +61,13 @@ const ProbePath = "/.well-known/serverdock/probe/"
 
 // Verdicts of one address.
 const (
-	VerdictThisServer = "this_server" // on one of this host's interfaces
-	VerdictReaches    = "reaches"     // a test request to it arrived here
-	VerdictElsewhere  = "elsewhere"   // a different server answered
-	VerdictCloudflare = "cloudflare"  // in Cloudflare's published ranges; not probed
-	VerdictNotTested  = "not_tested"  // non-public, or beyond the probe limit, or no complete view of the host's networks
-	VerdictUnknown    = "unknown"     // a public address that gave no answer
+	VerdictThisServer = "this_server"  // on one of this host's interfaces, and public
+	VerdictPrivate    = "private_here" // on one of this host's interfaces, but private or special: no CA can reach it
+	VerdictReaches    = "reaches"      // a test request to it arrived here
+	VerdictElsewhere  = "elsewhere"    // a different server answered
+	VerdictCloudflare = "cloudflare"   // in Cloudflare's published ranges; not probed
+	VerdictNotTested  = "not_tested"   // non-public, or beyond the probe limit, or no complete view of the host's networks
+	VerdictUnknown    = "unknown"      // a public address that gave no answer
 )
 
 // Env is what the check needs to know about this host, read just before each check.
@@ -93,7 +97,9 @@ type Input struct {
 type AddrResult struct {
 	Addr    string `json:"addr"`
 	Family  string `json:"family" doc:"ipv4 or ipv6"`
-	Verdict string `json:"verdict" doc:"this_server, reaches, elsewhere, cloudflare, not_tested or unknown"`
+	Verdict string `json:"verdict" doc:"this_server, private_here, reaches, elsewhere, cloudflare, not_tested or unknown"`
+	// why says, for a not_tested address, why no request was sent (copy only).
+	why string
 }
 
 // ServedResult is the certificate this server presents for the name.
@@ -193,21 +199,21 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 	res := Result{Name: name, CheckedAt: c.now().UTC().Format(time.RFC3339), CloudflareList: CloudflareListDate()}
 
 	env := Env{}
+	var envDone chan struct{}
 	if c.Env != nil {
-		if e, err := c.Env(ctx); err == nil || len(e.Policy.Own) > 0 {
-			env = e
-			if err != nil {
-				env.Complete = false
+		envDone = make(chan struct{})
+		go func() { // read concurrently with the lookups, under its own short deadline
+			defer close(envDone)
+			ectx, ecancel := context.WithTimeout(ctx, EnvDeadline)
+			defer ecancel()
+			if e, err := c.Env(ectx); err == nil || len(e.Policy.Own) > 0 {
+				env = e
+				if err != nil || ectx.Err() != nil {
+					env.Complete = false
+				}
 			}
-		}
+		}()
 	}
-	pol := env.Policy
-	own := map[netip.Addr]bool{}
-	for _, a := range pol.Own {
-		own[netpolicy.Normalise(a)] = true
-	}
-	res.ServerAddrs = serverAddrs(pol.Own)
-
 	// 1. A and AAAA, together.
 	var l4, l6 lookup
 	var wg sync.WaitGroup
@@ -219,6 +225,15 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 		go func() { defer wg.Done(); l6.addrs, l6.status, l6.err = c.Resolver.LookupAddrs(ctx, name, true) }()
 		wg.Wait()
 	}
+	if envDone != nil {
+		<-envDone
+	}
+	pol := env.Policy
+	own := map[netip.Addr]bool{}
+	for _, a := range pol.Own {
+		own[netpolicy.Normalise(a)] = true
+	}
+	res.ServerAddrs = serverAddrs(pol.Own)
 
 	args := domains.Args{"name": name, "ipv4": hint(res.ServerAddrs, false), "ipv6": hint(res.ServerAddrs, true)}
 	var findings []finding
@@ -264,14 +279,20 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 			ar.Family = "ipv6"
 		}
 		switch {
-		case own[a]:
+		case own[a] && netpolicy.Public(a):
 			ar.Verdict = VerdictThisServer
+		case own[a]:
+			ar.Verdict = VerdictPrivate
 		case IsCloudflare(a):
 			ar.Verdict = VerdictCloudflare
-		case !env.Complete || c.ProbeAnswer == nil || (!c.noPrecheck && pol.Check(a) != nil):
-			ar.Verdict = VerdictNotTested
+		case !c.noPrecheck && pol.Check(a) != nil:
+			ar.Verdict, ar.why = VerdictNotTested, whyPrivate
+		case !env.Complete:
+			ar.Verdict, ar.why = VerdictNotTested, "it couldn't read all of this server's networks in time"
+		case c.ProbeAnswer == nil:
+			ar.Verdict, ar.why = VerdictNotTested, "testing isn't set up on this server"
 		case probed[a.Is6()] >= MaxProbedPerFamily:
-			ar.Verdict = VerdictNotTested
+			ar.Verdict, ar.why = VerdictNotTested, "it tests at most two addresses of each kind"
 		default:
 			probed[a.Is6()]++
 			candidates = append(candidates, i)
@@ -283,7 +304,13 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 	wg.Add(1 + len(candidates))
 	for _, i := range candidates {
 		i := i
-		go func() { defer wg.Done(); results[i].Verdict = c.probe(ctx, pol, all[i], name) }()
+		go func() {
+			defer wg.Done()
+			results[i].Verdict = c.probe(ctx, pol, all[i], name)
+			if results[i].Verdict == VerdictNotTested {
+				results[i].why = "it couldn't make a test code"
+			}
+		}()
 	}
 	go func() {
 		defer wg.Done()
@@ -339,6 +366,8 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 
 // Ranks order the findings: problems first, then what could not be decided, then notes,
 // then good news.
+const whyPrivate = "private"
+
 const (
 	rankProblem = 10
 	rankUnknown = 40
@@ -357,7 +386,7 @@ func (c *Checker) decide(res *Result, pol netpolicy.Policy, results []AddrResult
 		return
 	}
 	var cf, ok []AddrResult
-	var v4Elsewhere, v6Elsewhere, v4Good, other *AddrResult
+	var v4Elsewhere, v6Elsewhere, v4Good, other, priv *AddrResult
 	for i := range results {
 		r := &results[i]
 		switch r.Verdict {
@@ -367,6 +396,10 @@ func (c *Checker) decide(res *Result, pol netpolicy.Policy, results []AddrResult
 			ok = append(ok, *r)
 			if r.Family == "ipv4" && v4Good == nil {
 				v4Good = r
+			}
+		case VerdictPrivate:
+			if priv == nil {
+				priv = r
 			}
 		case VerdictElsewhere:
 			if r.Family == "ipv4" && v4Elsewhere == nil {
@@ -388,6 +421,8 @@ func (c *Checker) decide(res *Result, pol netpolicy.Policy, results []AddrResult
 		return // every address is Cloudflare's: nothing else to say about reaching this server
 	}
 	switch {
+	case priv != nil:
+		add(rankProblem, "dns_private", domains.Args{"addr": priv.Addr})
 	case v4Elsewhere != nil:
 		add(rankProblem, "dns_elsewhere", domains.Args{"addr": v4Elsewhere.Addr})
 	case v6Elsewhere != nil && v4Good != nil:
@@ -396,10 +431,11 @@ func (c *Checker) decide(res *Result, pol netpolicy.Policy, results []AddrResult
 		add(rankProblem, "dns_elsewhere", domains.Args{"addr": v6Elsewhere.Addr})
 	case other != nil:
 		a := domains.Args{"addr": other.Addr}
-		if other.Verdict == VerdictNotTested {
-			if x, err := netip.ParseAddr(other.Addr); err == nil && pol.Check(x) != nil {
-				a["private"] = "1"
-			}
+		switch {
+		case other.why == whyPrivate:
+			a["private"] = "1"
+		case other.Verdict == VerdictNotTested:
+			a["notsent"] = other.why
 		}
 		add(rankUnknown, "reach_unknown", a)
 	case len(ok) > 0:
@@ -437,7 +473,7 @@ func (c *Checker) probe(ctx context.Context, pol netpolicy.Policy, addr netip.Ad
 	}
 	nonce, err := c.nonce()
 	if err != nil {
-		return VerdictUnknown
+		return VerdictNotTested // no request was sent
 	}
 	dial := c.Dial
 	if dial == nil {
@@ -482,7 +518,10 @@ func (c *Checker) caa(ctx context.Context, name string) *CAAResult {
 		if len(recs) == 0 {
 			continue
 		}
-		r, _ := evalCAA(zone, recs, c.CAIssuer)
+		r, ok := evalCAA(zone, recs, c.CAIssuer)
+		if !ok {
+			return nil
+		}
 		return &r
 	}
 	return &CAAResult{}

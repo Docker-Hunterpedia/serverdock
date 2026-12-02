@@ -48,10 +48,16 @@ func caaParents(name string) []string {
 // letsencrypt.org). No "issue" record means any CA may issue. A record with an
 // "accounturi" or another parameter still names the CA; the account is not checked
 // (ServerDock cannot tell which account the CA will see). Unknown tags, even critical
-// ones, give no verdict.
+// ones, give no verdict (false): ServerDock cannot know what the CA will do with it, and
+// saying "fine" or "blocked" would be a guess.
 func evalCAA(zone string, recs []CAA, ca string) (CAAResult, bool) {
 	var issuers []string
 	any := false
+	for _, r := range recs {
+		if r.Flag&0x80 != 0 && !knownCAATag(r.Tag) {
+			return CAAResult{}, false
+		}
+	}
 	for _, r := range recs {
 		if !strings.EqualFold(r.Tag, "issue") {
 			continue
@@ -73,4 +79,13 @@ func evalCAA(zone string, recs []CAA, ca string) (CAAResult, bool) {
 		issuers = issuers[:maxCAAShown]
 	}
 	return CAAResult{Blocked: true, Zone: zone, CAs: issuers}, true
+}
+
+// knownCAATag lists the tags RFC 8659 and the RFCs after it define.
+func knownCAATag(t string) bool {
+	switch strings.ToLower(t) {
+	case "issue", "issuewild", "iodef", "issuemail", "issuevmc", "contactemail", "contactphone":
+		return true
+	}
+	return false
 }

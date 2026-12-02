@@ -146,7 +146,7 @@ func (d *dialLog) asked() []string {
 }
 
 const (
-	myIP    = "198.51.100.77" // pretend this is on an interface (TEST-NET-2 is non-public, but "own" wins first)
+	myIP    = "192.0.1.77" // pretend this public address is on an interface
 	pubA    = "93.184.216.34"
 	pubB    = "64.233.160.5"
 	pubC    = "1.1.1.1"
@@ -695,7 +695,7 @@ func TestServedMismatchIsFlagged(t *testing.T) {
 
 // Everything that came from DNS or a certificate is cleaned and cut before it is shown or
 // stored, and a resolver's own words are never shown.
-func TestCAAAndDNSTextCleanedAndCut(t *testing.T) {
+func TestCAAndDNSTextCleanedAndCut(t *testing.T) {
 	hostile := "evil.example\x00\n‮<script>alert(1)</script>" + strings.Repeat("x", 500)
 	r := res([]string{myIP}, nil)
 	r.caa["example.com"] = []CAA{{Tag: "issue", Value: hostile}, {Tag: "issue", Value: "b\r\nSet-Cookie: x"}}

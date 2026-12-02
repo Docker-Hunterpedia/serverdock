@@ -1070,11 +1070,15 @@ func domainMessage(o DomainOut, r domainstore.Domain, s domains.State, configErr
 	a := domains.Args{"name": o.Name, "addr": o.Name, "detail": o.Detail, "portal": o.Detail, "issuer": o.Issuer, "reason": configErr,
 		"limit": "Let's Encrypt's rate limit", "check": "it failed the safety check", "cause": "resolver error"}
 	utc := func(t time.Time) string { return t.UTC().Format(copyTime) }
-	if t := r.PausedUntilT(); !t.IsZero() {
+	// "ServerDock tries again at <time>" is paused_until (the latest of the windows, the
+	// Retry-After and the back-off); cert_retry_after is the CA's own word and belongs
+	// to the rate-limit row only.
+	if o.Code == domains.CodeRateLimited {
+		if ra := r.RetryAfter(); !ra.IsZero() {
+			a["time"] = utc(ra)
+		}
+	} else if t := r.PausedUntilT(); !t.IsZero() {
 		a["time"] = utc(t)
-	}
-	if ra := r.RetryAfter(); !ra.IsZero() {
-		a["time"] = utc(ra)
 	}
 	if o.RetryAvailableAt != "" {
 		if t, err := time.Parse(time.RFC3339, o.RetryAvailableAt); err == nil {

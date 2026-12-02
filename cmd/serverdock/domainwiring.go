@@ -112,29 +112,14 @@ func wireDomainJobs(ds *domainstore.Store, js *jobs.Store, sched *jobs.Scheduler
 // counts as Let's Encrypt production), what the database remembers as "a certificate was
 // obtained" is not what the new CA would give, so it is forgotten and boot counts every
 // name against the restart budget again (plan 0006 step 8).
-func syncACMEDirectory(ctx context.Context, st *store.Store, ds *domainstore.Store, a acmeFlags, log *slog.Logger) {
-	const key = "acme_ca_seen"
-	cur := a.Directory + "|" + a.Issuer
-	var seen sql.NullString
-	if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&seen); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		log.Warn("the certificate authority of the last start could not be read", "err", err.Error())
+func syncACMEDirectory(ctx context.Context, _ *store.Store, ds *domainstore.Store, a acmeFlags, log *slog.Logger) {
+	changed, err := ds.SyncCA(ctx, a.Directory+"|"+a.Issuer)
+	if err != nil {
+		log.Warn("the certificate authority of the last start could not be recorded", "err", err.Error())
 		return
 	}
-	prev := "|"
-	if seen.Valid {
-		prev = seen.String
-	}
-	if prev != cur {
-		if err := ds.ClearObtained(ctx); err != nil {
-			log.Warn("the certificate authority changed but the obtained-certificate marks could not be cleared", "err", err.Error())
-			return
-		}
+	if changed {
 		log.Warn("the ACME directory or issuer changed since the last start: certificates are counted as not yet obtained from it")
-	}
-	if !seen.Valid || prev != cur {
-		if _, err := st.W.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, cur); err != nil {
-			log.Warn("the certificate authority could not be recorded", "err", err.Error())
-		}
 	}
 }
 
