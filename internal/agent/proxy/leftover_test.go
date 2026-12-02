@@ -55,9 +55,10 @@ func TestALeftoverManagedNameIsNeverRenewedOrSentToACA(t *testing.T) {
 	_ = caddy.Stop()
 	time.Sleep(500 * time.Millisecond)
 	both := TLSPart{ACME: ACME{Issuer: IssuerInternal}, Domains: []Domain{
-		{Host: "gone.example.com", Upstream: hostPort(s.app)}, {Host: "sw.example.com", Upstream: hostPort(s.app)}}}
+		{Host: "gone.example.com", Upstream: hostPort(s.app)}, {Host: "sw.example.com", Upstream: hostPort(s.app)},
+		{Host: "last.example.com", Upstream: hostPort(s.app)}}}
 	s.apply(t, Desired{TLS: both})
-	waitUntil(t, 40*time.Second, "both first certificates", func() bool { return count("gone.example.com") >= 1 && count("sw.example.com") >= 1 })
+	waitUntil(t, 40*time.Second, "both first certificates", func() bool { return count("gone.example.com") >= 1 && count("sw.example.com") >= 1 && count("last.example.com") >= 1 })
 
 	// The load that removes gone and switches sw to an upload.
 	u := newUpload(t, time.Hour, "sw.example.com")
@@ -83,5 +84,22 @@ func TestALeftoverManagedNameIsNeverRenewedOrSentToACA(t *testing.T) {
 	}
 	if got := serialServed(s, "sw.example.com"); got != u.serial {
 		t.Errorf("the upload is not what sw.example.com serves: %d, want %d", got, u.serial)
+	}
+
+	// Remove every name: the config now has none, and the catch-all must stay (Revision 8,
+	// review fix 8), so a leftover for the last name still meets it and no CA.
+	s.apply(t, Desired{TLS: TLSPart{ACME: ACME{Issuer: IssuerInternal}}})
+	time.Sleep(time.Second)
+	base["last.example.com"] = count("last.example.com")
+	app, err = caddy.ActiveContext().App("tls") // each load has its own tls app instance
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.(*caddytls.TLS).Manage(map[string]struct{}{"last.example.com": {}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(6 * time.Second)
+	if got := count("last.example.com"); got != base["last.example.com"] {
+		t.Errorf("last.example.com: %d certificate events after every name was removed (the default policy took it)", got-base["last.example.com"])
 	}
 }

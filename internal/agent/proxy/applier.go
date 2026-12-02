@@ -67,6 +67,13 @@ type Applier struct {
 	// restore from repeating on every deploy.
 	lastLoadFailed bool
 	restoreTried   bool
+	// sticky: a part with names was committed in this process, so every later config
+	// keeps the catch-all policy and the deny permission (Config.KeepAutomation).
+	sticky bool
+	// pausedNow are the names the desired part pauses in the apply in progress: the
+	// fallback and the restore load use the committed part with these merged in, so a
+	// name the budget paused in a failing attempt is not put back (D3, D10a).
+	pausedNow map[string]bool
 }
 
 // Desired is the complete state proxy_apply sends: the public-port routes, the
@@ -242,6 +249,11 @@ func (a *Applier) Stop() error {
 // running config cannot diverge, whatever point a load sequence stops at.
 func (a *Applier) commit(applied []AppRoute, failed []int) {
 	a.committed, a.committedHash = a.cur, a.cur.Hash()
+	if !a.sticky {
+		skip := panelSet(a.panelHostList())
+		prod, test, _ := a.cur.automated(skip)
+		a.sticky = len(prod)+len(test)+len(a.cur.uploaded(skip)) > 0
+	}
 	a.applied = applied
 	a.failed = map[int]bool{}
 	for _, p := range failed {
@@ -261,6 +273,7 @@ func (a *Applier) try(routes []AppRoute, tls TLSPart) error {
 	cfg := a.base
 	cfg.Apps = routes
 	cfg.TLS = tls
+	cfg.KeepAutomation = a.sticky
 	a.loads++
 	err := a.load(cfg)
 	var nl *notLoadedError
@@ -348,6 +361,7 @@ func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed
 	cfg := a.base
 	cfg.Apps = routes
 	cfg.TLS = tls
+	cfg.KeepAutomation = a.sticky
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -552,6 +566,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 		return Result{}, errors.Join(ErrBadDesired, err)
 	}
 	a.loads = 0
+	a.pausedNow = pausedSet(d.TLS)
 	if retryFailed {
 		a.restoreTried = false
 	}
@@ -577,7 +592,10 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 	}
 	if cfgFail != nil && ctx.Err() == nil {
 		// D3's one-level fallback (a.committed was not touched by the failed load).
-		failed, err = a.applyPorts(ctx, d.Routes, retryFailed, a.committed, false, false)
+		// The committed part with this apply's pauses merged in; when that differs from
+		// what runs (a pause), it is a new part that needs its load.
+		merged := mergePaused(a.committed, a.pausedNow)
+		failed, err = a.applyPorts(ctx, d.Routes, retryFailed, merged, merged.Hash() != a.committedHash, false)
 		if err == nil {
 			a.attemptedHash, a.tlsFailed, a.cfgErr = h, true, cfgFail
 		}
@@ -653,10 +671,12 @@ func (a *Applier) restoreIfDue(ctx context.Context) bool {
 		return a.restoreTried
 	}
 	a.restoreTried = true
-	a.cur = a.committed
-	if err := a.try(a.applied, a.committed); err != nil {
+	part := mergePaused(a.committed, a.pausedNow)
+	a.cur = part
+	if err := a.try(a.applied, part); err != nil {
 		return true
 	}
+	a.committed, a.committedHash = part, part.Hash() // what runs now: the committed part with this apply's pauses
 	return false
 }
 
@@ -721,6 +741,36 @@ func (a *Applier) Applied() []int {
 	out := make([]int, len(a.applied))
 	for i, r := range a.applied {
 		out[i] = r.Port
+	}
+	return out
+}
+
+// mergePaused is the committed part with the names the desired part pauses marked
+// paused. It only ever adds a pause: a name the desired part does not pause keeps what
+// the committed part says.
+func mergePaused(committed TLSPart, paused map[string]bool) TLSPart {
+	if len(paused) == 0 {
+		return committed
+	}
+	out := committed
+	out.Domains = append([]Domain(nil), committed.Domains...)
+	for i := range out.Domains {
+		if paused[out.Domains[i].Host] {
+			out.Domains[i].Paused = true
+		}
+	}
+	return out
+}
+
+func pausedSet(p TLSPart) map[string]bool {
+	var out map[string]bool
+	for _, d := range p.Domains {
+		if d.Paused {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[d.Host] = true
+		}
 	}
 	return out
 }

@@ -103,7 +103,7 @@ func (c Config) tlsApp() m {
 	skip := panelSet(c.Panel.Hosts)
 	prod, test, _ := c.TLS.automated(skip)
 	up := c.TLS.uploaded(skip)
-	if len(prod)+len(test)+len(up) == 0 {
+	if len(prod)+len(test)+len(up) == 0 && !c.KeepAutomation {
 		return app
 	}
 	if automate := append(append([]string{}, prod...), test...); len(automate) > 0 {

@@ -59,6 +59,13 @@ type Config struct {
 	// table only, never in the JSON, and Start stores it so it holds before the first
 	// route apply.
 	KeepIP bool
+	// KeepAutomation makes the tls app keep its catch-all policy and the deny permission
+	// when the part has no names. The Applier sets it once a part with names was
+	// committed in this process: a name that leaves the config (the last one too) can
+	// still have an issuance finishing after the load, and it must meet the catch-all
+	// and not Caddy's default public policy (plan 0006 Revision 8, review fix 8). A
+	// process that never had a name keeps the M2 shape byte for byte.
+	KeepAutomation bool
 }
 
 // MaxApps bounds Apps (the service cap of plan 0004).
