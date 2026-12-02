@@ -1122,6 +1122,28 @@
               "created_at": {
                 "type": "string"
               },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
@@ -1738,6 +1760,28 @@
           "created_at": {
             "type": "string"
           },
+          "detached_volumes": {
+            "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "description": "the volume's short name",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "where it appeared inside the container",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "dns_name": {
             "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
             "type": "string"
@@ -2020,6 +2064,28 @@
                 },
                 "created_at": {
                   "type": "string"
+                },
+                "detached_volumes": {
+                  "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "description": "the volume's short name",
+                        "type": "string"
+                      },
+                      "target": {
+                        "description": "where it appeared inside the container",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "target"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "dns_name": {
                   "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
@@ -2437,6 +2503,28 @@
               "created_at": {
                 "type": "string"
               },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
@@ -2833,6 +2921,28 @@
               "created_at": {
                 "type": "string"
               },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
@@ -3191,6 +3301,28 @@
               "created_at": {
                 "type": "string"
               },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
@@ -3532,6 +3664,28 @@
               },
               "created_at": {
                 "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
@@ -3903,6 +4057,28 @@
               },
               "created_at": {
                 "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
@@ -4306,6 +4482,28 @@
               "created_at": {
                 "type": "string"
               },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dns_name": {
                 "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
@@ -4563,6 +4761,31 @@
         ],
         "type": "object"
       },
+      "SystemDockerAckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "the engine version being acknowledged: the engine field of system.docker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "SystemDockerAckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "acknowledged"
+        ],
+        "type": "object"
+      },
       "SystemDockerInput": {
         "additionalProperties": false,
         "properties": {},
@@ -4580,6 +4803,20 @@
           },
           "available": {
             "type": "boolean"
+          },
+          "bind_warnings": {
+            "description": "what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "binds_enabled": {
+            "description": "whether bind mounts are on: false when ServerDock was started with no --bind-root",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "changed": {
             "description": "the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack",
@@ -11265,6 +11502,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/system.docker_ack": {
+      "post": {
+        "operationId": "system.docker_ack",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemDockerAckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SystemDockerAckOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Acknowledge the Docker engine's current version, which clears the \"engine version changed\" entry. The version must be the one system.docker shows now.",
+        "tags": [
+          "system"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

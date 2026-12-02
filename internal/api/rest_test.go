@@ -702,13 +702,23 @@ func TestOpenAPIServedAndOmitsConsoleOnly(t *testing.T) {
 	}
 }
 
+// stubEngine only makes the registry list system.docker_ack (registered when the server knows its engine).
+type stubEngine struct{}
+
+func (stubEngine) Status(context.Context, string) (actions.EngineStatus, error) {
+	return actions.EngineStatus{}, nil
+}
+func (stubEngine) Ack(context.Context, string, string) (actions.EngineStatus, error) {
+	return actions.EngineStatus{}, nil
+}
+
 // The golden document is generated from the server's registry (built-ins and the
 // auth actions) and compared on every run: an API change is a deliberate edit of
 // docs/api/openapi.json (go test ./internal/api -run TestOpenAPIGolden -update, or make openapi).
 func TestOpenAPIGolden(t *testing.T) {
 	f := newFixture(t, false)
 	reg := actions.New(f.sink, slogDiscard(), actions.WithClock(f.clk.Now))
-	actions.RegisterBuiltins(reg, actions.Deps{PanelCert: func() actions.PanelCert { return actions.PanelCert{} }})
+	actions.RegisterBuiltins(reg, actions.Deps{PanelCert: func() actions.PanelCert { return actions.PanelCert{} }, Engine: stubEngine{}, BindFacts: func() actions.BindFacts { return actions.BindFacts{} }})
 	auth.RegisterAuthActions(reg, f.as, auth.ActionDeps{})
 	registerServiceActions(reg, f.st, f.clk.Now)
 	doc, err := BuildOpenAPI(reg.List())

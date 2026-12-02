@@ -477,7 +477,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// no roots the rules refuse every source. The agent asks them for one check per
 	// create (Docker's data root is read once), and the control plane uses the same
 	// rules at save and at the check stage.
-	binds, err := bindRules(cfg, docker, log)
+	binds, bindWarnings, err := bindRules(cfg, docker, log)
 	if err != nil {
 		return err
 	}
@@ -528,7 +528,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// answers the health gate (the runner).
 	engine := deploy.NewEngine(deploy.EngineConfig{DB: st, Read: docker.Facts, Log: log})
 	oom := deploy.NewOOMTracker(nil)
-	deps := actions.Deps{Version: version, Started: time.Now(), Audit: auditLog, Docker: docker, Engine: engine, DB: st.R}
+	deps := actions.Deps{Version: version, Started: time.Now(), Audit: auditLog, Docker: docker, Engine: engine, DB: st.R,
+		// What the start worked out about the bind roots (read once, kept in memory): system.docker shows it.
+		BindFacts: func() actions.BindFacts { return actions.BindFacts{Enabled: binds.On(), Warnings: bindWarnings} }}
 	if panel != nil {
 		deps.PanelCert = func() actions.PanelCert {
 			return actions.PanelCert{Fingerprint: panel.Fingerprint, Created: panel.NotBefore, NotAfter: panel.NotAfter,

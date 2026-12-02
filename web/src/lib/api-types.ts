@@ -599,6 +599,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/system.docker_ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge the Docker engine's current version, which clears the "engine version changed" entry. The version must be the one system.docker shows now. */
+        post: operations["system.docker_ack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/system.exposure": {
         parameters: {
             query?: never;
@@ -1203,6 +1220,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -1401,6 +1425,13 @@ export interface components {
             /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
             cpus_milli?: number;
             created_at: string;
+            /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+            detached_volumes?: {
+                /** @description the volume's short name */
+                name: string;
+                /** @description where it appeared inside the container */
+                target: string;
+            }[];
             /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
             dns_name?: string;
             drain_s: number;
@@ -1495,6 +1526,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -1631,6 +1669,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -1762,6 +1807,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -1879,6 +1931,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -1992,6 +2051,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -2115,6 +2181,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -2242,6 +2315,13 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 drain_s: number;
@@ -2327,12 +2407,23 @@ export interface components {
                 }[];
             };
         };
+        SystemDockerAckInput: {
+            /** @description the engine version being acknowledged: the engine field of system.docker */
+            version: string;
+        };
+        SystemDockerAckOutput: {
+            acknowledged: string;
+        };
         SystemDockerInput: Record<string, never>;
         SystemDockerOutput: {
             /** @description the engine version an admin last acknowledged; recorded silently on the first run */
             acknowledged?: string;
             api?: string;
             available: boolean;
+            /** @description what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group */
+            bind_warnings?: string[];
+            /** @description whether bind mounts are on: false when ServerDock was started with no --bind-root */
+            binds_enabled?: boolean | null;
             /** @description the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack */
             changed?: boolean;
             engine?: string;
@@ -6435,6 +6526,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["SystemDockerOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "system.docker_ack": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemDockerAckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["SystemDockerAckOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -185,6 +185,9 @@ type ServiceOut struct {
 	// Volumes are the service's mounts as saved (the ones the next deploy uses); a
 	// detached one is not listed.
 	Volumes []VolumeOut `json:"volumes,omitempty" doc:"the mounts the next deploy uses (volumes and bind mounts)"`
+	// DetachedVolumes are named volumes removed from the service whose data is still on
+	// the server (a delete with delete_volumes removes them too). services.get only.
+	DetachedVolumes []DetachedVolumeOut `json:"detached_volumes,omitempty" doc:"named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)"`
 	// EffectiveStrategy is what the next deploy would run with; it differs from
 	// strategy when a writable volume forces stop_first.
 	EffectiveStrategy string `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
@@ -750,7 +753,30 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	if err != nil {
 		return ServiceOut{}, err
 	}
-	return d.outWith(r, mounts), nil
+	o := d.outWith(r, mounts)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT name, target FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NOT NULL ORDER BY id`, r.id)
+	if err != nil {
+		return ServiceOut{}, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var v DetachedVolumeOut
+		if err := rows.Scan(&v.Name, &v.Target); err != nil {
+			return ServiceOut{}, err
+		}
+		if !seen[v.Name] {
+			seen[v.Name] = true
+			o.DetachedVolumes = append(o.DetachedVolumes, v)
+		}
+	}
+	return o, rows.Err()
+}
+
+// DetachedVolumeOut is a volume removed from a service, its data kept.
+type DetachedVolumeOut struct {
+	Name   string `json:"name" doc:"the volume's short name"`
+	Target string `json:"target" doc:"where it appeared inside the container"`
 }
 
 // frozenOf is the service's configuration as its row (and its mounts) say, with no

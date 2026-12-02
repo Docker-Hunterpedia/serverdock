@@ -24,6 +24,9 @@ type Deps struct {
 	// (the acknowledged version, the pre-28 and changed flags, the host's memory and
 	// CPUs) and registers system.docker_ack (plan 0005 step 11). Nil leaves both out.
 	Engine EngineSource
+	// BindFacts, if set, adds whether bind mounts are on and the start's warnings about the
+	// bind roots to system.docker.
+	BindFacts func() BindFacts
 	// DB is a reader on the database, for audit.verify.
 	DB *sql.DB
 	// PanelCert returns the panel certificate's public data; nil when the server
@@ -40,6 +43,13 @@ type PanelCert struct {
 	NotAfter    time.Time `json:"not_after"`
 	// RenewSoon is true when fewer than 60 days remain; restarting renews it.
 	RenewSoon bool `json:"renew_soon"`
+}
+
+// BindFacts is what the server's start found out about bind mounts.
+type BindFacts struct {
+	Enabled bool
+	// Warnings are the start's warnings about the bind roots (nosuid,nodev, group members).
+	Warnings []string
 }
 
 // None is the input of an action that takes no arguments.
@@ -107,6 +117,9 @@ type DockerInfo struct {
 	Changed      bool   `json:"changed,omitempty" doc:"the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack"`
 	MemTotalMB   int64  `json:"mem_total_mb,omitempty" doc:"the host's memory as Docker reports it, in MB"`
 	NCPU         int    `json:"ncpu,omitempty" doc:"the host's CPUs as Docker reports them"`
+	// BindsEnabled is false when ServerDock was started with no --bind-root (bind mounts are refused).
+	BindsEnabled *bool    `json:"binds_enabled,omitempty" doc:"whether bind mounts are on: false when ServerDock was started with no --bind-root"`
+	BindWarnings []string `json:"bind_warnings,omitempty" doc:"what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group"`
 }
 
 // DockerAckIn is the input of system.docker_ack.
@@ -183,6 +196,10 @@ func RegisterBuiltins(r *Registry, d Deps) {
 					out.Acknowledged, out.Pre28, out.Unrecognised, out.Changed = st.Acknowledged, st.Pre28, st.Unrecognised, st.Changed
 					out.MemTotalMB, out.NCPU = st.MemTotalMB, st.NCPU
 				}
+			}
+			if d.BindFacts != nil {
+				f := d.BindFacts()
+				out.BindsEnabled, out.BindWarnings = &f.Enabled, f.Warnings
 			}
 			return out, nil
 		},
