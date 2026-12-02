@@ -86,9 +86,27 @@ func TestKillNineStopFirstWithAVolume(t *testing.T) {
 	runKillSuiteWith(t, "stop_first", volumeKillStages, killOpts{volume: true})
 }
 
+// twoNetworkKillStages are the two stages on either side of the create that joins a
+// container to two networks (the app network and its project's).
+var twoNetworkKillStages = []killStage{{"start:before", false}, {"start:after", false}}
+
+// TestKillNineAtStartWithTwoNetworks (plan 0005 step 9): SIGKILL just before and just
+// after the create that joins the app network AND the project network, for both
+// strategies. After the restart the serving container is on both networks (with its
+// service name as its alias on the project's), the install has exactly one project
+// network, and nothing of the killed candidate is left on it.
+func TestKillNineAtStartWithTwoNetworks(t *testing.T) {
+	for _, strategy := range []string{"blue_green", "stop_first"} {
+		t.Run(strategy, func(t *testing.T) {
+			runKillSuiteWith(t, strategy, twoNetworkKillStages, killOpts{twoNetworks: true})
+		})
+	}
+}
+
 // killOpts selects what a scenario adds to the plain service.
 type killOpts struct {
-	volume bool // a writable named volume "data" at /data; the service's setting is blue-green and the snapshot is forced to stop-first
+	twoNetworks bool // check the app and project networks around the kill
+	volume      bool // a writable named volume "data" at /data; the service's setting is blue-green and the snapshot is forced to stop-first
 }
 
 func runKillSuite(t *testing.T, strategy string, stages []killStage) {
@@ -129,6 +147,7 @@ type killRig struct {
 	image                     string
 	project                   string
 	strategy                  string
+	twoNetworks               bool   // check both networks around the kill
 	volume                    bool   // the scenario has a writable named volume
 	marker                    string // what version 1 wrote into it
 	args                      []string
@@ -157,7 +176,7 @@ func (k *killRig) server(env ...string) *testbin.Proc {
 }
 
 func runKillScenario(t *testing.T, image, strategy string, st killStage, opts killOpts) {
-	k := &killRig{t: t, image: image, strategy: strategy, volume: opts.volume}
+	k := &killRig{t: t, image: image, strategy: strategy, volume: opts.volume, twoNetworks: opts.twoNetworks}
 	base := testbin.ShortDir(t)
 	k.data = filepath.Join(base, "data")
 	k.sock = filepath.Join(base, "cp.sock")
@@ -176,7 +195,10 @@ func runKillScenario(t *testing.T, image, strategy string, st killStage, opts ki
 	k.subnet = fmt.Sprintf("10.%d.%d.0/24", 231, n)
 	k.project = fmt.Sprintf("kn%d", n) // container names are Docker-wide: a project name of its own per scenario
 	k.args = []string{"server", "--data", k.data, "--control-socket", k.sock, "--listen", k.listen, "--https-listen", k.https,
-		"--docker-socket", "/var/run/docker.sock", "--allow-loopback-registry", "--app-subnet", k.subnet}
+		"--docker-socket", "/var/run/docker.sock", "--allow-loopback-registry", "--app-subnet", k.subnet,
+		// Each scenario's server allocates its project network from a pool of its own: servers
+		// that start together on one daemon would otherwise pick the same first free /25.
+		"--project-pool", fmt.Sprintf("10.232.%d.0/24", n)}
 	t.Cleanup(k.cleanup)
 
 	// Phase 0: seed the data directory (the server is not running).
@@ -194,6 +216,9 @@ func runKillScenario(t *testing.T, image, strategy string, st killStage, opts ki
 	aHost := k.answer(20 * time.Second)
 	if !strings.HasPrefix(aHost, "app-") {
 		t.Fatalf("version 1 answers %q", aHost)
+	}
+	if k.twoNetworks {
+		k.checkNetworks(k.containerOf(1), "before the kill")
 	}
 	if k.volume {
 		k.marker = "kill-" + strings.ReplaceAll(st.pause, ":", "-") + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -277,6 +302,20 @@ func runKillScenario(t *testing.T, image, strategy string, st killStage, opts ki
 			}
 		} else if k.hasLog(2) {
 			t.Error("a log exists for a deploy that never had a container")
+		}
+	}
+	if k.twoNetworks {
+		serving := k.containerOf(1)
+		if st.committed {
+			serving = k.containerOf(2)
+		}
+		k.checkNetworks(serving, "after the restart")
+		if n := k.docker("network", "ls", "--filter", "label=serverdock.instance="+k.instance, "--filter", "name=-p1", "--format", "{{.Name}}"); n != "serverdock-"+k.instance[:8]+"-p1" {
+			t.Errorf("the install's project networks after the restart: %q", n)
+		}
+		// Nothing of the killed candidate is left (it was removed by the resync), on this network or any.
+		if !st.committed && k.containerOf(2) != "" {
+			t.Errorf("deploy B's container is still there")
 		}
 	}
 	if k.volume {
@@ -586,6 +625,23 @@ func (k *killRig) answer(d time.Duration) string {
 		time.Sleep(25 * time.Millisecond)
 	}
 	return last
+}
+
+// checkNetworks asserts that a container is on the app network and on its project's
+// network (project 1, as seeded), with the service name as the alias on the latter.
+func (k *killRig) checkNetworks(id, when string) {
+	k.t.Helper()
+	if id == "" {
+		k.t.Fatalf("%s: no container to look at", when)
+	}
+	proj := "serverdock-" + k.instance[:8] + "-p1"
+	nets := k.docker("inspect", "-f", `{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}`, id)
+	if !strings.Contains(nets, proj) || !strings.Contains(nets, agentops.NetworkName(k.instance)) || len(strings.Fields(nets)) != 2 {
+		k.t.Errorf("%s: the container's networks are %q, want the app network and %s", when, nets, proj)
+	}
+	if out := k.docker("inspect", "-f", `{{index .NetworkSettings.Networks "`+proj+`" "Aliases"}}`, id); !strings.Contains(out, "web") {
+		k.t.Errorf("%s: its aliases on the project network: %q", when, out)
+	}
 }
 
 // data2 reads (GET) or writes (POST) the app's file in its volume, through the public port.

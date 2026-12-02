@@ -218,10 +218,21 @@ func (x *itRunner) activeOf(t *testing.T, svc int64) int64 {
 // deploying app comes from the old container or from the new one, never from
 // another service; the old container is removed after the drain, and exactly one
 // proxy_apply (the switch) is sent.
-func TestBlueGreenSwitchWithZeroNon2xx(t *testing.T) {
+func TestBlueGreenSwitchWithZeroNon2xx(t *testing.T) { blueGreenUnderLoad(t, false) }
+
+// The same deploy with project networks on (plan 0005 step 9): the candidate joins the
+// project network at create next to the app network, and nothing the app's users see
+// changes: zero non-2xx, zero dropped connections, zero Caddy loads.
+func TestBlueGreenWithProjectNetworkUnderLoad(t *testing.T) { blueGreenUnderLoad(t, true) }
+
+func blueGreenUnderLoad(t *testing.T, projects bool) {
 	g, ref := newSwitchRig(t)
 	ctx := g.ctx
-	x := newITRunner(t, g, nil)
+	var mod func(*RunnerConfig)
+	if projects {
+		mod = itProjectNets(t, g, itPool(t))
+	}
+	x := newITRunner(t, g, mod)
 	base := netip.MustParsePrefix(g.subnet).Addr().As4()
 	ipN := func(n byte) string { return netip.AddrFrom4([4]byte{base[0], base[1], base[2], n}).String() }
 	ipOld, ipB := ipN(2), ipN(4)
