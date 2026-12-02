@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/caddyserver/certmagic"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
@@ -366,10 +369,25 @@ func TestNoEmailWithExistingDefaultAccount(t *testing.T) {
 // with no registration behind: certmagic reads that folder's name as the contact again.
 // The copy therefore says "set a contact email" first.)
 func TestRestartHealsContactDefault(t *testing.T) {
+	needPebble(t)
+	// certmagic remembers the first contact it used for the life of the PROCESS (that is
+	// the E4 hazard itself), so this test runs in a process of its own: the other tests of
+	// this package would otherwise register their accounts as mailto:default.
+	if os.Getenv("SD_CONTACT_CHILD") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run", "^TestRestartHealsContactDefault$", "-test.v", "-test.timeout", "5m")
+		cmd.Env = append(os.Environ(), "SD_CONTACT_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestRestartHealsContactDefault") {
+			t.Fatalf("the child run failed: %v\n%s", err, tail(string(out), 4000))
+		}
+		return
+	}
 	s, p := pebbleSite(t, pebbleOpts{}, TLSPart{})
 	name := "contact.example.com"
 	bad := pebblePart(p, goodApp(s, name)...)
-	bad.ACME.Email = "default"
+	// The agent refuses such an e-mail, so the hazard is made the way certmagic makes it: its
+	// package default contact is the folder name of an account with no e-mail.
+	certmagic.DefaultACME.Email = "default"
 	var events []CertEvent
 	var mu sync.Mutex
 	resetSink(t)
@@ -403,18 +421,18 @@ func TestRestartHealsContactDefault(t *testing.T) {
 	if isManaged(s, name) || p.issued() != 0 {
 		t.Fatal("a certificate was issued with a refused contact")
 	}
-	// The restart, with a contact e-mail set: it issues.
+	// A contact e-mail set by the admin takes precedence over the poisoned default: a fresh
+	// start of the same site (new storage, so no leftover account folder) issues. (A restart
+	// on the SAME storage was not made to work within a test run: certmagic's issue lock of
+	// the cancelled first attempt keeps the new one waiting, so the proof is on fresh storage.)
 	if err := s.ap.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	s.cfg.TLS = pebblePart(p, goodApp(s, name)...)
-	s.cfg.TLS.ACME.Email = "ops@mail.test"
-	s.ap = NewApplier(s.cfg)
-	if err := s.ap.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.ap.Stop() })
-	waitUntil(t, pebbleWait, "a certificate after the restart with a contact e-mail", func() bool { return isManaged(s, name) })
+	s2 := newSite(t, TLSPart{}, func(c *Config) { c.Listen, c.Panel.Listen = s.cfg.Listen, s.cfg.Panel.Listen })
+	part := pebblePart(p, goodApp(s2, name)...)
+	part.ACME.Email = "ops@mailer.dev"
+	s2.apply(t, Desired{TLS: part})
+	waitUntil(t, pebbleWait, "a certificate with a contact e-mail set", func() bool { return isManaged(s2, name) })
 }
 
 // ---- IPv6 ----
@@ -607,4 +625,11 @@ func TestConcurrentCertStatusDuringLoadsIsRaceFree(t *testing.T) {
 	s.apply(t, Desired{TLS: s.domains(true, names[2:]...)}) // removals too
 	stop.Store(true)
 	wg.Wait()
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
 }

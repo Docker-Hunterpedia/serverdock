@@ -131,7 +131,8 @@ func ClassifyProblem(problemType, detail string) Problem {
 	case problemRejected, problemCAA:
 		p.Code = CodeRejected
 	case problemContact:
-		if low := strings.ToLower(detail); strings.Contains(low, "mailto:default") || strings.Contains(low, "@default") {
+		if low := strings.ToLower(detail); strings.Contains(low, "mailto:default") || strings.Contains(low, "@default") ||
+			strings.Contains(low, `email "default"`) || strings.Contains(low, `email 'default'`) { // the last two: Pebble's wording (recorded at step 11)
 			p.Code = CodeContactDefault
 		}
 	case problemRateLimited:

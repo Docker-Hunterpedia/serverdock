@@ -305,6 +305,7 @@ func TestBackToBackLoadsWithTwoFailingNamesStayWithinBudget(t *testing.T) {
 	r.addDomain(b)
 	t0 := time.Now()
 	r.start() // L1: the boot base load restarts both names (restart 1)
+	r.waitFor("the first validations of both names", 60*time.Second, func() bool { return r.p.FailedValidations(a) >= 2 && r.p.FailedValidations(b) >= 2 })
 	loads := []time.Time{time.Now()}
 	for _, n := range []string{"good1.example.com", "good2.example.com"} {
 		loads = append(loads, time.Now())
@@ -321,6 +322,9 @@ func TestBackToBackLoadsWithTwoFailingNamesStayWithinBudget(t *testing.T) {
 		}
 		if len(vs) == 0 {
 			t.Fatalf("%s was never validated: the test did not exercise the failure", n)
+		}
+		if len(vs) < 2 {
+			t.Errorf("%s: %d failed validations: the boot restart did not reach the CA", n, len(vs))
 		}
 		lag := vs[len(vs)-1].Sub(loads[1]) // the last restart that was not the boot one
 		t.Logf("LAG name=%s validations=%d loads_ms=[%d %d %d] last_validation_after_L2_ms=%d", n, len(vs),
@@ -349,6 +353,9 @@ func TestFailingNameAuthorizationsStayUnderTheLimitAcrossReloadsAndBoot(t *testi
 	var total []int
 	for boot := 1; boot <= 3; boot++ { // a crash loop: three starts on the same data directory
 		r.start()
+		if boot == 1 {
+			r.waitFor("the first validations", 60*time.Second, func() bool { return r.p.FailedValidations(bad) >= 2 })
+		}
 		for i := 0; i < 2; i++ {
 			r.addViaAction(fmt.Sprintf("x%d-%d.example.com", boot, i)) // admin loads between and after the boots
 		}
@@ -362,8 +369,8 @@ func TestFailingNameAuthorizationsStayUnderTheLimitAcrossReloadsAndBoot(t *testi
 			t.Errorf("after start %d: %d failed validations, want at most 4", i+1, n)
 		}
 	}
-	if total[len(total)-1] != total[0] && total[0] <= 4 && total[len(total)-1] > 4 {
-		t.Error("later starts kept ordering")
+	if total[0] < 2 {
+		t.Error("the name was never validated: the test did not exercise the failure")
 	}
 	if paused, _ := r.rowAfterStop(bad); !paused {
 		t.Error("the name is not paused at the end")

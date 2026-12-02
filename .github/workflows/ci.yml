@@ -611,6 +611,84 @@ jobs:
         if: failure()
         run: docker logs sd-registry || true
 
+  # Plan 0006 step 11: the Pebble suite. Real Caddy and certmagic against a real ACME CA:
+  # the official Pebble and pebble-challtestsrv images, pinned by the digest of their
+  # multi-arch index (tag 2.10.1; the image tags have no "v"), used only here, never
+  # shipped. Not a required check: it is a new job, so branch protection is unchanged.
+  # The images run on the host network (Pebble validates names at 127.0.0.1); the Docker
+  # restart test runs apart with binaries taken out of the same images, because a daemon
+  # restart would stop the containers. The measurement tests print their numbers with
+  # "PEAK", "IDLECPU", "LAG" and "GOROUTINES" prefixes (in the log and the job summary).
+  pebble:
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+      PEBBLE_VA_NOSLEEP: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: pull the pinned images and take the test certificates and binaries out of them
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: the agent suite (real Caddy over Pebble, -race)
+        # TestRestartHealsContactDefault runs its own child process (certmagic remembers a contact for the life of the process).
+        run: |
+          go test -race -count=1 -v -timeout 20m -run 'TestPebbleImageIssuesOneCertificate|TestPebbleIssuesOverHTTP01|TestPebbleIssuesOverTLSALPN01|TestIssuanceFailureLeavesAppsAndPanelServing|TestDeployDuringIssuanceCausesNoLoad|TestDeployWhilePauseRecordedCausesNoLoad|TestAddDomainUnderLoadIsOneLoad|TestCertificateSurvivesRestartWithoutReissue|TestRemovedAndReaddedDomainReusesTheStoredCert|TestTestToProductionServesTheProductionCert|TestNoEmailWithExistingDefaultAccount|TestRestartHealsContactDefault|TestIssuanceOverIPv6Only|TestHSTSHeaderOnTheRealPanelDomain|TestKeepIPFlagKeepsTheIPPanel|TestIPPanelAnswersAgainWhenTheDomainCertExpires|TestUploadedCertServedAndReplacedUnderLoad|TestConcurrentCertStatusDuringLoadsIsRaceFree|TestChallengeAnsweredOnTheHTTPSServer|TestFailedDomainChangeKeepsWorkingDomainsServing|TestEventSubscribedOnceDeliveredOnce' ./internal/agent/proxy 2>&1 | grep -v '^{' | tee pebble-agent.log
+          exit "${PIPESTATUS[0]}"
+      - name: the control-plane suite (the whole server over Pebble)
+        run: |
+          go test -race -count=1 -v -timeout 20m -run 'TestBackToBackLoadsWithTwoFailingNamesStayWithinBudget|TestFailingNameAuthorizationsStayUnderTheLimitAcrossReloadsAndBoot|TestBootWithAFailingDomainServesTheRest|TestPanelDomainServedWithDockerDown|TestCertFailureShowsInNeedsAttention|TestBaseConfigFailureFallsBackToPanelOnly|TestKill9DuringIssuanceThenRestart|TestKill9WhilePausedStaysPaused' ./cmd/serverdock 2>&1 | grep -v '^{' | tee pebble-cmd.log
+          exit "${PIPESTATUS[0]}"
+      - name: footprint measurements (issuance peaks for 1, 10 and 50 names, idle CPU with 10 failing names, goroutines)
+        env:
+          SD_PEBBLE_MEASURE: "1"
+        run: |
+          go test -count=1 -v -timeout 25m -run 'TestIssuancePeaks|TestIdleCPUWithTenFailingNames|TestLagAtFiftyFailingNames' ./cmd/serverdock 2>&1 | grep -v '^{' | tee pebble-measure.log
+          exit "${PIPESTATUS[0]}"
+      - name: the Docker daemon restart (binaries out of the images; last, and alone)
+        env:
+          PEBBLE_IMAGE: ""
+          CHALLTESTSRV_IMAGE: ""
+          SD_TEST_DOCKER_RESTART: "1"
+        run: go test -count=1 -v -timeout 10m -run 'TestDockerRestartKeepsDomainsServing' ./cmd/serverdock
+      - name: numbers for the plan (peaks, idle CPU, lag, goroutines)
+        if: always()
+        run: |
+          { echo '### Pebble suite numbers'; echo '```'; grep -hE '(PEAK|IDLECPU|LAG|GOROUTINES)' pebble-*.log || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pebble-logs
+          path: pebble-*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   # One job per scenario and runner. ubuntu-latest gates; the arm64 runner
   # reports only and runs nightly (schedule) or on manual dispatch, not per push.
   # Scenarios 2 and 4 gate; 1 and 3 are report only (ADR 0008).

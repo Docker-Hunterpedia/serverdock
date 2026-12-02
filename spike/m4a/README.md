@@ -13,8 +13,14 @@ download:
     GOPROXY=off go build -o $BIN/challtestsrv github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv
     git checkout go.mod go.sum   # -mod=mod adds an indirect line; do not keep it
 
-`PEBBLE_CERTS` is a directory holding Pebble's test `cert.pem`, `key.pem` and
-`pebble.minica.pem` (from the module's `test/certs`).
+`PEBBLE_CERTS` must be a **flat** directory holding exactly Pebble's test `cert.pem`,
+`key.pem` and `pebble.minica.pem`. In the module's `test/certs` the first two are in the
+`localhost/` subdirectory, so copy them up:
+
+    cp test/certs/localhost/cert.pem test/certs/localhost/key.pem test/certs/pebble.minica.pem $PEBBLE_CERTS/
+
+(Plan 0006 step 11: CI takes the same files, and the binaries, from the official images
+pinned by digest; see the `pebble` job in `.github/workflows/ci.yml`.)
 
     PEBBLE_BIN=... CHALLTESTSRV_BIN=... PEBBLE_CERTS=... spike/m4a/run.sh
 
