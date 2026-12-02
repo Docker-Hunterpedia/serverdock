@@ -1,7 +1,8 @@
 name: ci
 on:
   push:
-    branches: [main]
+    # release/** also runs the Docker RC job (integration-rc below).
+    branches: [main, "release/**"]
   pull_request:
     # ready_for_review is not in the default set; it starts the bench when a draft is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
@@ -49,6 +50,7 @@ jobs:
         run: |
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
+          .github/scripts/docker-rc-needed_test.sh
       - run: go test -race ./...
       - name: test hooks and the lock-order checker (the tag build that only internal/testbin and this step use)
         # The whole package, so the checker sees every runner, resync, watcher and
@@ -508,6 +510,8 @@ jobs:
       go: ${{ steps.diff.outputs.go }}
       web: ${{ steps.diff.outputs.web }}
       scope: ${{ steps.diff.outputs.scope }}
+      docker_rc: ${{ steps.diff.outputs.docker_rc }}
+      docker_rc_reason: ${{ steps.diff.outputs.docker_rc_reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -522,6 +526,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           SHA: ${{ github.sha }}
           PR: ${{ github.event.pull_request.number }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           full=
           if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
@@ -536,12 +542,13 @@ jobs:
             fi
           fi
           if [ -n "$full" ]; then
-            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\n' "$full" "$full" >> "$GITHUB_OUTPUT"
+            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
           else
             .github/scripts/bench-needed.sh
             .github/scripts/ci-scope.sh
+            .github/scripts/docker-rc-needed.sh
           fi
-          grep -E '^(bench|go|web|reason|scope)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
   # Docker integration tests (-tags integration): the real Docker on the runner
   # and a local registry:2 on loopback, with the test app image built from
@@ -591,6 +598,136 @@ jobs:
         env:
           SD_TEST_DOCKER_RESTART: "1"
         run: go test -race -tags integration -count=1 -v -run 'TestDaemonRestartKeepsRoutesCorrect' ./internal/deploy
+      - name: registry log on failure
+        if: failure()
+        run: docker logs sd-registry || true
+
+  # The Docker RC leg (plan 0005 step 12): the integration tests again, against the newest
+  # Engine on Docker's `test` apt channel (usually a release candidate), so a Docker change
+  # that breaks ServerDock shows up before it is released. It is its own job, not a second
+  # entry of the `integration` matrix, so `integration` keeps its name and stays the check
+  # the maintainer requires; this one is NEVER required. `continue-on-error` keeps a red RC
+  # from failing the workflow run: at each release the maintainer reads this job's summary,
+  # and the RC must be green or have a written note naming the Docker bug (CONTRIBUTING.md,
+  # "Release checklist"). It runs on the nightly schedule, on release branches (a push to
+  # release/** or a PR into one), and on PRs that change internal/agent/dockerapi,
+  # internal/agentops or this workflow (.github/scripts/docker-rc-needed.sh decides).
+  # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE.
+  # Rule 11 (never pull_request_target) applies: nothing here sees a secret.
+  integration-rc:
+    needs: [changes]
+    if: needs.changes.outputs.docker_rc == 'true' && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true # never a required check, and a red RC does not fail the run
+    permissions:
+      contents: read
+    env:
+      # registry:2, pinned by digest (the same multi-arch index as the integration job).
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      # Docker's apt signing key ("Docker Release (CE deb) <docker@docker.com>"). The key
+      # file is downloaded over TLS and used only if it has exactly this fingerprint.
+      DOCKER_APT_KEY_FPR: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: replace the runner's Docker with the newest Engine on the test channel
+        run: |
+          set -euo pipefail
+          stable=$(docker version --format '{{.Server.Version}}')
+          echo "STABLE_VERSION=$stable" >> "$GITHUB_ENV"
+          # 1. Remove the preinstalled engine (the runner image ships moby-* and containerd
+          #    packages), so the new one is the only one: whatever is installed, and only that.
+          sudo systemctl stop docker.socket docker containerd || true
+          # dpkg-query exits 1 when a pattern matches nothing: that is not an error here.
+          installed() {
+            { dpkg-query -W -f='${binary:Package} ${db:Status-Abbrev}\n' 'moby-*' 'docker-*' 'docker.io' 'containerd*' 'runc' 2>/dev/null || true; } \
+              | awk '$2 ~ /^ii/ {print $1}'
+          }
+          installed | xargs -r sudo apt-get purge -y
+          left=$(installed)
+          if [ -n "$left" ]; then
+            echo "the runner's own Docker packages are still installed: $left"; exit 1
+          fi
+          # 2. Docker's apt source, the test channel, with the key pinned by fingerprint.
+          sudo rm -f /etc/apt/sources.list.d/docker*.list /etc/apt/sources.list.d/docker*.sources
+          curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$RUNNER_TEMP/docker.asc"
+          fpr=$(gpg --show-keys --with-colons "$RUNNER_TEMP/docker.asc" | awk -F: '$1 == "fpr" && !seen {print $10; seen = 1}')
+          if [ "$fpr" != "$DOCKER_APT_KEY_FPR" ]; then
+            echo "Docker's apt key has fingerprint $fpr, not the pinned $DOCKER_APT_KEY_FPR"; exit 1
+          fi
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo install -m 0644 "$RUNNER_TEMP/docker.asc" /etc/apt/keyrings/docker.asc
+          . /etc/os-release
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME test" \
+            | sudo tee /etc/apt/sources.list.d/docker-test.list >/dev/null
+          sudo apt-get update
+          # 3. The newest build in that channel.
+          sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+          for i in $(seq 1 30); do
+            docker info >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker info >/dev/null
+      - name: record the Docker version in the summary
+        run: |
+          set -euo pipefail
+          rc=$(docker version --format '{{.Server.Version}}')
+          echo "RC_VERSION=$rc" >> "$GITHUB_ENV"
+          base() { printf '%s' "$1" | sed -E 's/^([0-9]+(\.[0-9]+)*).*/\1/'; }
+          kind="a stable release"
+          case $rc in *rc* | *beta* | *alpha*) kind="a release candidate" ;; esac
+          {
+            echo "### Docker Engine for this run: $rc ($kind)"
+            echo "The runner's own engine, replaced for this job: $STABLE_VERSION (the \`integration\` job tests that one)."
+            echo
+            echo '```'
+            docker version
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # The test channel can be BEHIND the stable engine (a new stable release is out and no RC
+          # of the next one yet): then this run says nothing about a newer Docker.
+          lowest=$(printf '%s\n%s\n' "$(base "$STABLE_VERSION")" "$(base "$rc")" | sort -V | head -n 1)
+          if [ "$(base "$rc")" != "$(base "$STABLE_VERSION")" ] && [ "$lowest" = "$(base "$rc")" ]; then
+            msg="the newest build on Docker's test channel ($rc) is OLDER than the runner's stable engine ($STABLE_VERSION): this run does not test a newer Docker"
+            echo "::warning::$msg"
+            echo "**Note: $msg.**" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: go test -race -tags integration
+        # integration_m3b_test.go and its record tests are in these packages: the first RC run
+        # records what the newest engine does (plan 0005 Revision 3).
+        run: go test -race -tags integration -count=1 ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/...
+      - name: go test -race -tags integration, the kill -9 suite
+        run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
+      - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
+        # Last, and alone: it restarts the daemon (and so stops the registry).
+        env:
+          SD_TEST_DOCKER_RESTART: "1"
+        run: go test -race -tags integration -count=1 -v -run 'TestDaemonRestartKeepsRoutesCorrect' ./internal/deploy
+      - name: result in the summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          echo "**Docker RC leg on ${RC_VERSION:-(engine not installed)}: $JOB_STATUS.** Not a required check; at a release it must be green or have a written Docker-bug note." >> "$GITHUB_STEP_SUMMARY"
       - name: registry log on failure
         if: failure()
         run: docker logs sd-registry || true
