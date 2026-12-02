@@ -105,12 +105,14 @@
 		<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>
 	{/if}
 	<form novalidate onsubmit={save} oninput={clear}>
-		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint} describedby="r-nomem" />
+		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint} describedby={mem.trim() === '' ? 'r-nomem' : undefined} />
 		<Field id="r-cpu" label="CPU limit (CPUs)" bind:value={cpu} inputmode="decimal" error={errors.cpu} hint={cpuHint} />
-		<p id="r-nomem" class="hint warn-line">
-			<span aria-hidden="true">▲</span>
-			With no memory limit, one app that uses too much memory can make the kernel kill other processes on this server, including ServerDock. A limit stops only that app.
-		</p>
+		{#if mem.trim() === ''}
+			<p id="r-nomem" class="hint warn-line">
+				<span aria-hidden="true">▲</span>
+				With no memory limit, one app that uses too much memory can make the kernel kill other processes on this server, including ServerDock. A limit stops only that app.
+			</p>
+		{/if}
 		<div class="switch">
 			<label class="chk"><input type="checkbox" role="switch" id="r-nnp" aria-describedby="r-nnp-h" bind:checked={nnp} /> No new privileges <span aria-hidden="true" class="state">: {nnp ? 'On' : 'Off'}</span></label>
 		</div>

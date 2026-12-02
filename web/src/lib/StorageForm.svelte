@@ -23,9 +23,9 @@
 		type MountRow
 	} from './mounts';
 	import type { ServiceCtx } from './servicectx.svelte';
-	import { BIND_DOCS_URL, mutationMessage, type DeployGet, type Mount, type ServiceChange, type SetVolumesInput } from './services';
+	import { BIND_DOCS_URL, mutationMessage, type DeployGet, type DockerInfo, type Mount, type ServiceChange, type SetVolumesInput } from './services';
 
-	let { ctx, reason }: { ctx: ServiceCtx; reason: (why: string) => void } = $props();
+	let { ctx, reason, docker }: { ctx: ServiceCtx; reason: (why: string) => void; docker: DockerInfo | undefined } = $props();
 	const svc = $derived(ctx.service!);
 
 	let rows: MountRow[] = $state([]);
@@ -35,7 +35,9 @@
 	let busy = $state(false);
 	let offer = $state(false);
 	/** A save said bind mounts are off on this server: the Add bind mount form is replaced by the note. */
-	let bindsOff = $state(false);
+	let refusedBinds = $state(false);
+	// Off from the start when the server says so (system.docker); a refusal at save stays as the fallback.
+	const bindsOff = $derived(refusedBinds || docker?.binds_enabled === false);
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let leaving = false;
@@ -73,15 +75,17 @@
 		const saved = svc.volumes ?? [];
 		const pending = svc.pending_changes?.includes('storage') ?? false;
 		const live = ctx.live && pending ? await fetchLiveMounts() : undefined;
+		const couldNotCheck = !!ctx.live && pending && live === undefined;
 		if (ref !== ctx.ref) return;
 		const stateOf = (m: Mount): MountRow['state'] => {
 			if (!ctx.live) return 'saved';
 			if (!pending) return 'attached';
+			if (couldNotCheck) return 'unknown';
 			return live && live.some((l) => sameMount({ kind: m.kind === 'bind' ? 'bind' : 'volume', name: m.name ?? '', path: m.path ?? '', target: m.target, read_only: !!m.read_only }, l)) ? 'attached' : 'saved';
 		};
 		rows = [
 			...saved.map((m) => rowFromMount(m, stateOf(m))),
-			...ctx.detached.filter((d) => !saved.some((m) => m.kind === 'volume' && m.name === d.name)).map((d) => rowFromMount({ kind: 'volume', name: d.name, target: d.target }, 'detached'))
+			...(svc.detached_volumes ?? []).filter((d) => !saved.some((m) => m.kind === 'volume' && m.name === d.name)).map((d) => rowFromMount({ kind: 'volume', name: d.name, target: d.target }, 'detached'))
 		];
 	}
 	onMount(() => void untrack(build));
@@ -218,7 +222,7 @@
 		}
 		const ref = ctx.ref;
 		const input: SetVolumesInput = { service: ref, volumes: volumesFor(rows) };
-		const removedVolumes = rows.filter((r) => r.state === 'removed' && r.kind === 'volume').map((r) => ({ name: r.name, target: r.target }));
+		const removedVolumes = rows.filter((r) => r.state === 'removed' && r.kind === 'volume');
 		busy = true;
 		reason(`to change the mounts of ${ref}`);
 		status = 'Saving the mounts…';
@@ -226,8 +230,6 @@
 			const out = await withStepUp(() => runAction<ServiceChange>('services.set_volumes', input));
 			if (ref !== ctx.ref) return;
 			ctx.service = out.service;
-			for (const v of removedVolumes) if (!ctx.detached.some((d) => d.name === v.name)) ctx.detached = [...ctx.detached, v];
-			ctx.detached = ctx.detached.filter((d) => !(out.service.volumes ?? []).some((m) => m.kind === 'volume' && m.name === d.name));
 			await ctx.load(false);
 			await build();
 			const forcedBy = (out.service.volumes ?? []).find((m) => !m.read_only);
@@ -247,7 +249,7 @@
 			}
 			const msg = mutationMessage(err);
 			if (err.status === 409 && /bind mounts are off/i.test(msg)) {
-				bindsOff = true;
+				refusedBinds = true;
 				rows = rows.filter((r) => !(r.state === 'added' && r.kind === 'bind'));
 				summary = 'Nothing was saved. Bind mounts are off on this server, so the bind mounts you added were removed from this list. Your other changes are still here: use Save storage again.';
 			} else if (err.code === 'network') {

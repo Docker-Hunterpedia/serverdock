@@ -51,6 +51,7 @@
 	}
 
 	async function remove(r: EnvRow) {
+		onreplace?.(r); // a value that was shown is forgotten with its row
 		const at = rows.indexOf(r);
 		rows = rows.filter((x) => x !== r);
 		onedit();
@@ -151,11 +152,12 @@
 							<label class="vlabel" for={id(r, 'val')}>Value of {r.name} (read-only, shown)</label>
 							<div class="shownval">
 								{#if multiline(revealed![r.name])}
-									<textarea id={id(r, 'val')} class="mono" readonly rows="4" spellcheck="false" value={revealed![r.name]}></textarea>
+									<textarea id={id(r, 'val')} class="mono" readonly rows="4" spellcheck="false" autocomplete="off" value={revealed![r.name]}></textarea>
 								{:else}
 									<input id={id(r, 'val')} type="text" class="mono" readonly spellcheck="false" autocomplete="off" value={revealed![r.name]} />
 								{/if}
 								<div class="row"><button type="button" onclick={() => oncopy?.(r)}>Copy<span class="sr"> {r.name}</span></button></div>
+								<p class="hint" id={id(r, 'copy-hint')}>Clipboard history apps may keep a copy of what you copy here. Typing the value into your app is safer.</p>
 								<p class="hint"><span aria-hidden="true">◆</span> Shown until you choose Hide or leave this page. Never stored in the browser.</p>
 							</div>
 						{:else}

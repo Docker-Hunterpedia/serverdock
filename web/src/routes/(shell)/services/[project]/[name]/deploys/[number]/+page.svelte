@@ -315,18 +315,18 @@
 				<dt>Strategy</dt>
 				<dd>{strategyWord(strategy)}{cfg?.strategy_forced ? ' (forced by a writable mount)' : ''}</dd>
 				<dt>Environment</dt>
-				<dd data-testid="deploy-env">{#if !cfg}None: this deploy was made before ServerDock kept variables.{:else if cfg.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of your own.{/if}</dd>
+				<dd data-testid="deploy-env">{#if cfg?.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of its own.{/if}</dd>
 				<dt>Memory limit</dt>
-				<dd data-testid="deploy-memory">{cfg?.memory_mb ? `${cfg.memory_mb.toLocaleString('en-US')} MB` : 'No limit'}</dd>
+				<dd data-testid="deploy-memory">{!cfg ? 'Not recorded for this deploy' : cfg.memory_mb ? `${cfg.memory_mb.toLocaleString('en-US')} MB` : 'No limit'}</dd>
 				<dt>CPU limit</dt>
-				<dd data-testid="deploy-cpus">{cfg?.cpus_milli ? `${cfg.cpus_milli / 1000} ${cfg.cpus_milli === 1000 ? 'CPU' : 'CPUs'}` : 'No limit'}</dd>
+				<dd data-testid="deploy-cpus">{!cfg ? 'Not recorded for this deploy' : cfg.cpus_milli ? `${cfg.cpus_milli / 1000} ${cfg.cpus_milli === 1000 ? 'CPU' : 'CPUs'}` : 'No limit'}</dd>
 				<dt>No new privileges</dt>
-				<dd>{cfg?.no_new_privileges ? 'On' : 'Off'}</dd>
+				<dd data-testid="deploy-nnp">{!cfg ? 'Not recorded for this deploy' : cfg.no_new_privileges ? 'On' : 'Off'}</dd>
 				<dt>Mounts</dt>
 				<dd data-testid="deploy-mounts">
 					{#if cfg?.mounts?.length}
 						<ul class="mounts">{#each cfg.mounts as m, i (i)}<li><code>{m.source}</code>{m.kind === 'bind' ? ' (bind)' : ''} at <code>{m.target}</code>, {m.read_only ? 'read-only' : 'read-write'}</li>{/each}</ul>
-					{:else}None{/if}
+					{:else if !cfg}Not recorded for this deploy{:else}None{/if}
 				</dd>
 				<dt>Triggered by</dt>
 				<dd>{triggeredBy(d)}</dd>

@@ -959,6 +959,25 @@ No Go code changed except the test app image (one 10-line script in `testdata`).
 
 CI: (filled in by the orchestrator)
 
+## Revision 10, review fixes
+
+One fix round after the `reviewer`, `accessibility` and `security` reviews of steps 13 and 14, on `phase-1-m3b`. Backend changes are request-time reads only (no background work).
+
+| Item | Done |
+|---|---|
+| 1. `detached_volumes` (reviewer 1, security L2) | `services.get` lists the service's detached named volumes (`service_volumes` rows with `detached_at` set; `ServiceOut.DetachedVolumes`, name and target; test in `volumes_test.go`, including a reattached volume leaving the list). The Storage table and the delete dialog read it; `ctx.detached` is gone. The dialog lists every volume the delete removes (current and detached) and offers the checkbox when only detached ones exist. |
+| 2. Host facts (reviewer 3 and 4) | `system.docker` gains `binds_enabled` and `bind_warnings` (what the start already computed, kept in memory: `actions.Deps.BindFacts`, set in `cmd/serverdock/server.go`; `TestSystemDockerShowsTheBindFactsOnlyWhenTheServerKnowsThem`). The Overview Server card shows the warnings; the Storage form shows "Bind mounts are off on this server" from the start (the refusal at save stays as the fallback). |
+| 3. OpenAPI (reviewer 5) | The golden-spec test registers `system.docker_ack` with a stub `EngineSource`; `make openapi` and `make web-types` regenerated; the hand-written `DockerAckOutput` is now the generated type. |
+| 4. No record (reviewer 2, accessibility M2) | When `deploys.get` has no `config`, Deploy detail says "Not recorded for this deploy" for memory, CPU, no new privileges and mounts; the environment row and the rollback warning say "ran with no variables of its own" and claim no cause. |
+| 5. Delete result (reviewer 6) | The result is said in the status region (and stays on the page); an empty status is never focused; the `.catch(() => undefined)` in the test is gone. |
+| 6. Per-volume sentences (reviewer 7) | Shown in every final state, failed and cancelled included (test with a mocked failed result). |
+| 7. Unknown mount state (reviewer 8) | When `deploys.get` fails while storage changes are pending, a mount says "Unknown: could not check it against the live deploy". |
+| 8. Acknowledge with no services (accessibility M1) | If the "Needs attention" heading is gone, focus goes to the status; tested. |
+| 9. Accessibility lows | The list string has no bare "○" (words only); the focus on `#env-live` is commented as deliberate; the no-memory warning (and its description link) shows only while the memory field is empty; a click on the forced Blue-green radio says why in the status, and the radio and its label have a disabled look; the lost-variables banner heading is an h3; the racy `expect(acked)` is an `expect.poll`. |
+| 10. Security lows | A shown value and typed secret values are cleared on `pagehide` and on a `willUnload` navigation; `autocomplete="off"` on the revealed text area; Remove forgets a shown value; a clipboard-history hint sits with the secret Copy (the setup page's wording); the SPA's HTML is served `Cache-Control: no-store` (`internal/api/spa.go`; the two tests that pinned `no-cache` for the page now pin `no-store`; assets and `version.json` are unchanged), so Back does not restore a page with a shown value. |
+| 11. Mockups and build spec | `docs/design/m3b-dialogs-overview.html` (the kept-volume result) and `m3b-environment-reveal.html` (the "too many attempts" state) and the README build spec match what was built (departures 7 and 12). |
+| 12. Follow-up | **Multi-line value entry** (a text area, for PEM and JSON secrets) is a planned usability follow-up; departure 8 (the paste refusal) is accepted until then. |
+
 ## Entry gate
 
 1. **M3a is merged** (PR #6) with its CI bench numbers recorded.

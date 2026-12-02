@@ -20,7 +20,7 @@ export type MountRow = {
 	target: string;
 	read_only: boolean;
 	/** attached: in the live deploy. saved: saved, not in the live deploy yet. added: not saved. removed: unsaved removal. detached: removed by the last save, data kept. */
-	state: 'attached' | 'saved' | 'added' | 'removed' | 'detached';
+	state: 'attached' | 'saved' | 'unknown' | 'added' | 'removed' | 'detached';
 };
 
 let nextKey = 1;
@@ -50,6 +50,7 @@ export const sameMount = (a: Pick<MountRow, 'kind' | 'name' | 'path' | 'target' 
 export const STATE_WORDS: Record<MountRow['state'], { symbol: string; word: string }> = {
 	attached: { symbol: '●', word: 'Attached' },
 	saved: { symbol: '◆', word: 'Saved, applies at next deploy' },
+	unknown: { symbol: '◌', word: 'Unknown: could not check it against the live deploy' },
 	added: { symbol: '○', word: 'Added, not saved' },
 	removed: { symbol: '▲', word: 'Removed, not saved' },
 	detached: { symbol: '⊘', word: 'Detached, data kept' }

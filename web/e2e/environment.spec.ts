@@ -585,3 +585,32 @@ test('Reveal sends exactly one reveal request per code', async ({ page, server, 
 	await expect(row(page, 'DATABASE_URL').getByLabel('Value of DATABASE_URL (read-only, shown)')).toHaveValue(SECRET);
 	expect(reqs.seen.filter((p) => p.endsWith('services.env_reveal')).length).toBe(2); // the first is refused (403) and asks for the code; the second shows the value
 });
+
+test('a shown value and a typed secret are forgotten when the page is hidden; Copy carries a clipboard-history hint', async ({ page, server, admin }) => {
+	seedLive(server);
+	await signIn(page, server, admin);
+	await setVars(page, server, 0, [{ name: 'DATABASE_URL', secret: true, value: SECRET }]);
+	await openEnv(page, server);
+	await page.getByRole('button', { name: 'Add variable' }).click();
+	await page.getByLabel('Name of new variable 2').fill('TYPED');
+	await page.getByRole('checkbox', { name: 'Secret: TYPED' }).check();
+	await page.getByLabel('Value of TYPED').fill('typed-secret-0000');
+	expireStepUp(server);
+	await row(page, 'DATABASE_URL').getByRole('button', { name: 'Reveal DATABASE_URL' }).click();
+	await dialog(page, 'Confirm it is you').getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await page.keyboard.press('Enter');
+	await expect(row(page, 'DATABASE_URL').getByLabel('Value of DATABASE_URL (read-only, shown)')).toHaveValue(SECRET);
+	await expect(page.getByText('Clipboard history apps may keep a copy')).toBeVisible();
+	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+	await expect(row(page, 'DATABASE_URL')).toContainText('Hidden');
+	await expect(page.getByLabel('Value of TYPED')).toHaveValue('');
+	const all = await everythingOnThePage(page);
+	expect(all).not.toContain(SECRET);
+	expect(all).not.toContain('typed-secret-0000');
+});
+
+test('Cache-Control: no-store on the page, so Back does not bring a shown value back', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const res = await page.request.get(`${server.baseURL}/services/shop/api/environment`);
+	expect(res.headers()['cache-control']).toBe('no-store');
+});

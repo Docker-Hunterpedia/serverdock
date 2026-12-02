@@ -22,8 +22,6 @@ export class ServiceCtx {
 	error: string | null = $state(null);
 	links: { id: string; text: string }[] = $state([]);
 	status = $state('');
-	/** Volumes removed from this service by a save made on this page since it opened: their data is kept, and a delete may remove it. (The API has no list of detached volumes; this is what this visit knows.) */
-	detached: { name: string; target: string }[] = $state([]);
 	/** One action at a time on this service (a request is in flight). */
 	busy = $state(false);
 	/** Set by the layout: moves focus to the alert region. */

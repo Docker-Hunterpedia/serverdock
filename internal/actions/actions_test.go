@@ -590,7 +590,9 @@ func TestSystemDockerShowsTheBindFactsOnlyWhenTheServerKnowsThem(t *testing.T) {
 	if off.BindsEnabled == nil || *off.BindsEnabled {
 		t.Errorf("off must be said as false, not left out: %+v", off.BindsEnabled)
 	}
-	on := call(Deps{DB: e.st.R, BindFacts: func() BindFacts { return BindFacts{Enabled: true, Warnings: []string{"the bind root /srv is on a filesystem mounted without nosuid"}} }})
+	on := call(Deps{DB: e.st.R, BindFacts: func() BindFacts {
+		return BindFacts{Enabled: true, Warnings: []string{"the bind root /srv is on a filesystem mounted without nosuid"}}
+	}})
 	if on.BindsEnabled == nil || !*on.BindsEnabled || len(on.BindWarnings) != 1 {
 		t.Errorf("on: %+v", on)
 	}

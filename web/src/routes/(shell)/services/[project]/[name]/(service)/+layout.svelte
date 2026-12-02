@@ -46,7 +46,6 @@
 			ctx.name = n;
 			ctx.service = undefined;
 			ctx.deploys = undefined;
-			ctx.detached = [];
 			ctx.busy = false;
 			ctx.generation++;
 			ctx.clearMessages();

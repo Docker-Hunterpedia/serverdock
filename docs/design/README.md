@@ -37,7 +37,7 @@ Environment
 - The page has one persistent, empty `role="status"` region. Reveal inserts "Value shown", Copy inserts "Copied", Hide clears it. Hide has no `aria-expanded`. Reveal never moves focus; after Hide, focus lands on the new Reveal button (the old node is gone).
 - The 409 "Reload variables" asks first (default focus Cancel) and says typed secrets cannot be recovered; "Copy my changes" copies names and plain values only. After reloading, focus goes to the page status.
 - The New service Environment variables disclosure opens by itself when a field inside it has an error.
-- The step-up dialog keeps the typed code on an error, sets `aria-invalid` on the field with a linked error, and returns focus to it. States drawn: wrong code, code already used, too many attempts (with the countdown).
+- The step-up dialog keeps the typed code on an error, sets `aria-invalid` on the field with a linked error, and returns focus to it. States drawn: wrong code, code already used (both with the field invalid and the error linked), and too many attempts: as built, the wait is not a code error, so the field is not marked invalid and nothing is red; the countdown and the status region carry it (rule A2), and the typed code is kept.
 
 Settings
 - CPU limit uses `inputmode="decimal"`; the memory minimum is 32 MB (plan default). The No new privileges switch's accessible name does not include "On/Off"; the switch exposes its own state.
@@ -49,4 +49,4 @@ Registries, dialogs, Overview
 - Destructive confirm buttons (delete service, delete with volumes, delete registry, reload and discard) use a danger style, never the primary style; Cancel has default focus. The "also delete volumes" warning is a `role="status"` paragraph and the checkbox's description. Deleting needs an admin sign-in. After a successful delete, focus moves to the page status.
 - Acknowledge moves focus to the "Needs attention" heading (`tabindex="-1"`), because the button is gone.
 - The memory column on the Services list also shows "ran out of memory HH:MM", derived from `last_oom_at`.
-- Wording of the env_lost banner, the write-token rollback refusal, the pre-28 warning, the delete and kept-volume results and the OOM reason is a proposal.
+- Delete results show the server's own per-volume sentences (a kept volume is not reattached by a new service: its Docker name includes the service's id). Wording of the env_lost banner, the write-token rollback refusal, the pre-28 warning, the delete and kept-volume results and the OOM reason is a proposal.

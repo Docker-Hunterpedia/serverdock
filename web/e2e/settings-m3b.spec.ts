@@ -204,8 +204,11 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(page.getByRole('heading', { name: 'Deploys', level: 2 })).toBeVisible();
 	});
 
-	test('a bind mount on a server with no bind root: the refusal turns the form into the "off" note and drops the row', async ({ page, server, admin }) => {
+	test('a bind mount refused at save (the server says bind mounts are off): the form turns into the "off" note and the row is dropped', async ({ page, server, admin }) => {
 		seedLive(server);
+		// The page believes they are on; the server refuses (the fallback path).
+		await mockAction(page, 'system.docker', { ...DOCKER, binds_enabled: true });
+		await page.route('**/api/v1/actions/services.set_volumes', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'Bind mounts are off on this server: start ServerDock with --bind-root DIR' } }) }));
 		await signIn(page, server, admin);
 		await openSettings(page, server);
 		await page.getByLabel('Folder on this server').fill('/srv/serverdock/binds/site');
@@ -292,7 +295,7 @@ test.describe('Delete service with volumes', () => {
 			await expect(page).toHaveURL(/\/services$/);
 			expect(sent[0]).toEqual(checked ? { service: REF, delete_volumes: true } : { service: REF });
 			// After the delete, focus is on the page status, which says what was queued.
-			await expect(page.getByRole('status').filter({ hasText: 'Delete of shop/api queued' }).or(page.getByTestId('delete-result'))).toBeFocused({ timeout: 5000 }).catch(() => undefined);
+			await expect(page.getByRole('status').filter({ hasText: /Delete(d| of) shop\/api/ })).toBeFocused();
 			await page.getByRole('button', { name: 'Refresh' }).click();
 			const res = page.getByTestId('delete-result');
 			await expect(res).toContainText('Deleted shop/api.');
@@ -418,7 +421,7 @@ test.describe('Overview: the Server card and its entries', () => {
 		await expect(entry).toContainText('Docker changed from 26.1.0 to 27.5.1 since you last acknowledged it.');
 		await expectNoAxeViolations(page, 'overview, version change');
 		await entry.getByRole('button', { name: 'Acknowledge Docker version change (27.5.1)' }).click();
-		expect(acked).toBe('27.5.1');
+		await expect.poll(() => acked).toBe('27.5.1');
 		await expect(page.getByTestId('docker-changed')).toHaveCount(0);
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeFocused();
 		await expect(page.getByRole('status').filter({ hasText: 'Docker version 27.5.1 acknowledged. The entry is gone.' })).toBeVisible();
@@ -525,14 +528,14 @@ test.describe('Deploy detail: configuration and out of memory', () => {
 		await expectNoAxeViolations(page, 'deploy detail, oom');
 	});
 
-	test('a deploy from before M3b says it kept no variables, limits or mounts', async ({ page, server, admin }) => {
+	test('a deploy with no recorded configuration says so and claims no cause', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', deploys: [{ number: 3, status: 'queued' }] });
 		await mockAction(page, 'deploys.get', deployGetFixture({ deploy: { number: 3, status: 'succeeded', stage: 'done', active: true, was_live: true, finished_at: '2026-12-02T14:00:00.000Z' }, stages: stageRows('blue_green', 8, 'ok') }));
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/${REF}/deploys/3`);
-		await expect(page.getByTestId('deploy-env')).toContainText('before ServerDock kept variables');
-		await expect(page.getByTestId('deploy-memory')).toHaveText('No limit');
-		await expect(page.getByTestId('deploy-mounts')).toHaveText('None');
+		await expect(page.getByTestId('deploy-env')).toHaveText('None: this deploy ran with no variables of its own.');
+		// No record: no cause is claimed and no value is guessed.
+		for (const id of ['deploy-memory', 'deploy-cpus', 'deploy-nnp', 'deploy-mounts']) await expect(page.getByTestId(id)).toHaveText('Not recorded for this deploy');
 		await expectNoAxeViolations(page, 'deploy detail, pre-M3b');
 	});
 });
@@ -547,4 +550,95 @@ test('keyboard only: Resources are reachable and saved with the keyboard', async
 	await tabToElement(page, page.getByRole('switch', { name: 'No new privileges' }), 'the switch');
 	await page.keyboard.press('Space');
 	await expect(page.getByRole('switch', { name: 'No new privileges' })).toBeChecked();
+});
+
+test.describe('Review fixes', () => {
+	test('a detached volume is listed from the server before the page loads, and the delete dialog offers it', async ({ page, server, admin }) => {
+		seedLive(server);
+		await signIn(page, server, admin);
+		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/var/lib/data' }]);
+		await addVolume(page, server, []); // detached: its data is kept
+		await openSettings(page, server);
+		const r = page.locator('tr[data-mount="data"]');
+		await expect(r).toContainText('⊘ Detached, data kept');
+		await page.getByRole('button', { name: 'Delete service' }).click();
+		const d = dialog(page, 'Delete shop/api?');
+		await expect(d).toContainText('data (detached: removed from the service earlier, data still on this server)');
+		await expect(d.getByRole('checkbox', { name: 'Also delete these volumes and their data' })).toBeVisible();
+		await expect(d).not.toContainText('○');
+		await expectNoAxeViolations(page, 'delete dialog, detached volume only');
+	});
+
+	test('bind mounts show as off from the start, and the host warnings are on the Overview Server card', async ({ page, server, admin }) => {
+		seedLive(server);
+		await mockAction(page, 'system.docker', { ...DOCKER, binds_enabled: false });
+		await signIn(page, server, admin);
+		await openSettings(page, server);
+		await expect(page.getByTestId('binds-off')).toContainText('Bind mounts are off on this server.');
+		await expect(page.getByRole('button', { name: 'Add bind mount' })).toHaveCount(0);
+		await page.unroute('**/api/v1/actions/system.docker');
+		await mockAction(page, 'system.docker', { ...DOCKER, binds_enabled: true, bind_warnings: ['the bind root /srv/b is on the filesystem mounted at / without nosuid and nodev'] });
+		await page.goto(`${server.baseURL}/`);
+		await expect(page.getByTestId('bind-warnings')).toContainText('without nosuid and nodev');
+		await expectNoAxeViolations(page, 'overview, bind warnings');
+	});
+
+	test('a mount whose state cannot be checked says unknown', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await mockServiceDetail(
+			page,
+			serviceFixture({ project: 'shop', name: 'api', active_deploy: 1, pending_changes: ['storage'], volumes: [{ kind: 'volume', name: 'data', target: '/data' }] }),
+			[deployFixture({ number: 1, active: true, was_live: true })]
+		);
+		await page.route('**/api/v1/actions/deploys.get', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x"}}' }));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services/${REF}/settings`);
+		await expect(page.locator('tr[data-mount="data"]')).toContainText('◌ Unknown');
+	});
+
+	test('acknowledging with no services: the entry goes and focus lands on the status', async ({ page, server, admin }) => {
+		await mockAction(page, 'system.docker', { ...DOCKER, engine: '28.0.1', changed: true, acknowledged: '27.5.1' });
+		await mockAction(page, 'system.docker_ack', { acknowledged: '28.0.1' });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/`);
+		await page.getByRole('button', { name: 'Acknowledge Docker version change (28.0.1)' }).click();
+		await expect(page.getByTestId('docker-changed')).toHaveCount(0);
+		const status = page.getByRole('status').filter({ hasText: 'Docker version 28.0.1 acknowledged' });
+		await expect(status).toBeFocused();
+	});
+
+	test('a click on the forced Blue-green radio says why nothing changed', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 });
+		await signIn(page, server, admin);
+		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/data' }]);
+		await openSettings(page, server);
+		await page.getByRole('radio', { name: 'Blue-green' }).click({ force: true });
+		await expect(page.getByRole('status').filter({ hasText: 'Blue-green is not available: a writable mount forces stop-first.' })).toBeVisible();
+		await expect(page.getByRole('radio', { name: 'Stop-first' })).toBeChecked();
+	});
+
+	test('the no-memory warning shows only while the field is empty', async ({ page, server, admin }) => {
+		seedLive(server);
+		await signIn(page, server, admin);
+		await openSettings(page, server);
+		await expect(page.getByText('With no memory limit, one app')).toBeVisible();
+		await page.getByLabel('Memory limit (MB)').fill('128');
+		await expect(page.getByText('With no memory limit, one app')).toHaveCount(0);
+	});
+
+	test('a failed delete still shows what happened to each volume', async ({ page, server, admin }) => {
+		seedLive(server);
+		await signIn(page, server, admin);
+		await page.route('**/api/v1/actions/services.delete', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { service: REF, job: 5, status: 'queued' } }) }));
+		await mockAction(page, 'services.delete_result', { service: REF, state: 'failed', volumes: ['data: unknown (timed out)'] });
+		await openSettings(page, server);
+		await page.getByRole('button', { name: 'Delete service' }).click();
+		const d = dialog(page, 'Delete shop/api?');
+		await d.getByLabel('Type shop/api to confirm').fill(REF);
+		await d.getByRole('button', { name: 'Delete service' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByTestId('delete-result')).toContainText('failed');
+		await expect(page.getByTestId('delete-result')).toContainText('data: unknown (timed out)');
+	});
 });

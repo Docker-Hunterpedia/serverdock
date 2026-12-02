@@ -67,6 +67,8 @@
 			const bg = document.getElementById('st-radio-bg') as HTMLInputElement | null;
 			if (sf) sf.checked = true;
 			if (bg) bg.checked = false;
+			// Said where it is read: the click had no effect, and why.
+			fStatus = 'Blue-green is not available: a writable mount forces stop-first.';
 			return;
 		}
 		strategy = v;
@@ -385,10 +387,10 @@
 		const ref = ctx.ref;
 		const project = ctx.project;
 		const label = deleteAgain ? 'Delete service again' : 'Delete service';
-		// The volumes the service has now, and (from this visit) those it had before: detached ones are deleted too when the box is ticked.
+		// Every volume the delete removes when the box is ticked: the ones the service has now and the detached ones (the server lists both).
 		const vols = (svc.volumes ?? []).filter((m) => m.kind === 'volume');
-		const detached = ctx.detached.filter((d) => !vols.some((v) => v.name === d.name));
-		const items = [...vols.map((v) => `${v.name}, at ${v.target}`), ...detached.map((d) => `${d.name} ○ detached: removed from the service earlier, data still on this server`)];
+		const detached = (svc.detached_volumes ?? []).filter((d) => !vols.some((v) => v.name === d.name));
+		const items = [...vols.map((v) => `${v.name}, at ${v.target}`), ...detached.map((d) => `${d.name} (detached: removed from the service earlier, data still on this server)`)];
 		const hasBinds = (svc.volumes ?? []).some((m) => m.kind === 'bind');
 		const n = items.length;
 		const r = await formDialog?.ask({
@@ -488,7 +490,7 @@
 				<legend>Strategy</legend>
 				<div class="choices">
 					<div class="choice">
-						<label><input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => forced && e.preventDefault()} /> Blue-green</label>
+						<label class:disabled={forced}><input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => { if (forced) { e.preventDefault(); pickStrategy('blue_green'); } }} /> Blue-green</label>
 						<p id="st-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
 					</div>
 					<div class="choice">
@@ -506,7 +508,7 @@
 
 	<ResourcesForm {ctx} {docker} />
 
-	<StorageForm {ctx} reason={(why) => (stepUpFor = why)} />
+	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
 
 	<section aria-labelledby="h-network" class="block">
 		<h2 id="h-network" tabindex="-1">Network</h2>
@@ -622,6 +624,14 @@
 	.inline {
 		align-self: center;
 		color: var(--muted);
+	}
+	.choice label.disabled {
+		color: var(--muted);
+		cursor: not-allowed;
+	}
+	.choice input[aria-disabled='true'] {
+		opacity: 0.55;
+		cursor: not-allowed;
 	}
 	.forced {
 		margin: 0.5rem 0 0;

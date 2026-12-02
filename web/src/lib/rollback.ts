@@ -12,8 +12,8 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 	// The target's env version (what its snapshot froze) and the current one: if either read fails, the dialog says so and the server still decides.
 	const [t, c] = await Promise.all([
 		getDeploy(ref, n).then(
-			(d) => ({ ok: true as const, version: d.config?.env_version ?? 0, hasConfig: !!d.config }),
-			() => ({ ok: false as const, version: 0, hasConfig: false })
+			(d) => ({ ok: true as const, version: d.config?.env_version ?? 0 }),
+			() => ({ ok: false as const, version: 0 })
 		),
 		runAction<EnvGet>('services.env_get', { service: ref }).then(
 			(e) => ({ ok: true as const, version: e.version, lost: e.lost }),
@@ -38,11 +38,8 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 			);
 		}
 	} else if (c.version > 0) {
-		warnings.push(
-			t.hasConfig
-				? `Deploy #${n} ran with no variables of your own. This rollback starts the app with none of your current variables (version ${c.version}), and it may not start. Your saved variables are not changed.`
-				: `Deploy #${n} ran with no variables: it was deployed before ServerDock kept them. This rollback starts the app with none of your current variables (version ${c.version}), and it may not start. Your saved variables are not changed.`
-		);
+		// Whether a record exists or not, only the fact is said: no cause is claimed for it.
+		warnings.push(`Deploy #${n} ran with no variables of its own. This rollback starts the app with none of your current variables (version ${c.version}), and it may not start. Your saved variables are not changed.`);
 	}
 	return { title: `Roll back ${ref} to #${n}?`, lines, warnings, confirm: `Roll back to #${n}` };
 }

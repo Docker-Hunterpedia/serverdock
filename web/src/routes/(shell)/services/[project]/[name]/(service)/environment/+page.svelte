@@ -88,11 +88,23 @@
 		void load(ctrl.signal);
 		return () => setStepUpHandler(undefined);
 	});
+	/** Nothing a secret was shown in, or typed into, outlives the page: not through a Back that restores it, nor a reload. */
+	function forget() {
+		revealed = {};
+		for (const r of rows) if (r.secret) r.value = '';
+	}
 	onDestroy(() => {
 		ctrl?.abort();
-		revealed = {}; // nothing a secret was shown in outlives the page
+		revealed = {};
 	});
-	beforeNavigate(() => confirmDialog?.close());
+	beforeNavigate((nav) => {
+		confirmDialog?.close();
+		if (nav.willUnload) forget();
+	});
+	$effect(() => {
+		window.addEventListener('pagehide', forget);
+		return () => window.removeEventListener('pagehide', forget);
+	});
 
 	function say(message: string) {
 		live = '';
@@ -278,7 +290,8 @@
 <ConfirmDialog bind:this={confirmDialog} />
 <StepUpDialog bind:this={stepUp} />
 
-<!-- The one persistent status region of this page, empty until something is said. tabindex lets focus move here after a reload. -->
+<!-- The one persistent status region of this page, empty until something is said. Focus is moved here on purpose after a reload (the
+     button that was pressed is gone and "Loaded version N" is said here, so the focused element is what is read). -->
 <div role="status" class="sr" id="env-live" tabindex="-1" bind:this={liveEl}>{live}</div>
 
 <section aria-labelledby="env-h" class="block">
@@ -291,7 +304,7 @@
 	{:else}
 		{#if lost}
 			<div role="alert" class="banner lost" data-testid="env-lost">
-				<h2>▲ The saved variables of this service are lost</h2>
+				<h3>▲ The saved variables of this service are lost</h3>
 				<p>ServerDock cannot read them: the key that sealed them is missing or changed, or the stored data is damaged. Deploys that need them are refused until you enter the variables again and save. Secrets cannot be recovered; get them from where you keep them.</p>
 				<p><a class="docs" href={ENV_RECOVER_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about recovering variables (opens GitHub)</a></p>
 			</div>
@@ -376,7 +389,7 @@
 	.empty-state p {
 		margin: 0 0 0.75rem;
 	}
-	.lost h2 {
+	.lost h3 {
 		margin: 0 0 0.5rem;
 	}
 	.lost p {

@@ -27,12 +27,13 @@
 				deleteLead = `Deleted ${deletedRef ?? r.service}.`;
 				deleteLines = r.volumes ?? [];
 				deleteState = 'done';
-				status = '';
+				// Said in the status region (and the result stays on the page below it).
+				status = `${deleteLead}${deleteLines.length ? ` Volumes: ${deleteLines.join(' ')}` : ''}`;
 			} else if (r.state === 'failed' || r.state === 'cancelled') {
 				deleteLead = r.state === 'failed' ? `The delete of ${deletedRef ?? r.service} failed. The service may still be listed: open it and use Delete again.` : `The delete of ${deletedRef ?? r.service} was cancelled. Nothing was deleted.`;
-				deleteLines = [];
+				deleteLines = r.volumes ?? [];
 				deleteState = 'done';
-				status = '';
+				status = `${deleteLead}${deleteLines.length ? ` Volumes: ${deleteLines.join(' ')}` : ''}`;
 			}
 		} catch {
 			/* the result is a courtesy: the queued notice stays */

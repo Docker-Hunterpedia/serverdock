@@ -140,7 +140,9 @@
 			status = `Docker version ${v} acknowledged. The entry is gone.`;
 			// The button that had focus is gone: focus goes to the heading of the list it was in.
 			await tick();
-			attentionHeading?.focus();
+			// With no services the whole section goes with the entry: the status is where the result was said.
+			if (attentionHeading?.isConnected) attentionHeading.focus();
+			else alerts?.focusStatus();
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) {
@@ -319,6 +321,12 @@
 				{#if docker.mem_total_mb}<div><dt>Memory</dt><dd>{docker.mem_total_mb.toLocaleString('en-US')} MB in total</dd></div>{/if}
 				{#if docker.ncpu}<div><dt>CPUs</dt><dd>{docker.ncpu}</dd></div>{/if}
 			</dl>
+			{#if docker.binds_enabled && docker.bind_warnings?.length}
+				<div class="bindwarn" data-testid="bind-warnings">
+					<p><span aria-hidden="true">▲</span> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>
+					<ul>{#each docker.bind_warnings as w, i (i)}<li>{w}</li>{/each}</ul>
+				</div>
+			{/if}
 			{#if docker.pre_28}
 				<p class="pre28" data-testid="pre28">
 					<span aria-hidden="true">▲</span> This Docker engine is older than 28.0. On engines before 28.0 with iptables, other machines on your network may be able to reach container ports that are not published. ServerDock has not checked your firewall. Docker 28 and later close this by default.
@@ -406,6 +414,15 @@
 	.facts dd {
 		margin: 0;
 		overflow-wrap: anywhere;
+	}
+	.bindwarn {
+		border-left: 4px solid var(--border);
+		padding-left: 0.75rem;
+		font-weight: 600;
+		margin: 0 0 0.75rem;
+	}
+	.bindwarn p {
+		margin: 0 0 0.25rem;
 	}
 	.pre28 {
 		border-left: 4px solid var(--border);

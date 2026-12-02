@@ -558,8 +558,7 @@ export type RegistrySetInput = Schemas['RegistriesSetInput'];
 export type DockerInfo = Schemas['SystemDockerOutput'];
 export type DeleteResult = Schemas['ServicesDeleteResultOutput'];
 export type DeleteOutput = Schemas['ServicesDeleteOutput'];
-/** system.docker_ack is registered only when the engine is known, so docs/api/openapi.json does not list it: the shape is written here (internal/actions/builtin.go, DockerAckIn and DockerAckOut). */
-export type DockerAckOutput = { acknowledged: string };
+export type DockerAckOutput = Schemas['SystemDockerAckOutput'];
 
 export const getDocker = (signal?: AbortSignal) => runAction<DockerInfo>('system.docker', {}, signal);
 export const ackDocker = (version: string) => runAction<DockerAckOutput>('system.docker_ack', { version });
