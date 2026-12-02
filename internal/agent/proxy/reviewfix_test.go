@@ -393,6 +393,12 @@ func TestRestoreHappensInTheSameCallEvenWithACancelledContext(t *testing.T) {
 		}
 	}
 	n := f.count()
+	// The same rejected state again (the control plane resends it on its next deploy):
+	// no load, and the failure is still shown.
+	res, err = ap.ApplyDesired(context.Background(), bad, false)
+	if err != nil || res.Loads != 0 || res.ConfigError == "" || f.count() != n {
+		t.Fatalf("the same bad state: %v %+v, %d loads", err, res, f.count()-n)
+	}
 	for i := 0; i < 2; i++ {
 		if _, err := ap.ApplyDesired(context.Background(), d, false); err != nil {
 			t.Fatal(err)
