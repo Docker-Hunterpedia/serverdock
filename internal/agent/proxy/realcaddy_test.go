@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
@@ -498,9 +499,16 @@ func sameSet(a, b map[string]bool) bool {
 // it with the manager policy).
 func TestProductionShapeReloadsRaceFree(t *testing.T) {
 	ctx := context.Background()
+	resetUploads(t)
+	up := newUpload(t, time.Hour, "up.example.com")
+	mustPut(t, "up.example.com", up) // the manager policy and its map take part in the reloads
 	s := newSite(t, TLSPart{}, nil)
-	names := []string{"a.example.com", "b.example.com", "c.example.com"}
-	s.apply(t, Desired{TLS: s.domains(true, names...)})
+	names := []string{"a.example.com", "b.example.com", "c.example.com", "up.example.com"}
+	withUpload := func(tl TLSPart) TLSPart {
+		tl.Uploaded = []string{"up.example.com"}
+		return tl
+	}
+	s.apply(t, Desired{TLS: withUpload(s.domains(true, names...))})
 	var stop atomic.Bool
 	var wg sync.WaitGroup
 	var handshakes, matches atomic.Int64
@@ -532,7 +540,7 @@ func TestProductionShapeReloadsRaceFree(t *testing.T) {
 	}()
 	// 12 reloads: add and remove names, change the e-mail, pause a name.
 	for i := 0; i < 12; i++ {
-		tl := s.domains(true, names...)
+		tl := withUpload(s.domains(true, names...))
 		switch i % 4 {
 		case 0:
 			tl.ACME.Email = "ops" + strconv.Itoa(i) + "@example.com"
@@ -550,6 +558,9 @@ func TestProductionShapeReloadsRaceFree(t *testing.T) {
 	wg.Wait()
 	if handshakes.Load() == 0 {
 		t.Error("no handshake completed during the reloads")
+	}
+	if got := serialServed(s, "up.example.com"); got != up.serial {
+		t.Errorf("the upload was not served after the reloads: %d", got)
 	}
 	t.Logf("%d handshakes, %d certificate matches during 12 reloads", handshakes.Load(), matches.Load())
 }
@@ -609,4 +620,46 @@ func lateTempDir(t *testing.T) string {
 		}
 	})
 	return dir
+}
+
+// The IP to panel-domain redirect (D14), with the trust verdict stubbed: it applies to
+// GET and HEAD on affected hosts only, never to loopback Hosts or /api/, and only
+// while the panel domain's certificate is trusted and keep-IP is off.
+func TestIPRedirectsToThePanelDomainOnlyWhileTrusted(t *testing.T) {
+	s := newSite(t, TLSPart{PanelDomain: "panel.example.com", ACME: ACME{Issuer: IssuerInternal}}, nil)
+	p := newTestPKI(t)
+	withCerts(t, map[string][]certmagic.Certificate{"panel.example.com": {p.cert(t, "panel.example.com", time.Hour)}})
+	withRoots(t, func() (*x509.CertPool, error) { return p.pool, nil })
+	port := portOfAddr(s.tlsAddr)
+	want := "https://panel.example.com:" + port + "/a/b?x=1"
+	for _, host := range []string{"203.0.113.9", "panel.lan.example", "[2001:db8::1]"} {
+		resp, _ := s.tlsDo(t, "localhost", host, "/a/b?x=1", nil)
+		if resp.StatusCode != 308 || resp.Header.Get("Location") != want {
+			t.Errorf("https %s: %d %q", host, resp.StatusCode, resp.Header.Get("Location"))
+		}
+		if resp, _ := s.plainDo(t, "GET", host, "/a/b?x=1"); resp.StatusCode != 308 || resp.Header.Get("Location") != want {
+			t.Errorf("http %s: %d %q", host, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	// Loopback Hosts and /api/ paths are not redirected.
+	for _, host := range []string{"127.0.0.1", "localhost", "[::1]"} {
+		if resp, body := s.tlsDo(t, "localhost", host, "/", nil); resp.StatusCode != 200 || body != "control plane" {
+			t.Errorf("%s: %d %q", host, resp.StatusCode, body)
+		}
+	}
+	if resp, body := s.tlsDo(t, "localhost", "203.0.113.9", "/api/v1/x", nil); resp.StatusCode != 200 || body != "control plane" {
+		t.Errorf("/api/: %d %q", resp.StatusCode, body)
+	}
+	// Keep-IP (the break-glass) turns the redirect off with no load; an untrusted
+	// certificate does too.
+	loads := LoadAttempts()
+	s.apply(t, Desired{TLS: s.cfg.TLS, KeepIP: true})
+	if resp, _ := s.tlsDo(t, "localhost", "203.0.113.9", "/", nil); resp.StatusCode != 200 || LoadAttempts() != loads {
+		t.Errorf("keep-IP: %d, %d loads", resp.StatusCode, LoadAttempts()-loads)
+	}
+	s.apply(t, Desired{TLS: s.cfg.TLS})
+	withRoots(t, func() (*x509.CertPool, error) { return newTestPKI(t).pool, nil })
+	if resp, _ := s.tlsDo(t, "localhost", "203.0.113.9", "/", nil); resp.StatusCode != 200 {
+		t.Errorf("untrusted: %d", resp.StatusCode)
+	}
 }
