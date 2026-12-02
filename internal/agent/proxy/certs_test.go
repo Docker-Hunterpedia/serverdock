@@ -88,6 +88,16 @@ func uploadedSite(t *testing.T, listed ...string) *site {
 		tl.Domains = append(tl.Domains, Domain{Host: n, Upstream: hostPort(s.app)})
 	}
 	s.apply(t, Desired{TLS: tl})
+	// The previous config can answer for a few milliseconds after the load (see
+	// TestUploadedCertServedFromTheFirstDomainLoad): wait until every name that has an
+	// upload is served by the new one. A name with no upload answers the panel leaf in
+	// both configs, so there is nothing to wait for.
+	for _, n := range listed {
+		if c := uploadedCert(n); c != nil && c.Leaf != nil {
+			want := c.Leaf.SerialNumber.Int64()
+			waitUntil(t, 10*time.Second, "the upload of "+n+" to be served by the new config", func() bool { return serialServed(s, n) == want })
+		}
+	}
 	return s
 }
 
@@ -312,8 +322,38 @@ func TestUploadedCertServedFromTheFirstDomainLoad(t *testing.T) {
 	mustPut(t, "up.example.com", u)
 	s := newSite(t, TLSPart{}, nil)
 	s.apply(t, Desired{TLS: TLSPart{Domains: []Domain{{Host: "up.example.com", Upstream: hostPort(s.app)}}, Uploaded: []string{"up.example.com"}}})
+	// A connection accepted in the few milliseconds after caddy.Load returns can still be
+	// served by the PREVIOUS config, which here has no upload policy and so answers with the
+	// panel leaf (Caddy's own comment in caddyhttp app.stop: the old servers may not have
+	// started their shutdown yet; Revision 9, accepted, and measured in Revision 10, review
+	// fixes, item 19: 3 panel-leaf answers in 1,500 first handshakes, never two in a row).
+	// So the test waits for the new config, bounded, and then asserts it serves the upload.
+	waitUntil(t, 10*time.Second, "the upload to be served by the new config", func() bool { return serialServed(s, "up.example.com") == u.serial })
 	if got := serialServed(s, "up.example.com"); got != u.serial {
 		t.Fatalf("served %d, want %d", got, u.serial)
+	}
+}
+
+// When the previous config already has the upload policy for the name, no handshake right
+// after a load ever gets the panel leaf: the window above is the previous config's answer
+// and nothing the new config does (0 panel-leaf answers in 1,500 first handshakes; a
+// connection closed at the instant of the swap is the other accepted case, and is retried
+// by serialServed).
+func TestUploadedCertNeverGetsThePanelLeafWhenTheOldConfigHasThePolicy(t *testing.T) {
+	resetUploads(t)
+	u := newUpload(t, time.Hour, "up.example.com")
+	mustPut(t, "up.example.com", u)
+	for i := 0; i < 25; i++ {
+		s := newSite(t, TLSPart{}, nil)
+		part := TLSPart{Domains: []Domain{{Host: "up.example.com", Upstream: hostPort(s.app)}}, Uploaded: []string{"up.example.com"}, ACME: ACME{Issuer: IssuerInternal}}
+		s.apply(t, Desired{TLS: part})
+		waitUntil(t, 10*time.Second, "the first load to serve the upload", func() bool { return serialServed(s, "up.example.com") == u.serial })
+		part.Domains = append(part.Domains, Domain{Host: "other.example.com", Upstream: hostPort(s.app)})
+		s.apply(t, Desired{TLS: part})
+		if got := serialServed(s, "up.example.com"); got != u.serial {
+			t.Fatalf("round %d: right after the second load the name got %d, want %d", i, got, u.serial)
+		}
+		_ = s.ap.Stop()
 	}
 }
 
