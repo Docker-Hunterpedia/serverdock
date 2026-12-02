@@ -313,7 +313,7 @@
 				{#if d.repo_digest}<dt>Digest</dt><dd><code>{d.repo_digest}</code></dd>{/if}
 				{#if d.image_id}<dt>Image ID</dt><dd><code>{d.image_id}</code></dd>{/if}
 				<dt>Strategy</dt>
-				<dd>{strategyWord(strategy)}{#if cfg?.strategy_forced} (forced by a writable mount){/if}</dd>
+				<dd>{strategyWord(strategy)}{cfg?.strategy_forced ? ' (forced by a writable mount)' : ''}</dd>
 				<dt>Environment</dt>
 				<dd data-testid="deploy-env">{#if !cfg}None: this deploy was made before ServerDock kept variables.{:else if cfg.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of your own.{/if}</dd>
 				<dt>Memory limit</dt>

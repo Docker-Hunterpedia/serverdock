@@ -107,7 +107,7 @@ test.describe('Environment: each screen state', () => {
 				.map((e) => `${e.tagName} ${e.textContent?.trim().slice(0, 30)} ${Math.round(e.getBoundingClientRect().height)}`)
 		);
 		expect(small, 'targets under 44 px').toEqual([]);
-		if (isPhone(page)) await expect(page.locator('thead')).not.toBeVisible(); // cards: every value has its own visible label
+		if (isPhone(page)) expect(await page.getByRole('table', { name: /^Environment variables of/ }).locator('thead').evaluate((e) => e.getBoundingClientRect().width)).toBeLessThanOrEqual(1); // cards: the header row is hidden, every value has its own visible label
 		await expectNoAxeViolations(page, 'environment, reflow');
 	});
 
