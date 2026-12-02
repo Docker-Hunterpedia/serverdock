@@ -514,6 +514,22 @@ func (s *Store) NextDue(ctx context.Context, since time.Time) (time.Time, bool, 
 	return t, err == nil, err
 }
 
+// MaxResultBytes bounds jobs.result.
+const MaxResultBytes = 4096
+
+// SetResult records the result text of a RUNNING job (a service delete's per-volume
+// outcomes): short text with no secret, at most MaxResultBytes. It is read after the job
+// has ended; Finish does not touch it.
+func (s *Store) SetResult(ctx context.Context, id int64, result string) error {
+	if len(result) > MaxResultBytes {
+		return invalid("a job's result is at most %d bytes", MaxResultBytes)
+	}
+	return s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE jobs SET result = ? WHERE id = ? AND state = 'running'`, result, id)
+		return err
+	})
+}
+
 // Finish records the end of a running job. The error text is cut to
 // MaxErrorText bytes at a rune boundary.
 func (s *Store) Finish(ctx context.Context, id int64, state, errText string) error {

@@ -907,6 +907,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.delete": {actions.RiskDestructive, actions.ScopeAdmin},
 		// Plan 0005 step 8: storage is admin, mutate and Sensitive (fresh 2FA, no tokens).
 		"services.set_volumes": {actions.RiskMutate, actions.ScopeAdmin},
+		// What a finished delete did to each volume (read by the Storage screen).
+		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
 	}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)

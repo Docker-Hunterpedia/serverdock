@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -205,6 +206,7 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 		return RunDeleteOut{}, errors.New("the job has no service")
 	}
 	out := RunDeleteOut{Service: p.Target}
+	defer func() { r.saveDeleteResult(jobID, out.Volumes) }() // also on a failure: what was done to the volumes is told
 	// The project of a service never changes. The delete takes NO project lock while it
 	// works (a slow volume removal must not hold up the project's other services): the
 	// project's exclusive lock is taken only at the end, after the service lock is let
@@ -488,11 +490,12 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 	for _, short := range shorts {
 		name := policy.VolumeDockerName(r.cfg.Instance, service, short)
 		if !remove {
-			notes = append(notes, "volume "+name+" kept: delete_volumes was not set")
+			notes = append(notes, "volume "+name+" kept: delete_volumes off")
 			continue
 		}
 		note, err := r.removeVolume(ctx, service, name)
 		if err != nil {
+			notes = append(notes, "volume "+name+" unknown: Docker did not confirm it; delete again")
 			return notes, err
 		}
 		notes = append(notes, note)
@@ -517,7 +520,7 @@ func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (
 		case agentops.IsCode(err, agent.CodeConflict):
 			return "volume " + name + " kept: in use by another container", nil
 		case agentops.IsCode(err, agent.CodeRefusedUnowned):
-			return "volume " + name + " kept: it is not ServerDock's volume for this service (no ServerDock labels, another driver, options or owner)", nil
+			return "volume " + name + " kept: not ServerDock's (no ServerDock labels, another driver, options or owner)", nil
 		case isDockerTrouble(err):
 			last = err // the outcome is unknown until it is asked again; the service's state is not touched
 			continue
@@ -525,4 +528,71 @@ func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (
 		return "", fmt.Errorf("volume %s could not be removed: %s", name, serviceOpText(ctx, r.cfg.ServiceSecrets, service, err, "Docker did not answer"))
 	}
 	return "", fmt.Errorf("the state of volume %s is unknown: Docker did not answer in time (%s); delete again to retry", name, serviceOpText(ctx, r.cfg.ServiceSecrets, service, last, "no answer"))
+}
+
+// saveDeleteResult writes the per-volume sentences into jobs.result (a JSON array, at most
+// 4 KiB: sentences are dropped from the end, and a last one says so). Best effort: a failed
+// write is logged and never fails the delete.
+func (r *Runner) saveDeleteResult(job int64, notes []string) {
+	if len(notes) == 0 || r.cfg.Jobs == nil {
+		return
+	}
+	out := append([]string(nil), notes...)
+	enc := func() string { b, _ := json.Marshal(out); return string(b) }
+	for len(enc()) > jobs.MaxResultBytes && len(out) > 1 {
+		out = out[:len(out)-1]
+		out[len(out)-1] = "more volumes: see the server log"
+	}
+	text := enc()
+	if len(text) > jobs.MaxResultBytes {
+		text = `["see the server log"]`
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), recordBound)
+	defer cancel()
+	if err := r.cfg.Jobs.SetResult(ctx, job, text); err != nil {
+		r.cfg.Log.Warn("a delete's volume result could not be saved", "job", job, "err", err.Error())
+	}
+}
+
+// DeleteResultIn is the input of services.delete_result.
+type DeleteResultIn struct {
+	Job int64 `json:"job" doc:"the job number services.delete answered with"`
+}
+
+// Validate implements actions.Validator.
+func (in DeleteResultIn) Validate() error {
+	if in.Job < 1 {
+		return errors.New("job must be a job number")
+	}
+	return nil
+}
+
+// DeleteResultOut is what a service delete did, read after the service is gone.
+type DeleteResultOut struct {
+	Service  string   `json:"service" doc:"<project>/<service>"`
+	State    string   `json:"state" doc:"queued, running, succeeded, failed or cancelled"`
+	Finished string   `json:"finished_at,omitempty"`
+	Volumes  []string `json:"volumes,omitempty" doc:"one sentence per named volume: removed, kept (in use, not ServerDock's, delete_volumes off), or unknown (timed out)"`
+}
+
+func (d *svcDeps) deleteResult(ctx context.Context, in DeleteResultIn) (DeleteResultOut, error) {
+	var out DeleteResultOut
+	var payload string
+	var fin, res sql.NullString
+	err := d.DB.R.QueryRowContext(ctx, `SELECT state, finished_at, result, payload_json FROM jobs WHERE id = ? AND kind = 'service_delete'`, in.Job).Scan(&out.State, &fin, &res, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, actions.NotFound("no such delete")
+	}
+	if err != nil {
+		return out, err
+	}
+	var p deletePayload
+	if err := json.Unmarshal([]byte(payload), &p); err != nil {
+		return out, errors.New("the delete's record cannot be read")
+	}
+	out.Service, out.Finished = p.Target, fin.String
+	if res.Valid {
+		_ = json.Unmarshal([]byte(res.String), &out.Volumes)
+	}
+	return out, nil
 }

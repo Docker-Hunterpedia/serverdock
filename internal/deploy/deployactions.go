@@ -584,6 +584,13 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 			return d.delete(ctx, c, in)
 		},
 	})
+	actions.Register(r, actions.Def[DeleteResultIn, DeleteResultOut]{
+		Name: "services.delete_result", Summary: "What a service delete did to each named volume (removed, kept and why, or unknown), by the job number services.delete answered with. The service is gone by then, so the answer is kept on the job.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Execute: func(ctx context.Context, _ actions.Call, in DeleteResultIn) (DeleteResultOut, error) {
+			return d.deleteResult(ctx, in)
+		},
+	})
 	actions.Register(r, actions.Def[ServiceRefIn, RestartOut]{
 		Name: "services.restart", Summary: "Restart the live version's container. It causes a short outage (Redeploy avoids one); the address and route stay.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: refTarget,

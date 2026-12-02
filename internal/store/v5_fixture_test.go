@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -139,5 +140,32 @@ func TestV5FixtureOpensAndKeepsItsRows(t *testing.T) {
 	defer ro.Close()
 	if res, err := audit.Verify(ctx, ro.DB); err != nil || !res.OK {
 		t.Errorf("audit chain: %+v %v", res, err)
+	}
+}
+
+// jobs.result (a service delete's per-volume outcomes) exists in the v5 fixture and on a
+// fresh database, is nullable, and holds at most 4 KiB.
+func TestJobsResultColumn(t *testing.T) {
+	ctx := context.Background()
+	for name, dir := range map[string]string{"the v5 fixture": fixtureDir(t, "v5.db"), "a fresh database": t.TempDir()} {
+		s, err := store.Open(ctx, dir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		ins := func(result any) error {
+			_, err := s.W.Exec(`INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at, result)
+				VALUES ('service_delete', 'service:9', 'queued', 'user', '1', 'x', 'x', '{}', 'x', 1, 'x', ?)`, result)
+			return err
+		}
+		if err := ins(nil); err != nil {
+			t.Errorf("%s: a null result: %v", name, err)
+		}
+		if err := ins(`["volume sd-x removed"]`); err != nil {
+			t.Errorf("%s: a result: %v", name, err)
+		}
+		if err := ins(strings.Repeat("x", 4097)); err == nil {
+			t.Errorf("%s: a result over 4 KiB was accepted", name)
+		}
+		s.Close()
 	}
 }

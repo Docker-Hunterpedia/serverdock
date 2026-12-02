@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -279,5 +280,80 @@ func TestDeleteLeavesAnUnownedVolumeAlone(t *testing.T) {
 	}
 	if len(v.volumes()) != 2 {
 		t.Errorf("an unowned volume was removed: %v", v.volumes())
+	}
+}
+
+// The per-volume result of a delete is kept on the job and read by services.delete_result
+// after the service is gone: removed, kept and why, never a secret; admin only.
+func TestDeleteResultIsReadableAfterTheServiceIsGone(t *testing.T) {
+	v := newVolumeDelRig(t)
+	v.ops.mu.Lock()
+	v.ops.volInUse[v.data] = true
+	v.ops.mu.Unlock()
+	out, err := v.deleteVolsAs(v.sess, "p/web", "p/web", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := v.wait(out.Job); s != jobs.StateSucceeded {
+		t.Fatalf("job %s: %s", s, v.jobError(out.Job))
+	}
+	if v.rows(`SELECT COUNT(*) FROM services`) != 0 {
+		t.Fatal("the service is still there")
+	}
+	raw, _ := json.Marshal(map[string]any{"job": out.Job})
+	res, err := v.reg.Invoke(context.Background(), v.sess, "services.delete_result", raw, actions.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.Out.(DeleteResultOut)
+	if got.Service != "p/web" || got.State != jobs.StateSucceeded || len(got.Volumes) != 2 ||
+		got.Volumes[0] != "volume "+v.data+" kept: in use by another container" || got.Volumes[1] != "volume "+v.logs+" removed" {
+		t.Errorf("%+v", got)
+	}
+	// Not an admin: refused. Not a delete job, or no job: not found.
+	if _, err := v.reg.Invoke(context.Background(), rigWrite, "services.delete_result", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
+		t.Errorf("a write token: %v", err)
+	}
+	for _, id := range []int64{9999, 1} {
+		raw, _ := json.Marshal(map[string]any{"job": id})
+		if _, err := v.reg.Invoke(context.Background(), v.sess, "services.delete_result", raw, actions.Options{}); err != nil && !errors.Is(err, actions.ErrNotFound) {
+			t.Errorf("job %d: %v", id, err)
+		}
+	}
+	// A delete with the flag off says so; one that cannot tell says unknown.
+	v2 := newVolumeDelRig(t)
+	o2, _ := v2.deleteVolsAs(v2.sess, "p/web", "p/web", false)
+	v2.wait(o2.Job)
+	var res2 string
+	v2.st.R.QueryRow(`SELECT result FROM jobs WHERE id = ?`, o2.Job).Scan(&res2)
+	if !strings.Contains(res2, "kept: delete_volumes off") || strings.Contains(res2, "removed") {
+		t.Errorf("flag off: %s", res2)
+	}
+	v3 := newVolumeDelRig(t)
+	v3.ops.volRemoveFn = func(string) error { return &agent.OpError{Code: agent.CodeTimeout, Msg: "t"} }
+	o3, _ := v3.deleteVolsAs(v3.sess, "p/web", "p/web", true)
+	v3.wait(o3.Job)
+	var res3 string
+	v3.st.R.QueryRow(`SELECT result FROM jobs WHERE id = ?`, o3.Job).Scan(&res3)
+	if !strings.Contains(res3, "unknown") {
+		t.Errorf("a timeout: %s", res3)
+	}
+}
+
+// The saved result never exceeds 4 KiB, whatever the number of volumes.
+func TestDeleteResultIsBounded(t *testing.T) {
+	g := newRRig(t)
+	g.start(true)
+	var notes []string
+	for i := 0; i < 400; i++ {
+		notes = append(notes, "volume sd-01234567-s1-"+strings.Repeat("x", 30)+" removed")
+	}
+	d, job := g.deploy(g.svc)
+	_ = d
+	mustExec(t, g.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, job)
+	g.runner.saveDeleteResult(job, notes)
+	var res string
+	if err := g.st.R.QueryRow(`SELECT result FROM jobs WHERE id = ?`, job).Scan(&res); err != nil || len(res) == 0 || len(res) > jobs.MaxResultBytes {
+		t.Fatalf("result of %d bytes: %v", len(res), err)
 	}
 }
