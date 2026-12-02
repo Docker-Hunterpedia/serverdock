@@ -142,10 +142,37 @@ The usual cause is a `default-network-opts` entry in `/etc/docker/daemon.json`, 
   5. Start ServerDock. It creates the network again.
   6. Redeploy each service.
 
+## Volumes and bind mounts (M3b)
+
+A service's storage is a list of at most 10 mounts (`services.set_volumes`, admin scope, fresh two-factor confirmation, no tokens). The list is saved as rows; **a deploy records the list in its snapshot when it is queued**, so a later change applies at the next deploy and never changes a queued one.
+
+- **Named volumes** are Docker `local` volumes named `sd-<install id[:8]>-s<service id>-<name>`, with ServerDock's three labels and no driver options. They are made (`volume_ensure`) at the check stage, under the service's lock, and never removed by a deploy. A volume that is taken off the list is **detached**: its row stays with `detached_at` set and its data stays; adding the same name again reattaches it.
+- **A writable mount makes the deploy stop-first** (two containers must never write to one volume): the maintenance page goes up, the old version stops, the new one starts. A candidate that is interrupted still has at most **10 s** to stop, so a stateful app that needs longer is killed (plan a migration accordingly). Read-only mounts keep blue-green.
+- **A volume of the right name that is not ServerDock's** (no labels, another driver or options, another service's) is never adopted: the deploy fails with the volume's name and says to remove it by hand (`docker volume rm <name>`) or to give the volume another name.
+- **Deleting a service keeps its volumes unless `delete_volumes` is set**, and the question is asked again at each delete. Volumes (detached ones too) are removed after the containers and before the rows; a volume that a container still uses is kept and the delete finishes; a timeout from Docker means the outcome is unknown (it is asked again, and a second timeout fails the delete so it can be run again). Bind host directories are never deleted. **Volumes are not backed up** (database backups come with M6; early use is for data that is disposable or backed up elsewhere).
+
+### Bind mounts and `--bind-root`
+
+Bind mounts are **off** until the operator names host directories with `--bind-root DIR` (repeatable; Linux hosts only: the POSIX ACL check reads an extended attribute that exists on Linux). A service may bind-mount only a directory **inside** a root. The server refuses to start when a root:
+
+- is not an existing directory, is equal to, above or inside a denied path (`/`, ServerDock's data directory, the directories of the Docker, control and debug sockets, Docker's data root, `/var/lib/containerd`, `/run`, `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/usr`, the system library directories, `/root`, the directory of the ServerDock binary), or is nested in another root (the pair is named);
+- or ServerDock itself runs in a container (the paths it sees are not the host's).
+
+How to prepare a root:
+
+1. **Put it on its own `nosuid,nodev` mount.** A container with a writable bind can leave a setuid file or, with `CAP_MKNOD` (a default capability), a device node in its directory; Docker applies `nosuid` and `nodev` to a bind only as the filesystem's mount has them. ServerDock reads `/proc/self/mountinfo` at start and **warns** for each root that is not on such a mount (it does not refuse: that would keep bind mounts off on most hosts).
+2. **`chmod o-rwx` the root and every source.** Neither may have any permission bit for "other" users; each ancestor up to `/` may not be writable by "other" users. All of them must be owned by root or by ServerDock's user, and may not be group-writable unless the group is root's or ServerDock's own. **A source may not be a root itself**: use a directory inside it, so a directory the container cannot `chmod` always lies between host users and the contents.
+3. **ServerDock's group must be private to it.** The rules accept a directory that ServerDock's group may write, so every member of that group can write there. ServerDock warns at start when `/etc/group` lists other members.
+4. **No POSIX ACLs** on a root, a source or an ancestor (the mode bits cannot show what an ACL grants).
+
+Rules at save, at the check stage and again in the agent just before the container is created (the agent resolves the path with `EvalSymlinks` and Docker receives the real path): the source is an absolute, canonical, printable path with no `..`, `,` or `:`; after resolution it is an existing directory under a root and not under a denied path. **No two bind sources may overlap, in any service, the same service included** (equal, one above the other): the rule is checked against every other service's list, every queued, running and live deploy, and the deploys of every container of this install in any state (a stopped candidate or old version kept for the resync too). A service's own other deploys may name the **same** path (a redeploy mounts the directory it already mounts), but not a path above or below it. A rollback runs the check stage again.
+
+**What this does not close.** Docker mounts a bind by path **at every start of the container**, so a directory that is swapped for a symlink after the agent's resolution is followed at the next start (a restart included). The actors who could swap it are a container with a writable bind covering that path (the overlap rule removes that) and a host user who can write inside the bind root (the owner and mode rules). On kernels before 5.12 `read_only` is not recursive for a bind: a submount inside a source stays writable. Both are in [security.md](security.md#a5--local-unprivileged-user-on-the-host).
+
 ## Deploy strategies
 
 - **Blue-green** (default for stateless): start beside, health gate, switch, drain connections, graceful stop timeout.
-- **Stop-first** (chosen automatically when a writable volume is attached, e.g. databases, SQLite apps, uploads): show a maintenance page, stop old, start new, health gate; on failure restart the old one. Never two writers on one volume.
+- **Stop-first** (chosen automatically when a writable volume is attached, e.g. databases, SQLite apps, uploads; M3b, see [Volumes and bind mounts](#volumes-and-bind-mounts-m3b)): show a maintenance page, stop old, start new, health gate; on failure restart the old one. Never two writers on one volume.
 - **As built in M3a (image sources):**
   - **Blue-green** is the default. The **switch is a table swap in the agent, not a Caddy reload**: the `serverdock_app` handler looks the request's local port up in an immutable in-memory table, and the one `reverse_proxy` dials the address the handler set. A switch, a revert, a rollback, a restart and the maintenance page therefore **never reload the proxy**. A switch drops no request on other apps or the panel, and none on the deployed app for requests that finish within `drain_s` (integration tests: zero non-2xx, zero dropped connections, zero retries, zero `load` calls). A **restart is an outage by design** (the container is restarted in place), and the stop-first gap answers 503 with the maintenance page. The commit (`services.active_deploy_id`) is one database transaction run as the route lock's mutate. The drain waits `drain_s` (default 10, at least 10, at most 300) before the old container is stopped with its grace and removed.
   - **Stop-first** is **explicit** in M3a (a per-service setting); choosing it automatically for a writable volume is M3b. Inside a gap of about `stop_grace_s` plus the new version's start and health gate, the route serves a 503 maintenance page with `Retry-After`; any failure or cancel after the old version stopped starts it again and gates it (`app_safe` yes, or no and ◆ Needs attention if it does not come back).
