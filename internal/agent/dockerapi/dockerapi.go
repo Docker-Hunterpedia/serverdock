@@ -69,8 +69,14 @@ func New(socket string) *Client {
 			d := net.Dialer{Timeout: dialTimeout}
 			return d.DialContext(ctx, "unix", socket)
 		},
-		MaxIdleConns:    1,
-		IdleConnTimeout: 0,
+		// At most one idle connection, bounded per host (the socket is the only host).
+		// Not MaxIdleConns: that global limit evicts the oldest idle connection, and
+		// under concurrent calls Go can hand that same connection to a request at the
+		// same moment, which then fails with "putIdleConn: too many idle connections".
+		// A POST (container start, say) is never retried, so a deploy failed on it in
+		// CI (TestIdleLimitDoesNotBreakConcurrentPosts reproduces it).
+		MaxIdleConnsPerHost: 1,
+		IdleConnTimeout:     0,
 	}
 	// A redirect is never followed: the daemon does not redirect, and a followed
 	// one could carry a request header (X-Registry-Auth) to another place.
