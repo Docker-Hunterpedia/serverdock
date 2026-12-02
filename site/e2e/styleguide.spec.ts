@@ -56,7 +56,7 @@ test.describe('styleguide components', () => {
 		expect(await page.locator('.pill-status a').count()).toBe(0);
 		const b = await page.locator('.btn-primary').evaluate((el) => { const s = getComputedStyle(el); return { border: s.borderTopWidth, bg: s.backgroundColor, h: el.getBoundingClientRect().height }; });
 		expect(b.border).toBe('1px');
-		expect(b.bg).toBe('rgb(61, 220, 151)');
+		expect(b.bg, 'the accent token of the redesign (#C8F36A)').toBe('rgb(200, 243, 106)');
 		expect(b.h).toBeGreaterThanOrEqual(48);
 	});
 

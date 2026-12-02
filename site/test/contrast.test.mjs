@@ -77,11 +77,11 @@ test('prefers-contrast: more uses --text as the only text colour, and a stronger
 	assert.equal(more['--glow'], 'none');
 });
 
-test('the dark tokens are pinned to the R4-4 table', () => {
+test('the dark tokens are pinned to the R4-4 table (2026-12 redesign colours)', () => {
 	const pin = {
-		'--bg': '#0A0C0F', '--surface': '#0D1014', '--surface-2': '#0F1318', '--line': '#1A1F26', '--line-frame': '#1F252D', '--line-2': '#2A313B',
-		'--line-dashed': '#3A4350', '--border': '#5B6B80', '--text': '#E8ECF1', '--muted': '#A6B0BC', '--faint': '#7D8896', '--accent': '#3DDC97',
-		'--on-accent': '#06110C', '--amber': '#F5B83D', '--focus': '#E8ECF1', '--glow': '0 2.5rem 7.5rem -2.5rem rgb(61 220 151 / 0.25)',
+		'--bg': '#090D12', '--surface': '#101720', '--surface-2': '#141E29', '--line': '#1D2730', '--line-frame': '#25313D', '--line-2': '#35424E',
+		'--line-dashed': '#3A4350', '--border': '#5B6B80', '--text': '#E8ECF1', '--muted': '#A6B0BC', '--faint': '#8A94A1', '--accent': '#C8F36A',
+		'--on-accent': '#11170B', '--amber': '#F5B83D', '--focus': '#E8ECF1', '--glow': '0 2.2rem 6rem rgb(0 0 0 / 0.55), 0 0 0 7px rgb(255 255 255 / 0.015)',
 		'--fs-hero': 'clamp(1.75rem, 0.6rem + 6vw, 4.75rem)', '--fs-h1': 'clamp(1.75rem, 1.2rem + 3vw, 3rem)', '--fs-h2': 'clamp(1.625rem, 1.1rem + 2.4vw, 2.75rem)',
 		'--fs-small': '0.875rem', '--container': '75rem', '--prose': '44rem',
 	};

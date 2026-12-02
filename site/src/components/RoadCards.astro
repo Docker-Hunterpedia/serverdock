@@ -1,0 +1,21 @@
+---
+// The roadmap columns: Done, Next (up to the early usable version) and Later. One markup for Home and /roadmap/.
+import { roadColumns, STATUS } from '../lib/status';
+const cols = roadColumns();
+const road = [
+	{ key: 'done', title: 'Done', items: cols.done },
+	{ key: 'next', title: 'Next', items: cols.next },
+	{ key: 'later', title: 'Later', items: cols.later },
+];
+---
+
+<ol class="road" role="list">
+	{road.map((c) => (
+		<li class={`road-card road-card--${c.key}`}>
+			<h3>{c.title} <span class="road-count" aria-hidden="true">{c.items.length}</span><span class="sr-only">, {c.items.length} {c.items.length === 1 ? 'milestone' : 'milestones'}</span></h3>
+			<ol class="milestones" role="list">
+				{c.items.map((m) => <li><b>{m.id}</b> <span>{m.title}{m.id === STATUS.early_usable && <> <span class="note">(the early usable version)</span></>}</span></li>)}
+			</ol>
+		</li>
+	))}
+</ol>
