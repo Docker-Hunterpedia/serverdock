@@ -70,6 +70,9 @@ type TLSPart struct {
 	// Uploaded are the names whose certificate is uploaded (step 5's manager
 	// policy); each must be one of Domains.
 	Uploaded []string
+	// PanelPaused leaves the panel domain out of automation (D10a: the restart budget
+	// paused it) while it stays a panel host: routing, HSTS and the redirect are unchanged.
+	PanelPaused bool
 	// PanelFailedAt seeds the redirect's failure rule (D14); it is a table value, not
 	// a config input: it is in no hash and no Caddy JSON.
 	PanelFailedAt time.Time
@@ -92,9 +95,10 @@ func (p TLSPart) Hash() string {
 	in := struct {
 		D  []d      `json:"d"`
 		PD string   `json:"pd"`
+		PP bool     `json:"pp,omitempty"`
 		A  ACME     `json:"a"`
 		U  []string `json:"u"`
-	}{PD: p.PanelDomain, A: p.ACME}
+	}{PD: p.PanelDomain, PP: p.PanelPaused, A: p.ACME}
 	for _, x := range p.Domains {
 		in.D = append(in.D, d{x.Host, x.Test, x.Paused})
 	}
@@ -270,7 +274,9 @@ func (p TLSPart) automated(skip map[string]bool) (prod, test, left []string) {
 	}
 	if p.PanelDomain != "" {
 		if ValidName(p.PanelDomain) == nil && !skip[p.PanelDomain] {
-			prod = append(prod, p.PanelDomain)
+			if !p.PanelPaused {
+				prod = append(prod, p.PanelDomain)
+			}
 		} else {
 			left = append(left, p.PanelDomain)
 		}

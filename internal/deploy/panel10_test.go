@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,7 +137,8 @@ func TestRedirectTrustUsesNotBeforeWhenObtainedEventMissed(t *testing.T) {
 	g.setPanel(panelDom)
 	now := g.clock()
 	// No cert_obtained row, a connection failure from 3 hours ago, and a served
-	// certificate valid since 1 hour ago: the failure is older than the certificate.
+	// certificate that Let's Encrypt back-dated by an hour (NotBefore = now - 1 h, so it
+	// was issued now): the failure is older than the issuance.
 	g.failEvent(panelDom, "urn:ietf:params:acme:error:connection", now.Add(-3*time.Hour))
 	g.trustPanel(panelDom, now.Add(-time.Hour))
 	if e := g.routes.EvalPanel(context.Background()); !e.TrustedForRedirects || e.Failure {
@@ -146,7 +148,7 @@ func TestRedirectTrustUsesNotBeforeWhenObtainedEventMissed(t *testing.T) {
 		t.Errorf("the sign-in refusal did not follow: %q %v", dom, refuse)
 	}
 	// A failure newer than both the certificate and any cert_obtained: no redirect, no refusal.
-	g.failEvent(panelDom, "urn:ietf:params:acme:error:unauthorized", now.Add(-10*time.Minute))
+	g.failEvent(panelDom, "urn:ietf:params:acme:error:unauthorized", now.Add(10*time.Minute))
 	if e := g.routes.EvalPanel(context.Background()); e.TrustedForRedirects || !e.Failure {
 		t.Fatalf("%+v", e)
 	}
@@ -157,12 +159,12 @@ func TestRedirectTrustUsesNotBeforeWhenObtainedEventMissed(t *testing.T) {
 	g2 := newDomRig(t)
 	g2.setPanel(panelDom)
 	g2.trustPanel(panelDom, g2.clock().Add(-time.Hour))
-	g2.failEvent(panelDom, "urn:ietf:params:acme:error:rateLimited", g2.clock())
+	g2.failEvent(panelDom, "urn:ietf:params:acme:error:rateLimited", g2.clock().Add(10*time.Minute))
 	if !g2.routes.EvalPanel(context.Background()).TrustedForRedirects {
 		t.Error("a rate limit stopped the redirect")
 	}
 	// A cert_obtained after the failure restores it.
-	if _, err := g.ds.RecordCertEvent(context.Background(), domainstore.CertEvent{Obtained: true, Identifier: panelDom, At: now}); err != nil {
+	if _, err := g.ds.RecordCertEvent(context.Background(), domainstore.CertEvent{Obtained: true, Identifier: panelDom, At: now.Add(20 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	if !g.routes.EvalPanel(context.Background()).TrustedForRedirects {
@@ -241,11 +243,13 @@ func TestReSecureChecklistClearsOnlyAfterReenrolOnThePanelDomain(t *testing.T) {
 	}
 	// On the panel domain, but the certificate is not trusted (any more): still pending.
 	g.setStatus(panelDom, agentops.HostCertStatus{Source: "none"})
+	g.routes.ReenrollBegun(ctx, panelDom)
 	g.routes.ReenrolledOn(ctx, panelDom)
 	if g.routes.ChecklistState(ctx) != ChecklistPending {
 		t.Fatal("cleared without a trusted certificate")
 	}
 	g.trustPanel(panelDom, g.clock().Add(-time.Hour))
+	g.routes.ReenrollBegun(ctx, panelDom)
 	g.routes.ReenrolledOn(ctx, panelDom)
 	if g.routes.ChecklistState(ctx) != ChecklistDone {
 		t.Fatal("not cleared after re-enrolling on the panel domain")
@@ -268,14 +272,21 @@ func TestReSecureChecklistDismissIsAuditedAndSessionOnly(t *testing.T) {
 	if _, err := g.invoke(domAdmin, "auth.totp_reenrol_dismiss", struct{}{}); err == nil {
 		t.Error("a token dismissed the checklist")
 	}
-	g.must(g.user(false), "auth.totp_reenrol_dismiss", struct{}{})
+	var de *actions.DeniedError
+	if _, err := g.invoke(g.user(false), "auth.totp_reenrol_dismiss", struct{}{}); !errors.As(err, &de) {
+		t.Errorf("a stale session dismissed the checklist: %v", err)
+	}
+	if g.routes.ChecklistState(context.Background()) != ChecklistPending {
+		t.Fatal("a refused dismissal changed the checklist")
+	}
+	g.must(g.user(true), "auth.totp_reenrol_dismiss", struct{}{})
 	if g.routes.ChecklistState(context.Background()) != ChecklistDismissed {
 		t.Error("not dismissed")
 	}
 	if g.auditRows(`action = 'auth.totp_reenrol_dismiss' AND phase = 'intent'`) != 1 {
 		t.Error("the dismissal is not audited")
 	}
-	if _, err := g.invoke(g.user(false), "auth.totp_reenrol_dismiss", struct{}{}); !errors.Is(err, actions.ErrConflict) {
+	if _, err := g.invoke(g.user(true), "auth.totp_reenrol_dismiss", struct{}{}); !errors.Is(err, actions.ErrConflict) {
 		t.Errorf("a second dismissal: %v", err)
 	}
 	g.panelStatus()
@@ -452,4 +463,254 @@ func (g *domRig) auditRows(where string) int {
 		g.t.Fatal(err)
 	}
 	return n
+}
+
+// ---- the review fixes of Revision 10 ----
+
+func TestLaterErrorDoesNotEraseTheRedirectFailure(t *testing.T) {
+	g := newDomRig(t)
+	g.setPanel(panelDom)
+	now := g.clock()
+	g.trustPanel(panelDom, now.Add(-time.Hour)) // back-dated: issued now
+	g.failEvent(panelDom, "urn:ietf:params:acme:error:unauthorized", now.Add(10*time.Minute))
+	if g.routes.EvalPanel(context.Background()).TrustedForRedirects {
+		t.Fatal("the failure did not stop the redirect")
+	}
+	// A later error of another kind overwrites the row's last error, not the failure.
+	g.failEvent(panelDom, "urn:ietf:params:acme:error:rateLimited", now.Add(20*time.Minute))
+	if r := g.domain(panelDom); r.CertErrorCode != domains.CodeRateLimited {
+		t.Fatalf("the row's last error is %q", r.CertErrorCode)
+	}
+	if e := g.routes.EvalPanel(context.Background()); e.TrustedForRedirects || !e.Failure {
+		t.Fatalf("a later rate limit erased the failure: %+v", e)
+	}
+	if _, refuse := g.routes.RefuseSignIn(context.Background()); refuse {
+		t.Error("the IP sign-in stayed refused after a later rate limit")
+	}
+	// After an agent restart only the seed is left: the next part carries the failure time.
+	g.add("seed.example.com")
+	last := g.px.calls()[len(g.px.calls())-1]
+	if last.Panel == nil || last.Panel.FailedAt == "" {
+		t.Fatalf("the agent seed lost the failure: %+v", last.Panel)
+	}
+	if want := now.Add(10 * time.Minute).UTC().Format(time.RFC3339Nano); last.Panel.FailedAt != want {
+		t.Errorf("the seed is %s, want the unauthorized failure %s", last.Panel.FailedAt, want)
+	}
+	// A cert_obtained clears it; so does a change of the panel domain.
+	if _, err := g.ds.RecordCertEvent(context.Background(), domainstore.CertEvent{Obtained: true, Identifier: panelDom, At: now.Add(30 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if at, _ := g.ds.PanelRedirectFailedAt(context.Background()); !at.IsZero() {
+		t.Error("a cert_obtained did not clear the failure")
+	}
+	g.failEvent(panelDom, "urn:ietf:params:acme:error:connection", now.Add(40*time.Minute))
+	g.setPanel("other.example.com")
+	if at, _ := g.ds.PanelRedirectFailedAt(context.Background()); !at.IsZero() {
+		t.Error("a new panel domain kept the old failure")
+	}
+}
+
+func TestBackDatedCertificateCountsFromItsIssuance(t *testing.T) {
+	g := newDomRig(t)
+	g.setPanel(panelDom)
+	now := g.clock()
+	g.trustPanel(panelDom, now.Add(-time.Hour))
+	// Failures of the series that ended in this certificate came in the hour before it was
+	// issued: newer than its NotBefore, older than its issuance.
+	g.failEvent(panelDom, "urn:ietf:params:acme:error:connection", now.Add(-30*time.Minute))
+	if !g.routes.EvalPanel(context.Background()).TrustedForRedirects {
+		t.Error("a failure from before the issuance kept the redirect off")
+	}
+	g.failEvent(panelDom, "urn:ietf:params:acme:error:connection", now.Add(time.Minute))
+	if g.routes.EvalPanel(context.Background()).TrustedForRedirects {
+		t.Error("a failure after the issuance did not stop the redirect")
+	}
+}
+
+// The panel name goes through the restart budget like an app name: the third load within
+// the window pauses it (in that load, with the part's Panel.Paused set), nothing redirects
+// or refuses while it is paused, the resume job un-pauses it, and the pause job never
+// touches it.
+func TestPanelDomainIsBudgetedAndPausedLikeAnAppName(t *testing.T) {
+	g := newDomRig(t)
+	g.setPanel(panelDom) // load 1: restart 1
+	g.add("a1.example.com")
+	last := func() *agentops.PanelSpec { c := g.px.calls(); return c[len(c)-1].Panel }
+	if last() == nil || last().Paused {
+		t.Fatalf("paused too early: %+v", last())
+	}
+	g.add("a2.example.com") // load 3: the panel name already has 2 restarts
+	if last() == nil || !last().Paused || last().Domain != panelDom {
+		t.Fatalf("the third load did not pause the panel name: %+v", last())
+	}
+	row := g.domain(panelDom)
+	if !row.AcmePaused || row.PausedUntil == "" {
+		t.Fatalf("%+v", row)
+	}
+	if st := g.panelStatus(); st.State != domains.StatePaused {
+		t.Errorf("the panel domain's state is %q, want paused", st.State)
+	}
+	// Still a panel host, nothing redirects or is refused while it has no certificate.
+	if g.routes.PanelDomain() != panelDom {
+		t.Error("a paused panel domain left the allowlist")
+	}
+	if g.routes.EvalPanel(context.Background()).TrustedForRedirects {
+		t.Error("a paused panel domain redirects")
+	}
+	// Later loads keep it paused, with no new restart row.
+	g.add("a3.example.com")
+	if !last().Paused {
+		t.Error("a later load un-paused it")
+	}
+	// The pause job never pauses or touches the panel row.
+	if _, err := g.sys("domains.pause_acme"); err != nil {
+		t.Fatal(err)
+	}
+	if !g.domain(panelDom).AcmePaused {
+		t.Error("the pause job changed the panel row")
+	}
+	// The resume job un-pauses it by name once due.
+	g.advance(25 * time.Hour)
+	if _, err := g.sys("domains.resume_acme"); err != nil {
+		t.Fatal(err)
+	}
+	if g.domain(panelDom).AcmePaused || last().Paused {
+		t.Errorf("the resume job did not un-pause the panel name: %+v %v", g.domain(panelDom).AcmePaused, last())
+	}
+}
+
+func TestPanelVerdictIsCachedAndKeptWhenTheAgentCannotAnswer(t *testing.T) {
+	var calls atomic.Int64
+	var fail atomic.Bool
+	var rig *domRig
+	rig = newDomRigCfg(t, func(c *DomainConfig) {
+		inner := c.Status
+		c.Status = func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error) {
+			if len(names) == 1 && names[0] == panelDom { // the panel verdict's question; the budget asks for names too
+				calls.Add(1)
+			}
+			if fail.Load() {
+				return nil, errors.New("the agent did not answer")
+			}
+			return inner(ctx, names)
+		}
+	})
+	g := rig
+	g.setPanel(panelDom)
+	// No verdict yet and the agent cannot answer: not trusted (documented).
+	fail.Store(true)
+	if g.routes.EvalPanel(context.Background()).TrustedForRedirects {
+		t.Fatal("trusted with no verdict")
+	}
+	fail.Store(false)
+	g.trustPanel(panelDom, g.clock().Add(-time.Hour))
+	calls.Store(0)
+	for i := 0; i < 50; i++ {
+		if _, refuse := g.routes.RefuseSignIn(context.Background()); !refuse {
+			t.Fatal("not refused")
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d agent questions for 50 checks, want 1", n)
+	}
+	// A load, then a certificate event, each make the next check ask again.
+	g.add("x.example.com")
+	g.routes.RefuseSignIn(context.Background())
+	if n := calls.Load(); n != 2 {
+		t.Errorf("after a load: %d questions, want 2", n)
+	}
+	ev := fmt.Sprintf(`{"kind":"failed","identifier":"x.example.com","problem_type":"urn:ietf:params:acme:error:connection","at":%q}`, g.clock().Format(time.RFC3339Nano))
+	if _, err := g.inv.Invoke(context.Background(), "domains.record_cert_event", []byte(ev), actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	g.routes.RefuseSignIn(context.Background())
+	if n := calls.Load(); n != 3 {
+		t.Errorf("after a certificate event: %d questions, want 3", n)
+	}
+	// The agent stops answering: the last known verdict stays (no reopening of the IP
+	// sign-in), and the cache does not keep a failed answer as fresh.
+	fail.Store(true)
+	g.routes.dom.invalidatePanel()
+	if _, refuse := g.routes.RefuseSignIn(context.Background()); !refuse {
+		t.Error("an agent hiccup reopened the IP sign-in")
+	}
+	if st := g.panelStatus(); !st.Trusted {
+		t.Error("an agent hiccup made the panel certificate untrusted")
+	}
+	fail.Store(false)
+	g.setStatus(panelDom, agentops.HostCertStatus{Source: "managed", Present: true, Trusted: false})
+	if _, refuse := g.routes.RefuseSignIn(context.Background()); refuse {
+		t.Error("a real change of the verdict was not seen")
+	}
+}
+
+func TestChecklistCountsOnlyAnEnrolmentBegunOnThePanelDomain(t *testing.T) {
+	g := newDomRig(t)
+	g.setPanel(panelDom)
+	g.trustPanel(panelDom, g.clock().Add(-time.Hour))
+	g.panelStatus() // raises it
+	ctx := context.Background()
+	// Begun over the IP address, confirmed at the domain: the QR code was seen on the
+	// watched connection, so it does not count.
+	g.routes.ReenrollBegun(ctx, "203.0.113.5")
+	g.routes.ReenrolledOn(ctx, panelDom)
+	if g.routes.ChecklistState(ctx) != ChecklistPending {
+		t.Fatal("an enrolment begun on the IP address cleared the checklist")
+	}
+	// No begin recorded at all: not counted either.
+	g.routes.ReenrolledOn(ctx, panelDom)
+	if g.routes.ChecklistState(ctx) != ChecklistPending {
+		t.Fatal("a confirm with no recorded begin cleared the checklist")
+	}
+	// Begun and confirmed at the domain.
+	g.routes.ReenrollBegun(ctx, panelDom)
+	g.routes.ReenrolledOn(ctx, panelDom)
+	if g.routes.ChecklistState(ctx) != ChecklistDone {
+		t.Error("an enrolment begun and confirmed at the domain did not clear it")
+	}
+}
+
+func TestDismissingTheChecklistIsRefusedToTokensAndStaleSessions(t *testing.T) {
+	g := newDomRig(t)
+	g.setPanel(panelDom)
+	g.trustPanel(panelDom, g.clock().Add(-time.Hour))
+	g.panelStatus()
+	for _, a := range []actions.Actor{domAdmin, domWrite, domMCP, g.user(false)} {
+		if _, err := g.invoke(a, "auth.totp_reenrol_dismiss", struct{}{}); err == nil {
+			t.Errorf("%v dismissed the checklist", a.Kind())
+		}
+	}
+	if g.routes.ChecklistState(context.Background()) != ChecklistPending {
+		t.Error("a refused dismissal changed the checklist")
+	}
+}
+
+// The install-wide pause job looks at app names only: a panel row with enough recent
+// failures to qualify is left alone (its pause is the restart budget's, in a load).
+func TestPauseJobNeverPausesThePanelRow(t *testing.T) {
+	g := newDomRig(t)
+	g.setPanel(panelDom)
+	for i := 0; i < 4; i++ {
+		g.failEvent(panelDom, "urn:ietf:params:acme:error:connection", g.clock().Add(time.Duration(i)*time.Minute))
+	}
+	g.add("other.example.com")
+	for i := 0; i < 3; i++ {
+		g.failEvent("other.example.com", "urn:ietf:params:acme:error:connection", g.clock().Add(time.Duration(i)*time.Minute))
+	}
+	// The body of the job, before any load (a load's own budget may pause the panel name).
+	names, err := g.ds.PauseEligible(context.Background(), map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if n == panelDom {
+			t.Error("the pause job paused the panel row")
+		}
+	}
+	if g.domain(panelDom).AcmePaused {
+		t.Error("the panel row is paused")
+	}
+	if !g.domain("other.example.com").AcmePaused {
+		t.Error("the pause job did not pause the failing app name (the test is not exercising the job)")
+	}
 }

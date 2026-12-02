@@ -9073,14 +9073,14 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Dismiss the re-secure checklist without doing it. Audited.",
+        "summary": "Dismiss the re-secure checklist without doing it. Audited; needs fresh two-factor confirmation.",
         "tags": [
           "auth"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
-        "x-sd-sensitive": false,
+        "x-sd-sensitive": true,
         "x-sd-session-only": true
       }
     },

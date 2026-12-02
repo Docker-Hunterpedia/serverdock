@@ -300,13 +300,14 @@ func TestIdleCPUWithTenFailingNames(t *testing.T) {
 			r.addDomain(n)
 		}
 		p, dbg := r.procServer()
+		defer p.Stop() // one server at a time: the earlier ones must not run on during the next measurement
 		pid := p.Cmd.Process.Pid
 		r.waitPanel()
 		for _, n := range good {
 			r.waitCert(n)
 		}
 		if failing > 0 {
-			r.waitFor("every failing name to be tried", 60*time.Second, func() bool {
+			r.waitFor("every failing name to be tried", 3*time.Minute, func() bool {
 				for i := 0; i < failing; i++ {
 					if r.p.FailedValidations(fmt.Sprintf("fail%02d.example.com", i)) < 2 {
 						return false
@@ -317,9 +318,12 @@ func TestIdleCPUWithTenFailingNames(t *testing.T) {
 		}
 		time.Sleep(10 * time.Second) // let the burst end
 		c0, t0 := procCPU(pid), time.Now()
+		// 30 s by default and never more than 45 s: certmagic's first retry of a failing name
+		// comes a minute after its first failure, and the pause that follows is a load. Both
+		// are real costs but not the idle cost of the lock refresher this test is about.
 		window := 30 * time.Second
 		if v, err := strconv.Atoi(os.Getenv("SD_PEBBLE_CPU_WINDOW_S")); err == nil && v > 0 {
-			window = time.Duration(v) * time.Second
+			window = min(time.Duration(v)*time.Second, 45*time.Second)
 		}
 		time.Sleep(window)
 		c1, t1 := procCPU(pid), time.Now()
@@ -439,8 +443,11 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 			worst = d
 		}
 	}
-	t.Logf("LAG names=%d worst_last_validation_after_load=%s extrapolated_to_200=%s (W - 60 min = 10m0s)", n, worst.Round(time.Second), (worst * 200 / n).Round(time.Second))
-	if worst*200/n > 10*time.Minute {
+	// Linear scaling from 50 to 200 names is about 12 % low (a fixed start-up share), so the
+	// figure for the cap is the linear one plus 12 %, and it is an extrapolation, not a run.
+	at200 := worst * 200 / n * 112 / 100
+	t.Logf("LAG names=%d worst_last_validation_after_load=%s extrapolated_to_200=%s (linear plus 12 %%, NOT measured; W - 60 min = 10m0s)", n, worst.Round(time.Second), at200.Round(time.Second))
+	if at200 > 10*time.Minute {
 		t.Errorf("the extrapolated lag at 200 names exceeds W - 60 min: W must grow to 60 + lag + 5 min")
 	}
 }

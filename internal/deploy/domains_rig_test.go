@@ -405,6 +405,7 @@ func (g *domRig) setStatus(name string, st agentops.HostCertStatus) {
 	g.stMu.Lock()
 	g.status[name] = st
 	g.stMu.Unlock()
+	g.routes.dom.invalidatePanel() // the panel verdict is cached for a few seconds
 }
 
 // selfSigned makes a PEM chain and key for name, valid for the rig's now.

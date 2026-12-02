@@ -3,6 +3,7 @@ package testpebble
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -25,7 +26,7 @@ func TestPebbleSuiteIsListedInCI(t *testing.T) {
 	}
 	for _, name := range []string{
 		"TestPebbleImageIssuesOneCertificate", "TestBackToBackLoadsWithTwoFailingNamesStayWithinBudget", "TestNoEmailWithExistingDefaultAccount",
-		"TestRestartHealsContactDefault", "TestPebbleIssuesOverHTTP01", "TestPebbleIssuesOverTLSALPN01", "TestIssuanceFailureLeavesAppsAndPanelServing",
+		"TestRestartHealsContactDefault", "TestContactDefaultFromPebbleIsClassified", "TestEmptyUsersDefaultFolderIsRemovedAtStart", "TestFailingPanelDomainStaysWithinTheBudgetAcrossRestarts", "TestPebbleIssuesOverHTTP01", "TestPebbleIssuesOverTLSALPN01", "TestIssuanceFailureLeavesAppsAndPanelServing",
 		"TestDeployDuringIssuanceCausesNoLoad", "TestDeployWhilePauseRecordedCausesNoLoad", "TestAddDomainUnderLoadIsOneLoad",
 		"TestFailingNameAuthorizationsStayUnderTheLimitAcrossReloadsAndBoot", "TestCertificateSurvivesRestartWithoutReissue",
 		"TestRemovedAndReaddedDomainReusesTheStoredCert", "TestTestToProductionServesTheProductionCert", "TestBootWithAFailingDomainServesTheRest",
@@ -39,12 +40,29 @@ func TestPebbleSuiteIsListedInCI(t *testing.T) {
 			t.Errorf("the pebble CI job does not run %s", name)
 		}
 	}
-	for _, v := range []string{"PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:", "CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:"} {
-		if !strings.Contains(job, v) {
-			t.Errorf("the pebble job does not pin %q by digest", v)
+	// Both images are named by a full digest and by nothing else: "@sha256:" and 64 hex
+	// characters, and no ":tag" on them anywhere in the job.
+	for _, env := range []string{"PEBBLE_IMAGE", "CHALLTESTSRV_IMAGE"} {
+		m := regexp.MustCompile(`(?m)^\s+` + env + `: (\S+)$`).FindStringSubmatch(job)
+		if m == nil {
+			t.Errorf("the pebble job does not set %s", env)
+			continue
 		}
+		if !digestRef.MatchString(m[1]) {
+			t.Errorf("%s = %q is not a digest reference", env, m[1])
+		}
+	}
+	for _, line := range strings.Split(job, "\n") {
+		if strings.Contains(line, "ghcr.io/letsencrypt/pebble") && !digestRef.MatchString(strings.TrimSpace(line[strings.Index(line, "ghcr.io"):])) && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			t.Errorf("an image reference that is not a digest: %q", strings.TrimSpace(line))
+		}
+	}
+	if strings.Contains(job, "SD_PEBBLE_REQUIRED") == false {
+		t.Error("the pebble job does not set SD_PEBBLE_REQUIRED (a skipped test would pass the job)")
 	}
 	if strings.Contains(job, "pebble:latest") || strings.Contains(job, "pebble:2") {
 		t.Error("a floating Pebble tag in the job")
 	}
 }
+
+var digestRef = regexp.MustCompile(`^ghcr\.io/letsencrypt/pebble(-challtestsrv)?@sha256:[0-9a-f]{64}$`)

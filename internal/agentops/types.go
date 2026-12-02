@@ -324,6 +324,9 @@ type DomainSpec struct {
 type PanelSpec struct {
 	Domain string `json:"domain,omitempty"`
 	KeepIP bool   `json:"keep_ip,omitempty"`
+	// Paused leaves the panel domain out of automation (the restart budget, D10a); it
+	// stays a panel host.
+	Paused bool `json:"paused,omitempty"`
 	// FailedAt (RFC 3339) is when the control plane last recorded a cert_failed of kind
 	// unauthorized, dns or connection for the panel domain. It only seeds the redirect's
 	// failure rule (a table value, never part of the config hash).

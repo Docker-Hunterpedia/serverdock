@@ -246,8 +246,8 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, DismissOut]{
-		Name: "auth.totp_reenrol_dismiss", Summary: "Dismiss the re-secure checklist without doing it. Audited.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Name: "auth.totp_reenrol_dismiss", Summary: "Dismiss the re-secure checklist without doing it. Audited; needs fresh two-factor confirmation.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(actions.None) string { return "checklist" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DismissOut, error) {
 			ok, err := d.Routes.DismissChecklist(ctx)

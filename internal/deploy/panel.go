@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
 
@@ -60,9 +59,66 @@ type PanelEval struct {
 	TrustedForRedirects bool
 }
 
-// failureCode: the CA errors that mean the name no longer validates here (D14).
-func failureCode(code string) bool {
-	return code == domains.CodeUnauthorized || code == domains.CodeDNS || code == domains.CodeConnection
+// NotBeforeSlack is the back-dating Let's Encrypt applies to a certificate's NotBefore.
+const NotBeforeSlack = time.Hour
+
+// panelCacheTTL is how long the agent's answer about the panel certificate is reused.
+const panelCacheTTL = 5 * time.Second
+
+// panelCache is the last verdict of the agent about the panel domain's certificate.
+type panelCache struct {
+	have      bool // a verdict exists (any age): the fallback when the agent cannot be asked
+	name      string
+	at        time.Time
+	fresh     bool // false after a load or a certificate event
+	present   bool
+	trusted   bool
+	notBefore time.Time
+}
+
+// invalidatePanel makes the next evaluation ask the agent again. The last verdict is kept
+// as the fallback.
+func (d *domainRoutes) invalidatePanel() {
+	d.pmu.Lock()
+	d.pcache.fresh = false
+	d.pmu.Unlock()
+}
+
+// panelAgentStatus answers from the cache for a few seconds, asks the agent otherwise,
+// and when the agent cannot be asked keeps the last known verdict for this name instead of
+// treating the domain as untrusted (a hiccup of the local agent must not reopen the IP
+// sign-in or drop the redirect). With no verdict yet it says "not known" (the domain is
+// then not trusted for redirects).
+func (d *domainRoutes) panelAgentStatus(ctx context.Context, name string) (panelCache, bool) {
+	now := d.cfg.Now()
+	d.pmu.Lock()
+	c := d.pcache
+	d.pmu.Unlock()
+	if c.have && c.name == name && c.fresh && now.Sub(c.at) < panelCacheTTL {
+		return c, true
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	sts, err := d.cfg.Status(cctx, []string{name})
+	cancel()
+	if err == nil {
+		for _, st := range sts {
+			if st.Host != name {
+				continue
+			}
+			n := panelCache{have: true, name: name, at: now, fresh: true, present: st.Present, trusted: st.Trusted}
+			if t, perr := time.Parse(time.RFC3339, st.NotBefore); perr == nil {
+				n.notBefore = t
+			}
+			d.pmu.Lock()
+			d.pcache = n
+			d.pmu.Unlock()
+			return n, true
+		}
+	}
+	if c.have && c.name == name {
+		return c, true
+	}
+	return panelCache{}, false
 }
 
 // PanelDomain is the panel domain of the last successfully loaded configuration
@@ -122,28 +178,23 @@ func (r *Routes) EvalPanel(ctx context.Context) PanelEval {
 	if e.Committed == "" || e.Committed != row.Name || d.cfg.Status == nil {
 		return e
 	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	sts, err := d.cfg.Status(cctx, []string{row.Name})
-	cancel()
-	if err != nil {
+	pc, ok := d.panelAgentStatus(ctx, row.Name)
+	if !ok {
 		return e
 	}
-	for _, st := range sts {
-		if st.Host != row.Name {
-			continue
-		}
-		e.Known, e.Present, e.Trusted = true, st.Present, st.Trusted
-		if t, perr := time.Parse(time.RFC3339, st.NotBefore); perr == nil {
-			e.NotBefore = t
-		}
-	}
+	e.Known, e.Present, e.Trusted, e.NotBefore = true, pc.present, pc.trusted, pc.notBefore
 	if e.Trusted {
 		r.raiseChecklist(ctx)
+		// The basis is the later of the last cert_obtained and the served certificate's
+		// NotBefore plus the hour Let's Encrypt back-dates it by (no failure of the series
+		// before the issuance can count). The failure is the one kept apart from the row's
+		// last error, so a later rate limit cannot erase it.
 		basis := row.ObtainedAt()
-		if e.NotBefore.After(basis) {
-			basis = e.NotBefore
+		if nb := e.NotBefore.Add(NotBeforeSlack); nb.After(basis) {
+			basis = nb
 		}
-		e.Failure = failureCode(row.CertErrorCode) && row.ErrAt().After(basis)
+		failedAt, ferr := d.cfg.Store.PanelRedirectFailedAt(ctx)
+		e.Failure = ferr == nil && failedAt.After(basis)
 	}
 	e.TrustedForRedirects = e.Trusted && !e.KeepIP && !e.Failure
 	return e
@@ -192,6 +243,27 @@ func (r *Routes) setChecklist(ctx context.Context, from, to string) (bool, error
 	return changed, err
 }
 
+// metaPendingHost is the Host the pending TOTP enrolment was begun on.
+const metaPendingHost = "totp_pending_host"
+
+// ReenrollBegun records the Host of a new pending enrolment (auth.totp_reenroll_begin).
+// A later begin replaces it, so the enrolment that is confirmed is the one that counts.
+func (r *Routes) ReenrollBegun(ctx context.Context, host string) {
+	if r.dom == nil {
+		return
+	}
+	if err := r.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if host == "" {
+			_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, metaPendingHost)
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaPendingHost, host)
+		return err
+	}); err != nil {
+		r.log.Warn("the Host of the pending enrolment could not be recorded", "err", err.Error())
+	}
+}
+
 // ReenrolledOn is called after auth.totp_reenroll_confirm succeeded, with the request's
 // normalised Host. The checklist clears only when that Host is the panel domain and its
 // certificate is trusted now (D14): setting the authenticator up again on the IP
@@ -200,8 +272,16 @@ func (r *Routes) ReenrolledOn(ctx context.Context, host string) {
 	if r.dom == nil || host == "" {
 		return
 	}
+	// The enrolment must have been begun on the same Host: a QR code scanned over the
+	// watched connection and only confirmed at the domain proves nothing.
+	var began sql.NullString
+	_ = r.db.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaPendingHost).Scan(&began)
+	_ = r.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, metaPendingHost)
+		return err
+	})
 	e := r.EvalPanel(ctx)
-	if e.Committed == "" || host != e.Committed || !e.Trusted {
+	if e.Committed == "" || host != e.Committed || began.String != e.Committed || !e.Trusted {
 		return
 	}
 	if _, err := r.setChecklist(ctx, ChecklistPending, ChecklistDone); err != nil {

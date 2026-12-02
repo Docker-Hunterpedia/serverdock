@@ -32,6 +32,9 @@ type ActionDeps struct {
 	// the normalised Host of the request ("" when unknown). The panel domain's re-secure
 	// checklist uses it (plan 0006 D14). It never fails the action.
 	OnReenrolled func(ctx context.Context, host string)
+	// OnReenrollBegun, if set, is called after auth.totp_reenroll_begin succeeded, with the
+	// request's normalised Host: the enrolment started there is the one the checklist counts.
+	OnReenrollBegun func(ctx context.Context, host string)
 }
 
 // Errors of the auth actions.
@@ -292,6 +295,9 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			}
 			name, _ := s.Username(ctx, uid)
 			res, err := s.ReenrollBegin(ctx, uid, name)
+			if err == nil && d.OnReenrollBegun != nil {
+				d.OnReenrollBegun(ctx, c.Actor.Host())
+			}
 			return ReenrollBeginOut{EnrollmentID: res.EnrollmentID, Secret: res.Secret, OtpauthURI: res.URI}, err
 		},
 	})

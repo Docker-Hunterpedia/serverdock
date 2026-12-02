@@ -21,6 +21,7 @@ import (
 	"github.com/caddyserver/certmagic"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/testpebble"
 )
 
 // Plan 0006 step 11, the agent half of the Pebble suite: real Caddy, real certmagic and a
@@ -53,7 +54,7 @@ func (p *pebble) closedPort(t *testing.T) int { t.Helper(); return freePort(t) }
 func TestPebbleImageIssuesOneCertificate(t *testing.T) {
 	img, chal := pebbleImages()
 	if img == "" {
-		t.Skip("PEBBLE_IMAGE and CHALLTESTSRV_IMAGE are not set (the pebble CI job sets them to the digest-pinned images)")
+		testpebble.SkipOrFail(t, "PEBBLE_IMAGE and CHALLTESTSRV_IMAGE are not set (the pebble CI job sets them to the digest-pinned images)")
 	}
 	if !strings.Contains(img, "@sha256:") || !strings.Contains(chal, "@sha256:") {
 		t.Fatalf("the images must be pinned by digest, got %q and %q", img, chal)
@@ -364,20 +365,22 @@ func TestNoEmailWithExistingDefaultAccount(t *testing.T) {
 
 // A contact the CA refuses (the E4 shape: mailto:default) fails every order with
 // invalidContact, and the classifier of the control plane recognises the real Pebble text
-// as acme_contact_default. A restart with a contact e-mail heals it. (Finding of step 11: a
+// as acme_contact_default, and a contact e-mail set by the admin takes precedence over the
+// poisoned default. (The heal across a real restart, on the same data directory, is
+// cmd/serverdock TestRestartHealsContactDefault.) (Finding of step 11: a
 // restart with NO e-mail does not, when the failed attempt left a users/default folder
 // with no registration behind: certmagic reads that folder's name as the contact again.
 // The copy therefore says "set a contact email" first.)
-func TestRestartHealsContactDefault(t *testing.T) {
+func TestContactDefaultFromPebbleIsClassified(t *testing.T) {
 	needPebble(t)
 	// certmagic remembers the first contact it used for the life of the PROCESS (that is
 	// the E4 hazard itself), so this test runs in a process of its own: the other tests of
 	// this package would otherwise register their accounts as mailto:default.
 	if os.Getenv("SD_CONTACT_CHILD") == "" {
-		cmd := exec.Command(os.Args[0], "-test.run", "^TestRestartHealsContactDefault$", "-test.v", "-test.timeout", "5m")
+		cmd := exec.Command(os.Args[0], "-test.run", "^TestContactDefaultFromPebbleIsClassified$", "-test.v", "-test.timeout", "5m")
 		cmd.Env = append(os.Environ(), "SD_CONTACT_CHILD=1")
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "--- PASS: TestRestartHealsContactDefault") {
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestContactDefaultFromPebbleIsClassified") {
 			t.Fatalf("the child run failed: %v\n%s", err, tail(string(out), 4000))
 		}
 		return
@@ -440,7 +443,7 @@ func TestRestartHealsContactDefault(t *testing.T) {
 // A name with only an AAAA record (::1) is validated and issued over IPv6 alone.
 func TestIssuanceOverIPv6Only(t *testing.T) {
 	if ln, err := net.Listen("tcp6", "[::1]:0"); err != nil {
-		t.Skip("this host has no ::1")
+		testpebble.SkipOrFail(t, "this host has no ::1")
 	} else {
 		ln.Close()
 	}
@@ -525,10 +528,11 @@ func TestKeepIPFlagKeepsTheIPPanel(t *testing.T) {
 // A certificate that runs out stops being trusted: the redirect stops by itself and the
 // IP address answers the panel again (nothing is timed by ServerDock).
 func TestIPPanelAnswersAgainWhenTheDomainCertExpires(t *testing.T) {
-	s, _, name := panelDomainSite(t, pebbleOpts{validity: 12})
-	_ = name
-	if resp, _ := s.tlsDo(t, "localhost", "203.0.113.9", "/", nil); resp.StatusCode != 308 && !trusted(name) {
-		t.Skip("the 12 s certificate had already expired by the first check")
+	s, _, name := panelDomainSite(t, pebbleOpts{validity: 25})
+	// While the certificate is valid and trusted the IP address redirects to the domain.
+	want := "https://" + name + ":" + portOfAddr(s.tlsAddr) + "/"
+	if resp, _ := s.tlsDo(t, "localhost", "203.0.113.9", "/", nil); resp.StatusCode != 308 || resp.Header.Get("Location") != want {
+		t.Fatalf("before the expiry: %d %q (a 25 s certificate that was already gone is a slow machine, not a pass)", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	waitUntil(t, 60*time.Second, "the IP address to answer the panel again", func() bool {
 		resp, body := s.tlsDo(t, "localhost", "203.0.113.9", "/", nil)
@@ -632,4 +636,39 @@ func tail(s string, n int) string {
 		return s[len(s)-n:]
 	}
 	return s
+}
+
+// An empty acme/<ca>/users/default folder (what a registration that did not finish leaves)
+// is removed at start when no contact e-mail is set, so certmagic does not read its name as
+// the contact "default": a new name then issues. The same start leaves a non-empty account
+// folder alone.
+func TestEmptyUsersDefaultFolderIsRemovedAtStart(t *testing.T) {
+	s, p := pebbleSite(t, pebbleOpts{}, TLSPart{})
+	first, second := "one.example.com", "two.example.com"
+	s.apply(t, Desired{TLS: pebblePart(p, goodApp(s, first)...)})
+	waitUntil(t, pebbleWait, "the first certificate (it creates the account)", func() bool { return isManaged(s, first) })
+	if err := s.ap.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	dirs, _ := filepath.Glob(filepath.Join(s.cfg.DataDir, "caddy", "acme", "*", "users", "default"))
+	if len(dirs) != 1 {
+		t.Fatalf("account folders: %v", dirs)
+	}
+	// What the failed registration left: the folder, and nothing in it.
+	ents, _ := os.ReadDir(dirs[0])
+	for _, e := range ents {
+		if err := os.Remove(filepath.Join(dirs[0], e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.cfg.TLS = pebblePart(p, goodApp(s, first, second)...)
+	s.ap = NewApplier(s.cfg)
+	if err := s.ap.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.ap.Stop() })
+	waitUntil(t, pebbleWait, "a certificate for the new name after the heal", func() bool { return isManaged(s, second) })
+	if n := p.count("invalidContact"); n != 0 {
+		t.Errorf("%d invalid contacts: the empty folder was read as the contact", n)
+	}
 }

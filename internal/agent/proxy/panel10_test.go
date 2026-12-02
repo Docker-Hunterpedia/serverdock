@@ -4,6 +4,8 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,17 +100,17 @@ func TestRedirectFailureRuleUsesNotBefore(t *testing.T) {
 	redirected := func() bool {
 		return get80(t, "203.0.113.5", "GET", "/").Header().Get("Location") == "https://"+panelName+"/"
 	}
-	// The certificate became valid an hour ago. No cert_obtained was ever seen.
+	// The certificate was back-dated by an hour, so it was issued now. No cert_obtained was seen.
 	trustedPanel(t, false, time.Now().Add(-3*time.Hour))
 	if !redirected() {
 		t.Error("a failure older than the certificate's NotBefore stopped the redirect")
 	}
-	trustedPanel(t, false, time.Now().Add(-10*time.Minute))
+	trustedPanel(t, false, time.Now().Add(time.Minute)) // after the issuance (NotBefore + 1 h)
 	if redirected() {
 		t.Error("a failure newer than the certificate's NotBefore did not stop the redirect")
 	}
 	// A cert_obtained newer than the failure restores it.
-	panelObtained.Store(time.Now().UnixNano())
+	panelObtained.Store(time.Now().Add(2 * time.Minute).UnixNano())
 	if !redirected() {
 		t.Error("a newer cert_obtained did not restore the redirect")
 	}
@@ -171,5 +173,110 @@ func TestTrustedNotBeforeIsTheNewestTrustedCertificate(t *testing.T) {
 	}
 	if _, ok := trustedNotBefore("none.example.com"); ok {
 		t.Error("trusted without a certificate")
+	}
+}
+
+// A failure of the series that ended in the certificate (the hour before it was issued)
+// never keeps the redirect off, although it is newer than the back-dated NotBefore.
+func TestBackDatedCertificateDoesNotKeepTheRedirectOff(t *testing.T) {
+	trustedPanel(t, false, time.Now().Add(-30*time.Minute))
+	if get80(t, "203.0.113.5", "GET", "/").Header().Get("Location") != "https://"+panelName+"/" {
+		t.Error("a failure from before the issuance kept the redirect off")
+	}
+	trustedPanel(t, false, time.Now().Add(time.Minute))
+	if get80(t, "203.0.113.5", "GET", "/").Header().Get("Location") == "https://"+panelName+"/" {
+		t.Error("a failure after the issuance did not stop the redirect")
+	}
+}
+
+// What this process saw for one panel domain is forgotten when the domain changes, in
+// either direction (set, change, clear and set again).
+func TestPanelDomainChangeForgetsTheTimesItSaw(t *testing.T) {
+	p := newTestPKI(t)
+	withCerts(t, map[string][]certmagic_Certificate{panelName: {p.cert(t, panelName, time.Hour)}, "other.example.com": {p.cert(t, "other.example.com", time.Hour)}})
+	withRoots(t, func() (*x509_CertPool, error) { return p.pool, nil })
+	t.Cleanup(func() { hosts.Store(nil); panelObtained.Store(0); panelFailed.Store(0) })
+	ap := NewApplier(Config{})
+	swap := func(domain string) {
+		ap.committed = TLSPart{PanelDomain: domain}
+		ap.swapHosts(Desired{TLS: TLSPart{PanelDomain: domain}})
+	}
+	swap(panelName)
+	noteRedirectEvent(CertEvent{Kind: EventFailed, Identifier: panelName, ProblemType: "urn:ietf:params:acme:error:connection", At: time.Now().Add(time.Minute)})
+	if panelFailed.Load() == 0 {
+		t.Fatal("the failure was not noted")
+	}
+	swap("other.example.com") // a different domain: the old failure is not its failure
+	if panelFailed.Load() != 0 || panelObtained.Load() != 0 {
+		t.Error("the times of the old panel domain survived a change")
+	}
+	panelObtained.Store(time.Now().Add(time.Hour).UnixNano())
+	swap(panelName) // and back
+	if panelFailed.Load() != 0 || panelObtained.Load() != 0 {
+		t.Error("the times of the other panel domain survived the change back")
+	}
+	// Clearing the domain and setting it again also starts clean.
+	panelFailed.Store(5)
+	swap("")
+	swap(panelName)
+	if panelFailed.Load() != 0 {
+		t.Error("a clear and a set kept the old times")
+	}
+	// The same domain keeps them (a deploy swap is not a change).
+	panelFailed.Store(7)
+	swap(panelName)
+	if panelFailed.Load() != 7 {
+		t.Error("a swap for the same domain dropped the times")
+	}
+}
+
+func TestPanelPausedLeavesTheNameOutOfAutomationOnly(t *testing.T) {
+	part := TLSPart{PanelDomain: panelName, Domains: []Domain{{Host: "app.example.com"}}}
+	prod, _, left := part.automated(nil)
+	if len(prod) != 2 || len(left) != 0 {
+		t.Fatalf("%v %v", prod, left)
+	}
+	part.PanelPaused = true
+	prod, _, left = part.automated(nil)
+	if len(prod) != 1 || prod[0] != "app.example.com" || len(left) != 0 {
+		t.Errorf("a paused panel name is still automated: %v %v", prod, left)
+	}
+	if part.Hash() == (TLSPart{PanelDomain: panelName, Domains: part.Domains}).Hash() {
+		t.Error("the pause is not in the config hash")
+	}
+	if m := mergePaused(TLSPart{PanelDomain: panelName}, map[string]bool{panelName: true}); !m.PanelPaused {
+		t.Error("a fallback or restore load would lose this apply's panel pause")
+	}
+	if !pausedSet(part)[panelName] {
+		t.Error("pausedSet does not know the panel pause")
+	}
+}
+
+func TestEmptyDefaultAccountFolderIsRemovedAtStartOnly(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "caddy", "acme", "ca-one", "users", "default")
+	full := filepath.Join(dir, "caddy", "acme", "ca-two", "users", "default")
+	other := filepath.Join(dir, "caddy", "acme", "ca-one", "users", "someone@mailer.dev")
+	for _, d := range []string{empty, full, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(full, "default.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := healEmptyDefaultAccounts(dir); n != 1 {
+		t.Errorf("removed %d folders, want 1", n)
+	}
+	if _, err := os.Stat(empty); !os.IsNotExist(err) {
+		t.Error("the empty folder is still there")
+	}
+	for _, d := range []string{full, other} {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("%s was removed", d)
+		}
+	}
+	if healEmptyDefaultAccounts("") != 0 {
+		t.Error("an empty data directory removed something")
 	}
 }

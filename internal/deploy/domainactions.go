@@ -1024,6 +1024,7 @@ func (d *svcDeps) recordEvent(ctx context.Context, in CertEventIn) (CertEventOut
 		}
 	}
 	out, err := d.DomainStore.RecordCertEvent(ctx, ev)
+	d.Routes.dom.invalidatePanel() // a certificate event can change the panel domain's verdict
 	if err != nil {
 		return CertEventOut{}, err
 	}
