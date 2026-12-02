@@ -502,7 +502,7 @@ Recorded at the end of M3b (2026-12-02; plan 0005 step 15). Evidence is the test
 **Still open, with an owner:**
 - **The maintainer's manual screen-reader pass for the steps 13 and 14 screens: PENDING** (plan 0005 test plan; the M3a checklist is in `docs/accessibility/`).
 - **The manual 1 GB VPS check (plan 0005 test plan) is informational and was not run** (no 1 GB host here).
-- The final CI run on PR #15, and the maintainer's confirmation of this AI-written draft.
+- The maintainer's confirmation of this AI-written draft (the final CI run on PR #15 is green at `f369736`).
 - Carried: G11, G13 (live logs and MCP), G14, G15 and open items #3 and #7: unchanged.
 
 ## Debug access
