@@ -185,6 +185,19 @@ func TestRemovingAVolumeEntryKeepsTheDataAndTheRow(t *testing.T) {
 	if got := g.get("shop/api"); len(got.Volumes) != 1 || got.Volumes[0].Name != "logs" {
 		t.Errorf("the list after the removal: %+v", got.Volumes)
 	}
+	// services.get lists the detached volume (the delete dialog and the Storage table read it); a reattached one leaves the list.
+	if got := g.get("shop/api"); len(got.DetachedVolumes) != 1 || got.DetachedVolumes[0].Name != "data" || got.DetachedVolumes[0].Target != "/data" {
+		t.Errorf("detached volumes: %+v", got.DetachedVolumes)
+	}
+	if _, err := g.set("shop/api", vol("data", "/data", false), vol("logs", "/logs", false)); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.get("shop/api"); len(got.DetachedVolumes) != 0 {
+		t.Errorf("a reattached volume is still listed as detached: %+v", got.DetachedVolumes)
+	}
+	if _, err := g.set("shop/api", vol("logs", "/logs", false)); err != nil {
+		t.Fatal(err)
+	}
 	// An empty list detaches the rest; nothing is deleted.
 	if _, err := g.set("shop/api"); err != nil {
 		t.Fatal(err)

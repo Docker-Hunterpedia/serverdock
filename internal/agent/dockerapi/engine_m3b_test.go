@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -838,20 +839,33 @@ func TestInfoParsesVersionsLeniently(t *testing.T) {
 	if e.count() != 2 {
 		t.Errorf("%d requests", e.count())
 	}
-	// Garbage numbers and an unknown version string are tolerated, with no claim.
+	// An unknown version string is tolerated, with no claim; a reply with no memory or no
+	// CPUs (garbage, a zero, a negative number) is a failed read, never a host of size 0.
 	c2, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/version" {
 			io.WriteString(w, `{"Version":"custom-build","ApiVersion":""}`)
 			return
 		}
-		io.WriteString(w, `{"MemTotal":-5,"NCPU":-1}`)
+		io.WriteString(w, `{"MemTotal":1073741824,"NCPU":2}`)
 	})
 	f2, err := c2.Facts(ctx)
-	if err != nil || f2.MemTotal != 0 || f2.NCPU != 0 {
+	if err != nil {
 		t.Fatalf("%+v %v", f2, err)
 	}
 	if pre, known := Pre28(f2.Version); pre || known {
 		t.Errorf("an unknown version made a claim: pre=%v known=%v", pre, known)
+	}
+	for _, info := range []string{`{"MemTotal":-5,"NCPU":-1}`, `{"MemTotal":0,"NCPU":2}`, `{"MemTotal":1073741824,"NCPU":0}`, `{}`} {
+		cz, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/version" {
+				io.WriteString(w, `{"Version":"29.9.3","ApiVersion":"1.54"}`)
+				return
+			}
+			io.WriteString(w, info)
+		})
+		if _, err := cz.Facts(ctx); err == nil {
+			t.Errorf("Facts accepted /info %s", info)
+		}
 	}
 	// An error from either call fails Facts (the caller logs it and goes on).
 	c3, _ := startEngine(t, reply(500, `{"message":"x"}`))
@@ -1132,5 +1146,86 @@ func TestFailedInspectAfterCreateDoesNotRemoveTheNetwork(t *testing.T) {
 				t.Errorf("%s: a failed inspect removed the network", name)
 			}
 		}
+	}
+}
+
+// Plan 0005 step 10 reports an out-of-memory kill from the events the watcher
+// already reads: the `oom` action must stay in the filter, and the filter must not
+// grow (every extra action is traffic the idle watcher would carry). This pins the
+// whole filter, not just the actions.
+func TestEventsFilterUnchanged(t *testing.T) {
+	c, e := startEngine(t, reply(200, ``))
+	if err := c.Events(context.Background(), []string{"serverdock.instance=abc"}, func(Event) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	q, err := url.ParseQuery(e.last().Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"event":["start","stop","die","oom","destroy","restart","kill"],"label":["serverdock.instance=abc"],"type":["container"]}`
+	if got := q.Get("filters"); got != want {
+		t.Fatalf("the events filter changed:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Info, DataRoot and Facts share two readers: each endpoint is asked once, and a
+// call asks only for what it needs (a create's bind check reads /info alone; the
+// startup log reads /version alone).
+func TestInfoDataRootAndFactsReadOnlyWhatTheyNeed(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	var paths []string
+	c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/version":
+			io.WriteString(w, `{"Version":"29.9.3","ApiVersion":"1.54"}`)
+		case "/info":
+			io.WriteString(w, `{"MemTotal":2147483648,"NCPU":4,"DockerRootDir":"/var/lib/docker"}`)
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	take := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		s := strings.Join(paths, ",")
+		paths = nil
+		return s
+	}
+	take() // negotiation
+	if v, _, err := c.Info(ctx); err != nil || v != "29.9.3" || take() != "/version" {
+		t.Errorf("Info: %q %v", v, err)
+	}
+	if d, err := c.DataRoot(ctx); err != nil || d != "/var/lib/docker" || take() != "/info" {
+		t.Errorf("DataRoot: %q %v", d, err)
+	}
+	f, err := c.Facts(ctx)
+	if err != nil || f.Version != "29.9.3" || f.DaemonAPIVersion != "1.54" || f.MemTotal != 2<<30 || f.NCPU != 4 || f.DockerRootDir != "/var/lib/docker" || take() != "/version,/info" {
+		t.Errorf("Facts: %+v %v", f, err)
+	}
+}
+
+// DataRoot is the path the daemon sent, byte for byte: cleaning (for display) removes
+// characters, so a cleaned path can name another directory, and the bind rules judge
+// this one. HostFacts carries the cleaned text.
+func TestDataRootIsTheRawPath(t *testing.T) {
+	const rawJSON = `"/var/lib/dock\u200ber\u0007x"` // a zero-width space and a bell inside the name
+	c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/version" {
+			io.WriteString(w, `{"Version":"29.9.3","ApiVersion":"1.54"}`)
+			return
+		}
+		io.WriteString(w, `{"MemTotal":1073741824,"NCPU":2,"DockerRootDir":`+rawJSON+`}`)
+	})
+	got, err := c.DataRoot(context.Background())
+	if err != nil || got != "/var/lib/dock\u200ber\x07x" {
+		t.Fatalf("DataRoot %q %v", got, err)
+	}
+	f, err := c.Facts(context.Background())
+	if err != nil || f.DockerRootDir != "/var/lib/dockerx" {
+		t.Fatalf("Facts %q %v", f.DockerRootDir, err)
 	}
 }

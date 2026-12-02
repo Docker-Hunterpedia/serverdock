@@ -94,7 +94,7 @@ func TestRouteMatrixSubsetThroughRealCaddy(t *testing.T) {
 		}
 	})
 
-	t.Run("the SPA fallback carries the CSP and no-cache", func(t *testing.T) {
+	t.Run("the SPA fallback carries the CSP and no-store", func(t *testing.T) {
 		resp, err := c.Get(base + "/settings/security")
 		if err != nil {
 			t.Fatal(err)
@@ -104,7 +104,7 @@ func TestRouteMatrixSubsetThroughRealCaddy(t *testing.T) {
 		if resp.StatusCode != 200 || !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "unsafe-inline") {
 			t.Errorf("%d CSP %q", resp.StatusCode, csp)
 		}
-		if resp.Header.Get("Cache-Control") != "no-cache" {
+		if resp.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("Cache-Control %q", resp.Header.Get("Cache-Control"))
 		}
 	})

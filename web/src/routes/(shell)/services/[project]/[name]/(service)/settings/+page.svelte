@@ -6,17 +6,23 @@
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
+	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
+	import StorageForm from '../../../../../../../lib/StorageForm.svelte';
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
+		getDocker,
 		getService,
+		stopFirstReason,
 		SEC6_DOCS_URL,
 		appAddress,
 		intField,
 		mutationMessage,
 		panelHost,
 		sharesPanelDraft,
+		type DeleteOutput,
+		type DockerInfo,
 		type ServiceChange,
 		type UpdateInput
 	} from '../../../../../../../lib/services';
@@ -31,7 +37,13 @@
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
 	let stepUpFor = '';
+	// The host's totals (memory, CPUs) for the Resources form: a convenience; without them the form still works and the server checks.
+	let docker: DockerInfo | undefined = $state();
 	onMount(() => {
+		void getDocker().then(
+			(d) => (docker = d),
+			() => undefined
+		);
 		setStepUpHandler(() => stepUp!.ask(stepUpFor));
 		// "Open Settings to try again" lands on the port section.
 		if (location.hash === '#port') document.getElementById('h-port')?.focus();
@@ -45,6 +57,22 @@
 	let timeoutS = $state(String(first.health.timeout_s));
 	let passes = $state(String(first.health.passes));
 	let strategy = $state(first.strategy);
+	// A writable mount forces stop-first (the server decides: effective_strategy). The saved setting is not touched: removing the mount brings blue-green back.
+	const forced = $derived((current.volumes ?? []).some((m) => !m.read_only) && (current.effective_strategy ?? 'stop_first') === 'stop_first');
+	const shownStrategy = $derived(forced ? 'stop_first' : strategy);
+	/** A click or arrow key that checks the forced Blue-green radio is undone at once: Stop-first stays checked. */
+	function pickStrategy(v: 'blue_green' | 'stop_first') {
+		if (forced && v === 'blue_green') {
+			const sf = document.getElementById('st-radio-sf') as HTMLInputElement | null;
+			const bg = document.getElementById('st-radio-bg') as HTMLInputElement | null;
+			if (sf) sf.checked = true;
+			if (bg) bg.checked = false;
+			// Said where it is read: the click had no effect, and why.
+			fStatus = 'Blue-green is not available: a writable mount forces stop-first.';
+			return;
+		}
+		strategy = v;
+	}
 	let drainS = $state(String(first.drain_s));
 	let graceS = $state(String(first.stop_grace_s));
 	let fErrors: Record<string, string> = $state({});
@@ -359,31 +387,55 @@
 		const ref = ctx.ref;
 		const project = ctx.project;
 		const label = deleteAgain ? 'Delete service again' : 'Delete service';
+		// Every volume the delete removes when the box is ticked: the ones the service has now and the detached ones (the server lists both).
+		const vols = (svc.volumes ?? []).filter((m) => m.kind === 'volume');
+		const detached = (svc.detached_volumes ?? []).filter((d) => !vols.some((v) => v.name === d.name));
+		const items = [...vols.map((v) => `${v.name}, at ${v.target}`), ...detached.map((d) => `${d.name} (detached: removed from the service earlier, data still on this server)`)];
+		const hasBinds = (svc.volumes ?? []).some((m) => m.kind === 'bind');
+		const n = items.length;
 		const r = await formDialog?.ask({
 			title: `Delete ${ref}?`,
 			lines: [
 				`This stops and removes the containers of ${ref}, so the app goes offline, and deletes its deploy history and logs. Anything stored inside its containers is lost. If it is the last service in project ${project}, the project goes too. This cannot be undone.`,
 				'Queued and running deploys of this service are cancelled when the delete is queued. Your next step is a fresh authenticator code.'
 			],
+			...(n > 0
+				? {
+						list: { heading: 'This service has volumes:', items, after: 'Folders on this server that are mounted into the service (bind mounts) are never deleted.' },
+						check: {
+							label: 'Also delete these volumes and their data',
+							hint: 'Unchecked: the volumes stay on this server and the result lists them as kept.',
+							warning: `The data in ${n === 1 ? 'this volume' : n === 2 ? 'both volumes' : `all ${n} volumes`} is deleted and cannot be recovered. ServerDock does not back up volumes yet.`,
+							confirmChecked: `Delete ${ref} and its volumes`,
+							titleChecked: `Delete ${ref} and its data?`
+						}
+					}
+				: hasBinds
+					? { after: ['Folders on this server that are mounted into the service (bind mounts) are never deleted.'] }
+					: {}),
 			label: `Type ${ref} to confirm`,
 			value: '',
-			confirm: label,
+			confirm: n > 0 ? `Delete ${ref}, keep volumes` : label,
 			match: ref,
-			invalid: `Type ${ref} exactly as shown, then choose ${label}.`,
-			confirmHint: `${label} works once the name above matches exactly.`
+			invalid: `Type ${ref} exactly as shown, then choose ${n > 0 ? 'the Delete button' : label}.`,
+			confirmHint: `${n > 0 ? 'The Delete button' : label} works once the name above matches exactly.`,
+			danger: true
 		});
 		if (!r?.ok || ctx.ref !== ref) {
 			dStatus = 'Cancelled. Nothing was deleted.';
 			return;
 		}
+		const deleteVolumes = n > 0 && r.checked;
 		const end = ctx.begin('');
 		if (!end) return;
 		dStatus = 'Delete request sent, waiting for the answer…';
 		stepUpFor = `to delete ${ref}`;
 		try {
 			// The exact target goes in SD-Confirm; a fresh code is asked for if the 5-minute window has passed.
-			const out = await withStepUp(() => runAction<{ cancelled?: number; flagged?: number }>('services.delete', { service: ref }, undefined, ref));
+			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true } : {}) }, undefined, ref));
 			listNotice.message = `Delete of ${ref} queued. It runs in the background and the service leaves this list when it is done${out.flagged ? ' (a running deploy was told to stop first)' : ''}${out.cancelled ? `; ${out.cancelled} queued ${out.cancelled === 1 ? 'job was' : 'jobs were'} cancelled` : ''}. If it is still listed after a few minutes, open it and use Delete again.`;
+			listNotice.job = out.job;
+			listNotice.ref = ref;
 			await goto('/services');
 		} catch (err) {
 			dStatus = '';
@@ -434,23 +486,34 @@
 				<Field id={idOf('timeoutS')} label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={fErrors.timeoutS} hint="How long the new version has to become healthy. 5 to 600." />
 				<Field id={idOf('passes')} label="Health passes" bind:value={passes} inputmode="numeric" error={fErrors.passes} hint="Consecutive passing checks needed. 1 to 10." />
 			</fieldset>
-			<fieldset>
+			<fieldset aria-describedby={forced ? 'st-why' : undefined}>
 				<legend>Strategy</legend>
 				<div class="choices">
 					<div class="choice">
-						<label><input type="radio" name="strategy" value="blue_green" aria-describedby="st-bg" bind:group={strategy} /> Blue-green</label>
+						<label class:disabled={forced}><input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => { if (forced) { e.preventDefault(); pickStrategy('blue_green'); } }} /> Blue-green</label>
 						<p id="st-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
 					</div>
 					<div class="choice">
-						<label><input type="radio" name="strategy" value="stop_first" aria-describedby="st-sf" bind:group={strategy} /> Stop-first</label>
+						<label><input type="radio" id="st-radio-sf" name="strategy" value="stop_first" aria-describedby="st-sf" checked={shownStrategy === 'stop_first'} onchange={() => pickStrategy('stop_first')} /> Stop-first</label>
 						<p id="st-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs.</p>
 					</div>
 				</div>
+				{#if forced}<p id="st-why" class="hint forced" data-testid="strategy-forced-why"><span aria-hidden="true">◆</span> {stopFirstReason(current.volumes)}</p>{/if}
 			</fieldset>
 			<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300." />
 			<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300." />
 			<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
 		</form>
+	</section>
+
+	<ResourcesForm {ctx} {docker} />
+
+	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
+
+	<section aria-labelledby="h-network" class="block">
+		<h2 id="h-network" tabindex="-1">Network</h2>
+		<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
+		<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
 	</section>
 
 	<section aria-labelledby="h-source" class="block">
@@ -502,9 +565,9 @@
 	<section aria-labelledby="h-danger" class="block danger">
 		<h2 id="h-danger">Danger zone</h2>
 		{#if svc.needs_attention === 'delete_confirm_again'}<p><span aria-hidden="true">▲</span> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
-		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone.</p>
+		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 		<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
-		<div class="actions"><button type="button" class="danger-button" onclick={deleteService} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
+		<div class="actions"><button type="button" class="danger-confirm" onclick={deleteService} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
 	</section>
 </div>
 
@@ -562,8 +625,15 @@
 		align-self: center;
 		color: var(--muted);
 	}
-	.danger-button {
-		border: 2px solid var(--danger);
-		font-weight: 700;
+	.choice label.disabled {
+		color: var(--muted);
+		cursor: not-allowed;
+	}
+	.choice input[aria-disabled='true'] {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+	.forced {
+		margin: 0.5rem 0 0;
 	}
 </style>

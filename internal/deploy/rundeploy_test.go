@@ -37,6 +37,7 @@ type fcont struct {
 	running, restar bool
 	exit            int
 	oom             bool
+	restarts        int // RestartCount: how often Docker restarted it
 	image           string
 	notOwned        bool // the agent's inspect says owned:false
 	wrongLabels     bool // the inspect reports other service labels than it was created with
@@ -351,7 +352,7 @@ func (f *fakeOps) ContainerInspect(ctx context.Context, id string) (agentops.Con
 		}
 		c.dyingSeen = true
 	}
-	st := agentops.ContainerState{ID: c.id, Running: c.running, Restarting: c.restar, ExitCode: c.exit, OOMKilled: c.oom, ImageID: c.image,
+	st := agentops.ContainerState{ID: c.id, Running: c.running, Restarting: c.restar, ExitCode: c.exit, OOMKilled: c.oom, RestartCount: c.restarts, ImageID: c.image,
 		ConfiguredIP: c.ip, Labels: map[string]string{}, Owned: !c.notOwned}
 	for k, v := range c.labels {
 		st.Labels[k] = v
@@ -596,6 +597,7 @@ type rrig struct {
 	svcs    map[string]int64
 	clk     func() time.Time // the registry's clock
 	onDone  func(jobs.Job)   // the scheduler's OnDone, if a test sets it
+	host    HostFactsSource  // the host totals the service actions use (services())
 }
 
 type rigOpt func(*RunnerConfig)

@@ -198,14 +198,14 @@ func bindConfigFor(roots []string, dataDir, dockerSocket, controlSocket, debugSo
 
 // bindRules builds the rules (a bad root, or any root while ServerDock runs in a
 // container, refuses the start) and logs what is on.
-func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*policy.BindRules, error) {
+func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*policy.BindRules, []string, error) {
 	rules, err := policy.NewBindRules(bindConfig(cfg, docker))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !rules.On() {
 		log.Info("bind mounts are off: no --bind-root is configured")
-		return rules, nil
+		return rules, nil, nil
 	}
 	log.Info("bind mounts are on", "roots", rules.Roots())
 	mi, merr := os.Open("/proc/self/mountinfo")
@@ -221,10 +221,11 @@ func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*p
 	if merr == nil {
 		mir = mi
 	}
-	for _, w := range bindRootWarnings(rules.Roots(), mir, grp, uint32(os.Getegid()), currentUserName()) {
+	warnings := bindRootWarnings(rules.Roots(), mir, grp, uint32(os.Getegid()), currentUserName())
+	for _, w := range warnings {
 		log.Warn(w)
 	}
-	return rules, nil
+	return rules, warnings, nil
 }
 
 // currentUserName is the name of ServerDock's own user, "" when it cannot be read.

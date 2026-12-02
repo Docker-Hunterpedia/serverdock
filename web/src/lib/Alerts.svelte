@@ -6,8 +6,13 @@
 	let { error = null, links = [], status = '' }: Props = $props();
 	let box: HTMLElement | undefined = $state();
 
+	let statusBox: HTMLElement | undefined = $state();
 	export function focus() {
 		box?.focus();
+	}
+	/** Moves focus to the status region (a result was just said there and the control that was used is gone). */
+	export function focusStatus() {
+		statusBox?.focus();
 	}
 	function toField(e: MouseEvent, id: string) {
 		e.preventDefault();
@@ -28,5 +33,5 @@
 			{/if}
 		{/if}
 	</div>
-	<div role="status" class="status">{status}</div>
+	<div role="status" class="status" tabindex="-1" bind:this={statusBox}>{status}</div>
 </div>

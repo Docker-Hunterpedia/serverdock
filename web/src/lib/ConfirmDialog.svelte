@@ -5,10 +5,13 @@
 	// button that opened it.
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
-	type Spec = { title: string; lines: string[]; confirm: string };
+	// `warnings` are lines that need a symbol as well as words (▲); `danger` styles the confirm button as the
+	// destructive one (never the primary style), and Cancel keeps the default focus either way.
+	// `closeOnly` is a dialog with nothing to confirm: its one button is Close, and it has the focus.
+	type Spec = { title: string; lines: string[]; confirm: string; warnings?: string[]; danger?: boolean; closeOnly?: boolean };
 	let dialog: HTMLDialogElement | undefined = $state();
 	let cancelButton: HTMLButtonElement | undefined = $state();
-	let spec: Spec = $state({ title: '', lines: [], confirm: '' });
+	let spec: Spec = $state({ title: '', lines: [], confirm: '', warnings: [], danger: false });
 	// Unique ids: the shell and the Security page each have an instance.
 	const uid = Math.random().toString(36).slice(2, 8);
 	let opener: HTMLElement | null = null;
@@ -17,7 +20,7 @@
 
 	export async function ask(s: Spec): Promise<boolean> {
 		opener = currentOpener();
-		spec = s;
+		spec = { warnings: [], danger: false, closeOnly: false, ...s };
 		await tick(); // the new title and body are in the DOM before the dialog is announced
 		const answer = new Promise<boolean>((r) => (resolve = r));
 		dialog?.showModal();
@@ -45,10 +48,11 @@
 	<h2 id="confirm-title-{uid}">{spec.title}</h2>
 	<div id="confirm-body-{uid}">
 		{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
+		{#each spec.warnings ?? [] as w, i (i)}<p class="warn"><span aria-hidden="true">▲</span> {w}</p>{/each}
 	</div>
 	<div class="actions">
-		<button type="button" bind:this={cancelButton} onclick={() => finish(false)}>Cancel</button>
-		<button type="button" class="primary" onclick={() => finish(true)}>{spec.confirm}</button>
+		<button type="button" bind:this={cancelButton} onclick={() => finish(false)}>{spec.closeOnly ? 'Close' : 'Cancel'}</button>
+		{#if !spec.closeOnly}<button type="button" class={spec.danger ? 'danger-confirm' : 'primary'} onclick={() => finish(true)}>{spec.confirm}</button>{/if}
 	</div>
 </dialog>
 
@@ -68,5 +72,8 @@
 	}
 	h2 {
 		margin-top: 0;
+	}
+	.warn {
+		font-weight: 600;
 	}
 </style>

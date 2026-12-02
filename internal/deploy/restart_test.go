@@ -23,7 +23,7 @@ func (g *rrig) services() {
 	if g.sched == nil {
 		g.t.Fatal("start the scheduler first")
 	}
-	RegisterServiceActions(g.reg, ServiceDeps{DB: g.st, Routes: g.routes, Jobs: g.sched, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	RegisterServiceActions(g.reg, ServiceDeps{DB: g.st, Routes: g.routes, Jobs: g.sched, Host: g.host, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 }
 
 var (

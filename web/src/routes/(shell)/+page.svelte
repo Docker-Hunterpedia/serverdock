@@ -10,16 +10,22 @@
 		DOCS_URL,
 		SEC6_DOCS_URL,
 		STATE_ORDER,
+		ackDocker,
 		attentionOf,
+		dockerVersionLine,
 		deployPath,
 		deployStatusInfo,
+		getDocker,
 		getExposure,
 		listServices,
 		loadErrorMessage,
 		servicePath,
+		type DockerInfo,
 		type Exposure,
 		type Service
 	} from '../../lib/services';
+	import { ApiError } from '../../lib/api';
+	import { DOCKER_N13_URL } from '../../lib/services';
 
 	// Shown once, right after signing in; never from storage.
 	let notice = $state(flash.notice);
@@ -39,6 +45,11 @@
 	let services: Service[] | undefined = $state();
 	let exposure: Exposure | undefined = $state();
 	let exposureFailed = $state(false);
+	// The Docker card and its version-change entry: a courtesy like the exposure check, and acknowledged by an admin.
+	let docker: DockerInfo | undefined = $state();
+	let dockerFailed = $state(false);
+	let ackBusy = $state(false);
+	let ackError: string | null = $state(null);
 	let error: string | null = $state(null);
 	let status = $state('');
 	let loading = $state(true);
@@ -51,13 +62,21 @@
 		const c = (ctrl = new AbortController());
 		loading = true;
 		error = null;
+		ackError = null;
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
 			// The exposure check is a courtesy: when Docker cannot answer, the rest still shows.
-			const [list, exp] = await Promise.all([
+			const [list, exp, dock] = await Promise.all([
 				listServices(c.signal),
 				getExposure(c.signal).then(
+					(x) => ({ ok: true as const, x }),
+					(e) => {
+						if (e instanceof DOMException && e.name === 'AbortError') throw e;
+						return { ok: false as const, x: undefined };
+					}
+				),
+				getDocker(c.signal).then(
 					(x) => ({ ok: true as const, x }),
 					(e) => {
 						if (e instanceof DOMException && e.name === 'AbortError') throw e;
@@ -69,6 +88,8 @@
 			services = list;
 			exposure = exp.x;
 			exposureFailed = !exp.ok;
+			docker = dock.x;
+			dockerFailed = !dock.ok;
 			loadedAt = new Date().toISOString();
 			if (announce) {
 				const needing = list.filter((s) => attentionOf(s).length > 0).length;
@@ -83,6 +104,7 @@
 			if (msg === undefined) return;
 			services = undefined;
 			exposure = undefined;
+			docker = undefined;
 			status = '';
 			error = msg;
 			await tick();
@@ -103,6 +125,37 @@
 		ctrl?.abort();
 		clearTimeout(clearTimer);
 	});
+
+	let attentionHeading: HTMLElement | undefined = $state();
+	const dockerChanged = $derived(!!docker?.changed && !!docker.engine);
+	/** Acknowledging records the version that is shown; the server refuses if the engine is another one by now. */
+	async function acknowledge() {
+		if (!docker?.engine || ackBusy) return;
+		const v = docker.engine;
+		ackBusy = true;
+		ackError = null;
+		try {
+			await ackDocker(v);
+			docker = { ...docker, changed: false, acknowledged: v };
+			status = `Docker version ${v} acknowledged. The entry is gone.`;
+			// The button that had focus is gone: focus goes to the heading of the list it was in.
+			await tick();
+			// With no services the whole section goes with the entry: the status is where the result was said.
+			if (attentionHeading?.isConnected) attentionHeading.focus();
+			else alerts?.focusStatus();
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			if (e.status === 401) {
+				await loadErrorMessage(e);
+				return;
+			}
+			ackError = e.status === 409 ? 'The Docker engine is not the version that was shown: it changed again. Use Refresh, then acknowledge the new version.' : `Could not acknowledge the Docker version: ${e.message}`;
+			await tick();
+			alerts?.focus();
+		} finally {
+			ackBusy = false;
+		}
+	}
 
 	const counts = $derived.by(() => {
 		const n: Record<string, number> = {};
@@ -160,7 +213,7 @@
 	{#if loadedAt}<span class="note tight">{error ? 'Last loaded' : 'Loaded'} {absolute(loadedAt)}</span>{/if}
 </div>
 
-<Alerts {error} {status} bind:this={alerts} />
+<Alerts error={error ?? ackError} {status} bind:this={alerts} />
 
 {#if error}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the overview. Use Refresh to try again.</p>
@@ -199,13 +252,26 @@
 			</ul>
 			<p><a class="button" href="/services">All services</a></p>
 		</section>
+	{/if}
 
+	{#if services.length > 0 || dockerChanged}
 		<section aria-labelledby="attention-title" class="block">
-			<h2 id="attention-title">Needs attention</h2>
-			{#if attention.length === 0}
+			<h2 id="attention-title" tabindex="-1" bind:this={attentionHeading}>Needs attention</h2>
+			{#if attention.length === 0 && !dockerChanged}
 				<p class="note">Nothing needs attention.</p>
 			{:else}
 				<ul class="attention" data-testid="needs-attention">
+					{#if dockerChanged && docker}
+						<li data-testid="docker-changed">
+							Docker
+							<ul>
+								<li>
+									<span aria-hidden="true">◆</span> Docker changed from {docker.acknowledged || 'an earlier version'} to {docker.engine} since you last acknowledged it. Check that your services still run as expected.
+									<div class="ack"><button type="button" onclick={acknowledge} aria-disabled={ackBusy ? 'true' : undefined}>Acknowledge Docker version change ({docker.engine})</button></div>
+								</li>
+							</ul>
+						</li>
+					{/if}
 					{#each attention as { s, items } (s.service)}
 						<li>
 							<a href={servicePath(s)}>{s.service}</a>
@@ -217,7 +283,9 @@
 				</ul>
 			{/if}
 		</section>
+	{/if}
 
+	{#if services.length > 0}
 		<section aria-labelledby="recent-title" class="block">
 			<h2 id="recent-title">Recent deploys</h2>
 			<ResponsiveTable
@@ -244,6 +312,35 @@
 			</ResponsiveTable>
 		</section>
 	{/if}
+
+	<section aria-labelledby="server-title" class="block" data-testid="server-card">
+		<h2 id="server-title">Server</h2>
+		{#if docker && (docker.available || docker.engine)}
+			<dl class="facts">
+				<div><dt>Docker engine</dt><dd>{dockerVersionLine(docker)}{#if !docker.available} <span class="muted">(last read; Docker does not answer now)</span>{/if}</dd></div>
+				{#if docker.mem_total_mb}<div><dt>Memory</dt><dd>{docker.mem_total_mb.toLocaleString('en-US')} MB in total</dd></div>{/if}
+				{#if docker.ncpu}<div><dt>CPUs</dt><dd>{docker.ncpu}</dd></div>{/if}
+			</dl>
+			{#if docker.binds_enabled && docker.bind_warnings?.length}
+				<div class="bindwarn" data-testid="bind-warnings">
+					<p><span aria-hidden="true">▲</span> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>
+					<ul>{#each docker.bind_warnings as w, i (i)}<li>{w}</li>{/each}</ul>
+				</div>
+			{/if}
+			{#if docker.pre_28}
+				<p class="pre28" data-testid="pre28">
+					<span aria-hidden="true">▲</span> This Docker engine is older than 28.0. On engines before 28.0 with iptables, other machines on your network may be able to reach container ports that are not published. ServerDock has not checked your firewall. Docker 28 and later close this by default.
+					<a href={DOCKER_N13_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
+				</p>
+			{:else if docker.version_unrecognised}
+				<p class="note"><span aria-hidden="true">◌</span> ServerDock does not recognise this version string, so it says nothing about it.</p>
+			{:else if docker.engine}
+				<p class="note">Docker 28.0 or later.</p>
+			{/if}
+		{:else if dockerFailed || docker}
+			<p class="note"><span aria-hidden="true">◌</span> Docker did not answer, so the engine version and this server's memory and CPUs are not known right now. Use Refresh to ask again.</p>
+		{/if}
+	</section>
 {/if}
 
 <style>
@@ -294,6 +391,51 @@
 	}
 	.tight {
 		margin: 0;
+	}
+	#attention-title:focus {
+		outline: none;
+	}
+	.ack {
+		margin: 0.25rem 0 0;
+	}
+	.facts {
+		margin: 0 0 0.75rem;
+	}
+	.facts div {
+		display: grid;
+		grid-template-columns: minmax(8rem, 12rem) 1fr;
+		gap: 0.5rem;
+		padding: 0.375rem 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.facts dt {
+		color: var(--muted);
+	}
+	.facts dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	.bindwarn {
+		border-left: 4px solid var(--border);
+		padding-left: 0.75rem;
+		font-weight: 600;
+		margin: 0 0 0.75rem;
+	}
+	.bindwarn p {
+		margin: 0 0 0.25rem;
+	}
+	.pre28 {
+		border-left: 4px solid var(--border);
+		padding-left: 0.75rem;
+		font-weight: 600;
+	}
+	.pre28 a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+	}
+	.muted {
+		color: var(--muted);
 	}
 	.nowrap {
 		white-space: nowrap;
