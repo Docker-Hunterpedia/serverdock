@@ -187,7 +187,7 @@ PENDING: no 1 GB VPS is available. If one is, deploy `nginx` with a public port,
 
 ## M4a measurements (plan 0006)
 
-Status: **local Pebble runs and one CI checkpoint recorded; the release S2 and S4 medians are PENDING** (the dispatched full bench, filled in by the orchestrator in [plan 0006 Revision 12](../plans/0006-m4a-domains-https.md#revision-12-step-14-record-and-close)); **the 1 GB VPS numbers are BLOCKED** (no real host, no real domain). Figures below are from one four-core Linux machine with the real binary in one process, Pebble v2.10.1 with `PEBBLE_VA_NOSLEEP=1` (built from the module cache or taken from the pinned images), and are not CI numbers unless a row says so. Source: plan 0006 Revisions 7 and 10.
+Status: **local Pebble runs, one CI checkpoint and the release medians recorded:** the dispatched full bench at `cafc545` (run 46845642337, all gates pass) gave **S2 57.1 MB** (M3b 55.0), **full S4 48.0 MB** (M3b 48.1), binary 20.7 MB gzip; details in [plan 0006 Revision 12](../plans/0006-m4a-domains-https.md#revision-12-step-14-record-and-close); **the 1 GB VPS numbers are BLOCKED** (no real host, no real domain). Figures below are from one four-core Linux machine with the real binary in one process, Pebble v2.10.1 with `PEBBLE_VA_NOSLEEP=1` (built from the module cache or taken from the pinned images), and are not CI numbers unless a row says so. Source: plan 0006 Revisions 7 and 10.
 
 | What | Result | Gate or plan figure |
 |---|---|---|

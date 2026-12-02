@@ -173,7 +173,7 @@ Baseline `m4a` (with the M3b UI, before this work): total 144.1 KB, first load 4
 
 `reviewer`, `accessibility` (required), `security` (required: the key never leaves the page's memory, step-up on upload and removal, the sign-in link is validated, the SPA fallback).
 
-**CI:** (filled in by the orchestrator)
+**CI:** (filled in by the orchestrator, 2026-12-02.) On `65cf067` (run 46837496977) the polling-pacing spec failed on every project (gaps of 15,709 to 15,760 ms against ≤ 15,700); the re-review fix round rewrote it to answer inside the page (Revision 11, re-review fixes). On `efa7ea0` (run 46849460848) `e2e-ui` 1 to 3 and `pebble` (with the UI step) passed; `integration` failed on an M3b reconciler test race (fixed on `phase-1-m3b` as `226ae03`) and `screens-capture` asked for a manifest refresh (inputs hash only, no image changed). **`df72d1b` (run 46853909541) is green:** every check passed except `bench-gate` (draft).
 
 ## Revision 10 (steps 10 and 11 implemented)
 
@@ -288,7 +288,7 @@ Verified two ways: the registry's `Docker-Content-Digest` of the `2.10.1` index 
 
 `reviewer`, `security` (required), `systems` (required for step 11) and `footprint` for steps 10 and 11. `accessibility` not due (no UI; the API shape is in the follow-ups).
 
-**CI:** (filled in by the orchestrator)
+**CI:** (filled in by the orchestrator, 2026-12-02.) This revision's code was not run through CI on its own head: the batches went into `m4a` and CI ran on the later heads. On `6fab4f1` (run 46825501720) three real failures came up and were fixed: the Pebble HTTP-01 redirector listened on IPv4 only (Revision 10 review fixes row 17), the integration packages raced for test subnets (row 18), and an uploaded-certificate test caught the previous Caddy config answering for a few milliseconds (row 19). Then the Docker client's idle-connection limit failed a container start in the kill -9 suite (row 20, fixed on `phase-1-m3b` as `374e4d4`). **`645cedc` (run 46833349946) was the first fully green head with steps 2 to 11 and their review fixes:** every check passed except `bench-gate` (it fails on a draft by design), including `integration`, `integration-rc`, `pebble`, `lint-test`, `e2e-ui` 1 to 3 and `e2e-docker`.
 
 ## Revision 9, review fixes
 
@@ -319,7 +319,7 @@ Verified two ways: the registry's `Docker-Content-Digest` of the `2.10.1` index 
 
 **Local results:** `gofmt -l .` empty, `go vet ./...` clean. `go test -race -count=1` for netpolicy, domaincheck, domains, domainstore, deploy, api, actions, agent/..., auth, policy and cmd/serverdock: all ok except `cmd/serverdock` `TestServerRecordsTheAppSubnetAtFirstStartOnly` (environment, as before). Fuzz: `FuzzNetpolicyClassify` 60 s and `FuzzEmail` 60 s, no crasher. OpenAPI and web types regenerated (`message` and `dns` unchanged; the `domains.check` summary text changed).
 
-**CI:** (filled in by the orchestrator)
+**CI:** (filled in by the orchestrator, 2026-12-02.) This revision's code was not run through CI on its own head: the batches went into `m4a` and CI ran on the later heads. On `6fab4f1` (run 46825501720) three real failures came up and were fixed: the Pebble HTTP-01 redirector listened on IPv4 only (Revision 10 review fixes row 17), the integration packages raced for test subnets (row 18), and an uploaded-certificate test caught the previous Caddy config answering for a few milliseconds (row 19). Then the Docker client's idle-connection limit failed a container start in the kill -9 suite (row 20, fixed on `phase-1-m3b` as `374e4d4`). **`645cedc` (run 46833349946) was the first fully green head with steps 2 to 11 and their review fixes:** every check passed except `bench-gate` (it fails on a draft by design), including `integration`, `integration-rc`, `pebble`, `lint-test`, `e2e-ui` 1 to 3 and `e2e-docker`.
 
 ## Revision 9 (steps 8 and 9 implemented)
 
@@ -404,7 +404,7 @@ Named, step 9: every name of the step is present (`TestCheckTableWithAFakeResolv
 
 `reviewer` and `security` (required) for steps 8 and 9; `systems` for step 9; `footprint` informational. `accessibility` not due (no UI).
 
-**CI:** (filled in by the orchestrator)
+**CI:** (filled in by the orchestrator, 2026-12-02.) This revision's code was not run through CI on its own head: the batches went into `m4a` and CI ran on the later heads. On `6fab4f1` (run 46825501720) three real failures came up and were fixed: the Pebble HTTP-01 redirector listened on IPv4 only (Revision 10 review fixes row 17), the integration packages raced for test subnets (row 18), and an uploaded-certificate test caught the previous Caddy config answering for a few milliseconds (row 19). Then the Docker client's idle-connection limit failed a container start in the kill -9 suite (row 20, fixed on `phase-1-m3b` as `374e4d4`). **`645cedc` (run 46833349946) was the first fully green head with steps 2 to 11 and their review fixes:** every check passed except `bench-gate` (it fails on a draft by design), including `integration`, `integration-rc`, `pebble`, `lint-test`, `e2e-ui` 1 to 3 and `e2e-docker`.
 
 ## Revision 8, review fixes
 
@@ -572,7 +572,7 @@ Two first attempts of mutations (the gate, the retry window) did not compile and
 
 `reviewer`, `systems` (required) and `security` for steps 6 and 7; `security` (required) for steps 7's upload paths, the audit content and the paused-identifier handling. `footprint` is informational (+0.73 % gzip, no runtime cost). `accessibility` is not due (no UI change).
 
-**CI:** (filled in by the orchestrator)
+**CI:** (filled in by the orchestrator, 2026-12-02.) This revision's code was not run through CI on its own head: the batches went into `m4a` and CI ran on the later heads. On `6fab4f1` (run 46825501720) three real failures came up and were fixed: the Pebble HTTP-01 redirector listened on IPv4 only (Revision 10 review fixes row 17), the integration packages raced for test subnets (row 18), and an uploaded-certificate test caught the previous Caddy config answering for a few milliseconds (row 19). Then the Docker client's idle-connection limit failed a container start in the kill -9 suite (row 20, fixed on `phase-1-m3b` as `374e4d4`). **`645cedc` (run 46833349946) was the first fully green head with steps 2 to 11 and their review fixes:** every check passed except `bench-gate` (it fails on a draft by design), including `integration`, `integration-rc`, `pebble`, `lint-test`, `e2e-ui` 1 to 3 and `e2e-docker`.
 
 ## Revision 7, review fixes
 
@@ -617,7 +617,7 @@ Two first attempts of mutations (the gate, the retry window) did not compile and
 
 **Local results:** `gofmt -l .` empty; `go vet ./...` clean. `go test -race -count=1 ./...` passes everywhere except `cmd/serverdock` `TestServerRecordsTheAppSubnetAtFirstStartOnly`, which fails on this machine because leftover `serverdock-*` Docker networks hold the first free /24 (environment, not this change; it is the one test that reads the host's Docker networks) and two timing tests in `internal/agent/proxy` that were made robust (`serialServed` retries; the stale-upload test polls, because after a switch to an upload the old managed certificate may win for a moment, D12). With Pebble built from the module cache: `TestChallengeAnsweredOnTheHTTPSServer`, `TestFailedDomainChangeKeepsWorkingDomainsServing` and `TestEventSubscribedOnceDeliveredOnce` pass (14 loads, 14 subscriptions, 13 certificates issued, 13 `cert_obtained` delivered, 8 of them renewals, 0 dropped; `-race`). Fuzzers 60 s each, no crasher: `FuzzGeneratedConfigHasNoBraces` (155 k executions), `FuzzProxyApplyDomains`; `FuzzCertUpload` 40 s.
 
-**CI:** (filled in by the orchestrator)
+**CI:** (filled in by the orchestrator, 2026-12-02.) This revision's code was not run through CI on its own head: the batches went into `m4a` and CI ran on the later heads. On `6fab4f1` (run 46825501720) three real failures came up and were fixed: the Pebble HTTP-01 redirector listened on IPv4 only (Revision 10 review fixes row 17), the integration packages raced for test subnets (row 18), and an uploaded-certificate test caught the previous Caddy config answering for a few milliseconds (row 19). Then the Docker client's idle-connection limit failed a container start in the kill -9 suite (row 20, fixed on `phase-1-m3b` as `374e4d4`). **`645cedc` (run 46833349946) was the first fully green head with steps 2 to 11 and their review fixes:** every check passed except `bench-gate` (it fails on a draft by design), including `integration`, `integration-rc`, `pebble`, `lint-test`, `e2e-ui` 1 to 3 and `e2e-docker`.
 
 ## Revision 7 (steps 4 and 5 implemented)
 
@@ -1511,7 +1511,7 @@ func TestEventsStopAfterAFailedLoad(t *testing.T) {
 - The manual real-domain check (BLOCKED, checklist above); the manual screen-reader pass ([checklist](../accessibility/m4a-screen-reader-checklist.md), PENDING).
 - Whether the paused-identifier evidence lifts the release block (`reviewer` finds it enough for production) and whether `portal-staging.letsencrypt.org` joins the allowlist.
 - The three upstream drafts: the maintainer posts them, and reads Caddy's security policy first for report 1 (it can crash the process).
-- CI and the release numbers (bench run 46845642337): PENDING, filled in by the orchestrator. A 1 GB VPS RSS with 0 and 3 domains: not measured (BLOCKED).
+- CI and the release numbers: recorded below (CI green at `df72d1b`; bench run 46845642337). A 1 GB VPS RSS with 0 and 3 domains: not measured (BLOCKED).
 
 **Follow-ups before release (not built)**
 - Y3: re-run the 200-name lag with the data directory kept, or log the paused set at each load, to confirm that the 9 names that never failed an attempt had `acme_paused = 1`; the lag after the loads at about 3 and 5 minutes is not measured, and VmHWM at 200 names is not measured.
@@ -1566,12 +1566,13 @@ Not done, and why it matters
   message was reworded and its tests renamed.
 - Lifting the Let's Encrypt paused-identifier release block awaits the
   maintainer.
-- Release numbers (full S4 and S2 medians): PENDING, filled in by the orchestrator
-  from the dispatched bench run before the merge.
+- Measured on CI (full bench at cafc545, all gates pass): S2 57.1 MB (M3b
+  55.0), S4 48.0 MB (M3b 48.1), binary 20.7 MB gzip.
 - Three upstream reports are drafted and not posted.
-- The Let's Encrypt paused-identifier text is confirmed against Boulder's
-  source and real error texts, not recorded by us; the staging portal host is
-  not on the allowlist (a staging pause is an ordinary rate limit).
+- The Let's Encrypt paused-identifier text follows Boulder's source; the
+  portal host rests on users' pasted error texts, not a response we recorded.
+  The staging portal host is not on the allowlist (a staging pause is an
+  ordinary rate limit).
 - Known, accepted and written down: a new connection can be answered by the
   previous config for up to about 10 ms after a load; retired keys stay in the
   write-ahead log until a checkpoint; managed keys in DATA/caddy are unsealed.
@@ -1585,11 +1586,22 @@ Claude-Session: https://claude.ai/code/session_0166T69mEirJYooPfftGrgGd
 
 ### CI
 
-**CI:** (filled in by the orchestrator)
+**CI:** (filled in by the orchestrator, 2026-12-02.) On `cafc545` (run 46845633194) `pebble` failed: the UI spec's `freshCode` could hand out a TOTP window older than one already used, which the server rightly refuses (`totp_last_counter`); fixed in the first fix round. **`df72d1b` (run 46853909541), which carries the first and second fix rounds, is green** except `bench-gate` (draft); `pebble` with the UI step passed there and on `efa7ea0`.
 
 ### Release numbers
 
-**Release numbers:** (filled in by the orchestrator from the dispatched full bench)
+**Release numbers:** (filled in by the orchestrator from the dispatched full bench, `workflow_dispatch` run 46845642337 at `cafc545`; `bench-gate` passed. The run's overall conclusion is "failure" only because of the `pebble` UI spec bug above, not a bench job. The later fix rounds change no idle work: the restore runs only after a failed load.) Median of per-run medians, 3 runs each, against M3b's final-code bench (plan 0005 Revision 11, run 46836498744 at `2d9ea43`):
+
+| Scenario | M4a (`cafc545`) | runs | M3b | Limit |
+|---|---|---|---|---|
+| S2 live watcher | **57.1 MB**, idle CPU 0.01 %, VmHWM max 59.2 | 57.4, 57.1, 56.2 | 55.0 MB | planning 58, tripwire 80 |
+| Full S4 | **48.0 MB**, idle CPU 0.00 %, VmHWM max 50.3 | 46.5, 48.1, 48.0 | 48.1 MB | tripwire 50 |
+| S1 / S3 (report only) | 52.2 / 43.8 MB | | 51.7 / 43.3 MB | none |
+| Binary gzip -9 | 20.7 MB (57.1 MB raw) | | 20.3 MB | 40 MB |
+
+- **S2 +2.1 MB** (the domains code in the shared binary and its stores; RssFile 42.5 against 41.6, RssAnon 13.6 to 14.8 against 13.3 to 13.9). `footprint` expected 1 to 3 MB; it is under the planning number (58) and far under the tripwire. No written reason is needed for a raise, since no planning number is raised.
+- **S4 unchanged** (48.0 against 48.1); M4a adds no idle work on the agent. VmHWM touched 50.3 MB in one run, a watch figure, not a gate.
+- Not measured: VmHWM at 200 failing names (extrapolated 80 MB, at the S2 tripwire; not a result), and idle RSS with 0 and 3 domains on a 1 GB VPS (BLOCKED: no VPS here).
 
 ### Reviews required
 
