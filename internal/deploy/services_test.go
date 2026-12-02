@@ -909,6 +909,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.set_volumes": {actions.RiskMutate, actions.ScopeAdmin},
 		// What a finished delete did to each volume (read by the Storage screen).
 		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
+		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).
+		"services.set_resources": {actions.RiskMutate, actions.ScopeAdmin},
 	}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)

@@ -287,6 +287,10 @@ func validInput(name string) string {
 		return `{"job":1}`
 	case "services.set_volumes":
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
+	case "services.set_resources":
+		return `{"service":"p/x","no_new_privileges":false}`
+	case "system.docker_ack":
+		return `{"version":"29.9.3"}`
 	}
 	return `{}`
 }

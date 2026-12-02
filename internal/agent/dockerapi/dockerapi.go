@@ -287,19 +287,60 @@ func (b *cancelBody) Close() error {
 }
 
 // Info reports the engine and the negotiated API version (for the startup log).
+// It reads /version only: Facts is the one reader of both endpoints, and Info and
+// DataRoot share its two parsers, so no field is read by two different pieces of code.
 func (c *Client) Info(ctx context.Context) (engine, api string, err error) {
-	st, body, err := c.call(ctx, c.short, http.MethodGet, "/version", nil)
+	v, err := c.readVersion(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	if st != http.StatusOK {
-		return "", "", fmt.Errorf("dockerapi: version: status %d", st)
-	}
-	var v struct{ Version string }
-	if err := json.Unmarshal(body, &v); err != nil {
-		return "", "", fmt.Errorf("dockerapi: version: %w", err)
-	}
 	return v.Version, c.NegotiatedAPI(), nil
+}
+
+// readVersion reads /version: the engine's version string and its newest API.
+func (c *Client) readVersion(ctx context.Context) (versionFacts, error) {
+	st, body, err := c.call(ctx, c.short, http.MethodGet, "/version", nil)
+	if err != nil {
+		return versionFacts{}, err
+	}
+	if err := statusErr("version", st, body, http.StatusOK); err != nil {
+		return versionFacts{}, err
+	}
+	var v struct {
+		Version    string
+		APIVersion string `json:"ApiVersion"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return versionFacts{}, fmt.Errorf("dockerapi: version: %w", err)
+	}
+	return versionFacts{Version: agent.CleanText(v.Version, 64), APIVersion: agent.CleanText(v.APIVersion, 16)}, nil
+}
+
+type versionFacts struct{ Version, APIVersion string }
+
+// infoFacts is what /info gives that ServerDock keeps.
+type infoFacts struct {
+	MemTotal      int64
+	NCPU          int
+	DockerRootDir string
+}
+
+// readInfo reads /info: memory, CPUs and the data root.
+func (c *Client) readInfo(ctx context.Context) (infoFacts, error) {
+	st, body, err := c.call(ctx, c.short, http.MethodGet, "/info", nil)
+	if err != nil {
+		return infoFacts{}, err
+	}
+	if err := statusErr("info", st, body, http.StatusOK); err != nil {
+		return infoFacts{}, err
+	}
+	var i infoFacts
+	if err := json.Unmarshal(body, &i); err != nil {
+		return infoFacts{}, fmt.Errorf("dockerapi: info: %w", err)
+	}
+	i.MemTotal, i.NCPU = max(i.MemTotal, 0), max(i.NCPU, 0)
+	i.DockerRootDir = agent.CleanText(i.DockerRootDir, 512)
+	return i, nil
 }
 
 // Stop stops a container, giving it graceSeconds before the daemon kills it.
@@ -402,20 +443,14 @@ func Demux(dst io.Writer, src io.Reader) error {
 }
 
 // DataRoot returns the daemon's data root (Docker Root Dir) from /info. The
-// agent checks free space there before a pull.
+// agent checks free space there before a pull, and a create's bind check asks for
+// it once. It is the DockerRootDir of Facts, read without /version.
 func (c *Client) DataRoot(ctx context.Context) (string, error) {
-	st, body, err := c.call(ctx, c.short, http.MethodGet, "/info", nil)
+	i, err := c.readInfo(ctx)
 	if err != nil {
 		return "", err
 	}
-	if err := statusErr("info", st, body, http.StatusOK); err != nil {
-		return "", err
-	}
-	var v struct{ DockerRootDir string }
-	if err := json.Unmarshal(body, &v); err != nil {
-		return "", fmt.Errorf("dockerapi: info: %w", err)
-	}
-	return v.DockerRootDir, nil
+	return i.DockerRootDir, nil
 }
 
 // HostFacts is what the control plane keeps about the Docker host (in memory):
@@ -430,44 +465,17 @@ type HostFacts struct {
 	DockerRootDir    string
 }
 
-// Facts reads /version and /info. It does not change what Info returns.
+// Facts reads /version and /info. Info and DataRoot are each one half of it.
 func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
-	st, body, err := c.call(ctx, c.short, http.MethodGet, "/version", nil)
+	v, err := c.readVersion(ctx)
 	if err != nil {
 		return HostFacts{}, err
 	}
-	if err := statusErr("version", st, body, http.StatusOK); err != nil {
-		return HostFacts{}, err
-	}
-	var v struct {
-		Version    string
-		APIVersion string `json:"ApiVersion"`
-	}
-	if err := json.Unmarshal(body, &v); err != nil {
-		return HostFacts{}, fmt.Errorf("dockerapi: version: %w", err)
-	}
-	st, body, err = c.call(ctx, c.short, http.MethodGet, "/info", nil)
+	i, err := c.readInfo(ctx)
 	if err != nil {
 		return HostFacts{}, err
 	}
-	if err := statusErr("info", st, body, http.StatusOK); err != nil {
-		return HostFacts{}, err
-	}
-	var i struct {
-		MemTotal      int64
-		NCPU          int
-		DockerRootDir string
-	}
-	if err := json.Unmarshal(body, &i); err != nil {
-		return HostFacts{}, fmt.Errorf("dockerapi: info: %w", err)
-	}
-	return HostFacts{
-		Version:          agent.CleanText(v.Version, 64),
-		DaemonAPIVersion: agent.CleanText(v.APIVersion, 16),
-		MemTotal:         max(i.MemTotal, 0),
-		NCPU:             max(i.NCPU, 0),
-		DockerRootDir:    agent.CleanText(i.DockerRootDir, 512),
-	}, nil
+	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir}, nil
 }
 
 // ParseEngineVersion reads the major and minor number from the start of an

@@ -3,6 +3,7 @@
 package deploy
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -87,6 +89,8 @@ func TestPrivateRegistryDeployWithAuth(t *testing.T) {
 		c.Secrets = (&Secrets{DB: c.DB, Box: box}).For
 		c.ServiceSecrets = (&Secrets{DB: c.DB, Box: box}).ForService
 		c.Policy = policy.Options{AllowLoopbackRegistry: true}
+		// The snapshot below carries limits: the check stage compares them with the host's totals.
+		c.Host = fixedHost{dockerapi.HostFacts{MemTotal: 1 << 30, NCPU: 2}}
 	})
 	snap := Snapshot{V: 1, ImageRef: tag, Health: SnapHealth{Kind: "running", TimeoutS: 10, Passes: 2}, Strategy: "blue_green", DrainS: 10}
 	store := func(p string) {
@@ -149,3 +153,8 @@ func TestPrivateRegistryDeployWithAuth(t *testing.T) {
 		}
 	}
 }
+
+// fixedHost is a host whose totals are known.
+type fixedHost struct{ f dockerapi.HostFacts }
+
+func (h fixedHost) Facts(context.Context) (dockerapi.HostFacts, error) { return h.f, nil }

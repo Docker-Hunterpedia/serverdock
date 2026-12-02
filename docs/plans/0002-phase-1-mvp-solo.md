@@ -369,10 +369,10 @@ Full step plan in **Part B**.
   - name resolution between services;
   - stop-first triggered by a volume;
   - OOM reported;
-  - **RC matrix: Docker stable + latest RC**;
+  - **RC matrix: Docker stable + latest RC** *(amended by plan 0005 step 12, QM3b-6: the RC is a second CI job, `integration-rc`, that is not a required check; see the exit evidence)*;
   - Playwright.
 - **Reviewers:** `security` (required), `systems`, `footprint`, `accessibility`.
-- **Exit evidence:** RC matrix green; sentinel tests green; bench green.
+- **Exit evidence:** RC leg green **or carrying a written Docker-bug note, checked by the maintainer in the release PR** (amended by plan 0005 step 12, QM3b-6: the RC job is never a required check, so a Docker release candidate that breaks something does not block merges; the release checklist in `CONTRIBUTING.md` names the check); sentinel tests green; bench green.
 
 ## M4a — Domains and automatic HTTPS
 

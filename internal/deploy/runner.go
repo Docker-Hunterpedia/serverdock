@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -106,6 +107,19 @@ type RunnerConfig struct {
 	// Box opens the env versions at the check stage. Nil means a deploy with
 	// variables fails closed ("the variables cannot be read right now").
 	Box *secretbox.Box
+	// Host gives the Docker host's totals (*Engine). The check stage refuses a memory or
+	// CPU limit above them. Nil means a deploy that carries a limit fails closed (a deploy
+	// with no limit never asks).
+	Host HostFactsSource
+	// OOM answers the health gate's "did an oom event arrive for this container" and is
+	// told when a service is deleted (*OOMTracker; the Reconciler is given the same one).
+	// Nil: a restarted candidate is reported as crashing, never as out of memory.
+	OOM *OOMTracker
+}
+
+// HostFactsSource is the Docker host's facts: *Engine.
+type HostFactsSource interface {
+	Facts(ctx context.Context) (dockerapi.HostFacts, error)
 }
 
 // PullAuther is what the runner asks of the registry settings for each pull:

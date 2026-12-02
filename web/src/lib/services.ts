@@ -4,6 +4,7 @@
 import { goto } from '$app/navigation';
 import { ApiError, NETWORK_MESSAGE, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
+import { absolute } from './time';
 
 export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/tree/main/docs';
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
@@ -112,6 +113,12 @@ export function attentionOf(s: Service): Attention[] {
 	if (s.state === 'restarting') out.push({ symbol: '▲', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
 	if (s.route_error) out.push({ symbol: '▲', text: `Route problem: ${s.route_error}` });
+	// The server decides when this shows: until the next successful deploy, or for 24 hours.
+	// It claims nothing about a restart.
+	if (s.oom) {
+		const limit = s.oom.memory_mb ? `memory limit ${s.oom.memory_mb} MB` : 'no memory limit';
+		out.push({ symbol: '▲', text: `A process in ${s.service} ran out of memory at ${absolute(s.oom.at)} (${limit}).` });
+	}
 	switch (s.needs_attention) {
 		case 'delete_interrupted':
 			out.push({ symbol: '▲', text: 'A delete did not finish. Delete the service again to finish it.' });
