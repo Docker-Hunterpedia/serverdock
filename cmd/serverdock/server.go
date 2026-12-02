@@ -553,8 +553,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
+	var domainCheck deploy.DomainChecker // domains.check needs the embedded proxy: it asks the :80 handler's answer
+	if cfg.Proxy {
+		domainCheck = domainChecker(cfg, st, docker)
+	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
-		DB: st, Routes: routes, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
+		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
 	// The one-time system invoker belongs to the deploy runner: it runs each job as

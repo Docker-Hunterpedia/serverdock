@@ -259,6 +259,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/domains.check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a domain's DNS records and whether they reach this server: A and AAAA lookups, a test request to at most two IPv4 and two IPv6 public addresses, CAA records, Cloudflare, and the certificate this server serves for an uploaded one. Admin only, at most 6 a minute per sign-in or token. It never sends a request to a private or special address. */
+        post: operations["domains.check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/domains.list": {
         parameters: {
             query?: never;
@@ -1275,7 +1292,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1304,6 +1340,49 @@ export interface components {
             notice?: string;
             warnings?: string[];
         };
+        DomainsCheckInput: {
+            /** @description the domain name to check; Unicode names are converted. It need not be added yet. */
+            name: string;
+        };
+        DomainsCheckOutput: {
+            addrs?: {
+                addr: string;
+                /** @description ipv4 or ipv6 */
+                family: string;
+                /** @description this_server, reaches, elsewhere, cloudflare, not_tested or unknown */
+                verdict: string;
+            }[];
+            caa?: {
+                blocked: boolean;
+                cas?: string[];
+                zone?: string;
+            } | null;
+            checked_at: string;
+            cloudflare_list?: string;
+            code: string;
+            findings: {
+                code: string;
+                happened: string;
+                /** @description the state symbol and word */
+                heading: string;
+                todo: string;
+            }[];
+            message: {
+                code: string;
+                happened: string;
+                /** @description the state symbol and word */
+                heading: string;
+                todo: string;
+            };
+            name: string;
+            served?: {
+                covers: boolean;
+                sans?: string[];
+            } | null;
+            server_addrs?: string[];
+            /** @description the result was saved on the domain and domains.list shows it */
+            stored: boolean;
+        };
         DomainsListInput: {
             /** @description <project>/<service>; omit for every domain */
             service?: string;
@@ -1320,7 +1399,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1365,7 +1463,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1407,7 +1524,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1449,7 +1585,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1501,7 +1656,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1544,7 +1718,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1586,7 +1779,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -1747,7 +1959,26 @@ export interface components {
                     days_left?: number;
                     /** @description the CA's cleaned problem text for the last failure */
                     detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
                     issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
                     /** @description the ASCII name */
                     name: string;
                     not_after?: string;
@@ -1959,7 +2190,26 @@ export interface components {
                 days_left?: number;
                 /** @description the CA's cleaned problem text for the last failure */
                 detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
                 issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
                 /** @description the ASCII name */
                 name: string;
                 not_after?: string;
@@ -2067,7 +2317,26 @@ export interface components {
                     days_left?: number;
                     /** @description the CA's cleaned problem text for the last failure */
                     detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
                     issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
                     /** @description the ASCII name */
                     name: string;
                     not_after?: string;
@@ -2217,7 +2486,26 @@ export interface components {
                     days_left?: number;
                     /** @description the CA's cleaned problem text for the last failure */
                     detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
                     issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
                     /** @description the ASCII name */
                     name: string;
                     not_after?: string;
@@ -2362,7 +2650,26 @@ export interface components {
                     days_left?: number;
                     /** @description the CA's cleaned problem text for the last failure */
                     detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
                     issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
                     /** @description the ASCII name */
                     name: string;
                     not_after?: string;
@@ -2489,7 +2796,26 @@ export interface components {
                     days_left?: number;
                     /** @description the CA's cleaned problem text for the last failure */
                     detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
                     issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
                     /** @description the ASCII name */
                     name: string;
                     not_after?: string;
@@ -2626,7 +2952,26 @@ export interface components {
                     days_left?: number;
                     /** @description the CA's cleaned problem text for the last failure */
                     detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
                     issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
                     /** @description the ASCII name */
                     name: string;
                     not_after?: string;
@@ -2767,7 +3112,26 @@ export interface components {
                     days_left?: number;
                     /** @description the CA's cleaned problem text for the last failure */
                     detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
                     issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
                     /** @description the ASCII name */
                     name: string;
                     not_after?: string;
@@ -4613,6 +4977,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DomainsAddOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "domains.check": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsCheckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsCheckOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

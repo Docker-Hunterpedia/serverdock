@@ -27,6 +27,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domaincheck"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -220,6 +221,29 @@ type domRig struct {
 	svc     int64
 	svc2    int64
 	deploys int
+	chk     *switchableCheck
+}
+
+// switchableCheck is the rig's DomainChecker: a test sets what it does.
+type switchableCheck struct {
+	mu sync.Mutex
+	fn func(ctx context.Context, in domaincheck.Input) (domaincheck.Result, error)
+}
+
+func (s *switchableCheck) set(fn func(ctx context.Context, in domaincheck.Input) (domaincheck.Result, error)) {
+	s.mu.Lock()
+	s.fn = fn
+	s.mu.Unlock()
+}
+
+func (s *switchableCheck) Check(ctx context.Context, in domaincheck.Input) (domaincheck.Result, error) {
+	s.mu.Lock()
+	fn := s.fn
+	s.mu.Unlock()
+	if fn == nil {
+		return domaincheck.Result{}, actions.Unavailable("no checker in this test")
+	}
+	return fn(ctx, in)
 }
 
 // recordingJobs records the system jobs the control plane asks for, through the real
@@ -297,7 +321,8 @@ func newDomRig(t *testing.T) *domRig {
 		NoRoots: func() bool { return false }}); err != nil {
 		t.Fatal(err)
 	}
-	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log})
+	g.chk = &switchableCheck{}
+	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log, Check: g.chk})
 	g.svc = addServiceTo(t, st, ensureProject(t, st), "web")
 	g.svc2 = addServiceTo(t, st, ensureProject(t, st), "api")
 	d := addDeploy(t, st, g.svc, 1, "succeeded", "10.250.0.2")

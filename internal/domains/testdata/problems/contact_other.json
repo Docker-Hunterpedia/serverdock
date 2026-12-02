@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 type; Boulder wording for a forbidden domain","type":"urn:ietf:params:acme:error:invalidContact","detail":"Error creating new account :: invalid contact domain. Contact emails @example.org are forbidden","expect_code":"acme_other"}

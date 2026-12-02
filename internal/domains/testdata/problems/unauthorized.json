@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 shape","type":"urn:ietf:params:acme:error:unauthorized","detail":"203.0.113.9: Invalid response from http://app.example.com/.well-known/acme-challenge/x9: 404","expect_code":"acme_unauthorized"}

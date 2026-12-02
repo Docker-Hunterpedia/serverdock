@@ -226,3 +226,27 @@ func (d Domain) ErrAt() time.Time        { return parseT(d.CertErrorAt) }
 func (d Domain) RetryAfter() time.Time   { return parseT(d.CertRetryAfter) }
 func (d Domain) ObtainedAt() time.Time   { return parseT(d.CertObtainedAt) }
 func (d Domain) PausedUntilT() time.Time { return parseT(d.PausedUntil) }
+
+// MaxDNSCheckJSON bounds the stored result of domains.check.
+const MaxDNSCheckJSON = 16 << 10
+
+// SetDNSCheck stores the cleaned result of the last domains.check for a domain that
+// exists (D8). It reports false when there is no such domain (a check made from the Add
+// form before the name was added stores nothing). A result larger than MaxDNSCheckJSON
+// is not stored.
+func (s *Store) SetDNSCheck(ctx context.Context, name, resultJSON string) (bool, error) {
+	if len(resultJSON) > MaxDNSCheckJSON {
+		return false, errors.New("domainstore: the check result is too large to store")
+	}
+	var found bool
+	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE domains SET dns_check_json = ?, dns_checked_at = ? WHERE name = ?`, resultJSON, s.stamp(), name)
+		if err != nil {
+			return err
+		}
+		n, _ := r.RowsAffected()
+		found = n > 0
+		return nil
+	})
+	return found, err
+}

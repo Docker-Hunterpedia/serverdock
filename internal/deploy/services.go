@@ -88,6 +88,8 @@ type ServiceDeps struct {
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
 	Jobs DeployQueue
+	// Check runs domains.check (plan 0006 step 9). Nil: the action answers "unavailable".
+	Check DomainChecker
 	// DomainStore turns the domain actions on (plan 0006). Routes must have its domain
 	// part set (Routes.SetDomains); with either missing they answer "not available".
 	DomainStore *domainstore.Store
@@ -634,6 +636,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 	registerDeployActions(r, d)
 	registerDomainActions(r, d)
 	registerACMEActions(r, d)
+	registerDomainCheck(r, d)
 	actions.Register(r, actions.Def[actions.None, ExposureOut]{
 		Name: "system.exposure", Summary: "Containers ServerDock did not create that publish host ports on the panel's address (SEC6). Kept for 30 seconds.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,

@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 type; the contact certmagic sends with no e-mail (plan 0006, E4)","type":"urn:ietf:params:acme:error:invalidContact","detail":"Error creating new account :: invalid contact domain. Contact emails @default are forbidden","expect_code":"acme_contact_default"}

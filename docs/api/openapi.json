@@ -836,8 +836,82 @@
                 "description": "the CA's cleaned problem text for the last failure",
                 "type": "string"
               },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "issuer": {
                 "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "name": {
                 "description": "the ASCII name",
@@ -916,6 +990,178 @@
         ],
         "type": "object"
       },
+      "DomainsCheckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "the domain name to check; Unicode names are converted. It need not be added yet.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DomainsCheckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "addrs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "addr": {
+                  "type": "string"
+                },
+                "family": {
+                  "description": "ipv4 or ipv6",
+                  "type": "string"
+                },
+                "verdict": {
+                  "description": "this_server, reaches, elsewhere, cloudflare, not_tested or unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "addr",
+                "family",
+                "verdict"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "caa": {
+            "additionalProperties": false,
+            "properties": {
+              "blocked": {
+                "type": "boolean"
+              },
+              "cas": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "zone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "blocked"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "type": "string"
+          },
+          "cloudflare_list": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "happened": {
+                  "type": "string"
+                },
+                "heading": {
+                  "description": "the state symbol and word",
+                  "type": "string"
+                },
+                "todo": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "heading",
+                "happened",
+                "todo"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "message": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "happened": {
+                "type": "string"
+              },
+              "heading": {
+                "description": "the state symbol and word",
+                "type": "string"
+              },
+              "todo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "heading",
+              "happened",
+              "todo"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "served": {
+            "additionalProperties": false,
+            "properties": {
+              "covers": {
+                "type": "boolean"
+              },
+              "sans": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "covers"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "server_addrs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stored": {
+            "description": "the result was saved on the domain and domains.list shows it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "checked_at",
+          "code",
+          "message",
+          "findings",
+          "stored"
+        ],
+        "type": "object"
+      },
       "DomainsListInput": {
         "additionalProperties": false,
         "properties": {
@@ -960,8 +1206,82 @@
                   "description": "the CA's cleaned problem text for the last failure",
                   "type": "string"
                 },
+                "dns": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the check ran (UTC)",
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "checked_at",
+                    "code",
+                    "message"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "issuer": {
                   "type": "string"
+                },
+                "message": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "happened": {
+                      "type": "string"
+                    },
+                    "heading": {
+                      "description": "the state symbol and word",
+                      "type": "string"
+                    },
+                    "todo": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "heading",
+                    "happened",
+                    "todo"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "name": {
                   "description": "the ASCII name",
@@ -1080,8 +1400,82 @@
                 "description": "the CA's cleaned problem text for the last failure",
                 "type": "string"
               },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "issuer": {
                 "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "name": {
                 "description": "the ASCII name",
@@ -1196,8 +1590,82 @@
                 "description": "the CA's cleaned problem text for the last failure",
                 "type": "string"
               },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "issuer": {
                 "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "name": {
                 "description": "the ASCII name",
@@ -1312,8 +1780,82 @@
                 "description": "the CA's cleaned problem text for the last failure",
                 "type": "string"
               },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "issuer": {
                 "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "name": {
                 "description": "the ASCII name",
@@ -1442,8 +1984,82 @@
                 "description": "the CA's cleaned problem text for the last failure",
                 "type": "string"
               },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "issuer": {
                 "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "name": {
                 "description": "the ASCII name",
@@ -1562,8 +2178,82 @@
                 "description": "the CA's cleaned problem text for the last failure",
                 "type": "string"
               },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "issuer": {
                 "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "name": {
                 "description": "the ASCII name",
@@ -1678,8 +2368,82 @@
                 "description": "the CA's cleaned problem text for the last failure",
                 "type": "string"
               },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "issuer": {
                 "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "name": {
                 "description": "the ASCII name",
@@ -2175,8 +2939,82 @@
                       "description": "the CA's cleaned problem text for the last failure",
                       "type": "string"
                     },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "issuer": {
                       "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "name": {
                       "description": "the ASCII name",
@@ -2830,8 +3668,82 @@
                   "description": "the CA's cleaned problem text for the last failure",
                   "type": "string"
                 },
+                "dns": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the check ran (UTC)",
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "checked_at",
+                    "code",
+                    "message"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "issuer": {
                   "type": "string"
+                },
+                "message": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "happened": {
+                      "type": "string"
+                    },
+                    "heading": {
+                      "description": "the state symbol and word",
+                      "type": "string"
+                    },
+                    "todo": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "heading",
+                    "happened",
+                    "todo"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "name": {
                   "description": "the ASCII name",
@@ -3152,8 +4064,82 @@
                         "description": "the CA's cleaned problem text for the last failure",
                         "type": "string"
                       },
+                      "dns": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the check ran (UTC)",
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "code": {
+                                "type": "string"
+                              },
+                              "happened": {
+                                "type": "string"
+                              },
+                              "heading": {
+                                "description": "the state symbol and word",
+                                "type": "string"
+                              },
+                              "todo": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "code",
+                              "heading",
+                              "happened",
+                              "todo"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "checked_at",
+                          "code",
+                          "message"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
                       "issuer": {
                         "type": "string"
+                      },
+                      "message": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "happened": {
+                            "type": "string"
+                          },
+                          "heading": {
+                            "description": "the state symbol and word",
+                            "type": "string"
+                          },
+                          "todo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "heading",
+                          "happened",
+                          "todo"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ]
                       },
                       "name": {
                         "description": "the ASCII name",
@@ -3607,8 +4593,82 @@
                       "description": "the CA's cleaned problem text for the last failure",
                       "type": "string"
                     },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "issuer": {
                       "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "name": {
                       "description": "the ASCII name",
@@ -4042,8 +5102,82 @@
                       "description": "the CA's cleaned problem text for the last failure",
                       "type": "string"
                     },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "issuer": {
                       "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "name": {
                       "description": "the ASCII name",
@@ -4423,8 +5557,82 @@
                       "description": "the CA's cleaned problem text for the last failure",
                       "type": "string"
                     },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "issuer": {
                       "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "name": {
                       "description": "the ASCII name",
@@ -4833,8 +6041,82 @@
                       "description": "the CA's cleaned problem text for the last failure",
                       "type": "string"
                     },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "issuer": {
                       "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "name": {
                       "description": "the ASCII name",
@@ -5274,8 +6556,82 @@
                       "description": "the CA's cleaned problem text for the last failure",
                       "type": "string"
                     },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "issuer": {
                       "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "name": {
                       "description": "the ASCII name",
@@ -8589,6 +9945,188 @@
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.check": {
+      "post": {
+        "operationId": "domains.check",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsCheckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsCheckOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Check a domain's DNS records and whether they reach this server: A and AAAA lookups, a test request to at most two IPv4 and two IPv6 public addresses, CAA records, Cloudflare, and the certificate this server serves for an uploaded one. Admin only, at most 6 a minute per sign-in or token. It never sends a request to a private or special address.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false

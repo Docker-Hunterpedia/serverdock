@@ -1,0 +1,1 @@
+{"source":"hostile CA text: markup, a placeholder and a long run","type":"urn:ietf:params:acme:error:rejectedIdentifier","detail":"<script>alert(1)</script> {file./etc/passwd} <name> <addr> jwt=eyJhbGciOiJIUzI1NiJ9.e30.abc","expect_code":"acme_rejected"}

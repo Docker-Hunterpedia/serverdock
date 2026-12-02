@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 type, a rate limit with no time in the text","type":"urn:ietf:params:acme:error:rateLimited","detail":"too many failed authorizations (5) for \"app.example.com\" in the last 1h0m0s","expect_code":"acme_rate_limited"}

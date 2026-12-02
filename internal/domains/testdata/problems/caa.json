@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 shape","type":"urn:ietf:params:acme:error:caa","detail":"CAA record for app.example.com prevents issuance","expect_code":"acme_rejected"}

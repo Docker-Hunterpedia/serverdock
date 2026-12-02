@@ -587,6 +587,9 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		// acme.set is admin only and, with no embedded proxy, says "unavailable" before
 		// it stores anything. A bad e-mail is refused at the boundary first.
 		{"acme.get", `{}`, actions.ScopeRead, 200, ""},
+		// domains.check is admin even though it only reads: it makes requests. The fixture
+		// has no checker, so an authorised call says "unavailable".
+		{"domains.check", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"acme.set", `{"email":"ops@example.org"}`, actions.ScopeAdmin, 503, "unavailable"},
 	}
 	before := dumpServices(t, f)

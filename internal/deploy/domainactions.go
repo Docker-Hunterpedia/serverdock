@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,18 @@ type DomainOut struct {
 	PausedUntil      string `json:"paused_until,omitempty" doc:"when ServerDock tries again (UTC); empty for a name Let's Encrypt paused"`
 	RetryAvailableAt string `json:"retry_available_at,omitempty" doc:"when Try again now becomes available, if it is not available now"`
 	RouteError       string `json:"route_error,omitempty" doc:"why the proxy leaves this name out"`
+	// Message is the copy for Code: heading, what happened, what to do (plain text).
+	Message *domains.Message `json:"message,omitempty"`
+	// DNS is the main finding of the last domains.check on this domain; domains.list
+	// never runs one. The whole result is what domains.check returns.
+	DNS *DNSSummaryOut `json:"dns,omitempty"`
+}
+
+// DNSSummaryOut is the stored result of the last domains.check, in short.
+type DNSSummaryOut struct {
+	CheckedAt string          `json:"checked_at" doc:"when the check ran (UTC)"`
+	Code      string          `json:"code"`
+	Message   domains.Message `json:"message"`
 }
 
 // DomainsOut is the output of domains.list.
@@ -387,6 +400,10 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			if ra := r.RetryAfter(); r.CertErrorCode == domains.CodeRateLimited && ra.After(now) {
 				o.RetryAvailableAt = ra.Format(time.RFC3339)
 			}
+		}
+		o.Message = domainMessage(o, r, s, stat.ConfigError)
+		if res := decodeStoredCheck(r.DNSCheckJSON); res != nil {
+			o.DNS = &DNSSummaryOut{CheckedAt: res.CheckedAt, Code: res.Code, Message: res.Message}
 		}
 		out = append(out, o)
 	}
@@ -950,3 +967,48 @@ func DomainEventWriter(invoke func(ctx context.Context, name string, raw json.Ra
 
 var _ = sort.Strings
 var _ = fmt.Sprint
+
+const copyTime = "2006-01-02 15:04 MST"
+
+// domainMessage is the copy of a state's code, filled with the row's cleaned values (the
+// CA's text is already cleaned and cut; the UI shows it as text). Nil for a state with no
+// copy (secure, setting up, and the unknown state when the agent did not answer).
+func domainMessage(o DomainOut, r domainstore.Domain, s domains.State, configErr string) *domains.Message {
+	if o.Code == "" {
+		return nil
+	}
+	a := domains.Args{"name": o.Name, "addr": o.Name, "detail": o.Detail, "portal": o.Detail, "issuer": o.Issuer, "reason": configErr,
+		"limit": "Let's Encrypt's rate limit", "check": "it failed the safety check", "cause": "resolver error"}
+	utc := func(t time.Time) string { return t.UTC().Format(copyTime) }
+	if t := r.PausedUntilT(); !t.IsZero() {
+		a["time"] = utc(t)
+	}
+	if ra := r.RetryAfter(); !ra.IsZero() {
+		a["time"] = utc(ra)
+	}
+	if o.RetryAvailableAt != "" {
+		if t, err := time.Parse(time.RFC3339, o.RetryAvailableAt); err == nil {
+			a["available"] = utc(t)
+		}
+	}
+	if t, err := time.Parse(time.RFC3339, o.NotAfter); err == nil {
+		a["date"] = utc(t)
+	}
+	if o.DaysLeft > 0 || o.Code == domains.CodeBYOExpiring {
+		a["n"] = strconv.Itoa(o.DaysLeft)
+		if s.Kind == domains.StateNeedsAction {
+			a["urgent"] = "1"
+		}
+	}
+	if r.AcmePauseStreak >= 2 {
+		a["streak"], a["n"] = "1", strconv.Itoa(r.AcmePauseStreak)
+	}
+	if o.Code == domains.CodeRateLimited && s.Kind == domains.StateNeedsAction {
+		a["trusted"] = "1"
+	}
+	m, ok := domains.CopyFor(o.Code, a)
+	if !ok {
+		return nil
+	}
+	return &m
+}
