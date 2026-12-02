@@ -540,8 +540,17 @@ func TestBlockedFactsReadNeverDelaysTheStartGate(t *testing.T) {
 		t.Fatal("the facts were never read")
 	}
 	// The reader is blocked: the gate is open and the state is loaded all the same.
-	g.until("the start gate", func() bool { return g.gates.Load() == 1 })
-	g.until("the state map", func() bool { c, ok := g.routes.State().Get(id); return ok && c.State == StateRunning })
+	// Well inside the 12 s bound of the read itself: the gate does not wait for it.
+	deadline := time.Now().Add(3 * time.Second)
+	for g.gates.Load() != 1 || !g.rec.synced.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("the start gate waited for the facts read")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if c, ok := g.routes.State().Get(id); !ok || c.State != StateRunning {
+		t.Errorf("the state map: %+v %v", c, ok)
+	}
 	select {
 	case <-g.rec.Synced():
 	default:
