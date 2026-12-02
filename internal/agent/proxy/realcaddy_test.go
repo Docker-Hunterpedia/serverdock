@@ -58,6 +58,9 @@ func newSite(t *testing.T, tlsPart TLSPart, edit func(*Config)) *site {
 		t.Fatal(err)
 	}
 	s.httpAddr, s.tlsAddr = freeAddr(t), freeAddr(t)
+	for s.tlsAddr == s.httpAddr { // freeAddr closes its listener, so two calls can return the same port
+		s.tlsAddr = freeAddr(t)
+	}
 	s.cfg = Config{DataDir: dir, Listen: s.httpAddr, Upstream: hostPort(cp),
 		Panel: &Panel{Listen: s.tlsAddr, CertFile: leaf.CertFile, Hosts: []string{"panel.lan.example"}}, TLS: tlsPart}
 	if edit != nil {
