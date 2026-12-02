@@ -68,7 +68,7 @@
 
 <section aria-labelledby="domains-h">
 	<div class="toolbar">
-		<h2 id="domains-h" tabindex="-1" data-subpage style="margin:0">Domains</h2>
+		<h2 id="domains-h" tabindex="-1" data-subpage class="h-tight">Domains</h2>
 		<a class="button" href="{domainsPath(ref)}/new">Add domain</a>
 	</div>
 
@@ -134,6 +134,9 @@
 </section>
 
 <style>
+	.h-tight {
+		margin: 0;
+	}
 	.empty {
 		border: 1px dashed var(--border);
 		border-radius: 0.75rem;

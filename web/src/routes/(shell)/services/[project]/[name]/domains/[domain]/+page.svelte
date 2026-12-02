@@ -274,7 +274,7 @@
 			<h2 id="https-h" tabindex="-1" data-subpage>HTTPS</h2>
 			<p class="big"><DomainState domain={d} /></p>
 			{#if d.message}<DomainMessage message={d.message} />{/if}
-			{#if d.detail && d.code !== d.message?.code}<p class="hint">From the certificate authority: {d.detail}</p>{/if}
+			{#if d.detail}<p class="hint">From the certificate authority: {d.detail}</p>{/if}
 			<dl class="kv">
 				<dt>State</dt><dd><DomainState domain={d} /></dd>
 				{#each rows as [k, v] (k)}
@@ -318,7 +318,7 @@
 			{:else}
 				<p class="hint">Not checked yet. A lookup is only made when you press Check again.</p>
 			{/if}
-			<div class="actions" style="margin-top:0"><button type="button" onclick={checkAgain} aria-disabled={checking ? 'true' : undefined}>Check again<span class="sr"> for {d.name}</span></button></div>
+			<div class="actions tight"><button type="button" onclick={checkAgain} aria-disabled={checking ? 'true' : undefined}>Check again<span class="sr"> for {d.name}</span></button></div>
 		</section>
 
 		<section aria-labelledby="serves-h" class="block">
@@ -329,12 +329,12 @@
 		<section aria-labelledby="cert-h" class="block">
 			<h2 id="cert-h" tabindex="-1">Certificate</h2>
 			{#if upload}
-				<div class="actions" style="margin-top:0">
+				<div class="actions tight">
 					<a class="button" href="{domainPath(ref, d.name)}/certificate">{hasCert ? 'Replace certificate' : 'Upload certificate'}<span class="sr"> for {d.name}</span></a>
 					<button type="button" onclick={useAutomatic} aria-disabled={busy ? 'true' : undefined}>Switch {d.name} to automatic HTTPS</button>
 				</div>
 			{:else}
-				<div class="actions" style="margin-top:0"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload my own certificate<span class="sr"> for {d.name}</span></a></div>
+				<div class="actions tight"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload my own certificate<span class="sr"> for {d.name}</span></a></div>
 				<p class="hint">Uses a certificate you provide, for example a Cloudflare Origin certificate, instead of Let's Encrypt.</p>
 			{/if}
 		</section>
@@ -348,6 +348,9 @@
 {/if}
 
 <style>
+	.tight {
+		margin-top: 0;
+	}
 	.state {
 		font-size: 1rem;
 		margin-left: 0.5rem;

@@ -110,6 +110,24 @@ func TestSPACacheHeaders(t *testing.T) {
 	}
 }
 
+// A domain name has dots; its pages are client-side routes, and nothing else that looks like a file falls back.
+func TestSPADomainPagesFallBackToIndex(t *testing.T) {
+	h := New(Config{SPA: spaFS(t)}).Handler()
+	for path, want := range map[string]int{
+		"/services/shop/api/domains/shop.example.com":             200,
+		"/services/shop/api/domains/shop.example.com/certificate": 200,
+		"/services/shop/api/domains/xn--bcher-kva.example":        200,
+		"/services/shop/api/deploys/1.png":                        404,
+		"/services/shop/api/domains/shop.example.com/other.png":   404,
+		"/settings/security.png":                                  404,
+		"/_app/immutable/missing.js":                              404,
+	} {
+		if rec := serve(t, h, path, nil); rec.Code != want {
+			t.Errorf("%s: %d, want %d", path, rec.Code, want)
+		}
+	}
+}
+
 var inlineHandler = regexp.MustCompile(`(?i)\son[a-z]+\s*=`)
 
 // The CSP comes from the embedded index.html's inline scripts, has no

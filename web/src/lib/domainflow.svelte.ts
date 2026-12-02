@@ -7,3 +7,6 @@ export function takeDomainNotice(): string {
 	delete domainNotice.message;
 	return m;
 }
+
+/** This server's public addresses, learned from the last Check DNS in this tab (never stored). Reactive, so the hints update. */
+export const serverAddrs = $state<{ list: string[] }>({ list: [] });

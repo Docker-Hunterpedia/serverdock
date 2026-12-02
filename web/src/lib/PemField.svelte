@@ -64,7 +64,7 @@
 	></textarea>
 	{#if error}<p id="{id}-error" class="error"><span aria-hidden="true">▲</span> {error}</p>{/if}
 	<button type="button" class="filebtn" id="{id}-file" onclick={() => input?.click()} aria-describedby={chosen ? `${id}-chosen` : undefined}>Choose file<span class="sr"> for {label}</span></button>
-	<input bind:this={input} type="file" hidden tabindex="-1" accept=".pem,.crt,.cer,.key,.txt,text/plain,application/x-pem-file" onchange={read} />
+	<input bind:this={input} type="file" hidden tabindex="-1" aria-label="{label} file" accept=".pem,.crt,.cer,.key,.txt,text/plain,application/x-pem-file" onchange={read} />
 	{#if chosen}<span id="{id}-chosen" class="chosen">{chosen}</span>{/if}
 </div>
 

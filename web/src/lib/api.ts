@@ -82,17 +82,19 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		let message = res.statusText;
 		let triesLeft: number | undefined;
 		let failuresLeft: number | undefined;
+		let signInUrl: string | undefined;
 		try {
 			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string };
 			code = env.error?.code ?? code;
 			message = env.error?.message ?? message;
 			triesLeft = typeof env.tries_left === 'number' ? env.tries_left : undefined;
 			failuresLeft = typeof env.failures_left === 'number' ? env.failures_left : undefined;
+			signInUrl = typeof env.sign_in_url === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(env.sign_in_url) ? env.sign_in_url : undefined;
 		} catch {
 			/* not JSON: keep the status text */
 		}
 		const ra = Number(res.headers.get('Retry-After'));
-		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft);
+		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl);
 	}
 	return (await res.json()) as T;
 }

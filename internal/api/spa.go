@@ -56,7 +56,9 @@ func spaHandler(spa fs.FS) http.Handler {
 			files.ServeHTTP(w, r)
 			return
 		}
-		if path.Ext(p) != "" {
+		// A path that looks like a file is a 404, except the domain pages: a domain name has dots
+		// ("/services/shop/api/domains/shop.example.com"), and those are client-side routes.
+		if path.Ext(p) != "" && !isDomainRoute(p) {
 			http.NotFound(w, r)
 			return
 		}
@@ -143,4 +145,14 @@ func inlineScriptHashes(html string) []string {
 		}
 		i = end + 1
 	}
+}
+
+// isDomainRoute is a page of one domain (plan 0006 step 12): services/<project>/<service>/domains/<name>
+// and its /certificate page. The name is the last or second last segment and has dots.
+func isDomainRoute(p string) bool {
+	seg := strings.Split(p, "/")
+	if len(seg) == 6 && seg[0] == "services" && seg[3] == "domains" && seg[5] == "certificate" {
+		return true
+	}
+	return len(seg) == 5 && seg[0] == "services" && seg[3] == "domains"
 }

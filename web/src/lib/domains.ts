@@ -35,8 +35,8 @@ export const domainsPath = (service: string) => {
 	return `/services/${encodeURIComponent(project)}/${encodeURIComponent(svc)}/domains`;
 };
 
-/** The server's own address text, "203.0.113.7", kept for the length of the tab once a check has returned it. */
-export const serverAddrs: { list: string[] } = { list: [] };
+import { serverAddrs } from './domainflow.svelte';
+export { serverAddrs };
 export function rememberAddrs(r: DnsCheck) {
 	if (r.server_addrs?.length) serverAddrs.list = r.server_addrs;
 }
