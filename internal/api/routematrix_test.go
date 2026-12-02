@@ -591,6 +591,11 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		// has no checker, so an authorised call says "unavailable".
 		{"domains.check", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"acme.set", `{"email":"ops@example.org"}`, actions.ScopeAdmin, 503, "unavailable"},
+		// The panel domain (plan 0006 step 10): panel.status is a read and, with no embedded
+		// proxy, answers an empty status. panel.set_domain and panel.set_keep_ip are
+		// Sensitive and SessionOnly and auth.totp_reenrol_dismiss is SessionOnly: the
+		// generic matrix in rest_test.go covers their credential rules.
+		{"panel.status", `{}`, actions.ScopeRead, 200, ""},
 	}
 	before := dumpServices(t, f)
 	for _, a := range acts {

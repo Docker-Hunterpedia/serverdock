@@ -157,6 +157,7 @@ type certEventHandler struct{}
 func (certEventHandler) Handle(_ context.Context, ev caddy.Event) error {
 	defer func() { _ = recover() }()
 	if e, ok := eventFrom(ev); ok {
+		noteRedirectEvent(e)
 		deliver(e)
 	}
 	return nil

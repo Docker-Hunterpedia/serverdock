@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
@@ -135,12 +137,63 @@ func classify(key string, set map[string]bool, t *hostTable) hostClass {
 	return classOther
 }
 
-// trustedForRedirects: the panel domain has a trusted certificate and keep-IP is off
-// (D14). The failure condition of D14 (a newer cert_failed of kind unauthorized,
-// dns or connection) needs the control plane's events; step 10 adds it as a table
-// field.
+// trustedForRedirects (D14): the panel domain has a trusted certificate, keep-IP is
+// off, and no cert_failed of kind unauthorized, dns or connection is newer than the
+// later of the last cert_obtained and the NotBefore of the certificate being served.
+// Using NotBefore means a lost cert_obtained event cannot keep the redirect off for
+// the life of the certificate. The failure time is the control plane's seed in the
+// table and what this process saw since (events are best effort; the control plane
+// evaluates the same rule from its database for the sign-in refusal).
 func trustedForRedirects(t *hostTable) bool {
-	return t != nil && t.panelDomain != "" && !t.keepIP && trusted(t.panelDomain)
+	if t == nil || t.panelDomain == "" || t.keepIP {
+		return false
+	}
+	nb, ok := trustedNotBefore(t.panelDomain)
+	if !ok {
+		return false
+	}
+	basis := nb
+	if o := panelObtained.Load(); o > basis.UnixNano() {
+		basis = time.Unix(0, o)
+	}
+	failed := t.failedAt
+	if f := panelFailed.Load(); f > failed.UnixNano() {
+		failed = time.Unix(0, f)
+	}
+	return !failed.After(basis)
+}
+
+// The newest certificate events this process saw for the panel domain (unix
+// nanoseconds, 0 = none). Written by noteRedirectEvent only.
+var panelObtained, panelFailed atomic.Int64
+
+// redirectFailure: the problem types that stop the redirect (D14): the name no longer
+// validates here.
+func redirectFailure(problemType string) bool {
+	for _, k := range []string{":unauthorized", ":dns", ":connection"} {
+		if strings.HasSuffix(problemType, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// noteRedirectEvent keeps the two times above for the current panel domain.
+func noteRedirectEvent(e CertEvent) {
+	t := hosts.Load()
+	if t == nil || t.panelDomain == "" || e.Identifier != t.panelDomain {
+		return
+	}
+	at := e.At
+	if at.IsZero() {
+		at = now()
+	}
+	switch {
+	case e.Kind == EventObtained:
+		panelObtained.Store(at.UnixNano())
+	case e.Kind == EventFailed && redirectFailure(e.ProblemType):
+		panelFailed.Store(at.UnixNano())
+	}
 }
 
 // redirect answers 308 to https://host+port with the request's escaped path and raw

@@ -44,6 +44,8 @@ type aenv struct {
 	secret string            // the first session's cookie value
 	public string            // ... and its public id
 	codes  []string
+	// reenrolled are the Hosts OnReenrolled was called with.
+	reenrolled []string
 }
 
 func newAEnv(t *testing.T) *aenv { return newAEnvJobs(t, nil) }
@@ -65,7 +67,7 @@ func newAEnvJobs(t *testing.T, mkJobs func(*env) JobCanceller) *aenv {
 	a := &aenv{env: e, sink: &downSink{Logger: al}, gate: limits.NewBackoff(10, time.Second, 15*time.Minute, e.clk.Now),
 		others: map[string]string{}, uid: res.UserID, seed: seed, secret: res.SessionSecret, public: res.Session.PublicID, codes: res.RecoveryCodes}
 	a.reg = actions.New(a.sink, slog.New(slog.NewTextHandler(e.logs, nil)), actions.WithClock(e.clk.Now))
-	deps := ActionDeps{Hasher: e.s.hasher, PasswordGate: a.gate}
+	deps := ActionDeps{Hasher: e.s.hasher, PasswordGate: a.gate, OnReenrolled: func(_ context.Context, host string) { a.reenrolled = append(a.reenrolled, host) }}
 	if mkJobs != nil {
 		deps.Jobs = mkJobs(e)
 	}
@@ -785,5 +787,48 @@ func TestTokenCreatePrunesOldRows(t *testing.T) {
 	}
 	if _, err := a.s.VerifyToken(ctx, live.Token); err != nil {
 		t.Errorf("a live token was pruned: %v", err)
+	}
+}
+
+// Plan 0006 step 10 (X5): the audit row of auth.totp_reenroll_confirm records the Host
+// the request came to, and the panel domain's checklist hears about it.
+func TestReenrollConfirmAuditRowRecordsTheHostAndTellsTheChecklist(t *testing.T) {
+	a := newAEnv(t)
+	begin := a.mustInv(a.user(), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut)
+	newSeed, _ := b32().DecodeString(begin.Secret)
+	a.clk.Add(31 * time.Second)
+	code := TOTPCode(newSeed, TOTPCounter(a.clk.Now()))
+	sess, _ := a.s.LookupSession(ctx, a.secret)
+	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.ScopeAdmin, sess.MFAFreshUntil).WithHostKind("name").WithHost("panel.example.com")
+	// A wrong code is not reported to the hook.
+	if _, err := a.inv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":"000000"}`, begin.EnrollmentID)); err == nil {
+		t.Fatal("a wrong code confirmed")
+	}
+	if len(a.reenrolled) != 0 {
+		t.Fatalf("the hook ran for a failure: %v", a.reenrolled)
+	}
+	a.mustInv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":%q}`, begin.EnrollmentID, code))
+	if len(a.reenrolled) != 1 || a.reenrolled[0] != "panel.example.com" {
+		t.Errorf("the hook heard %v", a.reenrolled)
+	}
+	rows, err := a.st.R.Query(`SELECT args_json FROM audit_log WHERE action = 'auth.totp_reenroll_confirm' AND phase = 'intent'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var args string
+		rows.Scan(&args)
+		n++
+		if !strings.Contains(args, `"host":"panel.example.com"`) {
+			t.Errorf("the audit row does not record the Host: %s", args)
+		}
+		if strings.Contains(args, code) || strings.Contains(args, begin.EnrollmentID) {
+			t.Errorf("the audit row holds a secret: %s", args)
+		}
+	}
+	if n == 0 {
+		t.Error("no audit row")
 	}
 }

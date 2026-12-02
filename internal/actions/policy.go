@@ -28,6 +28,7 @@ type Actor struct {
 	boundTarget   string
 	session       string // the signed-in session's public id (user actors from REST)
 	hostKind      string // how the panel was reached: ip, localhost or name ("" when unknown)
+	host          string // the normalised Host the request named ("" when unknown); never in a job blob
 }
 
 // UserActor is a signed-in user session; mfaFreshUntil is when its fresh-2FA
@@ -48,6 +49,15 @@ func UserSessionActor(id, sessionPublicID string, scope Scope, mfaFreshUntil tim
 // or "name"), as the REST layer derives it from the request's Host. It is server
 // state, never client input (no action input field carries it).
 func (a Actor) WithHostKind(kind string) Actor { a.hostKind = kind; return a }
+
+// WithHost returns the actor with the normalised Host of the request (server state,
+// from the allowlisted Host header). It is what the re-secure checklist and the audit
+// row of auth.totp_reenroll_confirm record (plan 0006 D14, X5). A job blob does not
+// carry it: a queued job never knows the Host.
+func (a Actor) WithHost(host string) Actor { a.host = host; return a }
+
+// Host is the normalised Host of the request ("" when unknown).
+func (a Actor) Host() string { return a.host }
 
 // HostKind is how the panel was reached ("" when unknown).
 func (a Actor) HostKind() string { return a.hostKind }

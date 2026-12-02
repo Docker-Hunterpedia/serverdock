@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
@@ -65,6 +66,13 @@ func (h *handlers) domainPart(a ApplyArgs) (proxy.TLSPart, bool, error) {
 			}
 		}
 		p.PanelDomain, keepIP = a.Panel.Domain, a.Panel.KeepIP
+		if a.Panel.FailedAt != "" {
+			t, err := time.Parse(time.RFC3339Nano, a.Panel.FailedAt)
+			if err != nil {
+				return p, false, opErr(agent.CodeInvalid, "panel failed_at is not a time")
+			}
+			p.PanelFailedAt = t
+		}
 	}
 	if a.ACME != nil {
 		p.ACME = proxy.ACME{Directory: a.ACME.Directory, Email: a.ACME.Email, CARootFile: a.ACME.CARootFile, Issuer: a.ACME.Issuer}
@@ -182,7 +190,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	var failed []int
 	var res proxy.Result
 	if da, ok := h.Proxy.(DesiredApplier); ok {
-		res, err = da.ApplyDesired(ctx, proxy.Desired{Routes: routes, TLS: tlsPart, KeepIP: keepIP}, a.RetryFailed)
+		res, err = da.ApplyDesired(ctx, proxy.Desired{Routes: routes, TLS: tlsPart, KeepIP: keepIP, PanelFailedAt: tlsPart.PanelFailedAt}, a.RetryFailed)
 		failed = res.Failed
 	} else if len(a.Domains) > 0 || a.Panel != nil || a.ACME != nil || len(a.Uploaded) > 0 {
 		return nil, opErr(agent.CodeConflict, "the proxy on this server takes no domains")

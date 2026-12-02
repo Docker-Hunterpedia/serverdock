@@ -106,9 +106,18 @@ func present(name string) bool {
 // time. Staging, internal-issuer and private-directory certificates are present
 // but not trusted. A host with no system roots never trusts anything.
 func trusted(name string) bool {
+	_, ok := trustedNotBefore(name)
+	return ok
+}
+
+// trustedNotBefore is trusted(name) that also says when the newest trusted
+// certificate became valid (D14 reads it as the basis of the redirect's failure rule).
+func trustedNotBefore(name string) (time.Time, bool) {
 	if isUploadName(name) {
-		return false // an upload is present but never trusted (D6)
+		return time.Time{}, false // an upload is present but never trusted (D6)
 	}
+	var nb time.Time
+	found := false
 	for _, c := range matchingCerts(name) {
 		if c.Leaf == nil || len(c.Certificate.Certificate) == 0 {
 			continue
@@ -117,10 +126,13 @@ func trusted(name string) bool {
 			continue
 		}
 		if verified(c, name) {
-			return true
+			found = true
+			if c.Leaf.NotBefore.After(nb) {
+				nb = c.Leaf.NotBefore
+			}
 		}
 	}
-	return false
+	return nb, found
 }
 
 func verified(c certmagic.Certificate, name string) bool {

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/caddyserver/certmagic"
 
@@ -69,6 +70,9 @@ type TLSPart struct {
 	// Uploaded are the names whose certificate is uploaded (step 5's manager
 	// policy); each must be one of Domains.
 	Uploaded []string
+	// PanelFailedAt seeds the redirect's failure rule (D14); it is a table value, not
+	// a config input: it is in no hash and no Caddy JSON.
+	PanelFailedAt time.Time
 }
 
 // Empty reports whether the part adds nothing to the config.

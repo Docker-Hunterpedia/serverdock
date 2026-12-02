@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 )
 
@@ -209,7 +210,19 @@ func (s *Server) hostAllowed(host string) bool {
 		return !strings.Contains(h, "%")
 	}
 	h = strings.ToLower(h)
-	return h == "localhost" || s.hosts[h]
+	if h == "localhost" || s.hosts[h] {
+		return true
+	}
+	// The panel domain of the COMMITTED config (D14): it joins the allowlist when a load
+	// that carries it succeeded and leaves it when a load that clears it did.
+	if s.cfg.Panel != nil {
+		if pd := s.cfg.Panel.PanelDomain(); pd != "" {
+			if k, ok := domains.NormaliseHost(host); ok && k == pd {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // outer is the first middleware of the control plane: headers, then the Host
@@ -232,6 +245,12 @@ func unsafeMethod(m string) bool { return m != http.MethodGet && m != http.Metho
 // route's AuthKind, the Origin and CSRF rules for sessions, then the handler.
 func (s *Server) wrap(rt Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// First of all, before any credential is read: whatever headers the request
+		// carries, sign-in on an affected address is refused while the panel domain
+		// is trusted for redirects (D14).
+		if s.refuseIPSignIn(w, r, rt) {
+			return
+		}
 		unsafe := unsafeMethod(r.Method)
 		// Origin, when present, must be this very host over https, on every unsafe
 		// request: pre-session ones (setup, login, 2FA) included.

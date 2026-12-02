@@ -285,7 +285,11 @@ func (g *domRig) user(fresh bool) actions.Actor {
 	return actions.UserSessionActor("1", "sess-1", actions.ScopeAdmin, until)
 }
 
-func newDomRig(t *testing.T) *domRig {
+func newDomRig(t *testing.T) *domRig { return newDomRigCfg(t, nil) }
+
+// newDomRigCfg is newDomRig with a change to the DomainConfig (a test of the panel
+// domain sets --panel-host names and the keep-IP flag).
+func newDomRigCfg(t *testing.T, mod func(*DomainConfig)) *domRig {
 	t.Helper()
 	st := openStore(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -310,7 +314,7 @@ func newDomRig(t *testing.T) *domRig {
 		return err
 	}
 	g.routes = NewRoutes(st, g.px, log)
-	if err := g.routes.SetDomains(DomainConfig{Store: g.ds, Certs: g.certs, Jobs: g.jobsEQ, Now: g.clock,
+	cfg := DomainConfig{Store: g.ds, Certs: g.certs, Jobs: g.jobsEQ, Now: g.clock,
 		PanelHosts: func() []string { return nil },
 		Status: func(_ context.Context, names []string) ([]agentops.HostCertStatus, error) {
 			g.stMu.Lock()
@@ -326,7 +330,11 @@ func newDomRig(t *testing.T) *domRig {
 			}
 			return out, nil
 		},
-		NoRoots: func() bool { return false }}); err != nil {
+		NoRoots: func() bool { return false }}
+	if mod != nil {
+		mod(&cfg)
+	}
+	if err := g.routes.SetDomains(cfg); err != nil {
 		t.Fatal(err)
 	}
 	g.chk = &switchableCheck{}

@@ -97,6 +97,9 @@ type serverConfig struct {
 	// ACME holds the certificate-authority flags (plan 0006 step 8): --acme-directory,
 	// --acme-ca-root and the hidden --tls-issuer. The contact e-mail is a setting.
 	ACME acmeFlags
+	// PanelKeepIP is --panel-keep-ip: the panel keeps working on the IP address even
+	// when the panel domain has a trusted certificate (plan 0006 D14, break-glass).
+	PanelKeepIP bool
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -154,6 +157,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
 	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
+	fs.BoolVar(&c.PanelKeepIP, "panel-keep-ip", false, "keep the panel working on the IP address: no redirect to the panel domain and no refused sign-in there, even when the domain has a trusted certificate (break-glass; the change is audited at start)")
 	fs.Usage = func() { printUsage(fs, stderr) }
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -546,7 +550,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				RenewSoon: time.Until(panel.NotAfter) < pki.PanelRenewBefore}
 		}
 	}
-	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched})
+	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, OnReenrolled: routes.ReenrolledOn})
 	// Environment variables and registry credentials (plan 0005 steps 5 to 7): the
 	// actions, the resolver the runner asks for each pull, and the redactor of every
 	// text a deploy records. All of them decrypt per call and cache nothing.
@@ -602,6 +606,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	bootKeepIP := false
 	if cfg.Proxy {
 		bctx, bcancel := context.WithTimeout(ctx, bootTimeout)
+		recordKeepIPFlag(bctx, st, inv, cfg.PanelKeepIP, log)
 		bootTLS, bootKeepIP = bootDomains(bctx, st, cfg.ACME, routes, domStore, inv, log)
 		bcancel()
 		applier = proxy.NewApplier(proxy.Config{
@@ -616,7 +621,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return err
 	}
 	srv := api.New(api.Config{
-		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts,
+		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log}),
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log,
 	})

@@ -493,8 +493,8 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 		out = EventOutcome{}
 		var ft string
 		var paused, le int
-		var src string
-		err := tx.QueryRowContext(ctx, `SELECT cert_source, cert_fail_times, acme_paused, acme_le_paused FROM domains WHERE name = ?`, key).Scan(&src, &ft, &paused, &le)
+		var src, kind string
+		err := tx.QueryRowContext(ctx, `SELECT cert_source, cert_fail_times, acme_paused, acme_le_paused, kind FROM domains WHERE name = ?`, key).Scan(&src, &ft, &paused, &le, &kind)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -539,7 +539,9 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 			p.Code, detail, fmtT(at), retry, string(js), leFlag, key); err != nil {
 			return err
 		}
-		if paused == 0 {
+		// The panel domain is never paused (plan 0006 step 10, departure 1): no pause job
+		// is asked for it, only its error is recorded.
+		if paused == 0 && kind != KindPanel {
 			rl := p.Code == domains.CodeRateLimited && p.RetryAfter.After(now)
 			out.WantPause = p.LEPaused || rl || len(recent(fails, now, FailureWindow)) >= FailureLimit
 		}

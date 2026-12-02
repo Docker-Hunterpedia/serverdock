@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 )
 
@@ -67,7 +68,11 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 	case SessionPrincipal:
 		// One admin in M2: every session has admin scope.
 		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, actions.ScopeAdmin, p.Session.MFAFreshUntil)
-		return a.WithHostKind(hostKind(r.Host)), true // host_kind comes from r.Host, never from the body
+		a = a.WithHostKind(hostKind(r.Host)) // host_kind comes from r.Host, never from the body
+		if h, ok := domains.NormaliseHost(r.Host); ok {
+			a = a.WithHost(h)
+		}
+		return a, true
 	case TokenPrincipal:
 		sc, ok := tokenScope(p.Token.Scope)
 		if !ok {

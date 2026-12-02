@@ -28,6 +28,10 @@ type ActionDeps struct {
 	// transaction that deletes the session (explicit auth.sessions_revoke only;
 	// signing out or expiry leaves them). The jobs scheduler implements it.
 	Jobs JobCanceller
+	// OnReenrolled, if set, is called after auth.totp_reenroll_confirm succeeded, with
+	// the normalised Host of the request ("" when unknown). The panel domain's re-secure
+	// checklist uses it (plan 0006 D14). It never fails the action.
+	OnReenrolled func(ctx context.Context, host string)
 }
 
 // Errors of the auth actions.
@@ -296,12 +300,22 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 		Name: "auth.totp_reenroll_confirm", Summary: "Finish replacing the authenticator with a code from the new one. Ends every session and, unless keep_tokens, revokes every API token.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(ReenrollConfirmIn) string { return "totp" },
+		// The audit row records the Host the confirmation came to (plan 0006 X5).
+		AuditActor: func(a actions.Actor) map[string]any {
+			if a.Host() == "" {
+				return nil
+			}
+			return map[string]any{"host": a.Host()}
+		},
 		Execute: func(ctx context.Context, c actions.Call, in ReenrollConfirmIn) (ChangedOut, error) {
 			uid, err := userID(c)
 			if err != nil {
 				return ChangedOut{}, err
 			}
 			sess, toks, err := s.ReenrollConfirm(ctx, uid, in.EnrollmentID, in.Code, c.Actor.HostKind(), in.KeepTokens)
+			if err == nil && d.OnReenrolled != nil {
+				d.OnReenrolled(ctx, c.Actor.Host())
+			}
 			return ChangedOut{SessionsRevoked: sess, TokensRevoked: toks}, err
 		},
 	})

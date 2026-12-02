@@ -636,6 +636,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 	registerDeployActions(r, d)
 	registerDomainActions(r, d)
 	registerACMEActions(r, d)
+	registerPanelActions(r, d)
 	registerDomainCheck(r, d)
 	actions.Register(r, actions.Def[actions.None, ExposureOut]{
 		Name: "system.exposure", Summary: "Containers ServerDock did not create that publish host ports on the panel's address (SEC6). Kept for 30 seconds.",

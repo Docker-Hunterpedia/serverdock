@@ -32,7 +32,8 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 			}
 			return cfg.ACME.spec(email.String), nil
 		},
-		Status: client.CertStatus,
+		Status:     client.CertStatus,
+		KeepIPFlag: cfg.PanelKeepIP,
 	}
 }
 
@@ -150,4 +151,30 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 	}
 	_, err := inv.Invoke(ctx, name, json.RawMessage(`{}`), actions.Options{RequestID: jobs.RequestID(j.ID, j.Attempt)})
 	return err
+}
+
+// recordKeepIPFlag audits a change of --panel-keep-ip since the last start (plan 0006
+// D14): the first start with the flag on, and the first start after it was removed,
+// each write one audit row through the system invoker. A start that did not change it
+// writes nothing. The last value is meta panel_keep_ip_flag_last.
+func recordKeepIPFlag(ctx context.Context, st *store.Store, inv *actions.SystemInvoker, on bool, log *slog.Logger) {
+	var last sql.NullString
+	if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'panel_keep_ip_flag_last'`).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Warn("the --panel-keep-ip setting of the last start could not be read", "err", err.Error())
+		return
+	}
+	was := last.String == "1"
+	if was == on {
+		return
+	}
+	raw, _ := json.Marshal(map[string]bool{"on": on})
+	if _, err := inv.Invoke(ctx, "panel.record_keep_ip_flag", raw, actions.Options{}); err != nil {
+		log.Warn("the --panel-keep-ip change could not be audited", "err", err.Error())
+		return
+	}
+	if on {
+		log.Warn("--panel-keep-ip is on: the panel keeps working on the IP address even when the panel domain is trusted")
+	} else {
+		log.Info("--panel-keep-ip is off again")
+	}
 }

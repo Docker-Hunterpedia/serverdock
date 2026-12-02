@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // ErrNotStarted is returned by Apply before Start (or after Stop): app routes
@@ -84,6 +85,10 @@ type Desired struct {
 	// KeepIP is the "keep the panel working on the IP address" switch (D14). It
 	// lives in the host table only: toggling it loads nothing.
 	KeepIP bool
+	// PanelFailedAt is when the control plane last saw a cert_failed of kind
+	// unauthorized, dns or connection for the panel domain (zero: none known). It only
+	// seeds the redirect's failure rule; events seen by this process add to it (D14).
+	PanelFailedAt time.Time
 }
 
 // Result is what ApplyDesired reports besides an error.
@@ -138,7 +143,7 @@ func (a *Applier) Start() error {
 	}
 	a.started = true
 	a.commit(nil, nil)
-	a.swapHosts(Desired{TLS: a.base.TLS, KeepIP: a.base.KeepIP})
+	a.swapHosts(Desired{TLS: a.base.TLS, KeepIP: a.base.KeepIP, PanelFailedAt: a.base.TLS.PanelFailedAt})
 	setCommittedUploaded(a.committed.uploaded(panelSet(a.panelHostList())))
 	return nil
 }
@@ -224,7 +229,9 @@ func (a *Applier) swapHosts(d Desired) {
 		}
 		ds = append(ds, nd)
 	}
-	hosts.Store(newHostTable(ds, c.PanelDomain, d.KeepIP))
+	t := newHostTable(ds, c.PanelDomain, d.KeepIP)
+	t.failedAt = d.PanelFailedAt
+	hosts.Store(t)
 }
 
 // Stop shuts Caddy down.

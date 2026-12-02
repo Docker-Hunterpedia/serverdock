@@ -418,6 +418,7 @@ func (d *svcDeps) fillDomains(ctx context.Context, outs []*ServiceOut) {
 		return
 	}
 	rows, err := d.DomainStore.List(ctx)
+	rows = appRowsOnly(rows)
 	if err != nil || len(rows) == 0 {
 		return
 	}
@@ -528,6 +529,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				rows, err = d.DomainStore.ListByService(ctx, sv.id)
 			} else {
 				rows, err = d.DomainStore.List(ctx)
+				rows = appRowsOnly(rows) // the panel domain is panel.status's
 			}
 			if err != nil {
 				return DomainsOut{}, err
@@ -1099,4 +1101,15 @@ func domainMessage(o DomainOut, r domainstore.Domain, s domains.State, configErr
 		return nil
 	}
 	return &m
+}
+
+// appRowsOnly drops the panel domain's row: it belongs to panel.status.
+func appRowsOnly(rows []domainstore.Domain) []domainstore.Domain {
+	out := rows[:0:0]
+	for _, r := range rows {
+		if r.Kind == domainstore.KindApp {
+			out = append(out, r)
+		}
+	}
+	return out
 }

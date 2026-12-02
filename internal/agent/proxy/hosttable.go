@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 
@@ -32,6 +33,9 @@ type hostTable struct {
 	// sits in the TLS part (certificate, HSTS), keepIP is table-only.
 	panelDomain string
 	keepIP      bool
+	// failedAt is the control plane's record of the newest cert_failed of kind
+	// unauthorized, dns or connection for the panel domain (zero: none).
+	failedAt time.Time
 }
 
 // hosts is the table the host handlers read. nil means "no domains".

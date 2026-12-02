@@ -128,6 +128,9 @@ type Def[In Validator, Out any] struct {
 	// chain and the key are sd:"secret" and never recorded). It must return nothing
 	// secret; it runs once, before the intent row.
 	AuditExtra func(In) map[string]any
+	// AuditActor, if set, adds public facts about the actor (the request's Host) to the
+	// recorded arguments of the intent row. It must return nothing secret.
+	AuditActor func(Actor) map[string]any
 	DryRun     func(context.Context, Call, In) (Plan, error)
 	Execute    func(context.Context, Call, In) (Out, error)
 }
@@ -204,6 +207,7 @@ type action struct {
 	webhookOK     bool
 	inType        reflect.Type
 	outType       reflect.Type
+	auditActor    func(Actor) map[string]any
 	prepare       func(raw []byte) (*prepared, error)
 }
 
@@ -302,7 +306,7 @@ func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
 	}
 
 	a := &action{name: d.Name, summary: d.Summary, risk: d.Risk, scope: d.Scope, sensitive: d.Sensitive, auditRead: d.AuditRead,
-		sessionOnly: d.SessionOnly, consoleOnly: d.ConsoleOnly, jobOnly: d.JobOnly, removesAccess: d.RemovesAccess, system: d.System, webhookOK: d.WebhookAllowed, inType: inType, outType: reflect.TypeFor[Out]()}
+		sessionOnly: d.SessionOnly, consoleOnly: d.ConsoleOnly, jobOnly: d.JobOnly, removesAccess: d.RemovesAccess, system: d.System, webhookOK: d.WebhookAllowed, inType: inType, outType: reflect.TypeFor[Out](), auditActor: d.AuditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		var in In
 		if err := decodeStrict(raw, &in); err != nil {
@@ -593,7 +597,7 @@ func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name strin
 		return res, redactExec(p.rd, err)
 	}
 	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.target,
-		Risk: act.risk.String(), DryRun: opts.DryRun, ArgsJSON: p.args, RequestID: call.RequestID}
+		Risk: act.risk.String(), DryRun: opts.DryRun, ArgsJSON: withActorFacts(p.args, act.auditActor, actor), RequestID: call.RequestID}
 	oc, err := audit.Execute(ctx, r.sink, r.log, p.rd, intent, run)
 	if act.removesAccess && errors.Is(err, audit.ErrAuditUnavailable) {
 		// An action that only removes access always runs; the gap is flagged.
@@ -665,4 +669,28 @@ func requestID(o Options) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// withActorFacts adds the action's public facts about the actor (for example the
+// request's Host) to the recorded arguments.
+func withActorFacts(args string, f func(Actor) map[string]any, a Actor) string {
+	if f == nil {
+		return args
+	}
+	extra := f(a)
+	if len(extra) == 0 {
+		return args
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(args), &m) != nil || m == nil {
+		return args
+	}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return args
+	}
+	return string(b)
 }

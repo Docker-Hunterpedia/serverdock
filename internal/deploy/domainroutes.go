@@ -3,7 +3,6 @@ package deploy
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -72,7 +71,9 @@ type DomainConfig struct {
 	// NoRoots reports a host with no system CA certificates (D6). Nil checks this
 	// process's pool; the local agent runs on the same host.
 	NoRoots func() bool
-	Now     func() time.Time
+	// KeepIPFlag is --panel-keep-ip: the break-glass switch held by a server flag.
+	KeepIPFlag bool
+	Now        func() time.Time
 }
 
 // domainRoutes is the state of the domain part. The fields marked "lock" are guarded
@@ -102,6 +103,7 @@ type domainRoutes struct {
 	bootErr       string
 	applied       map[string]bool
 	appliedPaused map[string]bool
+	appliedPanel  string // the panel domain of the last successfully loaded part
 	dropFailed    map[string]string
 	putFailed     map[string]string
 }
@@ -120,6 +122,9 @@ func (r *Routes) SetDomains(cfg DomainConfig) error {
 	}
 	if cfg.PanelHosts == nil {
 		cfg.PanelHosts = func() []string { return nil }
+	}
+	if cfg.KeepIP == nil {
+		cfg.KeepIP = func(ctx context.Context) bool { on, _ := r.KeepIPState(ctx); return on }
 	}
 	r.dom = &domainRoutes{cfg: cfg, px: px, hide: map[string]bool{}, committedUploaded: map[string]bool{},
 		applied: map[string]bool{}, appliedPaused: map[string]bool{}, dropFailed: map[string]string{}, putFailed: map[string]string{}}
@@ -308,13 +313,20 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		acme = a
 	}
 	p.acme = &acme
-	var panelDomain string
-	if err := r.db.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE kind = 'panel'`).Scan(&panelDomain); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	prow, hasPanel, err := d.cfg.Store.GetPanel(ctx)
+	if err != nil {
 		return domainPart{}, err
+	}
+	panelDomain := ""
+	if hasPanel {
+		panelDomain = prow.Name
 	}
 	keep := d.cfg.KeepIP != nil && d.cfg.KeepIP(ctx)
 	if panelDomain != "" || keep {
 		p.panel = &agentops.PanelSpec{Domain: panelDomain, KeepIP: keep}
+		if hasPanel && failureCode(prow.CertErrorCode) && !prow.ErrAt().IsZero() {
+			p.panel.FailedAt = prow.ErrAt().UTC().Format(time.RFC3339Nano) // seeds the agent's redirect rule only
+		}
 	}
 	return p, nil
 }
@@ -370,6 +382,9 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	keep := false
 	if p.panel != nil {
 		out.PanelDomain, keep = p.panel.Domain, p.panel.KeepIP
+		if t, err := time.Parse(time.RFC3339Nano, p.panel.FailedAt); err == nil {
+			out.PanelFailedAt = t
+		}
 	}
 	if p.acme != nil {
 		out.ACME = proxy.ACME{Directory: p.acme.Directory, Email: p.acme.Email, CARootFile: p.acme.CARootFile, Issuer: p.acme.Issuer}
@@ -390,6 +405,7 @@ func (r *Routes) BootLoaded(startErr error, reason string) {
 	defer d.mu.Unlock()
 	if startErr != nil {
 		d.applied, d.appliedPaused = map[string]bool{}, map[string]bool{}
+		d.appliedPanel = ""
 		d.committedUploaded = map[string]bool{}
 		d.bootErr = reason
 		return
@@ -497,6 +513,10 @@ func (d *domainRoutes) setApplied(p domainPart) {
 		}
 	}
 	d.applied, d.appliedPaused = names, paused
+	d.appliedPanel = ""
+	if p.panel != nil {
+		d.appliedPanel = p.panel.Domain
+	}
 }
 
 // scheduleResume queues the single domains_resume job at the earliest paused_until.
