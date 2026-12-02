@@ -133,7 +133,7 @@ test.describe('Settings > Panel address', () => {
 		await expect(sw).toBeChecked();
 		await expect(sw).toHaveAttribute('aria-disabled', 'true');
 		await expect(sw).toHaveAccessibleDescription(/On, set by the server flag --panel-keep-ip/);
-		await sw.click();
+		await sw.click({ force: true }); // aria-disabled: Playwright would wait for it to be enabled
 		await expect(sw).toBeChecked();
 		await expectNoAxeViolations(page, 'Panel address, keep-IP by flag');
 	});

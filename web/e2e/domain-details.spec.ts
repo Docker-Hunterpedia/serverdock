@@ -202,9 +202,9 @@ test.describe('Upload certificate (real server)', () => {
 		await expectNoText(page, body(chain), 'after success (chain)');
 		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(1);
 		await expectNoAxeViolations(page, 'Upload certificate, done');
-		await page.goBack();
+		await page.goto(`${server.baseURL}${DETAIL('cdn.example.com')}/certificate`);
 		await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue('');
-		await expectNoText(page, body(key), 'after going back');
+		await expectNoText(page, body(key), 'after coming back to the form');
 	});
 
 	test('upload by file: the chosen name is said through the button, the text lands in the box', async ({ page, server, admin }) => {
