@@ -109,3 +109,31 @@ func TestCatchAllStaysAfterTheLastNameIsRemoved(t *testing.T) {
 }
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
+
+// A base part with names that fails to load falls back to the panel alone; that fallback
+// config must already carry the catch-all and the deny permission, because the failed
+// load may have started an issuance (Revision 8, review fix 8, second round).
+func TestFallbackAfterAFailedFirstLoadCarriesTheCatchAll(t *testing.T) {
+	f := &fakeLoad{}
+	ap := fakeApplier(f)
+	ap.base.TLS = TLSPart{Domains: []Domain{{Host: "a.example.com", Upstream: "10.0.0.2:80"}}}
+	f.failTLS = func(c Config) bool { return len(c.TLS.Domains) > 0 }
+	if err := ap.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if ap.BootError() == nil || f.count() != 2 {
+		t.Fatalf("%v, %d loads: want a failed base load and the fallback", ap.BootError(), f.count())
+	}
+	fb := f.loads[1]
+	if len(fb.TLS.Domains) != 0 || !fb.KeepAutomation {
+		t.Fatalf("the fallback: %d domains, KeepAutomation=%v", len(fb.TLS.Domains), fb.KeepAutomation)
+	}
+	b, err := BuildConfig(fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	auto := m["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)
+	checkCatchAll(t, auto["policies"].([]any))
+}
