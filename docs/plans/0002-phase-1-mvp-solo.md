@@ -354,7 +354,7 @@ Full step plan in **Part B**.
 ## M3b — Service configuration
 
 - **Goal:** env vars and secrets, private registries, persistent volumes, service DNS, resource limits.
-- **Status (2026-12-02):** implemented by [plan 0005](0005-m3b-service-configuration.md) steps 1 to 15 on PR #15 (not merged). The measurements, the RC result and the open reviews are in [Revision 11](0005-m3b-service-configuration.md#revision-11-step-15-record-and-close).
+- **Status: done, built in M3b and merged by PR #15** (implemented by [plan 0005](0005-m3b-service-configuration.md) steps 1 to 15). The measurements, the RC result and the open items are in [Revision 11](0005-m3b-service-configuration.md#revision-11-step-15-record-and-close); the maintainer's manual screen-reader pass for its screens and the final confirmation of the AI-written security draft stay open there.
 - **Roadmap items:** env vars & secrets (encrypted, audited reveal); private registry credentials; persistent volumes; per-project network with service DNS; per-app CPU/RAM limits; deploy context variables; Docker RC in CI; Docker version-change warning.
 - **Packages:** `internal/deploy`, `internal/secretbox`, `internal/agent/dockerapi` (networks, volumes, `X-Registry-Auth`), `internal/store`, `web/`, CI integration matrix.
 - **Key decisions:**
@@ -382,6 +382,7 @@ Full step plan in **Part B**.
 *Revision 1 (2026-11-27): the old M4 is split. M4a keeps plan 0006 and everything except passkeys, which moved to M4b (plan 0013, below). M4a runs right after M3b and is part of the early usable version.*
 
 - **Goal:** domains for services and the panel, automatic HTTPS, actionable diagnostics. A certificate or DNS problem never takes a running app down.
+- **Status (2026-12-02):** implemented by [plan 0006](0006-m4a-domains-https.md) steps 1 to 14 in PR #35 (merge pending; it is not "built" until it merges). **Not done, and required for the exit:** the manual real-domain check (BLOCKED: no real domain or VPS in the build environment; the checklist is in plan 0006 Revision 12) and the maintainer's screen-reader pass. Release numbers and CI are the orchestrator's. See [Revision 12](0006-m4a-domains-https.md#revision-12-step-14-record-and-close).
 - **Roadmap items:** domains with automatic HTTPS and diagnostics; TLS never takes a running app down; IPv6.
 - **Packages:** `internal/agent/proxy`, `internal/domains` (new), `internal/store`, `web/`.
 - **Key decisions:**

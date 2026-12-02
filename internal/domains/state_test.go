@@ -114,24 +114,32 @@ func TestACMEProblemClassification(t *testing.T) {
 	}
 }
 
-// The paused-identifier fixture (testdata/paused_identifier.txt) is SYNTHETIC: see its
-// header. It pins the classifier to Boulder's message shape and to an exact host match.
-func TestLetsEncryptPausedIdentifierFixture(t *testing.T) {
-	raw, err := os.ReadFile("testdata/paused_identifier.txt")
+// readProblemFixture returns the file and its "type:" and "detail:" lines.
+func readProblemFixture(t *testing.T, name string) (raw, typ, detail string) {
+	t.Helper()
+	b, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "SYNTHETIC FIXTURE") {
-		t.Error("the fixture must say it is synthetic until step 14 records a real one")
-	}
-	var typ, detail string
-	for _, l := range strings.Split(string(raw), "\n") {
+	for _, l := range strings.Split(string(b), "\n") {
 		if v, ok := strings.CutPrefix(l, "type: "); ok {
 			typ = v
 		}
 		if v, ok := strings.CutPrefix(l, "detail: "); ok {
 			detail = v
 		}
+	}
+	return string(b), typ, detail
+}
+
+// The paused-identifier fixture (testdata/paused_identifier.txt) is the real wording, with
+// the names and the token replaced, confirmed against Boulder's source and real reports
+// (plan 0006 step 14). It pins the classifier to that message shape and to an exact host match.
+func TestLetsEncryptPausedIdentifierFixture(t *testing.T) {
+	raw, typ, detail := readProblemFixture(t, "testdata/paused_identifier.txt")
+	if strings.Contains(raw, "SYNTHETIC FIXTURE") || !strings.Contains(raw, "retrieved 2026-12-02") ||
+		!strings.Contains(raw, "https://community.letsencrypt.org/t/") || !strings.Contains(raw, "9459cb5d6f37a296c13ccc5e778ebdcfe49699d3") {
+		t.Error("the fixture must name its sources, the Boulder commit and the retrieval date")
 	}
 	p := ClassifyProblem(typ, detail)
 	if !p.LEPaused || p.Code != CodeIdentifierPause || p.Portal != "https://portal.letsencrypt.org/sfe/v1/unpause" {
@@ -158,5 +166,27 @@ func TestLetsEncryptPausedIdentifierFixture(t *testing.T) {
 	// The same text under another problem type is not the pause.
 	if q := ClassifyProblem("urn:ietf:params:acme:error:connection", detail); q.LEPaused {
 		t.Error("the type must match too")
+	}
+	// A real sample names several domains: "a, b and possibly others".
+	if !strings.Contains(detail, "app.example.com, www.app.example.com and possibly others") {
+		t.Error("the fixture should keep the multi-name form")
+	}
+}
+
+// Let's Encrypt staging words the same pause with its own portal host, which is not on the
+// allowlist: today that is an ordinary rate limit, and the token is still stripped. This
+// pins the present behaviour; adding the staging host is the maintainer's call (plan 0006
+// Revision 12).
+func TestLetsEncryptStagingPauseIsAnOrdinaryRateLimitToday(t *testing.T) {
+	raw, typ, detail := readProblemFixture(t, "testdata/paused_identifier_staging.txt")
+	if !strings.Contains(raw, "portal-staging.letsencrypt.org") {
+		t.Fatal("the staging fixture must carry the staging host")
+	}
+	p := ClassifyProblem(typ, detail)
+	if p.LEPaused || p.Code != CodeRateLimited {
+		t.Fatalf("%+v", p)
+	}
+	if strings.Contains(p.Detail, "eyJ") {
+		t.Errorf("the token survived: %q", p.Detail)
 	}
 }

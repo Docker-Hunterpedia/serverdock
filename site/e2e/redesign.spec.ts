@@ -33,7 +33,7 @@ test.describe('redesigned pages', () => {
 
 	test('Features: section order, the Safety and recovery cards, and planned work grouped by phase with nothing that looks available', async ({ page }) => {
 		await page.goto('/features/');
-		expect(await page.locator('main h2').allTextContents()).toEqual(['Works today (M1 to M3a)', 'Safety and recovery', 'Planned', 'Built with AI, led by a human', 'What’s next']);
+		expect(await page.locator('main h2').allTextContents()).toEqual(['Works today (M1 to M3b)', 'Safety and recovery', 'Planned', 'Built with AI, led by a human', 'What’s next']);
 		const safety = page.locator('section[aria-labelledby="safety"]');
 		await expect(safety.locator('ul.card-grid > li.card')).toHaveCount(6);
 		for (const c of await safety.locator('li.card').all()) await expect(c.locator('h3')).toHaveCount(1);

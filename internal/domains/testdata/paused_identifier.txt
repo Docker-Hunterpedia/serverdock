@@ -1,16 +1,40 @@
 # Let's Encrypt "paused identifier" problem document.
 #
-# SYNTHETIC FIXTURE, built from Boulder's source, NOT a recorded response.
-# Sources (fetched 2026-12-02, branch main, commit not recorded because the
-# GitHub API was unreachable from the build host):
-#   probs/probs.go        PausedProblem = ProblemType("rateLimited"); Paused() is HTTP 429
-#   wfe2/wfe.go           the detail: "Your account is temporarily prevented from
-#                         requesting certificates for %s and possibly others. Please
-#                         visit: %s%s?jwt=%s"
-#   unpause/unpause.go    GetForm = "/sfe/v1/unpause"
-# The portal host (portal.letsencrypt.org) is NOT in Boulder: it is its
-# configured unpauseURL; it is taken from Let's Encrypt community reports
-# (community.letsencrypt.org/t/unpause-url-does-not-function/248416). Step 14 must replace this file with a recorded response
-# (or Let's Encrypt's published text) and confirm the host. Release is blocked until then.
+# CONFIRMED AGAINST REAL REPORTS (plan 0006 step 14, retrieved 2026-12-02); NOT a response
+# that ServerDock recorded itself. The text below is the real wording with the account's
+# domain names and the JWT replaced (the JWT would unpause the account; the domains belong
+# to strangers). Nothing here is invented: each part is in at least one source.
+#
+# Sources:
+#   Let's Encrypt Boulder, main at 9459cb5d6f37a296c13ccc5e778ebdcfe49699d3 (git ls-remote,
+#   2026-12-02; the three files below were fetched from that commit):
+#     probs/probs.go       PausedProblem = ProblemType("rateLimited"); Paused() is HTTP 429
+#     wfe2/wfe.go          the detail: "Your account is temporarily prevented from requesting
+#                          certificates for %s and possibly others. Please visit: %s%s?jwt=%s",
+#                          the names joined with ", "
+#     unpause/unpause.go   GetForm = "/sfe/v1/unpause"
+#     The portal HOST is not in Boulder (its wfe2 configuration, `unpauseURL`); it comes from
+#     real error texts in the Let's Encrypt community forum (production, all with
+#     https://portal.letsencrypt.org/sfe/v1/unpause?jwt=...):
+#       https://community.letsencrypt.org/t/252008  (certbot, 2026-10-09, full sentence)
+#       https://community.letsencrypt.org/t/245721  (2026-03-05, full sentence)
+#       https://community.letsencrypt.org/t/245487  (2026-02-23, full sentence)
+#       https://community.letsencrypt.org/t/242105  (lego, 2025-10-20, from a capture of the HTTP 429)
+#       https://community.letsencrypt.org/t/235381  (2025-03-21)
+#     The type with the sentence, production: https://community.letsencrypt.org/t/244505
+#     (lego, 2026-01-12: "429 :: POST :: https://acme-v02.api.letsencrypt.org/acme/new-order
+#     :: urn:ietf:params:acme:error:rateLimited :: Your account is temporarily prevented ...").
+#     The multi-name form: https://community.letsencrypt.org/t/252369 (2026-10-23).
+#   Let's Encrypt's own description of the pause and its portal:
+#     https://letsencrypt.org/docs/rate-limits/ (the "paused" section, retrieved 2026-12-02:
+#     "an error containing a link to our Self-Service Portal"; it does not print the host)
+#     https://community.letsencrypt.org/t/222804 (staff announcement, 2024-07-31)
+#
+# KNOWN LIMITS: (1) the sources are users' pasted logs, not our own capture, and none shows
+# the response's JSON bytes (the JSON shape is Boulder's source); (2) STAGING uses another
+# host, portal-staging.letsencrypt.org (https://community.letsencrypt.org/t/243245,
+# 2025-11-22, traefik log with the type), which is NOT on the allowlist, so a staging pause
+# is an ordinary rate limit (see paused_identifier_staging.txt); (3) several 2026 reports
+# say the link answers "Invalid unpause URL" when it is truncated or expired.
 type: urn:ietf:params:acme:error:rateLimited
-detail: Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: https://portal.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl
+detail: Your account is temporarily prevented from requesting certificates for app.example.com, www.app.example.com and possibly others. Please visit: https://portal.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl

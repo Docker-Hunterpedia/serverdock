@@ -32,7 +32,7 @@ const notes: Record<string, string> = {
 const stages = stageList.map((st, i) => ({ name: st.label, note: notes[st.key], state: `step ${i + 1}` }));
 const pipeline = ['Idea', 'Plan', 'Plan review', 'Build', 'Tests', 'Reviews by specialists', 'The maintainer decides', 'Merge'];
 const rows = [
-	{ id: 'deploy', title: 'Deploy from a container image', text: 'Fill in a project, a name and a public image, and ServerDock deploys it as one container. Private registry credentials come with M3b.', screen: s.form, eager: true },
+	{ id: 'deploy', title: 'Deploy from a container image', text: 'Fill in a project, a name and an image, and ServerDock deploys it as one container. A private image works with registry credentials you save in Settings, and the password is stored encrypted. Private images on Docker Hub are not verified with real Docker Hub credentials yet; the login itself is tested against a private registry that requires one.', screen: s.form, eager: true },
 	{ id: 'blue-green', title: 'Blue-green deploys', text: 'The new version starts next to the old one. Traffic switches only after the new version passes its health check; if it fails, the old version keeps serving and the deploy rolls back. A deploy of one app does not reload the proxy. Stop-first is available per service for apps that cannot run two versions at once.', screen: s.live, stages: true },
 	{ id: 'state', title: 'Every service shows its true state, including unknown', text: 'The services list says Running when it knows, and Unknown when it does not. It never guesses.', screen: s.services },
 	{ id: 'rollback', title: 'Deploy history with one-click rollback', text: 'Each service keeps its deploy history, and the last 10 deploy logs. A replaced deploy has a Roll back button that runs that deploy\u2019s saved image again.', screen: s.detail },
@@ -56,7 +56,6 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		phase: 'Phase 1: still to come',
 		id: 'phase-1',
 		items: [
-			'Environment variables and secrets, persistent volumes, private registry credentials and per-app CPU and RAM limits (M3b)',
 			'Domains with automatic HTTPS and clear diagnostics (M4a)',
 			'Install script, lifecycle commands and signed releases (M7a), which makes the early usable version',
 			'Self-update with rollback, and a backup of ServerDock’s own state (M7b)',
@@ -132,6 +131,11 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 					</article>
 				))
 			}
+		</div>
+
+		<div class="prose">
+			<h3 id="service-settings">Service settings</h3>
+			<p>Each service can have environment variables, and a secret value is stored encrypted, hidden in the page, and shown only to an admin with a fresh two-factor code. A deploy keeps the variables it ran with, so a rollback restores them. Named volumes keep data between deploys; a service with a writable volume deploys stop-first, with a maintenance page, so two versions never write at once. Services in a project reach each other by service name on a private network, and a service can have a memory limit, a CPU limit and a no-new-privileges switch. Out-of-memory kills are reported. Volumes are not backed up yet: use them for data you can lose or back up yourself.</p>
 		</div>
 	</section>
 
