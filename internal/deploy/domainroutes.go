@@ -1,0 +1,754 @@
+package deploy
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// The domain part of the route code (plan 0006 steps 6 and 7). Everything here runs
+// under the one route lock, inside Routes.apply: the domains are read from the
+// database, the restart budget (D10a) is committed just BEFORE proxy_apply and never
+// held across it, and the agent's upload map is kept equal to the database (M1(a)).
+//
+// A deploy never loads the proxy: the domain upstreams are table entries, so the
+// config part (names, test and paused flags, the panel domain, the ACME settings and
+// the uploaded names) is the only thing that can make the agent load, and the control
+// plane runs the budget only when that part or the port set differs from the last one
+// it sent.
+
+// ArgsApplier is the agent client with the domain part (*agentops.Client).
+type ArgsApplier interface {
+	ProxyApplyArgs(ctx context.Context, a agentops.ApplyArgs) (agentops.ApplyResult, error)
+}
+
+// CertClient is the three certificate ops the reconciliation uses (*agentops.Client).
+type CertClient interface {
+	CertPut(ctx context.Context, host, chainPEM, keyPEM string) (string, error)
+	CertDrop(ctx context.Context, host string) error
+	CertList(ctx context.Context) ([]agentops.CertListed, error)
+}
+
+// SystemJobs queues the install-wide domain jobs (*jobs.Scheduler).
+type SystemJobs interface {
+	EnqueueSystem(ctx context.Context, kind string, runAfter time.Time) (int64, bool, error)
+}
+
+// DomainConfig wires the domain part into Routes.
+type DomainConfig struct {
+	Store *domainstore.Store
+	Certs CertClient
+	Jobs  SystemJobs
+	// PanelHosts is the current --panel-host list (the generator leaves out a domain
+	// equal to one, D4).
+	PanelHosts func() []string
+	// ACME returns the certificate-authority settings (the contact e-mail; the flags
+	// of step 8 join it). Nil means Let's Encrypt production with no contact.
+	ACME func(ctx context.Context) agentops.ACMESpec
+	// KeepIP is the break-glass switch (step 10). Nil means off.
+	KeepIP func(ctx context.Context) bool
+	// Status asks the agent for the certificate state of names (cert_status). A nil
+	// function, or an error, makes the budget fall back to the database (a certificate
+	// was obtained) and the read side say "unknown".
+	Status func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error)
+	// NoRoots reports a host with no system CA certificates (D6). Nil checks this
+	// process's pool; the local agent runs on the same host.
+	NoRoots func() bool
+	Now     func() time.Time
+}
+
+// domainRoutes is the state of the domain part. The fields marked "lock" are guarded
+// by the route lock; the status block by Routes.statusMu.
+type domainRoutes struct {
+	cfg DomainConfig
+	px  ArgsApplier
+
+	lastPorts, lastTLS string          // lock: the port set and TLS part last sent
+	sentUploaded       map[string]bool // lock: the uploaded names of the last part sent
+	hide               map[string]bool // lock: names left out of one load (test to production)
+
+	// status, guarded by mu (readers never hold the route lock)
+	mu            sync.Mutex
+	configErr     string
+	bootErr       string
+	applied       map[string]bool
+	appliedPaused map[string]bool
+	dropFailed    map[string]string
+	putFailed     map[string]string
+}
+
+// SetDomains turns the domain part on. It is called once, before the routes are used.
+func (r *Routes) SetDomains(cfg DomainConfig) error {
+	if cfg.Store == nil {
+		return errors.New("deploy: the domain part needs a domain store")
+	}
+	px, ok := r.px.(ArgsApplier)
+	if !ok {
+		return errors.New("deploy: the proxy client cannot carry domains")
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.PanelHosts == nil {
+		cfg.PanelHosts = func() []string { return nil }
+	}
+	r.dom = &domainRoutes{cfg: cfg, px: px, hide: map[string]bool{}, sentUploaded: map[string]bool{},
+		applied: map[string]bool{}, appliedPaused: map[string]bool{}, dropFailed: map[string]string{}, putFailed: map[string]string{}}
+	return nil
+}
+
+// Domains reports whether the domain part is on.
+func (r *Routes) Domains() bool { return r.dom != nil }
+
+// domainPart is the built domain part of one proxy_apply.
+type domainPart struct {
+	specs    []agentops.DomainSpec
+	panel    *agentops.PanelSpec
+	acme     *agentops.ACMESpec
+	uploaded []string
+	source   map[string]string // name -> cert source
+}
+
+func (p domainPart) tlsKey() string {
+	var b strings.Builder
+	ds := make([]string, 0, len(p.specs))
+	for _, d := range p.specs {
+		ds = append(ds, fmt.Sprintf("%s|%t|%t", d.Host, d.Test, d.Paused))
+	}
+	sort.Strings(ds)
+	b.WriteString(strings.Join(ds, "\n"))
+	b.WriteString("\n#")
+	if p.panel != nil {
+		b.WriteString(p.panel.Domain)
+	}
+	b.WriteString("\n#")
+	if p.acme != nil {
+		fmt.Fprintf(&b, "%s|%s|%s|%s", p.acme.Directory, p.acme.Email, p.acme.CARootFile, p.acme.Issuer)
+	}
+	up := append([]string(nil), p.uploaded...)
+	sort.Strings(up)
+	b.WriteString("\n#" + strings.Join(up, ","))
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+// hash covers everything that makes a send necessary: the TLS part, the table
+// entries (upstreams, pages) and the break-glass flag.
+func (p domainPart) hash() string {
+	var b strings.Builder
+	b.WriteString(p.tlsKey())
+	ds := append([]agentops.DomainSpec(nil), p.specs...)
+	sort.Slice(ds, func(i, j int) bool { return ds[i].Host < ds[j].Host })
+	for _, d := range ds {
+		fmt.Fprintf(&b, "\n%s|%s|%s", d.Host, d.Upstream, d.Page)
+	}
+	if p.panel != nil {
+		fmt.Fprintf(&b, "\nkeep=%t", p.panel.KeepIP)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func portsKey(routes []agentops.Route) string {
+	ps := make([]int, 0, len(routes))
+	for _, r := range routes {
+		ps = append(ps, r.Port)
+	}
+	sort.Ints(ps)
+	var b strings.Builder
+	for _, p := range ps {
+		b.WriteString(strconv.Itoa(p) + ",")
+	}
+	return b.String()
+}
+
+// autoNames are the automatic names in the part that the budget looks at: not paused
+// already, not a name left out of this load.
+func (p domainPart) autoNames() []string {
+	var out []string
+	for _, d := range p.specs {
+		if p.source[d.Host] == domainstore.SourceACME && !d.Paused {
+			out = append(out, d.Host)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (p *domainPart) setPaused(name string) {
+	for i := range p.specs {
+		if p.specs[i].Host == name {
+			p.specs[i].Paused = true
+		}
+	}
+}
+
+type domainRow struct {
+	name, source  string
+	test, paused  bool
+	service       int64
+	containerPort int
+	deploy        int64
+	ip            string
+	obtained      string
+	routeErr      string
+}
+
+func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
+	rs, err := r.db.R.QueryContext(ctx, `
+		SELECT dm.name, dm.cert_source, dm.test_certs, dm.acme_paused, dm.service_id,
+		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
+		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, '')
+		FROM domains dm JOIN services s ON s.id = dm.service_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE dm.kind = 'app' ORDER BY dm.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var out []domainRow
+	for rs.Next() {
+		var x domainRow
+		var test, paused int
+		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr); err != nil {
+			return nil, err
+		}
+		x.test, x.paused = test == 1, paused == 1
+		out = append(out, x)
+	}
+	return out, rs.Err()
+}
+
+// RouteError texts the generator records on a domain it leaves out (D4).
+const (
+	routeErrPanelHost = "this name is one of the panel's own addresses"
+	routeErrNoPort    = "the service has no container port, so there is nothing to send visitors to"
+	routeErrName      = "this name can't get a public certificate"
+)
+
+// build makes the domain part from the database and the state map. boot is true for
+// the base config at start: no Docker state, every domain "not running". The caller
+// holds the route lock (or, at boot, nothing else runs).
+func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainPart, error) {
+	rows, err := r.domainRows(ctx)
+	if err != nil {
+		return domainPart{}, fmt.Errorf("reading the domains: %w", err)
+	}
+	var containers []Container
+	if !boot {
+		containers = r.state.snapshot()
+	}
+	panelHosts := d.cfg.PanelHosts()
+	p := domainPart{source: map[string]string{}}
+	for _, x := range rows {
+		if d.hide[x.name] {
+			continue
+		}
+		// Per-route validation: one bad domain never blocks the others.
+		reason := ""
+		switch {
+		case func() bool { _, err := domains.CheckAppDomain(x.name, panelHosts); return err != nil }():
+			reason = routeErrPanelHost
+		case proxy.ValidName(x.name) != nil:
+			reason = routeErrName
+		case x.containerPort <= 0:
+			reason = routeErrNoPort
+		}
+		if reason != x.routeErr { // a write only when it changes
+			_ = d.cfg.Store.SetRouteError(ctx, x.name, reason)
+		}
+		if reason != "" {
+			continue
+		}
+		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME}
+		if !boot {
+			spec.Upstream, spec.Page = r.domainTarget(containers, x)
+		}
+		p.specs = append(p.specs, spec)
+		p.source[x.name] = x.source
+		if x.source == domainstore.SourceUpload {
+			p.uploaded = append(p.uploaded, x.name)
+		}
+	}
+	sort.Strings(p.uploaded)
+	var acme agentops.ACMESpec
+	if d.cfg.ACME != nil {
+		acme = d.cfg.ACME(ctx)
+	}
+	p.acme = &acme
+	var panelDomain string
+	if err := r.db.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE kind = 'panel'`).Scan(&panelDomain); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domainPart{}, err
+	}
+	keep := d.cfg.KeepIP != nil && d.cfg.KeepIP(ctx)
+	if panelDomain != "" || keep {
+		p.panel = &agentops.PanelSpec{Domain: panelDomain, KeepIP: keep}
+	}
+	return p, nil
+}
+
+// domainTarget is the upstream or page of one domain: the same rule as an app route,
+// through the same overrides and the same state map (a deploy's switch, the
+// maintenance page and "not running" all reach a domain the way they reach a port).
+func (r *Routes) domainTarget(containers []Container, x domainRow) (upstream, page string) {
+	deploy, ip, port := x.deploy, x.ip, x.containerPort
+	if o, ok := r.overrideOf(x.service); ok {
+		switch o.Kind {
+		case OverrideMaintenance:
+			return "", agentops.PageMaintenance
+		case OverrideNotRunning:
+			return "", agentops.PageNotRunning
+		case OverrideUpstream:
+			deploy, ip = o.Deploy, o.IP
+			if o.Port > 0 {
+				port = o.Port
+			}
+		}
+	}
+	if deploy > 0 && port > 0 && ownRunningContainer(containers, x.service, deploy, ip) {
+		return ip + ":" + strconv.Itoa(port), ""
+	}
+	return "", agentops.PageNotRunning
+}
+
+// BootPart is the base config's domain part for Start (D4): from the database, no
+// Docker call, every domain "not running". The restart budget has already been run
+// over its names by BootBudget. It also seeds the "last sent" keys, so the first route
+// apply loads only if the ports or the part differ.
+func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
+	if r.dom == nil {
+		return proxy.TLSPart{}, false, nil
+	}
+	p, err := r.dom.build(ctx, r, true)
+	if err != nil {
+		return proxy.TLSPart{}, false, err
+	}
+	r.dom.lastTLS = p.tlsKey()
+	r.dom.lastPorts = ""
+	r.dom.sentUploaded = setOf(p.uploaded)
+	out := proxy.TLSPart{PanelDomain: "", Uploaded: p.uploaded}
+	for _, s := range p.specs {
+		out.Domains = append(out.Domains, proxy.Domain{Host: s.Host, Test: s.Test, Paused: s.Paused})
+	}
+	keep := false
+	if p.panel != nil {
+		out.PanelDomain, keep = p.panel.Domain, p.panel.KeepIP
+	}
+	if p.acme != nil {
+		out.ACME = proxy.ACME{Directory: p.acme.Directory, Email: p.acme.Email, CARootFile: p.acme.CARootFile, Issuer: p.acme.Issuer}
+	}
+	r.dom.mu.Lock()
+	r.dom.setApplied(p)
+	r.dom.mu.Unlock()
+	return out, keep, nil
+}
+
+// BootBudget runs the restart budget over the names the base config would include,
+// before Start loads it (D4 step 3; D10a: boot follows the same rule). Which names
+// already have a certificate is not known before the first load, so a name counts as
+// present when the database says a certificate was obtained (the agent reloads it
+// from DATA/caddy); a restore without that directory re-issues, which plan 0010 warns
+// about.
+func (r *Routes) BootBudget(ctx context.Context) (domainstore.BudgetResult, error) {
+	if r.dom == nil {
+		return domainstore.BudgetResult{}, nil
+	}
+	p, err := r.dom.build(ctx, r, true)
+	if err != nil {
+		return domainstore.BudgetResult{}, err
+	}
+	need, err := r.dom.needing(ctx, p.autoNames(), true)
+	if err != nil {
+		return domainstore.BudgetResult{}, err
+	}
+	res, err := r.dom.cfg.Store.RunBudget(ctx, need)
+	if err == nil && len(res.Paused) > 0 {
+		r.dom.scheduleResume(ctx)
+	}
+	return res, err
+}
+
+// needing filters names down to those with no present certificate. boot uses the
+// database only; at run time the agent is asked first.
+func (d *domainRoutes) needing(ctx context.Context, names []string, boot bool) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	present := map[string]bool{}
+	asked := false
+	if !boot && d.cfg.Status != nil {
+		if sts, err := d.cfg.Status(ctx, names); err == nil {
+			for _, st := range sts {
+				present[st.Host] = st.Present
+			}
+			asked = true
+		}
+	}
+	if !asked {
+		for _, n := range names {
+			dm, err := d.cfg.Store.Get(ctx, n)
+			if err != nil {
+				return nil, err
+			}
+			present[n] = dm.CertObtainedAt != ""
+		}
+	}
+	var out []string
+	for _, n := range names {
+		if !present[n] {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func setOf(l []string) map[string]bool {
+	m := make(map[string]bool, len(l))
+	for _, s := range l {
+		m[s] = true
+	}
+	return m
+}
+
+// setApplied records what the last successful load serves (D10: ⏸ only for a name out
+// of the last good config).
+func (d *domainRoutes) setApplied(p domainPart) {
+	names := map[string]bool{}
+	paused := map[string]bool{}
+	for _, s := range p.specs {
+		names[s.Host] = true
+		if s.Paused {
+			paused[s.Host] = true
+		}
+	}
+	d.applied, d.appliedPaused = names, paused
+}
+
+// scheduleResume queues the single domains_resume job at the earliest paused_until.
+func (d *domainRoutes) scheduleResume(ctx context.Context) {
+	if d.cfg.Jobs == nil {
+		return
+	}
+	at, ok, err := d.cfg.Store.NextResume(ctx)
+	if err != nil || !ok {
+		return
+	}
+	_, _, _ = d.cfg.Jobs.EnqueueSystem(ctx, jobs.KindDomainsResume, at)
+}
+
+// budget runs D10a's restart budget for a load that is about to happen. It commits
+// before the load and returns the part with any newly paused names marked, and the
+// names whose restart was recorded.
+func (d *domainRoutes) budget(ctx context.Context, p domainPart) (domainPart, []string, error) {
+	need, err := d.needing(ctx, p.autoNames(), false)
+	if err != nil {
+		return p, nil, err
+	}
+	res, err := d.cfg.Store.RunBudget(ctx, need)
+	if err != nil {
+		return p, nil, err
+	}
+	for _, n := range res.Paused {
+		p.setPaused(n)
+	}
+	if len(res.Paused) > 0 {
+		d.scheduleResume(ctx)
+	}
+	return p, res.Recorded, nil
+}
+
+// reconcile compares tls_cert_list with the database (M1(a)) and fixes the agent:
+// an entry for a name with no stored upload is dropped (but, before an apply, not
+// while the running config still lists it: the removal is apply-then-drop), an entry
+// whose SHA-256 differs or that the agent reports stale is put again from the database
+// (when the new part lists the name) or dropped (when it does not). A failure is
+// remembered and shown, and retried by the next reconcile.
+func (d *domainRoutes) reconcile(ctx context.Context, listed map[string]bool, beforeApply bool) {
+	if d.cfg.Certs == nil {
+		return
+	}
+	list, err := d.cfg.Certs.CertList(ctx)
+	if err != nil {
+		d.setDropFailed("", "the proxy's certificate list could not be read")
+		return
+	}
+	db, err := d.cfg.Store.Uploads(ctx)
+	if err != nil {
+		return
+	}
+	still := map[string]bool{}
+	for _, e := range list {
+		still[e.Host] = true
+		u, has := db[e.Host]
+		switch {
+		case !has:
+			if beforeApply && d.sentUploaded[e.Host] {
+				continue
+			}
+			d.drop(ctx, e.Host)
+		case e.SHA256 != u.SHA256 || e.Stale:
+			if listed[e.Host] {
+				d.putFromDB(ctx, e.Host)
+			} else {
+				d.drop(ctx, e.Host)
+			}
+		}
+	}
+	d.clearResolved(still)
+}
+
+func (d *domainRoutes) drop(ctx context.Context, host string) {
+	if err := d.cfg.Certs.CertDrop(ctx, host); err != nil {
+		d.setDropFailed(host, "the old certificate could not be removed from the proxy; ServerDock tries again at the next change")
+		return
+	}
+	d.setDropFailed(host, "")
+}
+
+func (d *domainRoutes) putFromDB(ctx context.Context, host string) error {
+	c, err := d.cfg.Store.LoadCertificate(ctx, host)
+	if err != nil {
+		return err
+	}
+	_, err = d.cfg.Certs.CertPut(ctx, host, c.ChainPEM, string(c.KeyPEM()))
+	return err
+}
+
+func (d *domainRoutes) setDropFailed(host, msg string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if host == "" {
+		if msg != "" {
+			d.dropFailed[""] = msg
+		} else {
+			delete(d.dropFailed, "")
+		}
+		return
+	}
+	if msg == "" {
+		delete(d.dropFailed, host)
+	} else {
+		d.dropFailed[host] = msg
+	}
+}
+
+func (d *domainRoutes) clearResolved(still map[string]bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.dropFailed, "")
+	for h := range d.dropFailed {
+		if !still[h] {
+			delete(d.dropFailed, h)
+		}
+	}
+}
+
+// putUpload is the "put" of put-then-apply: under the route lock, right after the
+// database commit, and immediately before the apply that lists the name (nothing else
+// can apply between them). A refusal sets cert_put_refused; any other failure leaves
+// the flag alone and is returned so the action can say the proxy has not got it yet.
+func (d *domainRoutes) putUpload(ctx context.Context, host string) error {
+	if d.cfg.Certs == nil {
+		return errors.New("no proxy")
+	}
+	d.reconcile(ctx, setOf([]string{host}), true) // free stale entries first: they count against MaxUploaded
+	if err := d.putFromDB(ctx, host); err != nil {
+		if errors.Is(err, domainstore.ErrKeyUnavailable) {
+			_ = d.cfg.Store.SetFlag(ctx, host, "cert_key_lost")
+			return err
+		}
+		if agentops.IsCode(err, "invalid") {
+			_ = d.cfg.Store.SetFlag(ctx, host, "cert_put_refused")
+		}
+		return err
+	}
+	return d.cfg.Store.ClearFlags(ctx, host)
+}
+
+// Status is what the read side shows of the domain part.
+type DomainStatus struct {
+	ConfigError string
+	BootError   string
+	Applied     map[string]bool
+	Paused      map[string]bool
+	// Attention lists problems of the upload map the control plane could not fix.
+	Attention []string
+}
+
+// DomainStatus returns a snapshot of the applier's committed state.
+func (r *Routes) DomainStatus() DomainStatus {
+	if r.dom == nil {
+		return DomainStatus{}
+	}
+	d := r.dom
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := DomainStatus{ConfigError: d.configErr, BootError: d.bootErr, Applied: map[string]bool{}, Paused: map[string]bool{}}
+	for k := range d.applied {
+		out.Applied[k] = true
+	}
+	for k := range d.appliedPaused {
+		out.Paused[k] = true
+	}
+	for h, m := range d.dropFailed {
+		if h != "" {
+			m = h + ": " + m
+		}
+		out.Attention = append(out.Attention, m)
+	}
+	sort.Strings(out.Attention)
+	return out
+}
+
+// SetBootError records why Start fell back to the panel alone (Applier.BootError).
+func (r *Routes) SetBootError(msg string) {
+	if r.dom == nil {
+		return
+	}
+	r.dom.mu.Lock()
+	r.dom.bootErr = msg
+	r.dom.mu.Unlock()
+}
+
+// sendDomains is send with the domain part. The caller holds the route lock.
+func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
+	d := r.dom
+	routes, err := r.build(ctx)
+	if err != nil {
+		return err
+	}
+	part, err := d.build(ctx, r, false)
+	if err != nil {
+		return err
+	}
+	h := hashRoutes(routes) + "|" + part.hash()
+	troubled := r.hasFailed() || d.configError() != ""
+	if h == r.lastHash && !(retry && troubled) {
+		return nil
+	}
+	ports := portsKey(routes)
+	// A load happens only for a new port set, a new TLS part, or a retry of something
+	// that failed (the agent's own rule, D3). The budget runs once before it.
+	mayLoad := ports != d.lastPorts || part.tlsKey() != d.lastTLS || (retry && troubled)
+	var recorded []string
+	if mayLoad {
+		d.reconcile(ctx, setOf(part.uploaded), true)
+		part, recorded, err = d.budget(ctx, part)
+		if err != nil {
+			// Nothing was sent: an unrecorded restart must not be taken.
+			return fmt.Errorf("recording the certificate restart budget: %w", err)
+		}
+		h = hashRoutes(routes) + "|" + part.hash()
+	}
+	args := agentops.ApplyArgs{Routes: routes, RetryFailed: retry && r.hasFailed(), Domains: part.specs,
+		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded}
+	res, err := d.px.ProxyApplyArgs(ctx, args)
+	if err != nil {
+		r.lastHash = ""
+		return fmt.Errorf("applying the app routes: %w", err)
+	}
+	r.lastHash = h
+	d.lastPorts, d.lastTLS = ports, part.tlsKey()
+	failed := make(map[int]bool, len(res.FailedPorts))
+	for _, p := range res.FailedPorts {
+		failed[p] = true
+	}
+	r.statusMu.Lock()
+	r.failed = failed
+	r.statusMu.Unlock()
+	d.mu.Lock()
+	d.configErr = res.ConfigError
+	if res.ConfigError == "" {
+		d.setApplied(part)
+		d.bootErr = ""
+	}
+	d.mu.Unlock()
+	if len(failed) > 0 {
+		r.log.Warn("some app ports could not be opened", "ports", res.FailedPorts)
+	}
+	if res.ConfigError != "" {
+		r.log.Warn("the proxy configuration could not be applied; the previous one keeps serving", "reason", res.ConfigError)
+	}
+	// The loads the call made beyond the one the budget recorded (bind-isolation
+	// retries, the fallback, the restore load) are restarts too (D10a, amended).
+	extra := res.Loads
+	if mayLoad {
+		extra--
+	}
+	if extra > 0 {
+		names := recorded
+		if names == nil {
+			names, _ = d.needing(ctx, part.autoNames(), false)
+		}
+		_ = d.cfg.Store.RecordRestarts(ctx, names, extra)
+	}
+	d.sentUploaded = setOf(part.uploaded)
+	d.reconcile(ctx, setOf(part.uploaded), false)
+	return nil
+}
+
+func (d *domainRoutes) configError() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.configErr
+}
+
+// ConfigErrorMessage is what Needs attention says when the last load could not be
+// applied (D3): the previous configuration keeps serving and the app routes are updated.
+func ConfigErrorMessage(reason string) string {
+	return "previous configuration kept; app routes updated. The proxy couldn't apply the latest domain settings: " + reason
+}
+
+// ApplyRoutesStaged is ApplyRoutes for a change that needs two loads, with the named
+// domain left out of the first (test to production: the staging certificate is evicted
+// by the first load, D3). Both loads happen under one hold of the route lock.
+func (r *Routes) ApplyRoutesStaged(ctx context.Context, mutate func() error, hideName string) error {
+	if r.dom == nil {
+		return r.ApplyRoutes(ctx, mutate)
+	}
+	return r.applyStaged(ctx, mutate, hideName)
+}
+
+func (r *Routes) applyStaged(ctx context.Context, mutate func() error, hideName string) error {
+	if err := r.acquire(ctx); err != nil {
+		return &MutateError{Err: fmt.Errorf("waiting for the route lock: %w", err)}
+	}
+	defer r.release()
+	defer func() {
+		r.dom.hide = map[string]bool{}
+		if p := recover(); p != nil {
+			r.lastHash = ""
+			r.setStale(true)
+			panic(p)
+		}
+	}()
+	if err := mutate(); err != nil {
+		return &MutateError{Err: err}
+	}
+	if !r.state.Ready() {
+		return ErrRoutesNotReady
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*ApplyBound)
+	defer cancel()
+	r.dom.hide[hideName] = true
+	err := r.send(ctx, false)
+	delete(r.dom.hide, hideName)
+	if err == nil {
+		err = r.send(ctx, false)
+	}
+	r.setStale(err != nil)
+	return err
+}

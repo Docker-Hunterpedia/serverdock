@@ -69,8 +69,10 @@ const (
 
 // Warning codes (an upload that is accepted but needs attention).
 const (
-	WarnExpiresSoon = "expires_soon"
-	WarnReordered   = "chain_reordered"
+	WarnExpiresSoon          = "expires_soon"
+	WarnReordered            = "chain_reordered"
+	WarnIntermediateExpired  = "intermediate_expired"
+	WarnIntermediateExpiring = "intermediate_expiring"
 )
 
 // Refusal is a refused upload.
@@ -223,6 +225,19 @@ func Validate(p Params) (*Validated, error) {
 	if left := leaf.NotAfter.Sub(p.Now); left < ExpiryWarning {
 		days := int(left / (24 * time.Hour))
 		v.Warnings = append(v.Warnings, Warning{WarnExpiresSoon, fmt.Sprintf("This certificate expires in %d days. ServerDock can't renew an uploaded certificate.", days)})
+	}
+	// An expired or soon-expiring intermediate is a warning, not a refusal (D11 names the
+	// leaf's dates only; browsers refuse the chain once an intermediate has expired).
+	for _, c := range ordered[1:] {
+		if selfIssued(c) {
+			continue // a root: nothing trusts it by its dates
+		}
+		switch left := c.NotAfter.Sub(p.Now); {
+		case left <= 0:
+			v.Warnings = append(v.Warnings, Warning{WarnIntermediateExpired, "One of the other certificates in the chain has expired. Browsers may refuse this chain; ask your certificate authority for a new one."})
+		case left < ExpiryWarning:
+			v.Warnings = append(v.Warnings, Warning{WarnIntermediateExpiring, fmt.Sprintf("One of the other certificates in the chain expires in %d days.", int(left/(24*time.Hour)))})
+		}
 	}
 	return v, nil
 }
@@ -620,4 +635,30 @@ func IsRefusal(err error) (*Refusal, bool) {
 		return r, true
 	}
 	return nil, false
+}
+
+// LeafFacts are the public facts of an uploaded chain's leaf: all an audit row keeps.
+type LeafFacts struct {
+	SHA256 string   `json:"sha256"`
+	Issuer string   `json:"issuer"`
+	SANs   []string `json:"sans"`
+}
+
+// Describe returns the leaf's fingerprint, issuer and names without validating
+// anything (the audit row of a refused upload carries them too). ok is false when the
+// chain cannot be parsed. It never echoes PEM.
+func Describe(chainPEM []byte) (LeafFacts, bool) {
+	if len(chainPEM) > MaxChainPEM {
+		return LeafFacts{}, false
+	}
+	certs, err := parseChain(chainPEM)
+	if err != nil || len(certs) == 0 {
+		return LeafFacts{}, false
+	}
+	ordered, _, err := orderChain(certs)
+	if err != nil {
+		ordered = certs
+	}
+	leaf := ordered[0]
+	return LeafFacts{SHA256: fingerprint(leaf), Issuer: issuerName(leaf), SANs: sanList(leaf)}, true
 }

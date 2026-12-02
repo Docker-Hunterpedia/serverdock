@@ -14,6 +14,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -86,6 +87,9 @@ type ServiceDeps struct {
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
 	Jobs DeployQueue
+	// DomainStore turns the domain actions on (plan 0006). Routes must have its domain
+	// part set (Routes.SetDomains); with either missing they answer "not available".
+	DomainStore *domainstore.Store
 	// PanelAddrs returns the addresses the panel is reachable on, for the
 	// exposure check. It is called only when the cache is refreshed.
 	PanelAddrs func() []netip.Addr
@@ -95,7 +99,8 @@ type ServiceDeps struct {
 
 type svcDeps struct {
 	ServiceDeps
-	exp exposureCache
+	exp     exposureCache
+	retries retryLimiter
 }
 
 type exposureCache struct {
@@ -192,8 +197,10 @@ type ServiceOut struct {
 	RoutesReady    bool      `json:"routes_ready" doc:"false until the first container list has finished: no app route is served before that"`
 	RouteError     string    `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
 	Warnings       []Warning `json:"warnings"`
-	CreatedAt      string    `json:"created_at"`
-	UpdatedAt      string    `json:"updated_at"`
+	// Domains are the service's domains with their certificate states.
+	Domains   []DomainOut `json:"domains,omitempty"`
+	CreatedAt string      `json:"created_at"`
+	UpdatedAt string      `json:"updated_at"`
 }
 
 // LastDeployOut is the newest deploy of a service, enough for a list row and the
@@ -615,6 +622,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerDeployActions(r, d)
+	registerDomainActions(r, d)
 	actions.Register(r, actions.Def[actions.None, ExposureOut]{
 		Name: "system.exposure", Summary: "Containers ServerDock did not create that publish host ports on the panel's address (SEC6). Kept for 30 seconds.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
@@ -710,7 +718,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	if err != nil {
 		return ServiceOut{}, err
 	}
-	return d.outWith(r, mounts), nil
+	o := d.outWith(r, mounts)
+	d.fillDomains(ctx, []*ServiceOut{&o})
+	return o, nil
 }
 
 // frozenOf is the service's configuration as its row (and its mounts) say, with no
@@ -864,6 +874,11 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 	for _, r := range rows {
 		out.Services = append(out.Services, d.outWith(r, mounts[r.id]))
 	}
+	ptrs := make([]*ServiceOut, len(out.Services))
+	for i := range out.Services {
+		ptrs[i] = &out.Services[i]
+	}
+	d.fillDomains(ctx, ptrs)
 	return out, nil
 }
 

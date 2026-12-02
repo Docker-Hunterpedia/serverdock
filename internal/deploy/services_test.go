@@ -916,7 +916,13 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 			t.Errorf("%s: %+v", name, info)
 		}
 	}
-	if got := len(g.reg.List()); got != len(want) {
+	got := 0
+	for _, info := range g.reg.List() {
+		if !strings.HasPrefix(info.Name, "domains.") { // the domain actions have their own table (domainactions_test.go)
+			got++
+		}
+	}
+	if got != len(want) {
 		t.Errorf("%d actions registered, the table has %d", got, len(want))
 	}
 }

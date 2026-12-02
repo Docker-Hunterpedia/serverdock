@@ -123,6 +123,11 @@ type Def[In Validator, Out any] struct {
 	// WebhookAllowed lets a webhook actor run a mutate action on its bound target.
 	WebhookAllowed bool
 	Target         func(In) string
+	// AuditExtra, if set, adds public facts derived from the input to the recorded
+	// arguments (plan 0006: an uploaded certificate's SHA-256, issuer and SANs, while the
+	// chain and the key are sd:"secret" and never recorded). It must return nothing
+	// secret; it runs once, before the intent row.
+	AuditExtra func(In) map[string]any
 	DryRun         func(context.Context, Call, In) (Plan, error)
 	Execute        func(context.Context, Call, In) (Out, error)
 }
@@ -314,6 +319,19 @@ func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
 		args, err := redact.ArgsJSON(in)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+		if d.AuditExtra != nil {
+			if extra := d.AuditExtra(in); len(extra) > 0 {
+				var m map[string]any
+				if json.Unmarshal([]byte(args), &m) == nil && m != nil {
+					for k, v := range extra {
+						m[k] = v
+					}
+					if b, merr := json.Marshal(m); merr == nil {
+						args = string(b)
+					}
+				}
+			}
 		}
 		p := &prepared{args: args, rd: redact.ForInput(in)}
 		if d.Target != nil {

@@ -203,6 +203,17 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	default:
 		// Caddy's message can name paths and sockets: keep it in the agent's log.
 		h.Log.Warn("proxy apply failed", "err", err)
+		if res.ConfigError != "" {
+			// Every load failed, but the tables landed (the applier swapped them for what
+			// the running config serves) and the key is remembered: say so as a result with
+			// its fixed sentence, not as a plain failure (plan 0006, Revision 8).
+			failed = res.Failed
+			if failed == nil {
+				failed = []int{}
+			}
+			sort.Ints(failed)
+			return ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}, nil
+		}
 		return nil, opErr(agent.CodeConflict, "the proxy could not apply the routes; the previous routes keep running")
 	}
 	sort.Ints(failed)

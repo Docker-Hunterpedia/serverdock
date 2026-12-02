@@ -190,3 +190,19 @@ func FuzzProxyApplyDomains(f *testing.F) {
 		}
 	})
 }
+
+// When every load failed but the tables landed, the apply is a result with the fixed
+// sentence, not a plain failure (plan 0006 Revision 8, orchestrator note).
+func TestProxyApplyTotalFailureWithTablesLandedIsAResult(t *testing.T) {
+	f := &fakeDesired{res: proxy.Result{ConfigError: "Caddy refused the configuration", Failed: []int{9000}, Loads: 3}, err: errors.New("every load failed")}
+	rg := domainRig(t, f)
+	res, err := rg.cl.ProxyApplyArgs(ctx5(t), ApplyArgs{Routes: []Route{{Port: 9000, Page: PageNotRunning}}, Domains: []DomainSpec{{Host: "app.example.com"}}})
+	if err != nil || !res.Applied || res.ConfigError == "" || res.Loads != 3 || len(res.FailedPorts) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	// A failure with no result (nothing landed) stays an error.
+	f.res, f.err = proxy.Result{}, errors.New("boom")
+	if _, err := rg.cl.ProxyApplyArgs(ctx5(t), ApplyArgs{Routes: []Route{{Port: 9000, Page: PageNotRunning}}}); err == nil {
+		t.Error("a failure that landed nothing must stay an error")
+	}
+}
