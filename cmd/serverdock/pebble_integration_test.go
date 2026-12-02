@@ -83,10 +83,25 @@ func (r *pebbleRig) seed(f func(*store.Store)) {
 	}
 }
 
-func (r *pebbleRig) addDomain(name string) {
+func (r *pebbleRig) addDomain(name string) { r.addDomainOn(1, name) }
+
+// moreServices makes services 2..n (p/web2 ...): a service holds at most 10 domains.
+func (r *pebbleRig) moreServices(n int) {
 	r.t.Helper()
 	r.seed(func(st *store.Store) {
-		if _, err := domainstore.New(st, nil).Add(context.Background(), domainstore.AddIn{Raw: name, ServiceID: 1}); err != nil {
+		for i := 2; i <= n; i++ {
+			if _, err := st.W.Exec(`INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+				VALUES (?, 1, ?, 'nginx:1', 8080, 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i, fmt.Sprintf("web%d", i)); err != nil {
+				r.t.Fatal(err)
+			}
+		}
+	})
+}
+
+func (r *pebbleRig) addDomainOn(svc int64, name string) {
+	r.t.Helper()
+	r.seed(func(st *store.Store) {
+		if _, err := domainstore.New(st, nil).Add(context.Background(), domainstore.AddIn{Raw: name, ServiceID: svc}); err != nil {
 			r.t.Fatal(err)
 		}
 	})

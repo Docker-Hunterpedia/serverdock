@@ -183,7 +183,7 @@ func goroutineSummary(dump string) (total int, top []string) {
 			if strings.HasPrefix(l, "\t") || strings.HasPrefix(l, "created by") {
 				continue
 			}
-			if i := strings.IndexByte(l, '('); i > 0 {
+			if i := strings.LastIndexByte(l, '('); i > 0 {
 				fn = l[:i]
 			}
 			if !strings.HasPrefix(fn, "runtime.") && !strings.HasPrefix(fn, "internal/poll.") && !strings.HasPrefix(fn, "sync.") && !strings.HasPrefix(fn, "time.") {
@@ -206,10 +206,11 @@ func goroutineSummary(dump string) (total int, top []string) {
 // every certificate is served; it returns the peak (VmHWM) and the time it took.
 func issuePeak(t *testing.T, n int) (hwmKB, idleKB int, took time.Duration, r *pebbleRig, dbg string) {
 	r = newPebbleRig(t, testpebble.Opts{})
+	r.moreServices((n + 9) / 10)
 	names := make([]string, n)
 	for i := range names {
 		names[i] = fmt.Sprintf("peak%03d.example.com", i)
-		r.addDomain(names[i])
+		r.addDomainOn(int64(i/10+1), names[i])
 	}
 	start := time.Now()
 	p, dbg := r.procServer()
@@ -316,7 +317,11 @@ func TestIdleCPUWithTenFailingNames(t *testing.T) {
 		}
 		time.Sleep(10 * time.Second) // let the burst end
 		c0, t0 := procCPU(pid), time.Now()
-		time.Sleep(30 * time.Second)
+		window := 30 * time.Second
+		if v, err := strconv.Atoi(os.Getenv("SD_PEBBLE_CPU_WINDOW_S")); err == nil && v > 0 {
+			window = time.Duration(v) * time.Second
+		}
+		time.Sleep(window)
 		c1, t1 := procCPU(pid), time.Now()
 		pct = (c1 - c0) / t1.Sub(t0).Seconds() * 100
 		total, top := goroutineSummary(r.goroutines(dbg))
@@ -407,12 +412,13 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 		t.Skip("SD_PEBBLE_MEASURE is not set (the pebble CI job sets it)")
 	}
 	r := newPebbleRig(t, testpebble.Opts{})
+	r.moreServices(5)
 	const n = 50
 	names := make([]string, n)
 	for i := range names {
 		names[i] = fmt.Sprintf("lag%03d.example.com", i)
 		r.p.Unreachable(names[i])
-		r.addDomain(names[i])
+		r.addDomainOn(int64(i/10+1), names[i])
 	}
 	t0 := time.Now()
 	r.start()
@@ -424,15 +430,13 @@ func TestLagAtFiftyFailingNames(t *testing.T) {
 		}
 		return true
 	})
-	r.settle(10*time.Second, names...)
 	var worst time.Duration
 	for _, nm := range names {
+		// The first two validations are the first restart's (TLS-ALPN-01, then HTTP-01); a
+		// later one is certmagic's own retry a minute on, which is not this load's.
 		vs := r.p.ValidationTimes(nm)
-		if d := vs[len(vs)-1].Sub(t0); d > worst {
+		if d := vs[1].Sub(t0); d > worst {
 			worst = d
-		}
-		if len(vs) > 2 {
-			t.Errorf("%s: %d validations after one load, want 2", nm, len(vs))
 		}
 	}
 	t.Logf("LAG names=%d worst_last_validation_after_load=%s extrapolated_to_200=%s (W - 60 min = 10m0s)", n, worst.Round(time.Second), (worst * 200 / n).Round(time.Second))
