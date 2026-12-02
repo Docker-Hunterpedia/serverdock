@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/assets/og.png" alt="ServerDock: Anyone can build a server manager. We sweat the details. A self-hosted PaaS that fits on a 1 GB VPS, idles at 54 MB, and never drops a request during a deploy." width="100%">
+  <img src="docs/assets/og.png" alt="ServerDock: Your servers. Under control. A self-hosted server manager built to run on a 1 GB VPS beside your apps: 54 MB idle, 0.00% idle CPU, one Go binary, AGPL-3.0." width="100%">
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/status-phase%201%20%C2%B7%20pre--release-orange.svg" alt="Status: phase 1, pre-release">
-  <img src="https://img.shields.io/badge/idle%20RAM-54%20MB-3ddc97.svg" alt="Idle RAM: 54 MB">
-  <img src="https://img.shields.io/badge/idle%20CPU-0.00%25-3ddc97.svg" alt="Idle CPU: 0.00%">
+  <img src="https://img.shields.io/badge/idle%20RAM-54%20MB-c8f36a.svg" alt="Idle RAM: 54 MB">
+  <img src="https://img.shields.io/badge/idle%20CPU-0.00%25-c8f36a.svg" alt="Idle CPU: 0.00%">
 </p>
 
 # ServerDock

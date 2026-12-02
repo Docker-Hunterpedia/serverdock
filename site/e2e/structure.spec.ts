@@ -4,7 +4,7 @@ import { runsIn, sitePaths } from './pages';
 const TARGETS = [
 	'.site-header a', '.site-header summary', '.site-footer a', '.docs-nav a', '.docs-nav summary',
 	'.toc a', '.evidence', 'a.edit', 'a.source', 'summary', '.btn', '.link-strong', '.block-link', '.band-source a', '.prerelease',
-	'.screen-full a', '.cards a', '.planned a', '.gh-links a',
+	'.screen-full a', '.card a', '.hub-list a', '.jump a', '.phase-group a', '.road-card a', '.planned a', '.gh-links a',
 ].join(', ');
 
 for (const path of sitePaths()) {
@@ -60,8 +60,17 @@ for (const path of sitePaths()) {
 
 		test('one main nav is in the accessibility tree and links with the same name go to the same place', async ({ page }) => {
 			await page.goto(path);
-			const navs = await page.$$eval('nav', (ns) => ns.filter((n) => n.getClientRects().length > 0).map((n) => n.getAttribute('aria-label')));
+			// The narrow header keeps its nav in a closed <details>; open it so the one that shows at this width is in the tree.
+			await page.$$eval('details', (ds) => ds.forEach((d) => d.setAttribute('open', '')));
+			// A nav is named by aria-label or by the heading its aria-labelledby points at (the footer's "Product" and "Project").
+			const navs = await page.$$eval('nav', (ns) => ns.filter((n) => n.getClientRects().length > 0).map((n) => {
+				const ids = (n.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean);
+				const byRef = ids.map((id) => document.getElementById(id)?.textContent?.replace(/\s+/g, ' ').trim() ?? '').join(' ');
+				return (n.getAttribute('aria-label') ?? byRef).trim();
+			}));
+			for (const n of navs) expect(n, `every visible nav has an accessible name: ${navs}`).not.toBe('');
 			expect(new Set(navs).size, `visible navs ${navs}`).toBe(navs.length);
+			expect(navs.filter((n) => n === 'Main' || n === 'Main menu'), 'one main nav (wide, or the narrow menu)').toHaveLength(1);
 			// The rule covers the site's own links. Links inside a rendered doc (.doc) are the doc's prose,
 			// which repeats a file name for different anchors ("security.md"); they follow the in-context rule.
 			const links = await page.$$eval('a:not(.skip-link)', (as) => as.filter((a) => a.getClientRects().length > 0 && !a.closest('.doc')).map((a) => [a.textContent!.replace(/\s+/g, ' ').trim(), (a as HTMLAnchorElement).getAttribute('href')]));
@@ -111,6 +120,8 @@ for (const path of sitePaths()) {
 					els.filter((e) => {
 						// The window frame's path is aria-hidden decoration, truncated with an ellipsis by design (R4-7).
 						if (e.closest('.sr-only') || e.classList.contains('sr-only') || e.closest('svg') || e.classList.contains('frame-path')) return false;
+						// The Home hero crops its screenshot on purpose (max height 32rem, overflow hidden on the <picture>): an image is not text, so nothing readable is clipped.
+						if (e.tagName === 'PICTURE' && e.closest('.hero-fig')) return false;
 						const s = getComputedStyle(e);
 						const clips = ['hidden', 'clip'].includes(s.overflowX) || ['hidden', 'clip'].includes(s.overflowY);
 						return clips && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1);
@@ -163,7 +174,7 @@ test('the site is dark under any colour-scheme setting, and the page says so', a
 		try {
 			const page = await ctx.newPage();
 			await page.goto('/');
-			expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), colorScheme).toBe('rgb(10, 12, 15)');
+			expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), colorScheme).toBe('rgb(9, 13, 18)');
 			await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'dark');
 		} finally { await ctx.close(); }
 	}
