@@ -151,6 +151,7 @@ Verified two ways: the registry's `Docker-Content-Digest` of the `2.10.1` index 
 ### Follow-ups
 
 - **Step 12 and 13:** the UI reads `panel.status` (`state`, `message`, `checklist`, `keep_ip_source`); the refused sign-in page reads `sign_in_url` from the 403.
+- **Step 14, page weight (footprint condition, 2026-12-02):** after the `docs/security.md` additions, rebuild the site and re-measure `/docs/security/`. It must stay under the 79 KB named exception in `site/budgets.json`; if it does not, go back to `footprint` for sign-off. Never raise `html_kb` silently.
 - **Step 14:** `docs/security.md` (G15, G5's M4 part, the refusal's routes, the accepted risk of the exempt panel budget, `panel.record_keep_ip_flag` in the unattended list); the `acme_contact_default` copy (F1) and the upstream certmagic report; `TestListenersAcceptIPv6`/`TestIssuanceOverIPv6Only` need a CI host with `::1`.
 - **CI:** the new job `pebble` is not a required check; the maintainer decides whether to require it. Screenshots refresh after the CI run.
 
