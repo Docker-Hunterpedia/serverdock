@@ -837,12 +837,18 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | grep -q ' ui=spa$'
+      - name: cache Playwright browsers (the UI step below)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0, the same pin as site.yml
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-pebble-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
       - name: "the UI over Pebble (plan 0006 steps 12 and 13, add a domain and see it Secure, set the panel domain and land on it)"
         # The same Pebble binaries and certificates as the suites above (PEBBLE_BIN, CHALLTESTSRV_BIN, PEBBLE_CERTS).
         # Names reach the test server through the browser's own proxy (web/e2e/pebble.ts); the server under test trusts
         # Pebble's root through SSL_CERT_FILE. Chromium only.
         run: |
-          npx playwright install --with-deps chromium
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
+          npx playwright install --with-deps chromium # a cached browser is not downloaded again; the system libraries are installed
           E2E_SET=ui npx playwright test e2e/domains.pebble.spec.ts --project=desktop --project=phone-390 --project=dark --workers=1
         working-directory: web
       - name: footprint measurements (issuance peaks for 1, 10 and 50 names, idle CPU with 10 failing names, goroutines)
