@@ -8,8 +8,9 @@
 #                         requesting certificates for %s and possibly others. Please
 #                         visit: %s%s?jwt=%s"
 #   unpause/unpause.go    GetForm = "/sfe/v1/unpause"
-# The portal host (acme-v02.api.letsencrypt.org) is NOT in Boulder: it is its
-# configured unpauseURL. Step 14 must replace this file with a recorded response
+# The portal host (portal.letsencrypt.org) is NOT in Boulder: it is its
+# configured unpauseURL; it is taken from Let's Encrypt community reports
+# (community.letsencrypt.org/t/unpause-url-does-not-function/248416). Step 14 must replace this file with a recorded response
 # (or Let's Encrypt's published text) and confirm the host. Release is blocked until then.
 type: urn:ietf:params:acme:error:rateLimited
-detail: Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: https://acme-v02.api.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl
+detail: Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: https://portal.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl

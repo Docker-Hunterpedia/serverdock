@@ -49,6 +49,7 @@ type fakeAgentCerts struct {
 	m         map[string]fakeEntry
 	failDrop  bool
 	failList  bool
+	failPut   bool
 	puts      []string
 	everServe map[string]map[string]bool // name -> sha -> served at some apply boundary
 }
@@ -60,6 +61,9 @@ func newFakeCerts() *fakeAgentCerts {
 func (f *fakeAgentCerts) CertPut(_ context.Context, host, chainPEM, keyPEM string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failPut {
+		return "", errors.New("agent unreachable")
+	}
 	if _, ok := f.m[host]; !ok && len(f.m) >= proxy.MaxUploaded {
 		return "", errors.New("too many uploaded certificates")
 	}
@@ -301,6 +305,10 @@ func newDomRig(t *testing.T) *domRig {
 	g.inv = g.reg.SystemInvoker()
 	g.js = jobs.NewStore(st, g.clock)
 	g.jobsEQ = &recordingJobs{js: g.js}
+	g.ds.EnqueueSystem = func(ctx context.Context, tx *sql.Tx, kind string, at time.Time) error {
+		_, _, err := jobs.EnqueueSystemTx(ctx, tx, kind, at, g.clock())
+		return err
+	}
 	g.routes = NewRoutes(st, g.px, log)
 	if err := g.routes.SetDomains(DomainConfig{Store: g.ds, Certs: g.certs, Jobs: g.jobsEQ, Now: g.clock,
 		PanelHosts: func() []string { return nil },

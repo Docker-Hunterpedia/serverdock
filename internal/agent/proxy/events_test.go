@@ -82,7 +82,7 @@ func TestEventPayloadDropsCSRAndPaths(t *testing.T) {
 		t.Errorf("%+v", got[0])
 	}
 	d := got[1].Detail
-	if got[1].ProblemType != "urn:ietf:params:acme:error:unauthorized" || len(d) > MaxEventDetail || strings.ContainsAny(d, "\r\n\x00‮") || !strings.HasPrefix(d, "bad text") {
+	if got[1].ProblemType != "urn:ietf:params:acme:error:unauthorized" || len(d) > MaxEventInput || strings.ContainsAny(d, "\r\n\x00‮") || !strings.HasPrefix(d, "bad text") {
 		t.Errorf("%q (%d bytes)", d, len(d))
 	}
 }

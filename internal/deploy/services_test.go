@@ -918,7 +918,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 	}
 	got := 0
 	for _, info := range g.reg.List() {
-		if !strings.HasPrefix(info.Name, "domains.") { // the domain actions have their own table (domainactions_test.go)
+		if !strings.HasPrefix(info.Name, "domains.") && !strings.HasPrefix(info.Name, "acme.") { // the domain and acme actions have their own tests
 			got++
 		}
 	}

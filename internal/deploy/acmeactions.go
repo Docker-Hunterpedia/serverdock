@@ -75,7 +75,10 @@ func registerACMEActions(r *actions.Registry, d *svcDeps) {
 			}
 			out := ACMEOut{Set: email != "", CA: "letsencrypt"}
 			if dom := d.Routes.dom; dom != nil && dom.cfg.ACME != nil {
-				a := dom.cfg.ACME(ctx)
+				a, aerr := dom.cfg.ACME(ctx)
+				if aerr != nil {
+					return ACMEOut{}, aerr
+				}
 				switch {
 				case a.Issuer == proxy.IssuerInternal:
 					out.CA = "internal"

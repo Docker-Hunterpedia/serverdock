@@ -12,6 +12,8 @@ import (
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyevents"
 	"github.com/mholt/acmez/v3/acme"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // Certificate events (plan 0006 D7). Departure: the text of an event is cleaned by
@@ -31,8 +33,15 @@ const EventDeadline = 2 * time.Second
 // BootBufferSize is how many events are kept before a writer is wired.
 const BootBufferSize = 64
 
-// MaxEventDetail bounds the cleaned problem detail.
-const MaxEventDetail = 300
+// MaxEventDetail bounds the problem detail ServerDock stores (the control plane cuts to
+// it after classifying). MaxEventInput bounds what the agent hands over: a Let's
+// Encrypt "paused identifier" message lists names before its portal link, so cutting
+// at 300 first would hide the shape the classifier needs (plan 0006 Revision 8, review
+// fix 13). Tokens in the text are removed here, before anything leaves the agent.
+const (
+	MaxEventDetail = 300
+	MaxEventInput  = 2048
+)
 
 // Event kinds.
 const (
@@ -50,7 +59,7 @@ type CertEvent struct {
 	At     time.Time
 	Issuer string // the issuer key (obtained) or the first issuer (failed)
 	// ProblemType and Detail come from an ACME problem (failed): the type URN and
-	// the cleaned detail, at most MaxEventDetail bytes. Both are empty for an error
+	// the cleaned detail, at most MaxEventInput bytes, tokens removed. Both are empty for an error
 	// that is not a problem document.
 	ProblemType string
 	Detail      string
@@ -184,7 +193,7 @@ func eventFrom(ev caddy.Event) (CertEvent, bool) {
 			var p acme.Problem
 			if errors.As(err, &p) {
 				out.ProblemType = cleanEventText(p.Type, 200)
-				out.Detail = cleanEventText(p.Detail, MaxEventDetail)
+				out.Detail = cleanEventText(domains.StripTokens(p.Detail), MaxEventInput)
 			}
 		}
 	}

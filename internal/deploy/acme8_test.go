@@ -17,12 +17,12 @@ import (
 // withACME gives the rig the production reader: the contact e-mail from meta, plus the
 // console flags.
 func (g *domRig) withACME(flags agentops.ACMESpec) {
-	g.routes.dom.cfg.ACME = func(ctx context.Context) agentops.ACMESpec {
+	g.routes.dom.cfg.ACME = func(ctx context.Context) (agentops.ACMESpec, error) {
 		var v sql.NullString
 		_ = g.st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'acme_email'`).Scan(&v)
 		s := flags
 		s.Email = v.String
-		return s
+		return s, nil
 	}
 }
 

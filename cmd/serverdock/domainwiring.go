@@ -25,12 +25,12 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 	return deploy.DomainConfig{
 		Store: ds, Certs: client, Jobs: sched,
 		PanelHosts: func() []string { return cfg.PanelHosts },
-		ACME: func(ctx context.Context) agentops.ACMESpec {
+		ACME: func(ctx context.Context) (agentops.ACMESpec, error) {
 			var email sql.NullString
 			if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'acme_email'`).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return cfg.ACME.spec("") // the flags still hold; the contact is optional
+				return cfg.ACME.spec(""), err // an unknown e-mail must not be sent as "none"
 			}
-			return cfg.ACME.spec(email.String)
+			return cfg.ACME.spec(email.String), nil
 		},
 		Status: client.CertStatus,
 	}
@@ -43,7 +43,8 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 // restart budget over the names the base config would include; then the base part.
 // Nothing here fails the boot: a problem is logged and the proxy starts with what it
 // can.
-func bootDomains(ctx context.Context, routes *deploy.Routes, ds *domainstore.Store, inv *actions.SystemInvoker, log *slog.Logger) (proxy.TLSPart, bool) {
+func bootDomains(ctx context.Context, st *store.Store, acme acmeFlags, routes *deploy.Routes, ds *domainstore.Store, inv *actions.SystemInvoker, log *slog.Logger) (proxy.TLSPart, bool) {
+	syncACMEDirectory(ctx, st, ds, acme, log)
 	rep, err := ds.BootPutPass(ctx, func(_ context.Context, host, chainPEM, keyPEM string) (string, error) {
 		sum, err := proxy.PutCertificate(host, []byte(chainPEM), []byte(keyPEM))
 		if errors.Is(err, proxy.ErrCertRefused) {
@@ -79,6 +80,47 @@ func bootDomains(ctx context.Context, routes *deploy.Routes, ds *domainstore.Sto
 	return part, keep
 }
 
+// wireDomainJobs gives the domain store the scheduler's jobs table, so a pause and its
+// resume row (and the event that asks for a pause) are one commit (review fix 4).
+func wireDomainJobs(ds *domainstore.Store, js *jobs.Store, sched *jobs.Scheduler) {
+	ds.EnqueueSystem = func(ctx context.Context, tx *sql.Tx, kind string, at time.Time) error {
+		_, _, err := jobs.EnqueueSystemTx(ctx, tx, kind, at, js.Now())
+		return err
+	}
+	ds.Wake = sched.Notify
+}
+
+// syncACMEDirectory remembers which CA the stored certificates came from. When the
+// directory or the issuer flag differs from the last start's (a start before this check
+// counts as Let's Encrypt production), what the database remembers as "a certificate was
+// obtained" is not what the new CA would give, so it is forgotten and boot counts every
+// name against the restart budget again (plan 0006 step 8).
+func syncACMEDirectory(ctx context.Context, st *store.Store, ds *domainstore.Store, a acmeFlags, log *slog.Logger) {
+	const key = "acme_ca_seen"
+	cur := a.Directory + "|" + a.Issuer
+	var seen sql.NullString
+	if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&seen); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Warn("the certificate authority of the last start could not be read", "err", err.Error())
+		return
+	}
+	prev := "|"
+	if seen.Valid {
+		prev = seen.String
+	}
+	if prev != cur {
+		if err := ds.ClearObtained(ctx); err != nil {
+			log.Warn("the certificate authority changed but the obtained-certificate marks could not be cleared", "err", err.Error())
+			return
+		}
+		log.Warn("the ACME directory or issuer changed since the last start: certificates are counted as not yet obtained from it")
+	}
+	if !seen.Valid || prev != cur {
+		if _, err := st.W.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, cur); err != nil {
+			log.Warn("the certificate authority could not be recorded", "err", err.Error())
+		}
+	}
+}
+
 // runSystemJob runs one of the install-wide domain jobs as the system actor.
 func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) error {
 	var name string
@@ -93,5 +135,3 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 	_, err := inv.Invoke(ctx, name, json.RawMessage(`{}`), actions.Options{RequestID: jobs.RequestID(j.ID, j.Attempt)})
 	return err
 }
-
-var _ = time.Second

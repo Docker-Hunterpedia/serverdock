@@ -22,7 +22,7 @@ const (
 	pConn     = "urn:ietf:params:acme:error:connection"
 	pRate     = "urn:ietf:params:acme:error:rateLimited"
 	pContact  = "urn:ietf:params:acme:error:invalidContact"
-	pausedMsg = "Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: https://acme-v02.api.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2ln"
+	pausedMsg = "Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: https://portal.letsencrypt.org/sfe/v1/unpause?jwt=eyJhbGciOiJIUzI1NiJ9.e30.c2ln"
 )
 
 // event records one certificate event as the system, at the rig's clock plus off.
@@ -356,8 +356,11 @@ func TestRestartRecordedBeforeLoadAndKeptWhenLoadFails(t *testing.T) {
 	if out.Applied {
 		t.Error("claimed applied")
 	}
-	if g.restarts("a.example.com") != 1 {
-		t.Errorf("restarts %d: it is recorded before the load and kept when it fails", g.restarts("a.example.com"))
+	// One restart recorded before the load, plus the worst case for a load whose outcome is
+	// unknown (two more: a port retry and the fallback may have happened before the reply was
+	// lost, review fix 12): over-counting is the safe side.
+	if g.restarts("a.example.com") != 3 {
+		t.Errorf("restarts %d: recorded before the load (1) and the worst case after a transport error (2)", g.restarts("a.example.com"))
 	}
 }
 
@@ -747,7 +750,7 @@ func TestLetsEncryptPausedIdentifierIsNeverAutoResumed(t *testing.T) {
 	if strings.Contains(d.CertErrorDetail, "jwt") || strings.Contains(d.CertErrorDetail, "eyJ") {
 		t.Errorf("the stored text holds the token or a link: %q", d.CertErrorDetail)
 	}
-	if !strings.Contains(d.CertErrorDetail, "acme-v02.api.letsencrypt.org/sfe/v1/unpause") {
+	if !strings.Contains(d.CertErrorDetail, "portal.letsencrypt.org/sfe/v1/unpause") {
 		t.Errorf("the portal is not shown as text: %q", d.CertErrorDetail)
 	}
 	if _, ok := g.queuedJob(jobs.KindDomainsPause); !ok {

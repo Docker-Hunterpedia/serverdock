@@ -174,15 +174,25 @@ func (s *Store) pauseTx(ctx context.Context, tx *sql.Tx, name string, now time.T
 		return false, err
 	}
 	var until any
+	var resumeAt time.Time
 	if le == 0 { // Let's Encrypt's own pause is never resumed on a timer
 		rs, err := restartsTx(ctx, tx, name, now)
 		if err != nil {
 			return false, err
 		}
-		until = fmtT(PausedUntil(now, rs, recent(failTimes(ft), now, FailureWindow), parseT(retry.String), streak))
+		resumeAt = PausedUntil(now, rs, recent(failTimes(ft), now, FailureWindow), parseT(retry.String), streak)
+		until = fmtT(resumeAt)
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE domains SET acme_paused = 1, acme_pause_streak = acme_pause_streak + 1, paused_until = ? WHERE name = ?`, until, name)
-	return err == nil, err
+	if _, err = tx.ExecContext(ctx, `UPDATE domains SET acme_paused = 1, acme_pause_streak = acme_pause_streak + 1, paused_until = ? WHERE name = ?`, until, name); err != nil {
+		return false, err
+	}
+	// The resume row is committed with the pause: a paused name always has one coming.
+	if !resumeAt.IsZero() {
+		if err := s.enqueue(ctx, tx, JobResume, resumeAt); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // BudgetResult is what RunBudget did.
@@ -237,6 +247,9 @@ func (s *Store) RunBudget(ctx context.Context, names []string) (BudgetResult, er
 		}
 		return nil
 	})
+	if err == nil && len(res.Paused) > 0 {
+		s.wake()
+	}
 	return res, err
 }
 
@@ -325,6 +338,9 @@ func (s *Store) PauseEligible(ctx context.Context, present map[string]bool) ([]s
 		}
 		return nil
 	})
+	if err == nil && len(out) > 0 {
+		s.wake()
+	}
 	return out, err
 }
 
@@ -358,9 +374,15 @@ func (s *Store) ResumeDue(ctx context.Context) (resumed []string, next time.Time
 		}
 		if v.Valid {
 			next, ok = parseT(v.String), true
+			if err := s.enqueue(ctx, tx, JobResume, next); err != nil { // the next one, in the same commit
+				return err
+			}
 		}
 		return nil
 	})
+	if err == nil && ok {
+		s.wake()
+	}
 	sort.Strings(resumed)
 	return
 }
@@ -400,10 +422,10 @@ func (s *Store) Retry(ctx context.Context, name string) error {
 		return err
 	}
 	now := s.Now().UTC()
-	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var paused, le int
 		var code, retry sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT acme_paused, acme_le_paused, cert_error_code, cert_retry_after FROM domains WHERE name = ? AND cert_source = 'acme'`, key).Scan(&paused, &le, &code, &retry)
+		err := tx.QueryRowContext(ctx, `SELECT acme_paused, acme_le_paused, cert_error_code, cert_retry_after FROM domains WHERE name = ? AND kind = 'app' AND cert_source = 'acme'`, key).Scan(&paused, &le, &code, &retry)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -423,9 +445,15 @@ func (s *Store) Retry(ctx context.Context, name string) error {
 		if len(rs) >= RestartLimit {
 			return &RetryRefused{Until: rs[len(rs)-RestartLimit].Add(RestartWindow), Reason: "restart_window"}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE domains SET paused_until = ?, acme_pause_streak = 0, acme_le_paused = 0, acme_paused = 1 WHERE name = ?`, fmtT(now), key)
-		return err
+		if _, err = tx.ExecContext(ctx, `UPDATE domains SET paused_until = ?, acme_pause_streak = 0, acme_le_paused = 0, acme_paused = 1 WHERE name = ?`, fmtT(now), key); err != nil {
+			return err
+		}
+		return s.enqueue(ctx, tx, JobResume, now) // due now, committed with the change
 	})
+	if err == nil {
+		s.wake()
+	}
+	return err
 }
 
 // CertEvent is what the agent's callback hands over (internal/agent/proxy.CertEvent,
@@ -506,9 +534,7 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 		if p.LEPaused {
 			detail = "Let's Encrypt paused this name for this server's account. Portal: " + p.Portal
 		}
-		if len(detail) > domains.MaxEventDetail {
-			detail = detail[:domains.MaxEventDetail]
-		}
+		detail = domains.CutText(detail, domains.MaxEventDetail)
 		if _, err := tx.ExecContext(ctx, `UPDATE domains SET cert_error_code = ?, cert_error_detail = ?, cert_error_at = ?, cert_retry_after = ?, cert_fail_times = ?, acme_le_paused = ? WHERE name = ?`,
 			p.Code, detail, fmtT(at), retry, string(js), leFlag, key); err != nil {
 			return err
@@ -517,8 +543,15 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 			rl := p.Code == domains.CodeRateLimited && p.RetryAfter.After(now)
 			out.WantPause = p.LEPaused || rl || len(recent(fails, now, FailureWindow)) >= FailureLimit
 		}
+		if out.WantPause {
+			// Debounced two minutes, at most one queued, committed with the event.
+			return s.enqueue(ctx, tx, JobPause, now.Add(2*time.Minute))
+		}
 		return nil
 	})
+	if err == nil && out.WantPause {
+		s.wake()
+	}
 	return out, err
 }
 
@@ -556,3 +589,22 @@ func (s *Store) ResetStreakFor(ctx context.Context, names []string) error {
 // FormatForTest renders a time the way the table stores it (tests of other packages
 // write paused_until by hand).
 func FormatForTest(t time.Time) string { return fmtT(t) }
+
+// LastRestart is the newest restart row of name (any age), or the zero time.
+func (s *Store) LastRestart(ctx context.Context, name string) (time.Time, error) {
+	var v sql.NullString
+	if err := s.DB.R.QueryRowContext(ctx, `SELECT MAX(at) FROM acme_restart_log WHERE name = ?`, name).Scan(&v); err != nil {
+		return time.Time{}, err
+	}
+	return parseT(v.String), nil
+}
+
+// ClearObtained forgets that any certificate was obtained, for every automatic domain:
+// the ACME directory changed (step 8), so what the database remembers is not what the
+// new CA would give. Boot then counts every name again.
+func (s *Store) ClearObtained(ctx context.Context) error {
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE domains SET cert_obtained_at = NULL WHERE cert_source = 'acme'`)
+		return err
+	})
+}

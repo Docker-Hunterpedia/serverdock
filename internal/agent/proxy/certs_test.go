@@ -152,6 +152,10 @@ func TestReplaceSwapsForNewHandshakesOnly(t *testing.T) {
 	u1, u2 := newUpload(t, time.Hour, "up.example.com"), newUpload(t, time.Hour, "up.example.com")
 	mustPut(t, "up.example.com", u1)
 	s := uploadedSite(t, "up.example.com")
+	// The first handshake right after a load can still meet the retiring server (Revision 9,
+	// accepted): wait until the upload is what is served before the connection that matters
+	// is opened.
+	waitUntil(t, 10*time.Second, "the first upload to be served", func() bool { return serialServed(s, "up.example.com") == u1.serial })
 	open, err := tls.Dial("tcp", s.tlsAddr, &tls.Config{ServerName: "up.example.com", InsecureSkipVerify: true})
 	if err != nil {
 		t.Fatal(err)
@@ -210,9 +214,9 @@ func TestDenyPermissionNeverIssuesOnDemand(t *testing.T) {
 func TestWaitingUploadNameServesFallbackLeaf(t *testing.T) {
 	resetUploads(t)
 	s := uploadedSite(t, "waiting.example.com")
-	c, err := servedCert(s, "waiting.example.com")
-	if err != nil || c.Subject.CommonName != "serverdock panel" {
-		t.Fatalf("%v %v", c, err)
+	// The retrying helper: a connection opened at the instant of a load can be closed.
+	if got := serialServed(s, "waiting.example.com"); got != 0 {
+		t.Fatalf("served %d, want the panel leaf (0)", got)
 	}
 	// The app is still reachable behind the certificate warning (Cloudflare 526 case).
 	if resp, body := s.tlsDo(t, "waiting.example.com", "waiting.example.com", "/", nil); resp.StatusCode != 200 || !strings.HasPrefix(body, "app:") {

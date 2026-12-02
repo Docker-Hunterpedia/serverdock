@@ -59,8 +59,10 @@ type DomainConfig struct {
 	// equal to one, D4).
 	PanelHosts func() []string
 	// ACME returns the certificate-authority settings (the contact e-mail; the flags
-	// of step 8 join it). Nil means Let's Encrypt production with no contact.
-	ACME func(ctx context.Context) agentops.ACMESpec
+	// of step 8 join it). Nil means Let's Encrypt production with no contact. An error
+	// (a database read failed) stops the send: a part built with an unknown e-mail would
+	// change the config hash and load for nothing.
+	ACME func(ctx context.Context) (agentops.ACMESpec, error)
 	// KeepIP is the break-glass switch (step 10). Nil means off.
 	KeepIP func(ctx context.Context) bool
 	// Status asks the agent for the certificate state of names (cert_status). A nil
@@ -79,9 +81,16 @@ type domainRoutes struct {
 	cfg DomainConfig
 	px  ArgsApplier
 
-	lastPorts, lastTLS string          // lock: the port set and TLS part last sent
-	sentUploaded       map[string]bool // lock: the uploaded names of the last part sent
-	hide               map[string]bool // lock: names left out of one load (test to production)
+	lastPorts, lastTLS string // lock: the port set and TLS part last sent
+	// committedUploaded are the uploaded names the agent's COMMITTED part lists: updated
+	// only by an apply whose result has no config error (and by the boot part once Start
+	// loaded it). While the committed part lists a name, its entry is never dropped, so a
+	// failed load can never take an upload away from a config that still serves it.
+	committedUploaded map[string]bool
+	hide              map[string]bool // lock: names left out of one load (test to production)
+
+	bootPart   domainPart      // lock: the base part BootPart built (applied once Start loaded it)
+	bootPaused map[string]bool // lock: names the base part pauses in memory because the budget failed
 
 	// ignored counts certificate events for names with no domain row (a leftover
 	// issuance that finished after its name was removed): dropped, never stored.
@@ -112,7 +121,7 @@ func (r *Routes) SetDomains(cfg DomainConfig) error {
 	if cfg.PanelHosts == nil {
 		cfg.PanelHosts = func() []string { return nil }
 	}
-	r.dom = &domainRoutes{cfg: cfg, px: px, hide: map[string]bool{}, sentUploaded: map[string]bool{},
+	r.dom = &domainRoutes{cfg: cfg, px: px, hide: map[string]bool{}, committedUploaded: map[string]bool{},
 		applied: map[string]bool{}, appliedPaused: map[string]bool{}, dropFailed: map[string]string{}, putFailed: map[string]string{}}
 	return nil
 }
@@ -292,7 +301,11 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 	sort.Strings(p.uploaded)
 	var acme agentops.ACMESpec
 	if d.cfg.ACME != nil {
-		acme = d.cfg.ACME(ctx)
+		a, err := d.cfg.ACME(ctx)
+		if err != nil {
+			return domainPart{}, fmt.Errorf("reading the ACME settings: %w", err)
+		}
+		acme = a
 	}
 	p.acme = &acme
 	var panelDomain string
@@ -342,9 +355,14 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	if err != nil {
 		return proxy.TLSPart{}, false, err
 	}
+	for i := range p.specs {
+		if r.dom.bootPaused[p.specs[i].Host] { // the budget failed: certless names stay out of the base part, in memory only
+			p.specs[i].Paused = true
+		}
+	}
 	r.dom.lastTLS = p.tlsKey()
 	r.dom.lastPorts = ""
-	r.dom.sentUploaded = setOf(p.uploaded)
+	r.dom.bootPart = p
 	out := proxy.TLSPart{PanelDomain: "", Uploaded: p.uploaded}
 	for _, s := range p.specs {
 		out.Domains = append(out.Domains, proxy.Domain{Host: s.Host, Test: s.Test, Paused: s.Paused})
@@ -356,10 +374,28 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	if p.acme != nil {
 		out.ACME = proxy.ACME{Directory: p.acme.Directory, Email: p.acme.Email, CARootFile: p.acme.CARootFile, Issuer: p.acme.Issuer}
 	}
-	r.dom.mu.Lock()
-	r.dom.setApplied(p)
-	r.dom.mu.Unlock()
 	return out, keep, nil
+}
+
+// BootLoaded tells the domain part how Start went (call it after Applier.Start): with no
+// error the base part is what the proxy serves, so its pauses and uploaded names are the
+// applied and committed ones; with one, Start fell back to the panel alone, nothing of the
+// domain part is applied, and the error is shown (review fix 9).
+func (r *Routes) BootLoaded(startErr error, reason string) {
+	d := r.dom
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if startErr != nil {
+		d.applied, d.appliedPaused = map[string]bool{}, map[string]bool{}
+		d.committedUploaded = map[string]bool{}
+		d.bootErr = reason
+		return
+	}
+	d.setApplied(d.bootPart)
+	d.committedUploaded = setOf(d.bootPart.uploaded)
 }
 
 // BootBudget runs the restart budget over the names the base config would include,
@@ -378,9 +414,17 @@ func (r *Routes) BootBudget(ctx context.Context) (domainstore.BudgetResult, erro
 	}
 	need, err := r.dom.needing(ctx, p.autoNames(), true)
 	if err != nil {
+		r.dom.bootPaused = setOf(p.autoNames()) // unknown: every automatic name stays out of the base part
 		return domainstore.BudgetResult{}, err
 	}
 	res, err := r.dom.cfg.Store.RunBudget(ctx, need)
+	if err != nil {
+		// The restarts could not be recorded: a load that cannot be counted must not happen
+		// for a name that may be over its budget. The base part leaves out (pauses, in memory
+		// only; the database is untouched) every name that has no certificate.
+		r.dom.bootPaused = setOf(need)
+		return res, err
+	}
 	// Always: a resume job that was running when the last process died ended "failed",
 	// and the paused_until in the database is what says when the next one is due.
 	r.dom.scheduleResume(ctx)
@@ -409,7 +453,14 @@ func (d *domainRoutes) needing(ctx context.Context, names []string, boot bool) (
 			if err != nil {
 				return nil, err
 			}
-			present[n] = dm.CertObtainedAt != ""
+			// The database's word: a certificate was obtained AND after the name's newest
+			// restart (a restart after it means the name had to be issued again: a test to
+			// production switch, a changed CA). Used at boot, and when the agent cannot be asked.
+			last, lerr := d.cfg.Store.LastRestart(ctx, dm.Name)
+			if lerr != nil {
+				return nil, lerr
+			}
+			present[n] = dm.CertObtainedAt != "" && dm.ObtainedAt().After(last)
 		}
 	}
 	var out, have []string
@@ -481,13 +532,17 @@ func (d *domainRoutes) budget(ctx context.Context, p domainPart) (domainPart, []
 	return p, res.Recorded, nil
 }
 
-// reconcile compares tls_cert_list with the database (M1(a)) and fixes the agent:
-// an entry for a name with no stored upload is dropped (but, before an apply, not
-// while the running config still lists it: the removal is apply-then-drop), an entry
-// whose SHA-256 differs or that the agent reports stale is put again from the database
-// (when the new part lists the name) or dropped (when it does not). A failure is
-// remembered and shown, and retried by the next reconcile.
-func (d *domainRoutes) reconcile(ctx context.Context, listed map[string]bool, beforeApply bool) {
+// reconcile keeps the proxy's upload map equal to the database (M1(a)); listed is the
+// uploaded set of the part being sent. Rules:
+//   - an entry with no stored upload is dropped, EXCEPT while the agent's committed part
+//     still lists the name (committedUploaded): then the entry is what that config serves,
+//     and a failed load must never take it away (the removal is apply-then-drop);
+//   - an entry whose SHA-256 differs from the database's, or that the agent reports stale,
+//     is put again from the database; when that fails, or when the name is not listed at
+//     all, the entry is dropped: a retired key is never served, the panel leaf is better;
+//   - a stored upload the agent lacks is put (a failed first put is not forgotten);
+//   - every failure is remembered, shown in Attention, and retried by the next reconcile.
+func (d *domainRoutes) reconcile(ctx context.Context, listed map[string]bool) {
 	if d.cfg.Certs == nil {
 		return
 	}
@@ -500,33 +555,57 @@ func (d *domainRoutes) reconcile(ctx context.Context, listed map[string]bool, be
 	if err != nil {
 		return
 	}
+	have := map[string]bool{}
 	still := map[string]bool{}
 	for _, e := range list {
-		still[e.Host] = true
+		have[e.Host] = true
 		u, has := db[e.Host]
 		switch {
 		case !has:
-			if beforeApply && d.sentUploaded[e.Host] {
+			if d.committedUploaded[e.Host] {
 				continue
 			}
-			d.drop(ctx, e.Host)
-		case e.SHA256 != u.SHA256 || e.Stale:
-			if listed[e.Host] {
-				d.putFromDB(ctx, e.Host)
-			} else {
-				d.drop(ctx, e.Host)
+			if !d.drop(ctx, e.Host) {
+				still[e.Host] = true
 			}
+		case e.SHA256 != u.SHA256 || e.Stale:
+			if !listed[e.Host] && !d.committedUploaded[e.Host] {
+				if !d.drop(ctx, e.Host) {
+					still[e.Host] = true
+				}
+				continue
+			}
+			if err := d.putFromDB(ctx, e.Host); err != nil {
+				d.setPutFailed(e.Host, "the certificate could not be loaded into the proxy")
+				if !d.drop(ctx, e.Host) { // fail closed
+					still[e.Host] = true
+				}
+				continue
+			}
+			d.setPutFailed(e.Host, "")
 		}
 	}
-	d.clearResolved(still)
+	for name := range db {
+		if have[name] || !(listed[name] || d.committedUploaded[name]) {
+			continue
+		}
+		if err := d.putFromDB(ctx, name); err != nil {
+			d.setPutFailed(name, "the certificate could not be loaded into the proxy")
+			continue
+		}
+		d.setPutFailed(name, "")
+	}
+	d.clearResolved(still, db)
 }
 
-func (d *domainRoutes) drop(ctx context.Context, host string) {
+// drop removes host's entry and says whether it is gone.
+func (d *domainRoutes) drop(ctx context.Context, host string) bool {
 	if err := d.cfg.Certs.CertDrop(ctx, host); err != nil {
 		d.setDropFailed(host, "the old certificate could not be removed from the proxy; ServerDock tries again at the next change")
-		return
+		return false
 	}
 	d.setDropFailed(host, "")
+	return true
 }
 
 func (d *domainRoutes) putFromDB(ctx context.Context, host string) error {
@@ -541,22 +620,26 @@ func (d *domainRoutes) putFromDB(ctx context.Context, host string) error {
 func (d *domainRoutes) setDropFailed(host, msg string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if host == "" {
-		if msg != "" {
-			d.dropFailed[""] = msg
-		} else {
-			delete(d.dropFailed, "")
-		}
-		return
-	}
 	if msg == "" {
 		delete(d.dropFailed, host)
-	} else {
-		d.dropFailed[host] = msg
+		return
 	}
+	d.dropFailed[host] = msg
 }
 
-func (d *domainRoutes) clearResolved(still map[string]bool) {
+func (d *domainRoutes) setPutFailed(host, msg string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if msg == "" {
+		delete(d.putFailed, host)
+		return
+	}
+	d.putFailed[host] = msg
+}
+
+// clearResolved forgets a failure that no longer holds: the entry is gone from the list,
+// or the database has no upload for the name any more.
+func (d *domainRoutes) clearResolved(still map[string]bool, db map[string]domainstore.UploadSummary) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.dropFailed, "")
@@ -565,28 +648,61 @@ func (d *domainRoutes) clearResolved(still map[string]bool) {
 			delete(d.dropFailed, h)
 		}
 	}
+	for h := range d.putFailed {
+		if _, ok := db[h]; !ok {
+			delete(d.putFailed, h)
+		}
+	}
+}
+
+// listedUploads is the set of upload domains in the database (every one is listed in the
+// part the next apply sends, unless the generator leaves it out).
+func (d *domainRoutes) listedUploads(ctx context.Context) map[string]bool {
+	rows, err := d.cfg.Store.List(ctx)
+	out := map[string]bool{}
+	if err != nil {
+		return out
+	}
+	for _, r := range rows {
+		if r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceUpload {
+			out[r.Name] = true
+		}
+	}
+	return out
+}
+
+// dropRemoved drops the entry of a domain that was just removed after the proxy could
+// not be told (fail closed). A failure is remembered and shown like any failed drop.
+func (d *domainRoutes) dropRemoved(ctx context.Context, name string) {
+	if d.cfg.Certs != nil {
+		d.drop(ctx, name)
+	}
 }
 
 // putUpload is the "put" of put-then-apply: under the route lock, right after the
 // database commit, and immediately before the apply that lists the name (nothing else
-// can apply between them). A refusal sets cert_put_refused; any other failure leaves
-// the flag alone and is returned so the action can say the proxy has not got it yet.
+// can apply between them). It frees stale entries first (they count against
+// MaxUploaded). A put that fails drops the name's old entry, so a replaced key is never
+// served after a failed replacement (fail closed), and is remembered: the reconcile after
+// each apply puts it again. A refusal also sets cert_put_refused.
 func (d *domainRoutes) putUpload(ctx context.Context, host string) error {
 	if d.cfg.Certs == nil {
 		return errors.New("no proxy")
 	}
-	d.reconcile(ctx, setOf([]string{host}), true) // free stale entries first: they count against MaxUploaded
-	if err := d.putFromDB(ctx, host); err != nil {
-		if errors.Is(err, domainstore.ErrKeyUnavailable) {
-			_ = d.cfg.Store.SetFlag(ctx, host, "cert_key_lost")
-			return err
-		}
-		if agentops.IsCode(err, agent.CodeInvalid) {
-			_ = d.cfg.Store.SetFlag(ctx, host, "cert_put_refused")
-		}
-		return err
+	d.reconcile(ctx, d.listedUploads(ctx))
+	err := d.putFromDB(ctx, host)
+	if err == nil {
+		d.setPutFailed(host, "")
+		return d.cfg.Store.ClearFlags(ctx, host)
 	}
-	return d.cfg.Store.ClearFlags(ctx, host)
+	if errors.Is(err, domainstore.ErrKeyUnavailable) {
+		_ = d.cfg.Store.SetFlag(ctx, host, "cert_key_lost")
+	} else if agentops.IsCode(err, agent.CodeInvalid) {
+		_ = d.cfg.Store.SetFlag(ctx, host, "cert_put_refused")
+	}
+	d.setPutFailed(host, "the certificate could not be loaded into the proxy")
+	d.drop(ctx, host) // fail closed: the old entry, if any, is a retired key
+	return err
 }
 
 // Status is what the read side shows of the domain part.
@@ -622,18 +738,11 @@ func (r *Routes) DomainStatus() DomainStatus {
 		}
 		out.Attention = append(out.Attention, m)
 	}
+	for h, m := range d.putFailed {
+		out.Attention = append(out.Attention, h+": "+m)
+	}
 	sort.Strings(out.Attention)
 	return out
-}
-
-// SetBootError records why Start fell back to the panel alone (Applier.BootError).
-func (r *Routes) SetBootError(msg string) {
-	if r.dom == nil {
-		return
-	}
-	r.dom.mu.Lock()
-	r.dom.bootErr = msg
-	r.dom.mu.Unlock()
 }
 
 // sendDomains is send with the domain part. The caller holds the route lock.
@@ -658,7 +767,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	mayLoad := ports != d.lastPorts || part.tlsKey() != d.lastTLS || (retry && troubled)
 	var recorded []string
 	if mayLoad {
-		d.reconcile(ctx, setOf(part.uploaded), true)
+		d.reconcile(ctx, setOf(part.uploaded))
 		part, recorded, err = d.budget(ctx, part)
 		if err != nil {
 			// Nothing was sent: an unrecorded restart must not be taken.
@@ -666,11 +775,21 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		}
 		h = hashRoutes(routes) + "|" + part.hash()
 	}
-	args := agentops.ApplyArgs{Routes: routes, RetryFailed: retry && r.hasFailed(), Domains: part.specs,
+	// RetryFailed asks the agent to try again what failed: a port it could not bind, or a
+	// domain part it could not load (D3's retry path).
+	args := agentops.ApplyArgs{Routes: routes, RetryFailed: retry && troubled, Domains: part.specs,
 		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded}
 	res, err := d.px.ProxyApplyArgs(ctx, args)
 	if err != nil {
 		r.lastHash = ""
+		if mayLoad && len(recorded) > 0 {
+			// The outcome is unknown: the agent may have made its loads (a port retry, the
+			// fallback, the restore) before the reply was lost. Count the worst case for the
+			// names already recorded (D10a: over-counting is the safe side).
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = d.cfg.Store.RecordRestarts(rctx, recorded, 2)
+			cancel()
+		}
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
 	r.lastHash = h
@@ -687,6 +806,8 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	if res.ConfigError == "" {
 		d.setApplied(part)
 		d.bootErr = ""
+		// Only a result with no config error says the new part is the committed one.
+		d.committedUploaded = setOf(part.uploaded)
 	}
 	d.mu.Unlock()
 	if len(failed) > 0 {
@@ -708,8 +829,9 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		}
 		_ = d.cfg.Store.RecordRestarts(ctx, names, extra)
 	}
-	d.sentUploaded = setOf(part.uploaded)
-	d.reconcile(ctx, setOf(part.uploaded), false)
+	// After every apply that sends (not only a load): drops what the committed part no
+	// longer lists, puts what the database has and the agent lacks.
+	d.reconcile(ctx, setOf(part.uploaded))
 	return nil
 }
 
@@ -722,7 +844,7 @@ func (d *domainRoutes) configError() string {
 // ConfigErrorMessage is what Needs attention says when the last load could not be
 // applied (D3): the previous configuration keeps serving and the app routes are updated.
 func ConfigErrorMessage(reason string) string {
-	return "previous configuration kept; app routes updated. The proxy couldn't apply the latest domain settings: " + reason
+	return "previous configuration kept; app routes updated. The proxy couldn't apply the latest domain settings: " + reason + ". Fix the cause, then use Try again."
 }
 
 // ApplyRoutesStaged is ApplyRoutes for a change that needs two loads, with the named

@@ -28,14 +28,33 @@ func (s *Store) DeleteCertificateTx(ctx context.Context, tx *sql.Tx, name string
 	return s.deleteCertTx(ctx, tx, name)
 }
 
+// ErrNeedsGate: the domain has an uploaded certificate and the caller did not say the
+// inside-the-action check (fresh two-factor, no token) passed. The store refuses to
+// delete a key for a caller that never asked (plan 0006 Revision 8, review fix 14).
+var ErrNeedsGate = errors.New("domainstore: deleting an uploaded certificate needs the fresh two-factor check")
+
+func (s *Store) certExists(ctx context.Context, tx *sql.Tx, key string) (bool, error) {
+	var n bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domain_certificates WHERE domain_id = (SELECT id FROM domains WHERE name = ?))`, key).Scan(&n)
+	return n, err
+}
+
 // RemoveTx deletes the domain row (and, by cascade, its certificate) in tx. The
-// restart log is never touched.
-func (s *Store) RemoveTx(ctx context.Context, tx *sql.Tx, name string) error {
+// restart log is never touched. gated says the caller ran the upload gate; without it
+// a domain that has a certificate is refused (ErrNeedsGate).
+func (s *Store) RemoveTx(ctx context.Context, tx *sql.Tx, name string, gated bool) error {
 	key, err := dbName(name)
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE name = ?`, key)
+	if !gated {
+		if has, err := s.certExists(ctx, tx, key); err != nil {
+			return err
+		} else if has {
+			return ErrNeedsGate
+		}
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE name = ? AND kind = 'app'`, key)
 	if err != nil {
 		return err
 	}
@@ -67,7 +86,7 @@ func (s *Store) SwitchToUploadTx(ctx context.Context, tx *sql.Tx, name string) e
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE domains SET cert_source = 'upload', test_certs = 0, acme_paused = 0, acme_le_paused = 0, acme_pause_streak = 0,
-		paused_until = NULL, acme_started_at = NULL, cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL, cert_retry_after = NULL,
+		paused_until = NULL, acme_started_at = NULL, cert_obtained_at = NULL, cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL, cert_retry_after = NULL,
 		cert_fail_times = '[]' WHERE name = ? AND kind = 'app' AND cert_source = 'acme'`, key)
 	if err != nil {
 		return err
@@ -82,15 +101,22 @@ func (s *Store) SwitchToUploadTx(ctx context.Context, tx *sql.Tx, name string) e
 // deleted FIRST, then the source switched (a trigger refuses the switch while a row
 // exists), in the caller's transaction. A missing row is fine (waiting for upload, or
 // forgotten). The Setting-up clock starts now and the upload flags are cleared.
-func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string) error {
+func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string, gated bool) error {
 	key, err := dbName(name)
 	if err != nil {
 		return err
 	}
+	if !gated {
+		if has, err := s.certExists(ctx, tx, key); err != nil {
+			return err
+		} else if has {
+			return ErrNeedsGate
+		}
+	}
 	if err := s.deleteCertTx(ctx, tx, key); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE domains SET cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?,
+	res, err := tx.ExecContext(ctx, `UPDATE domains SET cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?, cert_obtained_at = NULL,
 		cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL, cert_retry_after = NULL, cert_fail_times = '[]'
 		WHERE name = ? AND kind = 'app' AND cert_source = 'upload'`, fmtT(s.Now()), key)
 	if err != nil {
@@ -113,7 +139,7 @@ func (s *Store) SetTestCertsTx(ctx context.Context, tx *sql.Tx, name string, on 
 	if on {
 		v = 1
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE domains SET test_certs = ?, acme_pause_streak = 0, acme_started_at = ?, cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL,
+	res, err := tx.ExecContext(ctx, `UPDATE domains SET test_certs = ?, acme_pause_streak = 0, acme_started_at = ?, cert_obtained_at = NULL, cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL,
 		cert_retry_after = NULL WHERE name = ? AND kind = 'app' AND cert_source = 'acme'`, v, fmtT(s.Now()), key)
 	if err != nil {
 		return err

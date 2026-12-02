@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"flag"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 func parseFlags(args ...string) (serverConfig, string, error) {
@@ -132,5 +136,52 @@ func TestACMEFlagHelp(t *testing.T) {
 	}
 	if strings.Contains(usage, "tls-issuer") {
 		t.Error("the hidden --tls-issuer is in the usage text")
+	}
+}
+
+// A different ACME directory or issuer than at the last start makes boot forget which
+// names "have a certificate", so the restart budget counts them again (step 8).
+func TestACMEDirectoryChangeClearsObtainedMarks(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, newData(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ds := domainstore.New(st, nil)
+	exec := func(q string, a ...any) {
+		t.Helper()
+		if _, err := st.W.ExecContext(ctx, q, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO domains(name, kind, cert_obtained_at, created_at) VALUES ('a.example.com', 'panel', '2026-12-01T00:00:00.000Z', 'x')`)
+	obtained := func() string {
+		var v sql.NullString
+		if err := st.R.QueryRow(`SELECT cert_obtained_at FROM domains WHERE name = 'a.example.com'`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v.String
+	}
+	syncACMEDirectory(ctx, st, ds, acmeFlags{}, quietLog())
+	if obtained() == "" {
+		t.Fatal("the first start (default CA) cleared the mark")
+	}
+	syncACMEDirectory(ctx, st, ds, acmeFlags{}, quietLog())
+	if obtained() == "" {
+		t.Fatal("an unchanged CA cleared the mark")
+	}
+	syncACMEDirectory(ctx, st, ds, acmeFlags{Directory: "https://ca.example/dir"}, quietLog())
+	if obtained() != "" {
+		t.Fatal("a new directory left the mark")
+	}
+	exec(`UPDATE domains SET cert_obtained_at = '2026-12-02T00:00:00.000Z'`)
+	syncACMEDirectory(ctx, st, ds, acmeFlags{Directory: "https://ca.example/dir"}, quietLog())
+	if obtained() == "" {
+		t.Fatal("the same new directory cleared the mark again")
+	}
+	syncACMEDirectory(ctx, st, ds, acmeFlags{}, quietLog()) // back to Let's Encrypt
+	if obtained() != "" {
+		t.Fatal("going back left the mark")
 	}
 }

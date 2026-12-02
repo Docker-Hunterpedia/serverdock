@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Certificate error codes recorded on a domain (plan 0006, "Diagnostics and the UI
@@ -35,10 +36,11 @@ const (
 
 // pausedPortalHosts is the allowlist of portal hosts a Let's Encrypt "paused
 // identifier" message may name. The match is exact; anything else is an ordinary
-// rate limit. Departure recorded in plan 0006 Revision 8: Boulder takes the host
-// from its configuration (wfe2 `unpauseURL`), so this host is the planner's reading
-// of Let's Encrypt's published portal address and step 14 must confirm it.
-var pausedPortalHosts = [...]string{"acme-v02.api.letsencrypt.org"}
+// rate limit. Boulder takes the host from its configuration (wfe2 `unpauseURL`), so
+// the host is not in its source: portal.letsencrypt.org is what Let's Encrypt
+// community reports show (community.letsencrypt.org/t/unpause-url-does-not-function/248416).
+// Step 14 must still confirm it against a recorded response.
+var pausedPortalHosts = [...]string{"portal.letsencrypt.org"}
 
 // pausedPrefix and pausedPath are fixed by Boulder's wfe2/wfe.go (the message built
 // where probs.Paused is sent) and unpause/unpause.go (GetForm = "/sfe/v1/unpause").
@@ -46,6 +48,23 @@ const (
 	pausedPrefix = "Your account is temporarily prevented from requesting certificates for "
 	pausedPath   = "/sfe/v1/unpause"
 )
+
+// StripTokens removes the value of every `jwt=` parameter in CA text: the unpause link
+// carries a token that would let its reader unpause the account, and it must never
+// reach a row, an audit entry or a log (plan 0006 Revision 8, review fix 7).
+func StripTokens(s string) string { return jwtRe().ReplaceAllString(s, "jwt=...") }
+
+// CutText cuts s to at most max bytes on a rune boundary.
+func CutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	n := max
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
 
 var jwtRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`jwt=[A-Za-z0-9._~%+=/-]*`) })
 var retryAfterRe = sync.OnceValue(func() *regexp.Regexp {
@@ -84,7 +103,7 @@ func PortalHostAllowed(host string) bool {
 // passes them) to a certificate error code. Never by matching the whole error text:
 // the type decides, and the detail is only read for the three shapes below.
 func ClassifyProblem(problemType, detail string) Problem {
-	p := Problem{Code: CodeOther, Detail: jwtRe().ReplaceAllString(detail, "jwt=...")}
+	p := Problem{Code: CodeOther, Detail: StripTokens(detail)}
 	switch problemType {
 	case problemConnection:
 		p.Code = CodeConnection

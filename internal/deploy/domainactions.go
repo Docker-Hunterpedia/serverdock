@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -194,7 +193,10 @@ type CertEventIn struct {
 	At          string `json:"at,omitempty" doc:"when the proxy emitted it, RFC 3339"`
 	Issuer      string `json:"issuer,omitempty"`
 	ProblemType string `json:"problem_type,omitempty"`
-	Detail      string `json:"detail,omitempty"`
+	// Detail is the CA's problem text. It is sd:"secret" because a Let's Encrypt
+	// paused-identifier message carries an unpause token: the audit row never holds it
+	// (the writer also strips it before the call, and the stored text never has it).
+	Detail string `json:"detail,omitempty" sd:"secret"`
 }
 
 // Validate implements actions.Validator.
@@ -202,7 +204,7 @@ func (in CertEventIn) Validate() error {
 	if in.Kind != "obtained" && in.Kind != "failed" {
 		return errors.New("unknown event kind")
 	}
-	if len(in.Identifier) > 253 || len(in.Detail) > domains.MaxEventDetail || len(in.ProblemType) > 200 || len(in.Issuer) > 200 {
+	if len(in.Identifier) > 253 || len(in.Detail) > proxy.MaxEventInput || len(in.ProblemType) > 200 || len(in.Issuer) > 200 {
 		return errors.New("event text is too long")
 	}
 	return nil
@@ -469,8 +471,15 @@ func mapDomainErr(err error) error {
 // applyDomainChange runs one domain change through the route lock and says honestly
 // whether the proxy has it.
 func (d *svcDeps) applyDomainChange(ctx context.Context, mutate func() error, staged string) (applied bool, notice string, err error) {
+	applied, notice, _, err = d.applyDomainChangeSend(ctx, mutate, staged)
+	return
+}
+
+// applyDomainChangeSend is applyDomainChange that also says whether the apply itself
+// failed (an error from the proxy after the change was saved).
+func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error, staged string) (applied bool, notice string, sendErr error, err error) {
 	if err := d.needProxy(); err != nil {
-		return false, "", err
+		return false, "", nil, err
 	}
 	d.ensureRoutes(ctx)
 	var routeErr error
@@ -481,19 +490,19 @@ func (d *svcDeps) applyDomainChange(ctx context.Context, mutate func() error, st
 	}
 	var me *MutateError
 	if errors.As(routeErr, &me) {
-		return false, "", mapDomainErr(me.Err)
+		return false, "", nil, mapDomainErr(me.Err)
 	}
 	switch {
 	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !d.Routes.Ready()):
-		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?).", nil
+		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is.", nil, nil
 	case routeErr != nil:
 		d.Log.Warn("applying the domain change failed", "err", routeErr.Error())
-		return false, "Saved, but the proxy could not apply the change; the previous configuration keeps running. Use Try again.", nil
+		return false, "Saved, but the proxy could not apply the change; the previous configuration keeps running. Use Try again.", routeErr, nil
 	}
 	if reason := d.Routes.DomainStatus().ConfigError; reason != "" {
-		return false, ConfigErrorMessage(reason), nil
+		return false, ConfigErrorMessage(reason), nil, nil
 	}
-	return true, "", nil
+	return true, "", nil, nil
 }
 
 func (d *svcDeps) serviceID(ctx context.Context, ref string) (svcRow, error) {
@@ -583,11 +592,22 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, mapDomainErr(err)
 			}
-			applied, notice, err := d.applyDomainChange(ctx, func() error {
-				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.RemoveTx(ctx, tx, in.Name) })
+			applied, notice, sendErr, err := d.applyDomainChangeSend(ctx, func() error {
+				// The gate again, under the route lock: the earlier check may be minutes old, and
+				// RemoveTx refuses a domain with a certificate unless the caller says it passed.
+				if err := d.uploadGate(ctx, c, in.Name); err != nil {
+					return err
+				}
+				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.RemoveTx(ctx, tx, in.Name, true) })
 			}, "")
 			if err != nil {
 				return DomainChangeOut{}, err
+			}
+			if sendErr != nil && d.Routes.dom != nil {
+				// The key is gone from the database but the proxy could not be told: the entry
+				// the old config serves is a retired key. Fail closed: drop it (an unlisted name
+				// meets the manager's panel leaf).
+				d.Routes.dom.dropRemoved(ctx, before.Name)
 			}
 			return DomainChangeOut{Domain: before, Applied: applied, Notice: notice}, nil
 		},
@@ -637,7 +657,13 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if in.On {
 				// Not because it evicts (it does not), but because the production certificate
 				// would keep being served until renewal and then be replaced by an untrusted one.
-				if st := d.agentStatus(ctx, cur.Name); st.Trusted {
+				st, known := d.agentStatus(ctx, cur.Name)
+				if !known {
+					// Refused while trust is unknown: a certificate that is trusted now would be
+					// replaced by one browsers reject at the next renewal.
+					return DomainChangeOut{}, actions.Unavailable("ServerDock can't tell right now whether this domain has a trusted certificate (the proxy did not answer); try again in a moment")
+				}
+				if st.Trusted {
 					return DomainChangeOut{}, actions.Conflict("this domain has a trusted certificate; test certificates would replace it with one browsers reject at the next renewal")
 				}
 			}
@@ -687,9 +713,13 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			}
 			// The certificate row is deleted FIRST, in the same transaction as the switch; the
 			// agent's map keeps serving the upload until the load succeeds, and the drop follows
-			// the apply (reconciliation), so there is no window.
+			// the apply (reconciliation), so there is no window. The gate is checked again under
+			// the route lock.
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
-				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.SwitchToAutomaticTx(ctx, tx, cur.Name) })
+				if err := d.uploadGate(ctx, c, cur.Name); err != nil {
+					return err
+				}
+				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.SwitchToAutomaticTx(ctx, tx, cur.Name, true) })
 			}, "")
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -731,22 +761,26 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 // jobRunOut is the output of the two install-wide jobs.
 type jobRunOut struct {
 	Names []string `json:"names"`
-	Load  bool     `json:"load" doc:"a proxy configuration load was needed"`
+	Load  bool     `json:"load" doc:"a proxy configuration load was made"`
+	// NotApplied: the change is saved but the proxy was not updated (the routes were not
+	// ready, or the proxy did not answer): nothing was loaded.
+	NotApplied bool `json:"not_applied,omitempty"`
 }
 
-// agentStatus reads one name's certificate state; zero when the agent does not answer.
-func (d *svcDeps) agentStatus(ctx context.Context, name string) agentops.HostCertStatus {
+// agentStatus reads one name's certificate state; ok is false when the agent does not
+// answer (the caller must not read "not trusted" into that).
+func (d *svcDeps) agentStatus(ctx context.Context, name string) (st agentops.HostCertStatus, ok bool) {
 	dom := d.Routes.dom
 	if dom == nil || dom.cfg.Status == nil {
-		return agentops.HostCertStatus{}
+		return agentops.HostCertStatus{}, false
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	sts, err := dom.cfg.Status(cctx, []string{name})
 	if err != nil || len(sts) == 0 {
-		return agentops.HostCertStatus{}
+		return agentops.HostCertStatus{}, false
 	}
-	return sts[0]
+	return sts[0], true
 }
 
 func (d *svcDeps) setCertificate(ctx context.Context, c actions.Call, in DomainCertIn) (DomainChangeOut, error) {
@@ -792,7 +826,7 @@ func (d *svcDeps) setCertificate(ctx context.Context, c actions.Call, in DomainC
 	}
 	if putErr != nil {
 		applied = false
-		notice = "Saved, but the proxy could not load the certificate yet; it is tried again at the next change and at start. Visitors may see a certificate warning until then."
+		notice = "Saved, but the proxy could not load the certificate. ServerDock tries again the next time it updates the proxy, and at start. Until then visitors get this server's own certificate: a browser warning, or Cloudflare error 526."
 	}
 	out, err := d.oneDomainOut(ctx, cur.Name)
 	if err != nil {
@@ -826,20 +860,64 @@ func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, e
 			}
 			return DomainChangeOut{}, actions.Conflict("Try again now is not available yet: %s. It is available from %s UTC.", why, rr.Until.UTC().Format("2006-01-02 15:04"))
 		case errors.Is(err, domainstore.ErrNotPaused):
+			if _, gerr := d.DomainStore.Get(ctx, n.ASCII); gerr == nil && d.Routes.DomainStatus().ConfigError != "" {
+				// Not paused, but the proxy could not apply the latest domain settings: this is
+				// the retry of that standing config error (the agent tries the failed part again).
+				return d.retryConfig(ctx, n.ASCII)
+			}
 			return DomainChangeOut{}, actions.Conflict("this domain is not paused: ServerDock keeps retrying automatically")
 		}
 		return DomainChangeOut{}, mapDomainErr(err)
 	}
-	// One load now, through the install-wide resume job (the same code path).
-	if _, err := d.runResume(ctx); err != nil {
+	// One load now, through the install-wide resume job's code path.
+	res, err := d.runResume(ctx)
+	if err != nil {
 		return DomainChangeOut{}, err
 	}
 	out, err := d.oneDomainOut(ctx, n.ASCII)
-	return DomainChangeOut{Domain: out, Applied: d.Routes.DomainStatus().ConfigError == ""}, err
+	if err != nil {
+		return DomainChangeOut{}, err
+	}
+	o := DomainChangeOut{Domain: out, Applied: !res.NotApplied && d.Routes.DomainStatus().ConfigError == ""}
+	switch {
+	case res.NotApplied:
+		o.Notice = "Saved, but the proxy was not updated yet: ServerDock has not finished listing the containers, or the proxy did not answer. It resumes this name at its next update. Use Try again."
+	case d.Routes.DomainStatus().ConfigError != "":
+		o.Notice = ConfigErrorMessage(d.Routes.DomainStatus().ConfigError)
+	}
+	return o, nil
 }
 
+// retryConfig sends the routes again with the retry flag: the agent tries the domain part
+// it could not load (D3's retry path).
+func (d *svcDeps) retryConfig(ctx context.Context, name string) (DomainChangeOut, error) {
+	err := d.Routes.Refresh(ctx)
+	out, oerr := d.oneDomainOut(ctx, name)
+	if oerr != nil {
+		return DomainChangeOut{}, oerr
+	}
+	o := DomainChangeOut{Domain: out, Applied: err == nil && d.Routes.DomainStatus().ConfigError == ""}
+	switch {
+	case errors.Is(err, ErrRoutesNotReady):
+		o.Notice = "ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is."
+	case err != nil:
+		o.Notice = "The proxy did not answer; the previous configuration keeps running. Use Try again."
+	case d.Routes.DomainStatus().ConfigError != "":
+		o.Notice = ConfigErrorMessage(d.Routes.DomainStatus().ConfigError)
+	}
+	return o, nil
+}
+
+// errPauseStatus is the pause job's mutate refusing to pause on a guess.
+var errPauseStatus = errors.New("domains: the proxy's certificate state is not known")
+
+// pauseRetryDelay is how long the pause job waits before it tries again after cert_status
+// failed: it pauses nothing on a guess (a trusted name left out of the config is evicted).
+const pauseRetryDelay = 5 * time.Minute
+
 // runPause is domains.pause_acme: under the route lock, pause every eligible name and
-// load once (none when nothing changed the hash).
+// load once (none when nothing changed the hash). If cert_status cannot be read it
+// pauses nothing and queues itself again a few minutes later.
 func (d *svcDeps) runPause(ctx context.Context) (jobRunOut, error) {
 	if err := d.needDomains(); err != nil {
 		return jobRunOut{}, err
@@ -852,11 +930,17 @@ func (d *svcDeps) runPause(ctx context.Context) (jobRunOut, error) {
 			return err
 		}
 		present := map[string]bool{}
-		if dom := d.Routes.dom; dom != nil && dom.cfg.Status != nil && len(names) > 0 {
-			if sts, serr := dom.cfg.Status(ctx, names); serr == nil {
-				for _, s := range sts {
-					present[s.Host] = s.Present
-				}
+		if len(names) > 0 {
+			dom := d.Routes.dom
+			if dom == nil || dom.cfg.Status == nil {
+				return errPauseStatus
+			}
+			sts, serr := dom.cfg.Status(ctx, names)
+			if serr != nil {
+				return errPauseStatus
+			}
+			for _, s := range sts {
+				present[s.Host] = s.Present
 			}
 		}
 		var have []string
@@ -871,13 +955,20 @@ func (d *svcDeps) runPause(ctx context.Context) (jobRunOut, error) {
 	})
 	var me *MutateError
 	if errors.As(err, &me) {
+		if errors.Is(me.Err, errPauseStatus) {
+			if jq := d.Routes.dom.cfg.Jobs; jq != nil {
+				_, _, _ = jq.EnqueueSystem(ctx, jobs.KindDomainsPause, d.Now().Add(pauseRetryDelay))
+			}
+			return jobRunOut{}, nil
+		}
 		return jobRunOut{}, me.Err
 	}
-	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
-		return jobRunOut{Names: paused}, err
+	notReady := errors.Is(err, ErrRoutesNotReady)
+	if err != nil && !notReady {
+		// The pause is committed (with its resume row); the proxy was not updated.
+		return jobRunOut{Names: paused, NotApplied: true}, err
 	}
-	d.Routes.dom.scheduleResume(ctx)
-	return jobRunOut{Names: paused, Load: len(paused) > 0}, nil
+	return jobRunOut{Names: paused, Load: len(paused) > 0 && !notReady, NotApplied: notReady && len(paused) > 0}, nil
 }
 
 // eligibleNames are the automatic, unpaused names (the only ones a pause can touch).
@@ -895,8 +986,8 @@ func (d *svcDeps) eligibleNames(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// runResume is domains.resume_acme: every due name is resumed in one load, and the job
-// reschedules itself for the next due name.
+// runResume is domains.resume_acme: every due name is resumed in one load. The next due
+// name's job row is queued in the same transaction as the resume.
 func (d *svcDeps) runResume(ctx context.Context) (jobRunOut, error) {
 	if err := d.needDomains(); err != nil {
 		return jobRunOut{}, err
@@ -911,11 +1002,11 @@ func (d *svcDeps) runResume(ctx context.Context) (jobRunOut, error) {
 	if errors.As(err, &me) {
 		return jobRunOut{}, me.Err
 	}
-	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
-		return jobRunOut{Names: resumed}, err
+	notReady := errors.Is(err, ErrRoutesNotReady)
+	if err != nil && !notReady {
+		return jobRunOut{Names: resumed, NotApplied: true}, nil
 	}
-	d.Routes.dom.scheduleResume(ctx)
-	return jobRunOut{Names: resumed, Load: len(resumed) > 0}, nil
+	return jobRunOut{Names: resumed, Load: len(resumed) > 0 && !notReady, NotApplied: notReady && len(resumed) > 0}, nil
 }
 
 // recordEvent is domains.record_cert_event.
@@ -939,11 +1030,8 @@ func (d *svcDeps) recordEvent(ctx context.Context, in CertEventIn) (CertEventOut
 		// removed it): dropped and counted, never stored, never a reason to pause or load.
 		d.Routes.dom.ignored.Add(1)
 	}
-	if out.WantPause && d.Routes.dom.cfg.Jobs != nil {
-		// Debounced two minutes, at most one queued: the install-wide pause job. No route lock
-		// is taken here (certmagic's goroutine), and no load.
-		_, _, _ = d.Routes.dom.cfg.Jobs.EnqueueSystem(ctx, jobs.KindDomainsPause, d.Now().Add(2*time.Minute))
-	}
+	// The pause job (debounced two minutes, at most one queued) was queued in the event's
+	// own transaction. No route lock is taken here (certmagic's goroutine), and no load.
 	return CertEventOut{Known: out.Known, WantPause: out.WantPause}, nil
 }
 
@@ -952,8 +1040,11 @@ func (d *svcDeps) recordEvent(ctx context.Context, in CertEventIn) (CertEventOut
 // adapter's (a real 2 s deadline that bounds the database wait).
 func DomainEventWriter(invoke func(ctx context.Context, name string, raw json.RawMessage) error) func(ctx context.Context, kind string, identifier string, renewal bool, at time.Time, issuer, problemType, detail string) error {
 	return func(ctx context.Context, kind, identifier string, renewal bool, at time.Time, issuer, problemType, detail string) error {
+		// The unpause token is removed BEFORE the text goes into an action input (and so
+		// into an audit row, a log or a job); the control plane classifies the text first
+		// and stores at most MaxEventDetail bytes of it.
 		in := CertEventIn{Kind: kind, Identifier: agent.CleanText(identifier, 253), Renewal: renewal, Issuer: agent.CleanText(issuer, 200),
-			ProblemType: agent.CleanText(problemType, 200), Detail: agent.CleanText(detail, domains.MaxEventDetail)}
+			ProblemType: agent.CleanText(problemType, 200), Detail: agent.CleanText(domains.StripTokens(detail), proxy.MaxEventInput)}
 		if !at.IsZero() {
 			in.At = at.UTC().Format(time.RFC3339Nano)
 		}
@@ -964,9 +1055,6 @@ func DomainEventWriter(invoke func(ctx context.Context, name string, raw json.Ra
 		return invoke(ctx, "domains.record_cert_event", raw)
 	}
 }
-
-var _ = sort.Strings
-var _ = fmt.Sprint
 
 const copyTime = "2006-01-02 15:04 MST"
 

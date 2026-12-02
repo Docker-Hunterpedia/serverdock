@@ -34,38 +34,52 @@ func (s *Store) EnqueueSystem(ctx context.Context, kind string, runAfter time.Ti
 		return 0, false, invalid("not a system job kind %q", kind)
 	}
 	now := s.now()
-	if runAfter.IsZero() || runAfter.Before(now) {
-		runAfter = now
-	}
 	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		inserted = false
-		var cur string
-		qerr := tx.QueryRowContext(ctx, `SELECT id, run_after FROM jobs WHERE kind = ? AND state = 'queued' ORDER BY id LIMIT 1`, kind).Scan(&id, &cur)
-		switch {
-		case qerr == nil:
-			if have, perr := ParseTime(cur); perr == nil && !runAfter.Before(have) {
-				return nil
-			}
-			_, e := tx.ExecContext(ctx, `UPDATE jobs SET run_after = ? WHERE id = ?`, FormatTime(runAfter), id)
-			return e
-		case !errors.Is(qerr, sql.ErrNoRows):
-			return qerr
-		}
-		if err := pruneFinished(ctx, tx, now); err != nil {
-			return err
-		}
-		res, e := tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts,
-			run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, '{}', 1, 1, ?, 300, ?)`,
-			kind, SystemLockKey, systemActor, systemActor, systemActor, FormatTime(now), FormatTime(runAfter), FormatTime(now))
-		if e != nil {
-			return e
-		}
-		id, e = res.LastInsertId()
-		inserted = e == nil
+		var e error
+		id, inserted, e = EnqueueSystemTx(ctx, tx, kind, runAfter, now)
 		return e
 	})
 	return id, inserted, err
 }
+
+// EnqueueSystemTx is EnqueueSystem inside the caller's write transaction: the pause
+// and the resume are queued in the same transaction that makes them necessary (a
+// pause that is committed always has its resume row; plan 0006 Revision 8, review
+// fix 4). now is the store's clock reading.
+func EnqueueSystemTx(ctx context.Context, tx *sql.Tx, kind string, runAfter, now time.Time) (id int64, inserted bool, err error) {
+	if !IsSystemKind(kind) {
+		return 0, false, invalid("not a system job kind %q", kind)
+	}
+	if runAfter.IsZero() || runAfter.Before(now) {
+		runAfter = now
+	}
+	var cur string
+	qerr := tx.QueryRowContext(ctx, `SELECT id, run_after FROM jobs WHERE kind = ? AND state = 'queued' ORDER BY id LIMIT 1`, kind).Scan(&id, &cur)
+	switch {
+	case qerr == nil:
+		if have, perr := ParseTime(cur); perr == nil && !runAfter.Before(have) {
+			return id, false, nil
+		}
+		_, e := tx.ExecContext(ctx, `UPDATE jobs SET run_after = ? WHERE id = ?`, FormatTime(runAfter), id)
+		return id, false, e
+	case !errors.Is(qerr, sql.ErrNoRows):
+		return 0, false, qerr
+	}
+	if err := pruneFinished(ctx, tx, now); err != nil {
+		return 0, false, err
+	}
+	res, e := tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts,
+		run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, '{}', 1, 1, ?, 300, ?)`,
+		kind, SystemLockKey, systemActor, systemActor, systemActor, FormatTime(now), FormatTime(runAfter), FormatTime(now))
+	if e != nil {
+		return 0, false, e
+	}
+	id, e = res.LastInsertId()
+	return id, e == nil, e
+}
+
+// Now is the store's clock (the same one the scheduler and EnqueueSystemTx use).
+func (s *Store) Now() time.Time { return s.now() }
 
 // QueuedSystem returns the run_after of the queued job of kind, if there is one.
 func (s *Store) QueuedSystem(ctx context.Context, kind string) (time.Time, bool, error) {

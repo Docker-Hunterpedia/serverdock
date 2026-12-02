@@ -53,6 +53,31 @@ type Store struct {
 	DB  *store.Store
 	Box *secretbox.Box
 	Now func() time.Time
+	// EnqueueSystem queues an install-wide domain job inside the caller's write
+	// transaction (the scheduler's jobs table), so a pause and its resume row are one
+	// commit (plan 0006 Revision 8, review fix 4). Nil in tools that run no jobs.
+	EnqueueSystem func(ctx context.Context, tx *sql.Tx, kind string, at time.Time) error
+	// Wake tells the scheduler a job row was written (called after the commit).
+	Wake func()
+}
+
+// Job kinds EnqueueSystem is asked for (internal/jobs owns the names).
+const (
+	JobPause  = "domains_pause"
+	JobResume = "domains_resume"
+)
+
+func (s *Store) enqueue(ctx context.Context, tx *sql.Tx, kind string, at time.Time) error {
+	if s.EnqueueSystem == nil {
+		return nil
+	}
+	return s.EnqueueSystem(ctx, tx, kind, at)
+}
+
+func (s *Store) wake() {
+	if s.Wake != nil {
+		s.Wake()
+	}
 }
 
 // New returns a Store with the real clock.
@@ -272,7 +297,7 @@ func (s *Store) Remove(ctx context.Context, name string) error {
 		return err
 	}
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE name = ?`, key)
+		res, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE name = ? AND kind = 'app'`, key)
 		if err != nil {
 			return err
 		}

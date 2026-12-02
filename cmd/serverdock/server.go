@@ -516,6 +516,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
 	domStore := domainstore.New(st, box)
+	wireDomainJobs(domStore, jobStore, sched)
 	if cfg.Proxy {
 		if err := routes.SetDomains(domainConfig(st, domStore, opsClient, sched, cfg)); err != nil {
 			return err
@@ -601,7 +602,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	bootKeepIP := false
 	if cfg.Proxy {
 		bctx, bcancel := context.WithTimeout(ctx, bootTimeout)
-		bootTLS, bootKeepIP = bootDomains(bctx, routes, domStore, inv, log)
+		bootTLS, bootKeepIP = bootDomains(bctx, st, cfg.ACME, routes, domStore, inv, log)
 		bcancel()
 		applier = proxy.NewApplier(proxy.Config{
 			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),

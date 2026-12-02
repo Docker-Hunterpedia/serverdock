@@ -134,7 +134,7 @@ func TestLetsEncryptPausedIdentifierFixture(t *testing.T) {
 		}
 	}
 	p := ClassifyProblem(typ, detail)
-	if !p.LEPaused || p.Code != CodeIdentifierPause || p.Portal != "https://acme-v02.api.letsencrypt.org/sfe/v1/unpause" {
+	if !p.LEPaused || p.Code != CodeIdentifierPause || p.Portal != "https://portal.letsencrypt.org/sfe/v1/unpause" {
 		t.Fatalf("%+v", p)
 	}
 	if strings.Contains(p.Detail, "eyJ") {
@@ -142,12 +142,12 @@ func TestLetsEncryptPausedIdentifierFixture(t *testing.T) {
 	}
 	// Exact host only: a look-alike host, another scheme, port, user info or path is an ordinary rate limit.
 	for _, bad := range []string{
-		"https://acme-v02.api.letsencrypt.org.evil.example/sfe/v1/unpause?jwt=a",
-		"https://evil.example/acme-v02.api.letsencrypt.org/sfe/v1/unpause?jwt=a",
-		"https://acme-v02.api.letsencrypt.org@evil.example/sfe/v1/unpause?jwt=a",
-		"http://acme-v02.api.letsencrypt.org/sfe/v1/unpause?jwt=a",
-		"https://acme-v02.api.letsencrypt.org:444/sfe/v1/unpause?jwt=a",
-		"https://acme-v02.api.letsencrypt.org/other?jwt=a",
+		"https://portal.letsencrypt.org.evil.example/sfe/v1/unpause?jwt=a",
+		"https://evil.example/portal.letsencrypt.org/sfe/v1/unpause?jwt=a",
+		"https://portal.letsencrypt.org@evil.example/sfe/v1/unpause?jwt=a",
+		"http://portal.letsencrypt.org/sfe/v1/unpause?jwt=a",
+		"https://portal.letsencrypt.org:444/sfe/v1/unpause?jwt=a",
+		"https://portal.letsencrypt.org/other?jwt=a",
 		"https://ACME-V02.api.letsencrypt.org/sfe/v1/unpause?jwt=a",
 	} {
 		d := "Your account is temporarily prevented from requesting certificates for app.example.com and possibly others. Please visit: " + bad
