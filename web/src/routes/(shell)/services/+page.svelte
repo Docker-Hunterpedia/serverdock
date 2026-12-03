@@ -4,6 +4,8 @@
 	import Alerts from '../../../lib/Alerts.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
+	import DomainState from '../../../lib/DomainState.svelte';
+	import { splitHeading } from '../../../lib/domains';
 	import StateBadge from '../../../lib/StateBadge.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute } from '../../../lib/time';
@@ -107,6 +109,7 @@
 	const columns = [
 		{ key: 'name', label: 'Name' },
 		{ key: 'state', label: 'State' },
+		{ key: 'domain', label: 'Domain' },
 		{ key: 'image', label: 'Image' },
 		{ key: 'memory', label: 'Memory' },
 		{ key: 'live', label: 'Live deploy' },
@@ -170,6 +173,15 @@
 						<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
 					{:else if key === 'state'}
 						<StateBadge state={r.state} />
+					{:else if key === 'domain'}
+						{@const ds = r.domains ?? []}
+						{#if ds.length === 0}
+							No domain
+						{:else}
+							{@const p = ds.find((x) => x.primary) ?? ds[0]}
+							<code>{p.unicode || p.name}</code> <DomainState domain={p} />{#if ds.length > 1}<span class="more"> and {ds.length - 1} more</span>{/if}
+							{#if p.state === 'needs_action' && p.message}<span class="more">: {splitHeading(p.message.heading).word}</span>{/if}
+						{/if}
 					{:else if key === 'image'}
 						<code>{r.image_ref}</code>
 					{:else if key === 'memory'}

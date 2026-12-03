@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 shape","type":"urn:ietf:params:acme:error:dns","detail":"DNS problem: NXDOMAIN looking up A for app.example.com - check that a DNS record exists for this domain","expect_code":"acme_dns"}

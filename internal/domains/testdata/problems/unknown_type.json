@@ -1,0 +1,1 @@
+{"source":"a type this version does not know","type":"urn:ietf:params:acme:error:somethingNew","detail":"a new kind of problem","expect_code":"acme_other"}

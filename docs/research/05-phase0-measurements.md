@@ -185,6 +185,28 @@ For orientation only, from plan 0004 and measured on a cloud container, not on t
 
 PENDING: no 1 GB VPS is available. If one is, deploy `nginx` with a public port, run a blue-green redeploy and a failing deploy under a `curl` loop, change the public port under the same loop, roll back, restart Docker, restart ServerDock (record the outage), and record idle VmRSS with zero and with one service.
 
+## M4a measurements (plan 0006)
+
+Status: **local Pebble runs, one CI checkpoint and the release medians recorded:** the dispatched full bench at `cafc545` (run 46845642337, all gates pass) gave **S2 57.1 MB** (M3b 55.0), **full S4 48.0 MB** (M3b 48.1), binary 20.7 MB gzip; details in [plan 0006 Revision 12](../plans/0006-m4a-domains-https.md#revision-12-step-14-record-and-close); **the 1 GB VPS numbers are BLOCKED** (no real host, no real domain). Figures below are from one four-core Linux machine with the real binary in one process, Pebble v2.10.1 with `PEBBLE_VA_NOSLEEP=1` (built from the module cache or taken from the pinned images), and are not CI numbers unless a row says so. Source: plan 0006 Revisions 7 and 10.
+
+| What | Result | Gate or plan figure |
+|---|---|---|
+| **Step 5 S4 checkpoint (CI, run 46789243910, `b8934f0`)** | **S4 46.5 MB**, S2 56.3 MB, S1 51.0 MB, S3 43.2 MB, idle CPU 0.00 to 0.01 % | S4 stop line 47.4, budget 46.9; S2 budget 61; all gates passed |
+| Issuance peak, 1 name | VmHWM 51.1 MB, issued in 2.9 s | none |
+| Issuance peak, 10 names at once | VmHWM 55.0 MB, 4.8 s | none |
+| **Issuance peak, 50 names at once** | **VmHWM 60.0 MB** (58.4 MB idle afterwards), 44.5 s | S2 tripwire 80 MB (50 names measured; **VmHWM at 200 names was not measured**: about 80 MB is an extrapolation at the tripwire, not a result) |
+| Idle CPU, 30 s window: no names / 10 healthy names | 0.03 % / 0.00 % | budget 0.5 % |
+| **Idle CPU, 10 failing names** | **0.07 %** (2 ticks of 0.01 s; 48 goroutines against 28 with 10 healthy names), RSS 56 MB | budget 0.5 %; the in-process `Locker` was not added |
+| Goroutines per failing name | 2 (`doWithRetry` and `keepLockfileFresh`); dumps are in the test logs and `spike/m4a/testdata/` | Background work rows |
+| Failed validations per name, two failing names and two boot loads | 2 or 3, never above 4 | the restart budget's bound of 4 an hour |
+| Lag to a name's last validation after a load, 2 names | 16 ms | W - 60 min = 10 min |
+| **Lag, 50 names** | **42 s** | 10 min |
+| **Lag, 200 names (the cap), one run on 2026-12-02** | **223 s (3 min 43 s)** to the last name's first failure, for the 191 of 200 names that logged one (median 93 s, 90th percentile 163 s); **the run did not complete: 191 of 200 measured.** 9 names logged none, probably because two loads (at about 3 min and 5 min) cancelled the attempts still queued behind certmagic's limiter and the budget paused them untried (inference, rows not inspected); the lag after those loads was not measured; the run was stopped at 20 min (plan 0006 Revision 12). The linear estimate was 169 to 190 s | 10 min |
+| Binary, `m4a` before the UI work, gzip -9 | 56,246,432 bytes raw, 20,277,785 gzip (+0.28 % over `4b01095`) | no new dependency |
+| Binary with the UI (SPA embedded, `-tags spa`) | 57,061,536 bytes raw (+131,072 over the same build without the domain screens) | SPA first load 42.7 KB gzip, total 177.1 KB (budget 250) |
+
+**Not measured, and why:** idle VmRSS with 0 and 3 domains on a 1 GB VPS (plan 0006 test plan) needs a real host; the 200-name issuance RSS peak was not run (50 names is the figure); `TestDockerRestartKeepsDomainsServing` restarts the Docker daemon and was not run on the shared machine (CI runs it).
+
 ## What the Phase 0 spikes verified (tests, not measurements)
 
 - Caddy reload while an agent is connected through `/agent/connect`: the drop is **delayed, not avoided**. With `stream_close_delay` 5m the agent keeps its session and open streams through the reload, but Caddy still closes the old upgraded connection 5 minutes later, and the agent then reconnects with backoff. Without the setting the agent is dropped immediately. Phase 1 consequence: every Caddy reload (every deploy) drops every remote agent after 5 minutes; serve `/agent/connect` from a listener Caddy does not rebuild (see docs/security.md, Phase 0 review items).

@@ -42,6 +42,10 @@ var commonPragmas = []string{
 	"busy_timeout(5000)",
 	"synchronous(NORMAL)",
 	"foreign_keys(1)",
+	// Freed pages are overwritten, so a replaced or deleted sealed key (uploaded
+	// certificate keys, env versions, registry secrets) is not left readable in the file.
+	// The cost is a zero-fill of the freed bytes, on a database of a few MB at most.
+	"secure_delete(ON)",
 }
 
 // dsn builds a file: URI for path with the shared pragmas plus extras.

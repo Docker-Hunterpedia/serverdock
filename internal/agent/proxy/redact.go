@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"sort"
@@ -11,6 +13,8 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/buffer"
 	"go.uber.org/zap/zapcore"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // Caddy redacts the Cookie, Set-Cookie and Authorization headers when it logs a
@@ -67,7 +71,27 @@ func (e *redactEncoder) AddObject(key string, m zapcore.ObjectMarshaler) error {
 // EncodeEntry implements zapcore.Encoder.
 func (e *redactEncoder) EncodeEntry(ent zapcore.Entry, fields []zapcore.Field) (*buffer.Buffer, error) {
 	out := make([]zapcore.Field, len(fields))
+	ent.Message = domains.StripTokens(ent.Message)
 	for i, f := range fields {
+		// The ACME contact e-mail never reaches a log (security review L1): a field named
+		// email or contact is replaced whatever its type, and any e-mail address or mailto:
+		// URL in other text is masked.
+		if isContactKey(f.Key) {
+			out[i] = zap.String(f.Key, "REDACTED")
+			continue
+		}
+		switch f.Type {
+		case zapcore.StringType:
+			f.String = domains.StripTokens(f.String)
+		case zapcore.ErrorType:
+			if err, ok := f.Interface.(error); ok {
+				f.Interface = errors.New(domains.StripTokens(err.Error()))
+			}
+		case zapcore.StringerType:
+			if st, ok := f.Interface.(fmt.Stringer); ok {
+				f = zap.String(f.Key, domains.StripTokens(st.String()))
+			}
+		}
 		switch f.Type {
 		case zapcore.ObjectMarshalerType:
 			if om, ok := f.Interface.(zapcore.ObjectMarshaler); ok {
@@ -78,7 +102,19 @@ func (e *redactEncoder) EncodeEntry(ent zapcore.Entry, fields []zapcore.Field) (
 		}
 		out[i] = f
 	}
-	return e.Encoder.EncodeEntry(ent, out)
+	buf, err := e.Encoder.EncodeEntry(ent, out)
+	if err != nil {
+		return buf, err
+	}
+	// Last line of defence: whatever the field types were (certmagic's account_contact is
+	// a zap.Strings, a ByteString, a reflected struct such as an acme.Problem), mask every
+	// mailto: URL and addr-spec in the encoded line. Both patterns stop at a quote or a
+	// backslash, so the JSON stays valid.
+	if masked := domains.StripTokens(buf.String()); masked != buf.String() {
+		buf.Reset()
+		buf.AppendString(masked)
+	}
+	return buf, nil
 }
 
 // redactingObject re-emits a logged object with the redacted headers replaced.
@@ -110,8 +146,22 @@ func redactMap(m map[string]any) {
 			m[k] = []any{"REDACTED"}
 			continue
 		}
+		if isContactKey(k) {
+			m[k] = "REDACTED"
+			continue
+		}
+		if str, ok := v.(string); ok {
+			m[k] = domains.StripTokens(str)
+			continue
+		}
 		m[k] = redactValue(v)
 	}
+}
+
+// isContactKey names the log fields that hold the ACME contact.
+func isContactKey(k string) bool {
+	k = strings.ToLower(k)
+	return strings.Contains(k, "email") || strings.Contains(k, "contact")
 }
 
 func isRedacted(name string) bool {

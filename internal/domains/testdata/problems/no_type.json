@@ -1,0 +1,1 @@
+{"source":"a failure that is not an ACME problem document","type":"","detail":"dial tcp: lookup acme-v02.api.letsencrypt.org: no such host","expect_code":"acme_other"}

@@ -326,8 +326,9 @@ type Routes struct {
 	ovMu      sync.Mutex    // guards overrides; never held across anything else, so clearing needs no route lock
 	overrides map[int64]Override
 	lastHash  string
-	failed    map[int]bool // ports of the last apply that could not be bound
-	stale     bool         // a committed change was not applied (guarded by statusMu)
+	dom       *domainRoutes // the domain part (plan 0006), nil until SetDomains
+	failed    map[int]bool  // ports of the last apply that could not be bound
+	stale     bool          // a committed change was not applied (guarded by statusMu)
 
 	statusMu sync.Mutex // guards failed and stale for readers that do not hold the route lock
 }
@@ -539,6 +540,9 @@ func (r *Routes) release() {
 
 // send builds the list and sends it if it changed. The caller holds the route lock.
 func (r *Routes) send(ctx context.Context, retry bool) error {
+	if r.dom != nil {
+		return r.sendDomains(ctx, retry)
+	}
 	routes, err := r.build(ctx)
 	if err != nil {
 		return err
@@ -565,6 +569,10 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	r.statusMu.Unlock()
 	if len(failed) > 0 {
 		r.log.Warn("some app ports could not be opened", "ports", res.FailedPorts)
+	}
+	if res.ConfigError != "" {
+		// Step 6 shows this in "Needs attention"; until then it is only logged.
+		r.log.Warn("the proxy configuration could not be applied; the previous one keeps serving", "reason", res.ConfigError)
 	}
 	return nil
 }

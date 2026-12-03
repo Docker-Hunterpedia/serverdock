@@ -573,6 +573,29 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		// localhost needs --allow-loopback-registry, which the fixture does not set: refused, and nothing is stored.
 		{"registries.set", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 400, "invalid_input"},
 		{"registries.delete", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 404, "not_found"},
+		// Domains (plan 0006 steps 6 and 7). The fixture has no embedded proxy, so an
+		// authorised change answers "unavailable" before it looks at anything. The Sensitive
+		// domains.set_certificate and the console-only actions are in the generic matrix.
+		{"domains.list", `{}`, actions.ScopeRead, 200, ""},
+		{"domains.add", `{"service":"p/nosuch","name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.remove", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.move", `{"name":"app.example.com","service":"p/x"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.set_test_certs", `{"name":"app.example.com","on":true}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.use_automatic", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"domains.retry", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		// The certificate settings (plan 0006 step 8): acme.get reads the meta table;
+		// acme.set is admin only and, with no embedded proxy, says "unavailable" before
+		// it stores anything. A bad e-mail is refused at the boundary first.
+		{"acme.get", `{}`, actions.ScopeRead, 200, ""},
+		// domains.check is admin even though it only reads: it makes requests. The fixture
+		// has no checker, so an authorised call says "unavailable".
+		{"domains.check", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		{"acme.set", `{"email":"ops@example.org"}`, actions.ScopeAdmin, 503, "unavailable"},
+		// The panel domain (plan 0006 step 10): panel.status is a read and, with no embedded
+		// proxy, answers an empty status. panel.set_domain and panel.set_keep_ip are
+		// Sensitive and SessionOnly and auth.totp_reenrol_dismiss is SessionOnly: the
+		// generic matrix in rest_test.go covers their credential rules.
+		{"panel.status", `{}`, actions.ScopeRead, 200, ""},
 	}
 	before := dumpServices(t, f)
 	for _, a := range acts {

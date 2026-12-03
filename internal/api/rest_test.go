@@ -126,6 +126,10 @@ func registerTestCells(r *actions.Registry) {
 		Execute: func(context.Context, actions.Call, cellIn) (string, error) {
 			return "", fmt.Errorf("agent: %w", hub.ErrTooManyStreams)
 		}})
+	add("t.limited", actions.Def[cellIn, string]{Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(context.Context, actions.Call, cellIn) (string, error) {
+			return "", actions.RateLimited("slow down")
+		}})
 	add("t.localonly", actions.Def[cellIn, string]{Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(context.Context, actions.Call, cellIn) (string, error) {
 			return "", fmt.Errorf("agent: %w", hub.ErrLocalOnly)
@@ -285,6 +289,19 @@ func validInput(name string) string {
 		return `{"service":"p/x","public_port":9000}`
 	case "services.delete_result":
 		return `{"job":1}`
+	// The domain actions (plan 0006): bodies that validate.
+	case "domains.add":
+		return `{"service":"p/x","name":"app.example.com"}`
+	case "domains.remove", "domains.use_automatic", "domains.retry", "domains.check":
+		return `{"name":"app.example.com"}`
+	case "domains.move":
+		return `{"name":"app.example.com","service":"p/x"}`
+	case "domains.set_test_certs":
+		return `{"name":"app.example.com","on":true}`
+	case "domains.set_certificate":
+		return `{"name":"app.example.com","chain_pem":"x","key_pem":"y"}`
+	case "acme.set":
+		return `{"email":"ops@example.org"}`
 	case "services.set_volumes":
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	case "services.set_resources":
@@ -364,6 +381,10 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 503
 					case "t.localonly":
 						want = 403
+					case "t.limited":
+						want = 429
+					case "domains.check":
+						want = 503 // the fixture has no checker: an authorised call says "unavailable"
 					}
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {
@@ -509,6 +530,9 @@ func TestRESTErrorMapping(t *testing.T) {
 	}
 	if x := f.rest("POST", actionPath("t.localonly"), `{}`, s); x.Code != 403 || x.errCode() != "denied" {
 		t.Errorf("local only: %d %s", x.Code, x.Raw)
+	}
+	if x := f.rest("POST", actionPath("t.limited"), `{}`, s); x.Code != 429 || x.errCode() != "rate_limited" || x.Header.Get("Retry-After") == "" {
+		t.Errorf("rate limited: %d %s", x.Code, x.Raw)
 	}
 	// An execution failure is a generic 500 that carries no secret from the input.
 	x := f.rest("POST", actionPath("t.leaky"), `{"pass":"hunter2-sentinel"}`, s)

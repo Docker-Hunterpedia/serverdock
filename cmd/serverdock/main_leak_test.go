@@ -28,5 +28,8 @@ func TestMain(m *testing.M) {
 		// lock is released before it notices and exits; it cannot be stopped
 		// from outside the library.
 		goleak.IgnoreAnyFunction("github.com/caddyserver/certmagic.keepLockfileFresh"),
+		// certmagic's ACME rate limiter is one shared loop per process that is never
+		// stopped (plan 0006 V10: +1 goroutine from the first managed name on).
+		goleak.IgnoreAnyFunction("github.com/caddyserver/certmagic.(*RingBufferRateLimiter).loop"),
 	)
 }

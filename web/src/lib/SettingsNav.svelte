@@ -1,18 +1,21 @@
 <script lang="ts">
-	// The sub-navigation of Settings: Security and Registries. The current page is marked, not just coloured.
-	let { current }: { current: 'security' | 'registries' } = $props();
+	// The sub-navigation of Settings: Security, Registries, HTTPS and Panel address. The current page is marked, not just coloured.
+	let { current }: { current: 'security' | 'registries' | 'https' | 'panel' } = $props();
 </script>
 
 <nav class="subnav" aria-label="Settings">
 	<ul>
 		<li><a href="/settings/security" aria-current={current === 'security' ? 'page' : undefined}>Security</a></li>
 		<li><a href="/settings/registries" aria-current={current === 'registries' ? 'page' : undefined}>Registries</a></li>
+		<li><a href="/settings/https" aria-current={current === 'https' ? 'page' : undefined}>HTTPS</a></li>
+		<li><a href="/settings/panel" aria-current={current === 'panel' ? 'page' : undefined}>Panel address</a></li>
 	</ul>
 </nav>
 
 <style>
 	.subnav ul {
 		display: flex;
+		flex-wrap: wrap;
 		list-style: none;
 		gap: 0.5rem;
 		margin: 0 0 1rem;

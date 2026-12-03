@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 )
 
 // Caller runs one v1 op on the local agent. *hub.Session implements it.
@@ -384,8 +385,15 @@ func (c *Client) Events(ctx context.Context, onReady func(), fn func(Event) erro
 // retryFailed asks the agent to try the failed ports again (and so to load); a
 // change that keeps the set of ports never reloads without it.
 func (c *Client) ProxyApply(ctx context.Context, routes []Route, retryFailed bool) (ApplyResult, error) {
+	return c.ProxyApplyArgs(ctx, ApplyArgs{Routes: routes, RetryFailed: retryFailed})
+}
+
+// ProxyApplyArgs is ProxyApply with the domain part (plan 0006 D13): the complete
+// desired state in one call.
+func (c *Client) ProxyApplyArgs(ctx context.Context, a ApplyArgs) (ApplyResult, error) {
+	routes := a.Routes
 	var r ApplyResult
-	if err := c.call(ctx, agent.OpProxyApply, ApplyArgs{Routes: routes, RetryFailed: retryFailed}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpProxyApply, a, &r, nil); err != nil {
 		return ApplyResult{}, err
 	}
 	sent := map[int]bool{}
@@ -401,6 +409,10 @@ func (c *Client) ProxyApply(ctx context.Context, routes []Route, retryFailed boo
 			return ApplyResult{}, bad(agent.OpProxyApply, "failed port")
 		}
 		seen[p] = true
+	}
+	r.ConfigError = agent.CleanText(r.ConfigError, 200)
+	if r.Loads < 0 || r.Loads > 1000 {
+		return ApplyResult{}, bad(agent.OpProxyApply, "loads")
 	}
 	return r, nil
 }
@@ -447,4 +459,75 @@ func (c *Client) ProjectNetworkEnsure(ctx context.Context, name, subnet string, 
 func (c *Client) NetworkRemove(ctx context.Context, name string) error {
 	var r Empty
 	return c.call(ctx, agent.OpNetworkRemove, NetworkRemoveArgs{Name: name}, &r, nil)
+}
+
+// CertPut stores an uploaded certificate for host in the proxy's map (plan 0006
+// D13). The key is sent once, in this request; the agent re-checks structure and
+// safety and returns the SHA-256 of the leaf, which must be the one the control
+// plane validated. A refusal (CodeInvalid) sets cert_put_refused at the caller.
+func (c *Client) CertPut(ctx context.Context, host, chainPEM, keyPEM string) (string, error) {
+	var r CertPutResult
+	if err := c.call(ctx, agent.OpTLSCertPut, CertPutArgs{Host: host, ChainPEM: chainPEM, KeyPEM: keyPEM}, &r, nil); err != nil {
+		return "", err
+	}
+	if len(r.SHA256) != 64 || !isLowerHex(r.SHA256) {
+		return "", bad(agent.OpTLSCertPut, "sha256")
+	}
+	return r.SHA256, nil
+}
+
+// CertDrop removes host's uploaded certificate from the proxy's map.
+func (c *Client) CertDrop(ctx context.Context, host string) error {
+	var r Empty
+	return c.call(ctx, agent.OpTLSCertDrop, CertDropArgs{Host: host}, &r, nil)
+}
+
+// CertList is the uploaded names the proxy holds, with the SHA-256 of each leaf (the
+// boot comparison).
+func (c *Client) CertList(ctx context.Context) ([]CertListed, error) {
+	var r CertListResult
+	if err := c.call(ctx, agent.OpTLSCertList, Empty{}, &r, nil); err != nil {
+		return nil, err
+	}
+	if len(r.Certs) > MaxDomains {
+		return nil, bad(agent.OpTLSCertList, "too many certificates")
+	}
+	for _, e := range r.Certs {
+		if len(e.SHA256) != 64 || !isLowerHex(e.SHA256) {
+			return nil, bad(agent.OpTLSCertList, "sha256")
+		}
+	}
+	return r.Certs, nil
+}
+
+// CertStatus reads the certificate state of hosts (at most MaxDomains).
+func (c *Client) CertStatus(ctx context.Context, hostNames []string) ([]HostCertStatus, error) {
+	var r CertStatusResult
+	if err := c.call(ctx, agent.OpCertStatus, CertStatusArgs{Hosts: hostNames}, &r, nil); err != nil {
+		return nil, err
+	}
+	asked := map[string]bool{}
+	for _, h := range hostNames {
+		asked[h] = true
+	}
+	if len(r.Hosts) > len(hostNames) {
+		return nil, bad(agent.OpCertStatus, "hosts")
+	}
+	for i := range r.Hosts {
+		e := &r.Hosts[i]
+		if !asked[e.Host] || (e.Source != proxy.SourceUpload && e.Source != proxy.SourceManaged && e.Source != proxy.SourceNone) {
+			return nil, bad(agent.OpCertStatus, "host")
+		}
+		e.Issuer = agent.CleanText(e.Issuer, 128)
+	}
+	return r.Hosts, nil
+}
+
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }

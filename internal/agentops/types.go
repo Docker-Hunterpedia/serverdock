@@ -9,7 +9,9 @@
 package agentops
 
 import (
+	"fmt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -296,6 +298,47 @@ type ApplyArgs struct {
 	// swaps the agent's route table and loads nothing (plan 0004 step 6b). Additive:
 	// an agent that ignores it behaves as step 6.
 	RetryFailed bool `json:"retry_failed,omitempty"`
+	// Domains, Panel, ACME and Uploaded are the domain part (plan 0006 D13). They are
+	// the complete state too: an omitted list means "no domains".
+	Domains  []DomainSpec `json:"domains,omitempty"`
+	Panel    *PanelSpec   `json:"panel,omitempty"`
+	ACME     *ACMESpec    `json:"acme,omitempty"`
+	Uploaded []string     `json:"uploaded,omitempty"`
+}
+
+// MaxDomains is the most domains one proxy_apply carries (D16).
+const MaxDomains = proxy.MaxDomains
+
+// DomainSpec is one app domain: its ASCII name and exactly one of an upstream
+// ("ip:port" on the app network) and a Page; neither means "not running". Test
+// asks for test certificates, Paused leaves the name out of the config (D10a).
+type DomainSpec struct {
+	Host     string `json:"host"`
+	Upstream string `json:"upstream,omitempty"`
+	Page     string `json:"page,omitempty"`
+	Test     bool   `json:"test,omitempty"`
+	Paused   bool   `json:"paused,omitempty"`
+}
+
+// PanelSpec is the panel's own domain and the break-glass switch.
+type PanelSpec struct {
+	Domain string `json:"domain,omitempty"`
+	KeepIP bool   `json:"keep_ip,omitempty"`
+	// Paused leaves the panel domain out of automation (the restart budget, D10a); it
+	// stays a panel host.
+	Paused bool `json:"paused,omitempty"`
+	// FailedAt (RFC 3339) is when the control plane last recorded a cert_failed of kind
+	// unauthorized, dns or connection for the panel domain. It only seeds the redirect's
+	// failure rule (a table value, never part of the config hash).
+	FailedAt string `json:"failed_at,omitempty"`
+}
+
+// ACMESpec is the certificate-authority part (D9). Everything is optional.
+type ACMESpec struct {
+	Directory  string `json:"directory,omitempty"`
+	Email      string `json:"email,omitempty"`
+	CARootFile string `json:"ca_root_file,omitempty"`
+	Issuer     string `json:"issuer,omitempty"`
 }
 
 // ApplyResult is the proxy_apply result. FailedPorts are the ports Caddy could
@@ -303,6 +346,11 @@ type ApplyArgs struct {
 type ApplyResult struct {
 	Applied     bool  `json:"applied"`
 	FailedPorts []int `json:"failed_ports"`
+	// ConfigError is a fixed sentence when the domain part could not be loaded and
+	// the previous one keeps serving (D3); empty otherwise. Loads is how many Caddy
+	// loads the apply made.
+	ConfigError string `json:"config_error,omitempty"`
+	Loads       int    `json:"loads,omitempty"`
 }
 
 // VolumeArgs is the volume_ensure and volume_remove request. Name is the Docker
@@ -340,4 +388,69 @@ type ProjectNetworkResult struct {
 // NetworkRemoveArgs is the network_remove request: a project network by name.
 type NetworkRemoveArgs struct {
 	Name string `json:"name"`
+}
+
+// Uploaded certificates and certificate state (plan 0006 D13). All four ops are
+// local-only.
+
+// CertPutArgs is the tls_cert_put request. KeyPEM is a secret: it is never echoed,
+// logged or returned, and the type prints without it.
+type CertPutArgs struct {
+	Host     string `json:"host"`
+	ChainPEM string `json:"chain_pem"`
+	KeyPEM   string `json:"key_pem"`
+}
+
+// String, GoString and Format keep the key out of any log line or error that prints
+// the arguments.
+func (a CertPutArgs) String() string   { return "tls_cert_put " + a.Host }
+func (a CertPutArgs) GoString() string { return a.String() }
+func (a CertPutArgs) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte(a.String()))
+}
+
+// CertPutResult is the tls_cert_put result: the SHA-256 of the leaf (hex).
+type CertPutResult struct {
+	SHA256 string `json:"sha256"`
+}
+
+// CertDropArgs is the tls_cert_drop request.
+type CertDropArgs struct {
+	Host string `json:"host"`
+}
+
+// CertListed is one tls_cert_list entry.
+type CertListed struct {
+	Host   string `json:"host"`
+	SHA256 string `json:"sha256"`
+	// Stale: the proxy holds the entry but does not serve it (the name left the
+	// committed part since the put); the control plane puts it again (plan 0006 step 6).
+	Stale bool `json:"stale,omitempty"`
+}
+
+// CertListResult is the tls_cert_list result: the boot comparison.
+type CertListResult struct {
+	Certs []CertListed `json:"certs"`
+}
+
+// CertStatusArgs is the cert_status request (at most MaxDomains hosts).
+type CertStatusArgs struct {
+	Hosts []string `json:"hosts"`
+}
+
+// HostCertStatus is one cert_status entry: public data only.
+type HostCertStatus struct {
+	Host      string `json:"host"`
+	Source    string `json:"source"` // "upload", "managed" or "none"
+	Present   bool   `json:"present"`
+	Trusted   bool   `json:"trusted"`
+	NotBefore string `json:"not_before,omitempty"` // RFC 3339, UTC
+	NotAfter  string `json:"not_after,omitempty"`
+	Issuer    string `json:"issuer,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+}
+
+// CertStatusResult is the cert_status result.
+type CertStatusResult struct {
+	Hosts []HostCertStatus `json:"hosts"`
 }

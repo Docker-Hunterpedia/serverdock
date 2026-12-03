@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 shape, Boulder wording","type":"urn:ietf:params:acme:error:rejectedIdentifier","detail":"Invalid identifiers requested :: Cannot issue for \"app.example.test\": Domain name does not end with a valid public suffix (TLD)","expect_code":"acme_rejected"}

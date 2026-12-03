@@ -78,6 +78,9 @@ type Config struct {
 	Auth *AuthHandlers
 	// PanelHosts are the extra names the Host allowlist accepts (--panel-host).
 	PanelHosts []string
+	// Panel follows the committed panel domain and decides the IP sign-in refusal
+	// (plan 0006 D14). Nil means no panel domain exists (tests, --proxy=false).
+	Panel PanelGuard
 	// DebugExtra registers further debug routes (the hub's /debug/agents...).
 	DebugExtra []func(*http.ServeMux)
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a

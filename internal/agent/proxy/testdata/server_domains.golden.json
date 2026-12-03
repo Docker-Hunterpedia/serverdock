@@ -1,0 +1,220 @@
+{
+  "admin": {
+    "config": {
+      "persist": false
+    },
+    "disabled": true
+  },
+  "apps": {
+    "http": {
+      "grace_period": "10s",
+      "servers": {
+        "main": {
+          "automatic_https": {
+            "disable": true
+          },
+          "idle_timeout": "2m",
+          "listen": [
+            ":80"
+          ],
+          "max_header_bytes": 65536,
+          "read_header_timeout": "10s",
+          "routes": [
+            {
+              "handle": [
+                {
+                  "handler": "serverdock_http",
+                  "hosts": [
+                    "panel.lan.example"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "panel": {
+          "automatic_https": {
+            "disable": true
+          },
+          "idle_timeout": "2m",
+          "listen": [
+            ":443"
+          ],
+          "max_header_bytes": 65536,
+          "protocols": [
+            "h1",
+            "h2"
+          ],
+          "read_header_timeout": "10s",
+          "routes": [
+            {
+              "handle": [
+                {
+                  "app_routes": true,
+                  "handler": "serverdock_panel",
+                  "hosts": [
+                    "panel.lan.example"
+                  ]
+                }
+              ]
+            },
+            {
+              "handle": [
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [
+                    {
+                      "dial": "unix//data/run/cp.sock"
+                    }
+                  ]
+                }
+              ],
+              "match": [
+                {
+                  "vars": {
+                    "sd_panel": [
+                      "1"
+                    ]
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "handle": [
+                {
+                  "handler": "serverdock_app",
+                  "mode": "host"
+                },
+                {
+                  "handler": "reverse_proxy",
+                  "transport": {
+                    "network_proxy": {
+                      "from": "none"
+                    },
+                    "protocol": "http"
+                  },
+                  "upstreams": [
+                    {
+                      "dial": "{http.vars.sd_upstream}"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "tls_connection_policies": [
+            {
+              "default_sni": "localhost",
+              "fallback_sni": "localhost",
+              "protocol_min": "tls1.2"
+            }
+          ]
+        }
+      }
+    },
+    "tls": {
+      "automation": {
+        "on_demand": {
+          "permission": {
+            "events": true,
+            "module": "serverdock_deny"
+          }
+        },
+        "policies": [
+          {
+            "issuers": [
+              {
+                "challenges": {
+                  "http": {
+                    "alternate_port": 80
+                  },
+                  "tls-alpn": {
+                    "alternate_port": 443
+                  }
+                },
+                "email": "ops@example.com",
+                "module": "acme"
+              }
+            ],
+            "subjects": [
+              "app.example.com",
+              "blog.example.org"
+            ]
+          },
+          {
+            "issuers": [
+              {
+                "ca": "https://acme-staging-v02.api.letsencrypt.org/directory",
+                "challenges": {
+                  "http": {
+                    "alternate_port": 80
+                  },
+                  "tls-alpn": {
+                    "alternate_port": 443
+                  }
+                },
+                "email": "ops@example.com",
+                "module": "acme"
+              }
+            ],
+            "subjects": [
+              "try.example.com"
+            ]
+          },
+          {
+            "get_certificate": [
+              {
+                "via": "serverdock"
+              }
+            ],
+            "issuers": [
+              {
+                "challenges": {
+                  "http": {
+                    "alternate_port": 80
+                  },
+                  "tls-alpn": {
+                    "alternate_port": 443
+                  }
+                },
+                "email": "ops@example.com",
+                "module": "acme"
+              }
+            ]
+          }
+        ]
+      },
+      "certificates": {
+        "automate": [
+          "app.example.com",
+          "blog.example.org",
+          "try.example.com"
+        ],
+        "load_files": [
+          {
+            "certificate": "/data/pki/panel.pem",
+            "format": "pem",
+            "key": "/data/pki/panel.pem"
+          }
+        ]
+      },
+      "disable_ocsp_stapling": true,
+      "disable_storage_clean": true
+    }
+  },
+  "logging": {
+    "logs": {
+      "default": {
+        "encoder": {
+          "format": "sd_redact"
+        },
+        "level": "WARN"
+      }
+    }
+  },
+  "storage": {
+    "module": "file_system",
+    "root": "/data/caddy"
+  }
+}

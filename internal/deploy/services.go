@@ -14,6 +14,8 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -90,6 +92,11 @@ type ServiceDeps struct {
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
 	Jobs DeployQueue
+	// Check runs domains.check (plan 0006 step 9). Nil: the action answers "unavailable".
+	Check DomainChecker
+	// DomainStore turns the domain actions on (plan 0006). Routes must have its domain
+	// part set (Routes.SetDomains); with either missing they answer "not available".
+	DomainStore *domainstore.Store
 	// PanelAddrs returns the addresses the panel is reachable on, for the
 	// exposure check. It is called only when the cache is refreshed.
 	PanelAddrs func() []netip.Addr
@@ -99,7 +106,8 @@ type ServiceDeps struct {
 
 type svcDeps struct {
 	ServiceDeps
-	exp exposureCache
+	exp     exposureCache
+	retries retryLimiter
 }
 
 type exposureCache struct {
@@ -210,8 +218,10 @@ type ServiceOut struct {
 	RoutesReady bool      `json:"routes_ready" doc:"false until the first container list has finished: no app route is served before that"`
 	RouteError  string    `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
 	Warnings    []Warning `json:"warnings"`
-	CreatedAt   string    `json:"created_at"`
-	UpdatedAt   string    `json:"updated_at"`
+	// Domains are the service's domains with their certificate states.
+	Domains   []DomainOut `json:"domains,omitempty"`
+	CreatedAt string      `json:"created_at"`
+	UpdatedAt string      `json:"updated_at"`
 }
 
 // OOMOut is the out-of-memory entry of a service. It makes no claim that the
@@ -319,6 +329,7 @@ type ServiceCreateIn struct {
 	DrainS        *int      `json:"drain_s,omitempty" doc:"10 to 300, default 10"`
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
+	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
 	// in one transaction (no half-created service). The values are secrets as far as
 	// the audit trail is concerned, plain ones too.
@@ -339,6 +350,14 @@ func (in ServiceCreateIn) Validate() error {
 	}
 	if _, err := in.settings(); err != nil {
 		return err
+	}
+	if in.Domain != "" {
+		if in.ContainerPort == nil {
+			return errors.New("domain: a domain needs a container port")
+		}
+		if _, err := domains.ParseName(in.Domain); err != nil {
+			return errors.New("domain: the domain name isn't valid")
+		}
 	}
 	if len(in.Env) == 0 {
 		return nil
@@ -649,6 +668,10 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerDeployActions(r, d)
+	registerDomainActions(r, d)
+	registerACMEActions(r, d)
+	registerPanelActions(r, d)
+	registerDomainCheck(r, d)
 	actions.Register(r, actions.Def[actions.None, ExposureOut]{
 		Name: "system.exposure", Summary: "Containers ServerDock did not create that publish host ports on the panel's address (SEC6). Kept for 30 seconds.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
@@ -770,7 +793,12 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 			o.DetachedVolumes = append(o.DetachedVolumes, v)
 		}
 	}
-	return o, rows.Err()
+	if err := rows.Err(); err != nil {
+		return ServiceOut{}, err
+	}
+	rows.Close() // before fillDomains reads: the reader pool has two connections
+	d.fillDomains(ctx, []*ServiceOut{&o})
+	return o, nil
 }
 
 // DetachedVolumeOut is a volume removed from a service, its data kept.
@@ -956,6 +984,11 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 	for _, r := range rows {
 		out.Services = append(out.Services, d.outWith(r, mounts[r.id]))
 	}
+	ptrs := make([]*ServiceOut, len(out.Services))
+	for i := range out.Services {
+		ptrs[i] = &out.Services[i]
+	}
+	d.fillDomains(ctx, ptrs)
 	return out, nil
 }
 
@@ -1032,6 +1065,12 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			return ServiceChangeOut{}, err
 		}
 	}
+	if in.Domain != "" {
+		if err := d.needDomains(); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	}
+	routeInvolved := in.PublicPort != nil || in.Domain != ""
 	var id int64
 	insert := func() error {
 		return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -1076,6 +1115,12 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
+			if in.Domain != "" {
+				// The domain belongs to the service's transaction: both or neither.
+				if _, err := d.DomainStore.AddTx(ctx, tx, domainstore.AddIn{Raw: in.Domain, ServiceID: id, PanelHosts: d.Routes.dom.cfg.PanelHosts()}); err != nil {
+					return mapDomainErr(err)
+				}
+			}
 			if len(in.Env) == 0 {
 				return nil
 			}
@@ -1095,7 +1140,7 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		})
 	}
 	var routeErr error
-	if in.PublicPort == nil {
+	if !routeInvolved {
 		// No route is involved: the service is saved and nothing waits to be applied,
 		// whether or not the routes are ready.
 		if err := insert(); err != nil {
@@ -1116,7 +1161,7 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	applied, notice := d.outcome(in.PublicPort != nil, row.publicPort, routeErr)
+	applied, notice := d.outcome(routeInvolved, row.publicPort, routeErr)
 	so, oerr := d.out(ctx, row)
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr

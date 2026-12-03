@@ -289,6 +289,23 @@ func clientAddr(r *http.Request) (ip net.IP, raw string) {
 	return nil, host
 }
 
+// PeerAddr is the client address ClientIP keys on (the single X-Forwarded-For value
+// our own Caddy sets on the marked control-plane socket, else RemoteAddr), as an
+// address. ok is false when the peer is not an IP address (a unix socket peer). The
+// IP sign-in refusal (plan 0006 D14) uses it to tell a loopback TCP peer from a
+// remote client that only sent a loopback Host.
+func PeerAddr(r *http.Request) (netip.Addr, bool) {
+	ip, _ := clientAddr(r)
+	if ip == nil {
+		return netip.Addr{}, false
+	}
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	return a.Unmap().WithZone(""), true
+}
+
 // ClientIP48 is ClientIP's counterpart for the coarse per-/48 limiter: the same
 // source of the client address, keyed by Key48.
 func ClientIP48(r *http.Request) string {

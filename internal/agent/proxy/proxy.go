@@ -51,6 +51,21 @@ type Config struct {
 	// (app.go). The remote agent never sets it, so its config and the panel
 	// servers stay byte-identical.
 	Apps []AppRoute
+	// TLS is the domain part of the config (plan 0006 step 4): app domains, the
+	// panel domain, the ACME settings and the uploaded names. Server mode only; it
+	// needs Panel. The zero value adds nothing.
+	TLS TLSPart
+	// KeepIP is the break-glass switch (D14, --panel-keep-ip): it lives in the host
+	// table only, never in the JSON, and Start stores it so it holds before the first
+	// route apply.
+	KeepIP bool
+	// KeepAutomation makes the tls app keep its catch-all policy and the deny permission
+	// when the part has no names. The Applier sets it once a part with names was
+	// committed in this process: a name that leaves the config (the last one too) can
+	// still have an issuance finishing after the load, and it must meet the catch-all
+	// and not Caddy's default public policy (plan 0006 Revision 8, review fix 8). A
+	// process that never had a name keeps the M2 shape byte for byte.
+	KeepAutomation bool
 }
 
 // MaxApps bounds Apps (the service cap of plan 0004).
@@ -141,6 +156,9 @@ func (c Config) validate() error {
 	if err := c.validateApps(); err != nil {
 		return err
 	}
+	if err := c.validateTLS(); err != nil {
+		return err
+	}
 	if sock, ok := strings.CutPrefix(c.Upstream, "unix/"); ok {
 		if !strings.HasPrefix(sock, "/") {
 			return fmt.Errorf("proxy: Upstream %q: a unix socket path must be absolute", c.Upstream)
@@ -149,6 +167,26 @@ func (c Config) validate() error {
 	}
 	if _, _, err := net.SplitHostPort(c.Upstream); err != nil {
 		return fmt.Errorf("proxy: Upstream %q: %w", c.Upstream, err)
+	}
+	return nil
+}
+
+// validateTLS checks what BuildConfig itself needs of the domain part, structure
+// only (no file is touched): it needs the panel and the ACME settings carry no
+// placeholder. The CA root file check (the one load-time failure the step 1 spike
+// found, V5) is precheck, which only a load that is actually attempted makes.
+func (c Config) validateTLS() error {
+	if c.TLS.Empty() && c.TLS.ACME == (ACME{}) {
+		return nil
+	}
+	if c.Panel == nil {
+		return fmt.Errorf("proxy: domains need the panel (server mode)")
+	}
+	if err := ValidateACME(c.TLS.ACME); err != nil {
+		return fmt.Errorf("proxy: %w", err)
+	}
+	if len(c.TLS.Domains) > MaxDomains {
+		return fmt.Errorf("proxy: %d domains (at most %d)", len(c.TLS.Domains), MaxDomains)
 	}
 	return nil
 }
@@ -244,6 +282,9 @@ func BuildConfig(c Config) ([]byte, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
+	if err := checkCARoot(c.TLS.ACME.CARootFile); err != nil {
+		return nil, err
+	}
 	limits := func(server m) m {
 		// Public-facing limits: slow headers, idle keep-alives and header size.
 		server["automatic_https"] = m{"disable": true}
@@ -273,46 +314,29 @@ func BuildConfig(c Config) ([]byte, error) {
 			"routes": []m{{"handle": []m{reverseProxy(c.Upstream, nil)}}},
 		})}
 	} else {
-		// :80 only redirects; nothing on it reaches the control plane. The port in
-		// Location is the one of --https-listen as seen inside this process.
-		// {http.request.host} drops the port. For an IPv6 literal it has no brackets
-		// when the Host had a port ("[2001:db8::1]:80") and keeps them when it had
-		// none ("[2001:db8::1]"), so only the first form needs them put back.
-		redirect := func(hostExpr string) m {
-			return m{"handler": "static_response", "status_code": 308,
-				"headers": m{"Location": []string{"https://" + hostExpr + c.Panel.redirectPort() + "{http.request.uri}"}}}
-		}
-		host := "{http.request.host}"
-		match := func(pattern string) []m {
-			return []m{{"vars_regexp": m{host: m{"pattern": pattern}}}}
-		}
-		redirects := []m{
-			// IPv6 literal that had a port: no brackets in the placeholder.
-			{"match": match("^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*$"), "handle": []m{redirect("[" + host + "]")}, "terminal": true},
-			// IPv4 literal, bracketed IPv6 literal without a port, localhost.
-			{"match": match(`(?i)^(localhost|\[[0-9a-f:.]+\]|([0-9]{1,3}\.){3}[0-9]{1,3})$`), "handle": []m{redirect(host)}, "terminal": true},
+		// :80 is answered by serverdock_http (probe, redirects, 421): nothing on it
+		// reaches the control plane. The port in Location is the one of
+		// --https-listen as seen inside this process.
+		registerDomainModules()
+		httpH := m{"handler": httpHandlerName}
+		if p := c.Panel.redirectPort(); p != "" {
+			httpH["https_port"] = p
 		}
 		if len(c.Panel.Hosts) > 0 {
-			redirects = append(redirects, m{"match": []m{{"host": c.Panel.Hosts}}, "handle": []m{redirect(host)}, "terminal": true})
+			httpH["hosts"] = c.Panel.Hosts
 		}
-		// Anything else: 421, not a redirect to whatever name the client sent.
-		redirects = append(redirects, m{"handle": []m{m{"handler": "static_response", "status_code": 421, "body": "misdirected request\n"}}})
 		httpApp["servers"] = m{
 			"main": limits(m{
 				"listen": []string{c.Listen},
-				"routes": redirects,
+				"routes": []m{{"handle": []m{httpH}}},
 			}),
 			"panel": limits(m{
 				"listen": []string{c.Panel.Listen},
-				"routes": []m{{"handle": []m{reverseProxy(c.Upstream, nil)}}},
+				"routes": c.panelRoutes(),
 				// HTTP/1.1 and HTTP/2 only: no HTTP/3, so Caddy opens no UDP listener
 				// and sends no Alt-Svc header (nothing for a browser to switch to).
-				"protocols": []string{"h1", "h2"},
-				"tls_connection_policies": []m{{
-					"protocol_min": "tls1.2",
-					"default_sni":  SNI, // handshakes without SNI (IP literals)
-					"fallback_sni": SNI, // SNI that matches no loaded certificate
-				}},
+				"protocols":               []string{"h1", "h2"},
+				"tls_connection_policies": c.connectionPolicies(),
 			}),
 		}
 		servers := httpApp["servers"].(m)
@@ -322,15 +346,22 @@ func BuildConfig(c Config) ([]byte, error) {
 			registerAppHandler()
 			servers["apps"] = appServer(apps, limits)
 		}
-		cfg["apps"].(m)["tls"] = m{
-			"certificates":          m{"load_files": []m{{"certificate": c.Panel.CertFile, "key": c.Panel.CertFile, "format": "pem"}}},
-			"disable_ocsp_stapling": true,
-			// We manage no certificates (the panel leaf is loaded from a file), so the
-			// storage clean-up pass has nothing to do and its timer need not exist.
-			"disable_storage_clean": true,
+		cfg["apps"].(m)["tls"] = c.tlsApp()
+		if c.TLS.ACME.Issuer == IssuerInternal {
+			// E3 (b): the pki app exists only for the hidden internal issuer, and it
+			// never installs its root into the host's trust store (that would run sudo).
+			cfg["apps"].(m)["pki"] = m{"certificate_authorities": m{"local": m{"install_trust": false}}}
 		}
 	}
-	return json.Marshal(cfg)
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	// E2: no generated string may hold a brace except the generator's own placeholders.
+	if err := checkBraces(b); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // loadAttempts counts calls of Load. It exists only so tests can count load
@@ -341,13 +372,21 @@ var loadAttempts atomic.Int64
 // LoadAttempts is the number of times Load was called in this process (test use).
 func LoadAttempts() int64 { return loadAttempts.Load() }
 
+// notLoadedError marks a refusal before Caddy was called: the running config and
+// certmagic's state are untouched, so no restore load is due (plan 0006 Revision 7,
+// review fixes).
+type notLoadedError struct{ err error }
+
+func (e *notLoadedError) Error() string { return e.err.Error() }
+func (e *notLoadedError) Unwrap() error { return e.err }
+
 // Load builds and applies the config in-process. It can be called again with
 // a changed Config to reload live.
 func Load(c Config) error {
 	loadAttempts.Add(1)
 	b, err := BuildConfig(c)
 	if err != nil {
-		return err
+		return &notLoadedError{err}
 	}
 	return caddy.Load(b, true)
 }
@@ -361,4 +400,33 @@ func logLevel(l string) string {
 		return l
 	}
 	return "WARN"
+}
+
+// noCacheTag is a certificate tag no certificate in the cache has.
+const noCacheTag = "serverdock-uploaded"
+
+// connectionPolicies is the HTTPS server's TLS connection policies. With uploaded names
+// the first policy matches exactly those names and selects only certificates tagged
+// noCacheTag: none is, so certmagic finds nothing in its cache for them and asks the
+// manager (D12), which serves the upload, or the panel leaf for a listed name with
+// none. Without it the cache would be consulted first and a managed certificate left
+// in it (a straggler of an issuance that finished after the load that moved the name
+// to an upload, which no Cleanup evicts: nothing in Caddy's API reaches the cache)
+// would shadow the upload until it expires. Plan 0006 Revision 7 review fixes.
+func (c Config) connectionPolicies() []m {
+	base := func() m {
+		return m{
+			"protocol_min": "tls1.2",
+			"default_sni":  SNI, // handshakes without SNI (IP literals)
+			"fallback_sni": SNI, // SNI that matches no loaded certificate
+		}
+	}
+	policies := []m{}
+	if up := c.TLS.uploaded(panelSet(c.Panel.Hosts)); len(up) > 0 {
+		p := base()
+		p["match"] = m{"sni": up}
+		p["certificate_selection"] = m{"any_tag": []string{noCacheTag}}
+		policies = append(policies, p)
+	}
+	return append(policies, base())
 }

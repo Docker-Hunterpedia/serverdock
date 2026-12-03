@@ -26,14 +26,14 @@ test.describe('redesigned pages', () => {
 			await expect(row.locator('figure.screen figcaption')).toContainText(DEMO);
 		}
 		const links = await page.$$eval('nav.jump a', (as) => as.map((a) => [a.getAttribute('href')!, a.textContent!.trim()]));
-		expect(links.map((l) => l[1])).toEqual([...(await page.locator('article.feature-row h3').allTextContents()), 'Safety and recovery']);
+		expect(links.map((l) => l[1])).toEqual([...(await page.locator('article.feature-row h3').allTextContents()), 'Service settings', 'Safety and recovery']);
 		for (const [href, text] of links) await expect(page.locator(href), `jump target for "${text}"`).toHaveCount(1);
 		await expect(page.locator('nav.jump')).toHaveAttribute('aria-label', 'Features that work today');
 	});
 
 	test('Features: section order, the Safety and recovery cards, and planned work grouped by phase with nothing that looks available', async ({ page }) => {
 		await page.goto('/features/');
-		expect(await page.locator('main h2').allTextContents()).toEqual(['Works today (M1 to M3a)', 'Safety and recovery', 'Planned', 'Built with AI, led by a human', 'What’s next']);
+		expect(await page.locator('main h2').allTextContents()).toEqual(['Works today (M1 to M3b)', 'Safety and recovery', 'Planned', 'Built with AI, led by a human', 'What’s next']);
 		const safety = page.locator('section[aria-labelledby="safety"]');
 		await expect(safety.locator('ul.card-grid > li.card')).toHaveCount(6);
 		for (const c of await safety.locator('li.card').all()) await expect(c.locator('h3')).toHaveCount(1);

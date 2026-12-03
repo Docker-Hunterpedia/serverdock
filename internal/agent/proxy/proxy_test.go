@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,14 +20,10 @@ import (
 
 // Caddy keeps global state, so tests here must not run in parallel.
 
+// freeAddr is 127.0.0.1 with a port from freePort (below the ephemeral range, never repeated).
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
+	return "127.0.0.1:" + strconv.Itoa(freePort(t))
 }
 
 func hostPort(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
@@ -277,19 +273,16 @@ func TestPanelConfig(t *testing.T) {
 		t.Error(":80 sets protocols; it is plain HTTP and needs none")
 	}
 
-	// :80: one redirect route, never a reverse proxy; Caddy logs at WARN.
+	// :80: one route, the serverdock_http handler (M4a step 4: the redirects are Go
+	// code now, tested through a real listener in http_test.go); never a reverse
+	// proxy. Caddy logs at WARN.
 	routes := main["routes"].([]any)
-	if len(routes) != 3 { // IPv6 with a port, other literals and localhost, then 421
+	if len(routes) != 1 {
 		t.Fatalf("main routes %v", routes)
 	}
-	r := routes[1].(map[string]any)["handle"].([]any)[0].(map[string]any)
-	loc := r["headers"].(map[string]any)["Location"].([]any)[0]
-	if r["handler"] != "static_response" || r["status_code"] != float64(308) || loc != "https://{http.request.host}{http.request.uri}" {
-		t.Errorf("redirect %v", r)
-	}
-	last := routes[2].(map[string]any)["handle"].([]any)[0].(map[string]any)
-	if last["status_code"] != float64(421) || routes[2].(map[string]any)["match"] != nil {
-		t.Errorf("the last :80 route is not an unconditional 421: %v", last)
+	hh := routes[0].(map[string]any)["handle"].([]any)[0].(map[string]any)
+	if hh["handler"] != "serverdock_http" || hh["https_port"] != nil {
+		t.Errorf(":80 handler %v", hh)
 	}
 	if strings.Contains(string(mustJSON(t, main)), "reverse_proxy") {
 		t.Error(":80 reaches the control plane")
@@ -298,10 +291,10 @@ func TestPanelConfig(t *testing.T) {
 		t.Error("Caddy is not at WARN")
 	}
 
-	// A non-443 HTTPS port is part of Location.
-	r = build("127.0.0.1:8443")["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["main"].(map[string]any)["routes"].([]any)[1].(map[string]any)["handle"].([]any)[0].(map[string]any)
-	if loc := r["headers"].(map[string]any)["Location"].([]any)[0]; loc != "https://{http.request.host}:8443{http.request.uri}" {
-		t.Errorf("Location %v", loc)
+	// A non-443 HTTPS port is part of Location (the handler gets it).
+	hh = build("127.0.0.1:8443")["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["main"].(map[string]any)["routes"].([]any)[0].(map[string]any)["handle"].([]any)[0].(map[string]any)
+	if hh["https_port"] != ":8443" {
+		t.Errorf("https_port %v", hh)
 	}
 
 	for _, bad := range []Config{

@@ -1,0 +1,277 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+)
+
+// The panel actions of plan 0006 step 10: panel.status, panel.set_domain,
+// panel.set_keep_ip, auth.totp_reenrol_dismiss and the system action that records
+// --panel-keep-ip at start.
+
+// ChecklistItem is one line of the re-secure checklist: the M2 action it links to.
+type ChecklistItem struct {
+	Action string `json:"action" doc:"the action that does it"`
+	Label  string `json:"label"`
+}
+
+// ChecklistOut is the re-secure checklist (G5, D14).
+type ChecklistOut struct {
+	State   string          `json:"state" doc:"pending, done or dismissed"`
+	Pending bool            `json:"pending"`
+	Domain  string          `json:"domain,omitempty" doc:"where to do it"`
+	Message string          `json:"message,omitempty"`
+	Items   []ChecklistItem `json:"items,omitempty"`
+}
+
+// PanelStatusOut is the output of panel.status.
+type PanelStatusOut struct {
+	Domain  string `json:"domain,omitempty" doc:"the panel domain, if one is set"`
+	Unicode string `json:"unicode,omitempty"`
+	// Applied: the proxy has the domain in the configuration it last loaded.
+	Applied bool             `json:"applied"`
+	State   string           `json:"state,omitempty" doc:"the certificate state of the panel domain"`
+	Code    string           `json:"code,omitempty"`
+	Message *domains.Message `json:"message,omitempty"`
+	Trusted bool             `json:"trusted" doc:"the certificate is trusted by this server's system roots"`
+	// TrustedForRedirects: the IP address redirects to the domain and sign-in on the IP
+	// address is refused (D14).
+	TrustedForRedirects bool          `json:"trusted_for_redirects"`
+	KeepIP              bool          `json:"keep_ip" doc:"the panel keeps working on the IP address"`
+	KeepIPSource        string        `json:"keep_ip_source" doc:"none, switch or flag"`
+	Checklist           *ChecklistOut `json:"checklist,omitempty"`
+	NoRoots             bool          `json:"no_roots,omitempty" doc:"this server has no system CA certificates, so trust cannot be confirmed"`
+	DroppedEvents       int64         `json:"dropped_events" doc:"certificate events ServerDock received and could not write; events Caddy drops are not counted"`
+	ConfigError         string        `json:"config_error,omitempty"`
+}
+
+// PanelDomainIn is the input of panel.set_domain.
+type PanelDomainIn struct {
+	Domain string `json:"domain,omitempty" doc:"the panel's own DNS name; omit or leave empty to clear it"`
+}
+
+// Validate implements actions.Validator.
+func (in PanelDomainIn) Validate() error {
+	if len(in.Domain) > 300 {
+		return errors.New("the name is too long")
+	}
+	return nil
+}
+
+// PanelDomainOut is the output of panel.set_domain.
+type PanelDomainOut struct {
+	Domain  string `json:"domain,omitempty"`
+	Changed bool   `json:"changed"`
+	Applied bool   `json:"applied" doc:"the proxy uses the new setting now"`
+	Notice  string `json:"notice,omitempty"`
+}
+
+// KeepIPIn is the input of panel.set_keep_ip.
+type KeepIPIn struct {
+	On bool `json:"on"`
+}
+
+// Validate implements actions.Validator.
+func (KeepIPIn) Validate() error { return nil }
+
+// KeepIPOut is the output of panel.set_keep_ip.
+type KeepIPOut struct {
+	KeepIP       bool   `json:"keep_ip" doc:"in effect now"`
+	KeepIPSource string `json:"keep_ip_source"`
+	Applied      bool   `json:"applied"`
+	Notice       string `json:"notice,omitempty"`
+}
+
+// DismissOut is the output of auth.totp_reenrol_dismiss.
+type DismissOut struct {
+	Dismissed bool `json:"dismissed"`
+}
+
+// KeepIPFlagIn is the input of panel.record_keep_ip_flag (system only).
+type KeepIPFlagIn struct {
+	On bool `json:"on"`
+}
+
+// Validate implements actions.Validator.
+func (KeepIPFlagIn) Validate() error { return nil }
+
+// KeepIPFlagOut is its output.
+type KeepIPFlagOut struct {
+	On bool `json:"on"`
+}
+
+// SetupNotice is what an admin is told when a panel domain is saved.
+const panelSetNotice = "Once the domain has a trusted certificate, this address redirects to it and signing in here is switched off, except over an SSH tunnel to localhost. Open the panel at the new address and sign in there; the first visit needs a new sign-in."
+
+// checklistMessage is the copy of the re-secure checklist (D14).
+func checklistMessage(domain string) string {
+	return "Your sign-in was set up over a self-signed connection, which someone on the network could have watched. At https://" + domain +
+		": 1. set up your authenticator again, 2. change your password, 3. make new recovery codes, 4. sign out other sessions."
+}
+
+func checklistItems() []ChecklistItem {
+	return []ChecklistItem{
+		{Action: "auth.totp_reenroll_begin", Label: "Set up your authenticator again"},
+		{Action: "auth.password_change", Label: "Change your password"},
+		{Action: "auth.recovery_regenerate", Label: "Make new recovery codes"},
+		{Action: "auth.sessions_revoke", Label: "Sign out other sessions"},
+	}
+}
+
+func (d *svcDeps) panelStatus(ctx context.Context) (PanelStatusOut, error) {
+	var out PanelStatusOut
+	e := d.Routes.EvalPanel(ctx)
+	out.KeepIP, out.KeepIPSource = e.KeepIP, e.KeepIPSource
+	out.Trusted, out.TrustedForRedirects, out.NoRoots = e.Trusted, e.TrustedForRedirects, e.NoRoots
+	out.DroppedEvents = proxy.DroppedEvents()
+	out.ConfigError = d.Routes.DomainStatus().ConfigError
+	if e.Configured != "" {
+		out.Domain = e.Configured
+		out.Applied = e.Committed == e.Configured
+		if n, err := domains.ParseName(e.Configured); err == nil && n.Differs() {
+			out.Unicode = n.Unicode
+		}
+		if o, err := d.domainOuts(ctx, []domainstore.Domain{e.Row}); err == nil && len(o) == 1 {
+			out.State, out.Code, out.Message = o[0].State, o[0].Code, o[0].Message
+		}
+	}
+	if st := d.Routes.ChecklistState(ctx); st != "" {
+		cl := &ChecklistOut{State: st, Pending: st == ChecklistPending}
+		if cl.Pending {
+			dom := e.Configured
+			cl.Domain, cl.Message, cl.Items = dom, checklistMessage(dom), checklistItems()
+		}
+		out.Checklist = cl
+	}
+	return out, nil
+}
+
+func (d *svcDeps) setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
+	if value == "" {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, key)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func registerPanelActions(r *actions.Registry, d *svcDeps) {
+	actions.Register(r, actions.Def[actions.None, PanelStatusOut]{
+		Name: "panel.status", Summary: "The panel domain: its certificate state, whether the IP address redirects to it, whether signing in on the IP address is switched off, the keep-IP switch and the re-secure checklist.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (PanelStatusOut, error) {
+			if d.DomainStore == nil || !d.Routes.Domains() {
+				return PanelStatusOut{KeepIPSource: KeepIPNone}, nil
+			}
+			return d.panelStatus(ctx)
+		},
+	})
+	actions.Register(r, actions.Def[PanelDomainIn, PanelDomainOut]{
+		Name: "panel.set_domain", Summary: "Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(in PanelDomainIn) string { return "panel" },
+		Execute: func(ctx context.Context, _ actions.Call, in PanelDomainIn) (PanelDomainOut, error) {
+			if err := d.needDomains(); err != nil {
+				return PanelDomainOut{}, err
+			}
+			hosts := d.Routes.dom.cfg.PanelHosts()
+			changed := false
+			applied, notice, err := d.applyDomainChange(ctx, func() error {
+				return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+					var err error
+					if in.Domain == "" {
+						changed, err = d.DomainStore.ClearPanelTx(ctx, tx)
+					} else {
+						_, changed, err = d.DomainStore.SetPanelTx(ctx, tx, in.Domain, hosts)
+					}
+					if err != nil {
+						return err
+					}
+					if changed {
+						return resetChecklistTx(ctx, tx)
+					}
+					return nil
+				})
+			}, "")
+			if err != nil {
+				return PanelDomainOut{}, err
+			}
+			out := PanelDomainOut{Changed: changed, Applied: applied, Notice: notice}
+			if row, ok, gerr := d.DomainStore.GetPanel(ctx); gerr == nil && ok {
+				out.Domain = row.Name
+				if changed {
+					if out.Notice != "" {
+						out.Notice += " "
+					}
+					out.Notice += panelSetNotice
+				}
+			}
+			return out, nil
+		},
+	})
+	actions.Register(r, actions.Def[KeepIPIn, KeepIPOut]{
+		Name: "panel.set_keep_ip", Summary: "Turn the break-glass switch \"keep the panel working on the IP address\" on or off. While it is on, the IP address does not redirect to the panel domain and sign-in there stays open. A table change, no proxy load. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(KeepIPIn) string { return "panel" },
+		Execute: func(ctx context.Context, _ actions.Call, in KeepIPIn) (KeepIPOut, error) {
+			if err := d.needDomains(); err != nil {
+				return KeepIPOut{}, err
+			}
+			applied, notice, err := d.applyDomainChange(ctx, func() error {
+				return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+					v := ""
+					if in.On {
+						v = "1"
+					}
+					return d.setMeta(ctx, tx, metaPanelKeepIP, v)
+				})
+			}, "")
+			if err != nil {
+				return KeepIPOut{}, err
+			}
+			on, src := d.Routes.KeepIPState(ctx)
+			if src == KeepIPFlag && !in.On {
+				if notice != "" {
+					notice += " "
+				}
+				notice += "The server flag --panel-keep-ip is set, so the panel keeps working on the IP address until the flag is removed."
+			}
+			return KeepIPOut{KeepIP: on, KeepIPSource: src, Applied: applied, Notice: notice}, nil
+		},
+	})
+	actions.Register(r, actions.Def[actions.None, DismissOut]{
+		Name: "auth.totp_reenrol_dismiss", Summary: "Dismiss the re-secure checklist without doing it. Audited; needs fresh two-factor confirmation.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(actions.None) string { return "checklist" },
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DismissOut, error) {
+			ok, err := d.Routes.DismissChecklist(ctx)
+			if err != nil {
+				return DismissOut{}, err
+			}
+			if !ok {
+				return DismissOut{}, actions.Conflict("there is no checklist to dismiss")
+			}
+			return DismissOut{Dismissed: true}, nil
+		},
+	})
+	actions.Register(r, actions.Def[KeepIPFlagIn, KeepIPFlagOut]{
+		Name: "panel.record_keep_ip_flag", Summary: "Record that --panel-keep-ip changed at start.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
+		System: "record at start that the --panel-keep-ip flag changed (plan 0006, D14)",
+		Target: func(KeepIPFlagIn) string { return "panel" },
+		Execute: func(ctx context.Context, _ actions.Call, in KeepIPFlagIn) (KeepIPFlagOut, error) {
+			v := "0"
+			if in.On {
+				v = "1"
+			}
+			err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.setMeta(ctx, tx, metaKeepIPFlagLast, v) })
+			return KeepIPFlagOut{On: in.On}, err
+		},
+	})
+}

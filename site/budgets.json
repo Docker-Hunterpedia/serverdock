@@ -2,8 +2,8 @@
   "exceptions": [
     {
       "page": "/docs/security/",
-      "html_kb": 79,
-      "reason": "The threat model is one document, and splitting it would break the anchors other docs link to (plan 0014 section 4). Measured 68,366 B (68.4 KB) gzip on 2026-12-02 with the M3b additions; the ceiling is that plus 15%. Re-measure when docs/security.md grows; past about 87 KB, split the doc instead."
+      "html_kb": 85,
+      "reason": "M4a adds the domains and HTTPS surface and close-out. Measured 78,939 B gzip on 2026-12-02. This is the last raise: the split is the first step of whichever plan next grows docs/security.md (M4b or M5, whichever comes first). Past 85 KB the gate fails and the split happens before any text is added."
     }
   ]
 }

@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 type","type":"urn:ietf:params:acme:error:serverInternal","detail":"The server experienced an internal error","expect_code":"acme_other"}

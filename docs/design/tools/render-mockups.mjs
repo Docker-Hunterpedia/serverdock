@@ -1,10 +1,10 @@
-// Renders the M3b mockups (docs/design/m3b-*.html) to docs/design/renders/.
+// Renders the M3b and M4a mockups (docs/design/m3b-*.html, m4a-*.html) to docs/design/renders/.
 //
 //   node docs/design/tools/render-mockups.mjs [name ...]
 //
-// With no names it renders every m3b-*.html. For each file: widths 1440, 768 and 375 in the dark theme (the app
+// With no names it renders every m3b-*.html and m4a-*.html. For each file: widths 1440, 768 and 375 in the dark theme (the app
 // default), and one light render at 1440. Full page, deviceScaleFactor 2. Output:
-//   docs/design/renders/m3b-<screen>-<width>[-light].png
+//   docs/design/renders/<m3b|m4a>-<screen>-<width>[-light].png
 // Playwright must already be installed (require('playwright') must resolve); this script installs nothing.
 import { createRequire } from 'node:module';
 import { readdirSync, mkdirSync } from 'node:fs';
@@ -22,7 +22,7 @@ mkdirSync(outDir, { recursive: true });
 
 const wanted = process.argv.slice(2);
 const files = readdirSync(designDir)
-	.filter((f) => /^m3b-.*\.html$/.test(f))
+	.filter((f) => /^m(3b|4a)-.*\.html$/.test(f))
 	.filter((f) => wanted.length === 0 || wanted.some((w) => f.startsWith(w)));
 
 const jobs = [

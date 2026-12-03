@@ -1,0 +1,1 @@
+{"source":"RFC 8555 section 6.7 shape; detail text as Let's Encrypt words a failed HTTP-01 connection","type":"urn:ietf:params:acme:error:connection","detail":"203.0.113.9: Fetching http://app.example.com/.well-known/acme-challenge/x9: Timeout during connect (likely firewall problem)","expect_code":"acme_connection"}

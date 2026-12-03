@@ -15,6 +15,7 @@
 	let busy = $state(false);
 	let status = $state('');
 	let reason = $state('');
+	let verb = $state('Confirm');
 	// Countdown steps go only to the status region (never into `error`); the red error
 	// goes away when the wait ends.
 	const countdown = new Countdown((m) => {
@@ -32,9 +33,10 @@
 	onMount(trackOpener);
 	let resolve: ((ok: boolean) => void) | undefined;
 
-	/** `why` names what the code is for, e.g. "to delete shop/api". */
-	export function ask(why = ''): Promise<boolean> {
+	/** `why` names what the code is for, e.g. "to delete shop/api"; `action` names the confirm button after what it does (default "Confirm"). */
+	export function ask(why = '', action = 'Confirm'): Promise<boolean> {
 		reason = why;
+		verb = action;
 		code = '';
 		error = '';
 		status = '';
@@ -44,6 +46,7 @@
 		return new Promise((r) => (resolve = r));
 	}
 	function finish(ok: boolean) {
+		code = ''; // a used or abandoned code is never kept
 		const r = resolve;
 		resolve = undefined;
 		if (dialog?.open) dialog.close();
@@ -113,7 +116,7 @@
 		<Field id="stepup-code" label="Code from your authenticator" bind:value={code} bind:el={field} inputmode="numeric" autocomplete="one-time-code" maxlength={7} {error} />
 		<div class="actions">
 			<button type="button" onclick={() => finish(false)}>Cancel</button>
-			<button type="submit" class="primary" aria-disabled={busy || countdown.active}>Confirm</button>
+			<button type="submit" class="primary" aria-disabled={busy || countdown.active}>{verb}</button>
 		</div>
 	</form>
 </dialog>

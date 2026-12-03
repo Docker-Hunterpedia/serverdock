@@ -57,7 +57,7 @@ export const test = base.extend<Fixtures>({
 				// The browser itself logs every 4xx/5xx answer of an API call; tests that
 				// provoke one on purpose assert the screen, not this line.
 				if (m.text().startsWith('Failed to load resource') && m.location().url.includes('/api/v1/')) return;
-				problems.push('console: ' + m.text());
+				problems.push('console: ' + m.text() + (m.location().url ? ` (at ${m.location().url})` : ''));
 			});
 			await use(problems);
 			if (problems.length && assetTrouble.length) problems.push('app files that failed or answered non-2xx: ' + assetTrouble.join('; '));

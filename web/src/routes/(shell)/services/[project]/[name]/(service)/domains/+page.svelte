@@ -1,0 +1,189 @@
+<script lang="ts">
+	// Service > Domains (plan 0006 step 12, UI item 1): the domains of one service with their
+	// HTTPS state. Loaded on navigation and by Refresh, and polled only while a domain is
+	// "Setting up" and the page is visible (DomainWatch): one status region, no focus moves.
+	import { page } from '$app/state';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import DomainState from '../../../../../../../lib/DomainState.svelte';
+	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
+	import { runAction } from '../../../../../../../lib/api';
+	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
+	import { certificateText, domainPath, domainsPath, recordsHint, retryAvailable, stateSub, absoluteUTC, splitHeading, type Domain, type DomainChange } from '../../../../../../../lib/domains';
+	import { takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
+	import { useService } from '../../../../../../../lib/servicectx.svelte';
+	import { DOCS_URL, appAddress } from '../../../../../../../lib/services';
+
+	const ctx = useService();
+	const watch = new DomainWatch();
+	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
+	let said = '';
+
+	const columns = [
+		{ key: 'domain', label: 'Domain' },
+		{ key: 'https', label: 'HTTPS' },
+		{ key: 'cert', label: 'Certificate' },
+		{ key: 'dns', label: 'DNS' },
+		{ key: 'details', label: 'Details' }
+	];
+
+	/** A poll's line goes to the status region only: it never clears an alert that is standing. */
+	async function speak(text: string) {
+		ctx.status = '';
+		await tick();
+		ctx.status = text;
+	}
+	// The alert that says a load failed (and only that one) goes when a load works again.
+	let loadMsg: string | null = null;
+	watch.announce = (t) => void speak(t);
+	// A failed first load, started by the user, focuses the alert; a failed poll never moves focus (the alert is set in place).
+	watch.fail = (m, focus) => {
+		loadMsg = m;
+		if (focus) void ctx.alert(m);
+		else {
+			ctx.status = '';
+			ctx.error = m;
+			ctx.links = [];
+		}
+	};
+	watch.recovered = () => {
+		const was = loadMsg;
+		loadMsg = null;
+		if (was === null || ctx.error !== was) return; // an action's alert stays
+		ctx.error = null;
+		ctx.links = [];
+		void speak('Status is up to date.');
+	};
+	watch.onStopped = () => void speak('Not checking any more. A domain is still setting up. Use Refresh to check again.');
+	ctx.extraRefresh = () => void watch.refresh(true);
+	onDestroy(() => {
+		watch.destroy();
+		ctx.extraRefresh = undefined;
+	});
+	$effect(() => {
+		const r = ref;
+		untrack(() => {
+			if (r === said) return;
+			said = r;
+			watch.destroy();
+			watch.open(r);
+			// A message left by the page that sent us here (a domain was added), said once in the page's one status region.
+			const n = takeDomainNotice();
+			if (n) ctx.say(n);
+		});
+	});
+
+	const svc = $derived(ctx.service);
+	const rows = $derived(watch.domains);
+	const nameOf = (d: Domain) => d.unicode || d.name;
+	const needsUpload = (d: Domain) => d.source === 'upload' && (d.code === 'byo_waiting' || d.code === 'cert_key_lost' || d.code === 'cert_put_refused');
+
+	async function retry(d: Domain) {
+		const end = ctx.begin(`Trying again for ${d.name}…`);
+		if (!end) return;
+		try {
+			const out = await runAction<DomainChange>('domains.retry', { name: d.name });
+			await watch.changed();
+			ctx.say(out.applied ? `Trying again for ${d.name}. It shows Setting up HTTPS until Let's Encrypt answers.` : out.notice || `Saved, but not applied yet for ${d.name}.`);
+		} catch (e) {
+			await ctx.fail(e);
+		} finally {
+			end();
+		}
+	}
+</script>
+
+<section aria-labelledby="domains-h">
+	<div class="toolbar">
+		<h2 id="domains-h" tabindex="-1" data-subpage class="h-tight">Domains</h2>
+		<a class="button" href="{domainsPath(ref)}/new">Add domain</a>
+	</div>
+
+	{#if watch.loadError && watch.list}
+		<p class="note" data-testid="domains-unknown"><span aria-hidden="true">◌</span> Status unknown: could not check again. What is shown may be out of date.</p>
+	{:else if watch.stopped}
+		<p class="note" data-testid="polling-stopped">Not checking any more. A domain is still setting up, so the list may be out of date.</p>
+	{/if}
+	{#if watch.stopped || (watch.loadError && watch.list)}
+		<div class="toolbar"><button type="button" onclick={() => watch.refresh(true)}>Refresh</button></div>
+	{/if}
+
+	{#if !watch.list}
+		{#if watch.loadError}
+			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the domains. <button type="button" onclick={() => watch.refresh(true)}>Try again</button></p>
+		{:else}
+			<p class="note">Loading the domains…</p>
+		{/if}
+	{:else if rows.length === 0}
+		<div class="empty" data-testid="domains-empty">
+			<h3>No domains yet</h3>
+			{#if svc?.public_port}
+				<p>This service is reachable at <code>{appAddress(svc.public_port)}</code>. Add a domain to serve it on its own name over HTTPS.</p>
+			{:else}
+				<p>Add a domain to serve this service on its own name over HTTPS.</p>
+			{/if}
+			<p>Point the domain at this server first: {recordsHint()}. ServerDock then gets a free certificate from Let's Encrypt and renews it.</p>
+			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read about domains and HTTPS (opens GitHub)</a></p>
+			<p><a class="primary" href="{domainsPath(ref)}/new">Add domain</a></p>
+		</div>
+	{:else}
+		<ResponsiveTable caption="Domains of {ctx.name}" {columns} {rows} rowKey={(r: Domain) => r.name} rowLabel={(r: Domain) => r.name} empty="No domains.">
+			{#snippet cell(d: Domain, key: string)}
+				{#if key === 'domain'}
+					<code>{nameOf(d)}</code>
+					{#if d.unicode}<span class="sub">ASCII: <code>{d.name}</code></span>{/if}
+					{#if d.primary}<span class="sub">Primary domain</span>{/if}
+				{:else if key === 'https'}
+					<DomainState domain={d} />
+					{#if stateSub(d)}<span class="sub">{stateSub(d)}</span>{/if}
+					{#if retryAvailable(d)}
+						<span class="rowacts"><button type="button" onclick={() => retry(d)} aria-disabled={ctx.busy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button></span>
+					{:else if d.retry_available_at && (d.code === 'acme_paused' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused')}
+						<span class="sub">Try again now is available from {absoluteUTC(d.retry_available_at)}.</span>
+					{/if}
+					{#if needsUpload(d)}
+						<span class="rowacts"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload certificate<span class="sr"> for {d.name}</span></a></span>
+					{/if}
+				{:else if key === 'cert'}
+					{@const c = certificateText(d)}
+					{c.main}{#if c.sub}<span class="sub">{c.sub}</span>{/if}
+				{:else if key === 'dns'}
+					{#if d.dns}
+						<span><span aria-hidden="true">{splitHeading(d.dns.message.heading).symbol}</span>&nbsp;{splitHeading(d.dns.message.heading).word}</span>
+					{:else}
+						<span><span aria-hidden="true">○</span>&nbsp;Not checked</span>
+					{/if}
+				{:else if key === 'details'}
+					<a href={domainPath(ref, d.name)}>Details<span class="sr"> for {d.name}</span></a>
+				{/if}
+			{/snippet}
+		</ResponsiveTable>
+	{/if}
+</section>
+
+<style>
+	.h-tight {
+		margin: 0;
+	}
+	.empty {
+		border: 1px dashed var(--border);
+		border-radius: 0.75rem;
+		padding: 1.5rem;
+		max-width: 40rem;
+	}
+	.empty p {
+		margin: 0 0 0.75rem;
+	}
+	.empty h3 {
+		margin-top: 0;
+		font-size: 1.125rem;
+	}
+	.sub {
+		display: block;
+		color: var(--muted);
+		font-size: 0.9375rem;
+	}
+	.rowacts {
+		display: block;
+		margin-top: 0.5rem;
+	}
+</style>

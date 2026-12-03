@@ -8,6 +8,7 @@
 	import { checkRows, createVars, envFieldId, hasProblems, mapServerError, type EnvRow, type RowErrors } from '../../../../lib/env';
 	import { created } from '../../../../lib/flow.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import { recordsHint } from '../../../../lib/domains';
 	import {
 		SEC6_DOCS_URL,
 		actionMessage,
@@ -27,6 +28,7 @@
 	let image = $state('');
 	let containerPort = $state('');
 	let publicPort = $state('');
+	let domain = $state('');
 	let healthKind: 'tcp' | 'http' | 'running' | undefined = $state(); // undefined: follows the port field until chosen
 	let healthPath = $state('/');
 	let strategy = $state('blue_green');
@@ -71,6 +73,7 @@
 		image: 'Image',
 		containerPort: 'Port your app listens on',
 		publicPort: 'Public port',
+		domain: 'Domain',
 		healthPath: 'Health check path',
 		timeoutS: 'Health timeout',
 		passes: 'Health passes',
@@ -83,6 +86,7 @@
 		image: 'f-image',
 		containerPort: 'f-container-port',
 		publicPort: 'f-public-port',
+		domain: 'f-domain',
 		healthPath: 'f-health-path',
 		timeoutS: 'f-timeout',
 		passes: 'f-passes',
@@ -109,6 +113,9 @@
 		const pp = int(publicPort, 1024, 65535);
 		if (pp === 'bad' || pp === 80 || pp === 443) errs.publicPort = 'Enter a port from 1024 to 65535 (not 80 or 443), or leave it empty.';
 		else if (pp !== undefined && cp === undefined) errs.publicPort = 'A public port needs the port your app listens on. Fill that in first.';
+		const dom = domain.trim().toLowerCase();
+		if (dom && cp === undefined) errs.containerPort = 'A domain needs the port your app listens on. Fill that in first, or leave the domain empty.';
+		else if (dom && (dom.length > 253 || !dom.includes('.') || /\s|\//.test(dom))) errs.domain = 'Enter a domain name such as shop.example.com, or leave it empty.';
 		const t = int(timeoutS, 5, 600);
 		if (t === 'bad') errs.timeoutS = 'Enter a number of seconds from 5 to 600, or leave it empty.';
 		const pa = int(passes, 1, 10);
@@ -134,6 +141,7 @@
 		};
 		if (typeof cp === 'number') input.container_port = cp;
 		if (typeof pp === 'number') input.public_port = pp;
+		if (dom) input.domain = dom;
 		if (typeof dr === 'number') input.drain_s = dr;
 		if (typeof gr === 'number') input.stop_grace_s = gr;
 		if (filled.length) input.env = createVars(filled);
@@ -146,6 +154,7 @@
 		if (m.startsWith('project:')) return 'project';
 		if (m.startsWith('name:') || m.startsWith('service ') && m.includes('already exists')) return 'name';
 		if (m.startsWith('image_ref:')) return 'image';
+		if (m.startsWith('domain:')) return 'domain';
 		if (m.startsWith('health.path')) return 'healthPath';
 		if (m.includes('public port') || m.startsWith('public_port') || m.startsWith('port ') && m.includes('already used')) return 'publicPort';
 		if (m.includes('container port') || m.startsWith('container_port')) return 'containerPort';
@@ -293,6 +302,15 @@
 		<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
 	</p>
 	{#if publicNumber}<p class="hint">After the deploy the app will be at <code>{appAddress(publicNumber)}</code>.</p>{/if}
+
+	<Field
+		id="f-domain"
+		label="Domain (optional)"
+		bind:value={domain}
+		autocomplete="off"
+		error={errors.domain}
+		hint="Serve this service on its own name, for example shop.example.com. ServerDock sets up HTTPS with an automatic Let's Encrypt certificate; you can change that on the domain's page. Point the domain at this server first: {recordsHint()}. It needs the port your app listens on."
+	/>
 
 	<fieldset aria-describedby="health-hint">
 		<legend>Health check</legend>

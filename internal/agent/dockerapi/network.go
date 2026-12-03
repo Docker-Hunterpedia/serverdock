@@ -246,6 +246,8 @@ type NetworkSubnet struct {
 	ID      string
 	Name    string
 	Subnets []netip.Prefix
+	// Subnets6 are the IPv6 IPAM subnets, filled only by NetworkSubnetsAllFamilies.
+	Subnets6 []netip.Prefix
 	// Labels holds only the serverdock.* labels (see ourLabels): the instance and
 	// project labels a resync rule needs. LabelsDropped says when one was not kept.
 	Labels        map[string]string
@@ -267,6 +269,24 @@ func (c *Client) NetworkSubnets(ctx context.Context) ([]NetworkSubnet, error) {
 	if err := statusErr("network list", st, body, http.StatusOK); err != nil {
 		return nil, err
 	}
+	return parseNetworkSubnets(body, false)
+}
+
+// NetworkSubnetsAllFamilies is NetworkSubnets that also fills Subnets6. Subnet selection
+// keeps using NetworkSubnets (IPv4 only); the domain check, which must never probe into a
+// local network of either family, uses this one.
+func (c *Client) NetworkSubnetsAllFamilies(ctx context.Context) ([]NetworkSubnet, error) {
+	st, body, err := c.call(ctx, c.short, http.MethodGet, "/networks", nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := statusErr("network list", st, body, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return parseNetworkSubnets(body, true)
+}
+
+func parseNetworkSubnets(body []byte, both bool) ([]NetworkSubnet, error) {
 	var r []struct {
 		ID     string `json:"Id"`
 		Name   string
@@ -286,8 +306,13 @@ func (c *Client) NetworkSubnets(ctx context.Context) ([]NetworkSubnet, error) {
 		ns := NetworkSubnet{ID: agent.CleanText(n.ID, 80), Name: agent.CleanText(n.Name, 64)}
 		ns.Labels, ns.LabelsDropped = ourLabels(n.Labels)
 		for _, cfg := range n.IPAM.Config {
-			if p, err := netip.ParsePrefix(cfg.Subnet); err == nil && p.Addr().Is4() {
+			p, err := netip.ParsePrefix(cfg.Subnet)
+			switch {
+			case err != nil:
+			case p.Addr().Is4():
 				ns.Subnets = append(ns.Subnets, p.Masked())
+			case both && p.Addr().Is6():
+				ns.Subnets6 = append(ns.Subnets6, p.Masked())
 			}
 		}
 		out = append(out, ns)

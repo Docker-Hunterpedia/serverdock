@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 )
 
@@ -67,7 +68,11 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 	case SessionPrincipal:
 		// One admin in M2: every session has admin scope.
 		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, actions.ScopeAdmin, p.Session.MFAFreshUntil)
-		return a.WithHostKind(hostKind(r.Host)), true // host_kind comes from r.Host, never from the body
+		a = a.WithHostKind(hostKind(r.Host)) // host_kind comes from r.Host, never from the body
+		if h, ok := domains.NormaliseHost(r.Host); ok {
+			a = a.WithHost(h)
+		}
+		return a, true
 	case TokenPrincipal:
 		sc, ok := tokenScope(p.Token.Scope)
 		if !ok {
@@ -212,6 +217,9 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 	case errors.Is(err, actions.ErrInvalidInput), errors.Is(err, actions.ErrNoDryRun):
 		msg := strings.TrimPrefix(err.Error(), "actions: invalid input: ")
 		send(http.StatusBadRequest, "invalid_input", msg, nil)
+	case errors.Is(err, actions.ErrRateLimited):
+		w.Header().Set("Retry-After", "15")
+		send(http.StatusTooManyRequests, "rate_limited", err.Error(), nil)
 	case errors.Is(err, actions.ErrNotFound), errors.Is(err, actions.ErrConflict), errors.Is(err, actions.ErrUnavailable):
 		// A refusal the action worded for the caller (see actions.UserError).
 		// err.Error() is the registry's redacted text of the action's own message.

@@ -19,6 +19,9 @@ var (
 	// ErrUnavailable: something the action needs (Docker, the local agent) did not
 	// answer; nothing was changed unless the text says so (503).
 	ErrUnavailable = errors.New("actions: unavailable")
+	// ErrRateLimited: the caller asked too often for an action that has its own limit
+	// (429 with Retry-After).
+	ErrRateLimited = errors.New("actions: rate limited")
 )
 
 // UserError is a refusal with a message for the caller. Is matches its kind
@@ -45,6 +48,11 @@ func NotFound(format string, a ...any) error {
 // Conflict is a 409 with a message for the caller.
 func Conflict(format string, a ...any) error {
 	return &UserError{Kind: ErrConflict, Msg: fmt.Sprintf(format, a...)}
+}
+
+// RateLimited is a 429 with a message for the caller.
+func RateLimited(format string, a ...any) error {
+	return &UserError{Kind: ErrRateLimited, Msg: fmt.Sprintf(format, a...)}
 }
 
 // Unavailable is a 503 with a message for the caller.

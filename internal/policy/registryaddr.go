@@ -148,3 +148,22 @@ func HostInterfaceAddrs() ([]netip.Addr, error) {
 	}
 	return out, nil
 }
+
+// HostInterfacePrefixes returns the on-link network of every address on this host's
+// interfaces, masked (203.0.113.5/24 gives 203.0.113.0/24), public ones included: an
+// address that is on a network this host is directly connected to is not one to send a
+// request to on a caller's behalf. A /0 is skipped. Routes (static routes, WireGuard
+// AllowedIPs) are not read.
+func HostInterfacePrefixes() ([]netip.Prefix, error) {
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Prefix, 0, len(as))
+	for _, a := range as {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Bits() > 0 {
+			out = append(out, p.Masked())
+		}
+	}
+	return out, nil
+}

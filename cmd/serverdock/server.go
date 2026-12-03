@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -93,6 +94,12 @@ type serverConfig struct {
 	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
 	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
 	ProjectPool string
+	// ACME holds the certificate-authority flags (plan 0006 step 8): --acme-directory,
+	// --acme-ca-root and the hidden --tls-issuer. The contact e-mail is a setting.
+	ACME acmeFlags
+	// PanelKeepIP is --panel-keep-ip: the panel keeps working on the IP address even
+	// when the panel domain has a trusted certificate (plan 0006 D14, break-glass).
+	PanelKeepIP bool
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -147,6 +154,11 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
 	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
 	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
+	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
+	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
+	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
+	fs.BoolVar(&c.PanelKeepIP, "panel-keep-ip", false, "keep the panel working on the IP address: no redirect to the panel domain and no refused sign-in there, even when the domain has a trusted certificate (break-glass; the change is audited at start)")
+	fs.Usage = func() { printUsage(fs, stderr) }
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -173,6 +185,9 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 		return c, errors.New("--agent-max-sessions must be at least 1")
 	}
 	if err := c.validateAppSubnet(); err != nil {
+		return c, err
+	}
+	if err := c.validateTLSFlags(); err != nil {
 		return c, err
 	}
 	return c, nil
@@ -263,6 +278,9 @@ func (c serverConfig) validateAppSubnet() error {
 // validate checks the agent flags and the token before anything is started.
 func (c serverConfig) validate() error {
 	if err := c.validateAppSubnet(); err != nil {
+		return err
+	}
+	if err := c.validateTLSFlags(); err != nil {
 		return err
 	}
 	if c.HTTPSListen != "" {
@@ -458,14 +476,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	logDockerVersion(ctx, docker, log)
 	// The proxy's route applier: RunLocal starts it (the panel alone), and the
 	// proxy_apply op adds app routes on top of it later.
-	var applier *proxy.Applier
-	if cfg.Proxy {
-		applier = proxy.NewApplier(proxy.Config{
-			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
-			// Read by the secret-sentinel test only (not a flag, not in --help).
-			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
-		})
-	}
+	var applier *proxy.Applier // created after the domains are read (below): its base config carries them
 	// One list of ServerDock's own ports, shared by the agent's proxy_apply and
 	// the service actions: an app may never be exposed on one of them.
 	reserved := cfg.reservedPorts()
@@ -478,10 +489,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// create (Docker's data root is read once), and the control plane uses the same
 	// rules at save and at the check stage.
 	binds, bindWarnings, err := bindRules(cfg, docker, log)
-	if err != nil {
-		return err
-	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
 	if err != nil {
 		return err
 	}
@@ -500,10 +507,24 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	jobStore := jobs.NewStore(st, nil)
 	var runner *deploy.Runner
 	var rec *deploy.Reconciler
-	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error { return runner.Run(ctx, j) },
+	var sysInv *actions.SystemInvoker // set below, before the scheduler runs
+	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
+		if jobs.IsSystemKind(j.Kind) {
+			return runSystemJob(ctx, sysInv, j)
+		}
+		return runner.Run(ctx, j)
+	},
 		OnDone: func(j jobs.Job) { rec.ResyncService(deploy.ServiceOfJob(j)) }})
 	if err != nil {
 		return err
+	}
+	// The domain part of the routes (plan 0006): on only with the embedded proxy.
+	domStore := domainstore.New(st, box)
+	wireDomainJobs(domStore, jobStore, sched)
+	if cfg.Proxy {
+		if err := routes.SetDomains(domainConfig(st, domStore, opsClient, sched, cfg)); err != nil {
+			return err
+		}
 	}
 	// Settle the jobs a previous process left running (database only, before the
 	// scheduler can start anything), so none holds its service's lock key forever.
@@ -537,7 +558,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				RenewSoon: time.Until(panel.NotAfter) < pki.PanelRenewBefore}
 		}
 	}
-	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched})
+	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun})
 	// Environment variables and registry credentials (plan 0005 steps 5 to 7): the
 	// actions, the resolver the runner asks for each pull, and the redactor of every
 	// text a deploy records. All of them decrypt per call and cache nothing.
@@ -545,8 +566,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
+	var domainCheck deploy.DomainChecker // domains.check needs the embedded proxy: it asks the :80 handler's answer
+	if cfg.Proxy {
+		domainCheck = domainChecker(cfg, st, docker)
+	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
-		DB: st, Routes: routes, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
+		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
 	// The one-time system invoker belongs to the deploy runner: it runs each job as
@@ -554,6 +579,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
+	sysInv = inv
 	locks := &deploy.ServiceLocks{}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
@@ -581,8 +607,29 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
+	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
+	// certificate-event callback, the restart budget, then the part the database says
+	// (every domain "not running" until the first route apply). No Docker call.
+	var bootTLS proxy.TLSPart
+	bootKeepIP := false
+	if cfg.Proxy {
+		bctx, bcancel := context.WithTimeout(ctx, bootTimeout)
+		recordKeepIPFlag(bctx, st, inv, cfg.PanelKeepIP, log)
+		bootTLS, bootKeepIP = bootDomains(bctx, st, cfg.ACME, routes, domStore, inv, log)
+		bcancel()
+		applier = proxy.NewApplier(proxy.Config{
+			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
+			TLS: bootTLS, KeepIP: bootKeepIP,
+			// Read by the secret-sentinel test only (not a flag, not in --help).
+			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
+		})
+	}
+	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
+	if err != nil {
+		return err
+	}
 	srv := api.New(api.Config{
-		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts,
+		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log}),
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log,
 	})
@@ -664,6 +711,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			ProxyLogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 			DataDir:       cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Proxy: cfg.Proxy,
 		}, log, func() {
+			// Start worked (this callback only runs then): tell the domain part whether the
+			// base part is what the proxy serves, or Start fell back to the panel alone.
+			// Before panelUp opens, so no route apply sees a stale applied set.
+			if cfg.Proxy && applier != nil {
+				bootLoaded(applier, routes, log)
+			}
 			close(panelUp)
 			if ready != nil {
 				ready(addrs)

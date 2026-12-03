@@ -28,6 +28,8 @@ web/.svelte-kit/
 .env.*
 !.env.example
 *.pem
+# Public CA roots embedded by internal/domains (certificates only, never keys).
+!internal/domains/originroots/*.pem
 *.key
 
 # Local data

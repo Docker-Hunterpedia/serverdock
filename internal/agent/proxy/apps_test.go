@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -27,15 +28,37 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
+// freePort returns a port that is free now, chosen below the kernel's ephemeral range
+// (Linux uses 32768-60999 by default, macOS 49152-65535), and never the same port twice
+// in one test binary. A port from ":0" comes out of the ephemeral range, and a test that
+// closes it and binds it later (a Pebble site binds its :80 only at the first domain
+// load) could find it taken in between by an outgoing connection's local port or a
+// child process: CI saw "bind: address already in use" on :40047 that way.
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
+	portMu.Lock()
+	defer portMu.Unlock()
+	for range 2000 {
+		p := 20000 + rand.IntN(12768) // 20000..32767
+		if portUsed[p] {
+			continue
+		}
+		ln, err := net.Listen("tcp", ":"+strconv.Itoa(p))
+		if err != nil {
+			continue
+		}
+		ln.Close()
+		portUsed[p] = true
+		return p
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port below the ephemeral range")
+	return 0
 }
+
+var (
+	portMu   sync.Mutex
+	portUsed = map[int]bool{}
+)
 
 // panelConfig is a server-mode config with a real panel leaf, listening on free
 // ports.
@@ -319,6 +342,10 @@ type fakeLoad struct {
 	loads   []Config
 	failOn  map[int]bool // loading any config that has these ports fails
 	failAll error
+	// failTLS fails any load whose config it accepts (a domain-part failure).
+	failTLS func(Config) bool
+	// failPorts fails any load that has one of these ports with an error that names no port.
+	failPorts map[int]bool
 }
 
 func (f *fakeLoad) load(c Config) error {
@@ -328,7 +355,13 @@ func (f *fakeLoad) load(c Config) error {
 	if f.failAll != nil {
 		return f.failAll
 	}
+	if f.failTLS != nil && f.failTLS(c) {
+		return errors.New("boom: " + "/secret/path")
+	}
 	for _, a := range c.Apps {
+		if f.failPorts[a.Port] {
+			return errors.New("boom: something else")
+		}
 		if f.failOn[a.Port] {
 			return errors.New("listen tcp :" + strconv.Itoa(a.Port) + ": bind: address already in use")
 		}

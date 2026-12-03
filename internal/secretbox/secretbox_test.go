@@ -330,8 +330,21 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 			t.Errorf("message %d: %v", i, e)
 		}
 	}
-	// AppColumns are part of Columns, and Columns still has the admin ones.
-	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 2 {
+	// AppColumns are part of Columns, and Columns still has the admin ones. The uploaded
+	// certificate keys (plan 0006) are an app column: the start and `admin reset` refusal counts them.
+	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 3 {
 		t.Errorf("%v", Columns())
+	}
+	hasCertKey := false
+	for _, c := range AppColumns() {
+		hasCertKey = hasCertKey || c == (Column{"domain_certificates", "key_ciphertext"})
+	}
+	if !hasCertKey {
+		t.Error("domain_certificates.key_ciphertext is not an app column")
+	}
+	for _, c := range AdminColumns() {
+		if c.Table == "domain_certificates" {
+			t.Error("an uploaded key is not admin data: `admin reset` must not clear it")
+		}
 	}
 }

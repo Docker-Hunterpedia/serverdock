@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"sort"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
@@ -19,6 +21,73 @@ import (
 // applied and Caddy still serves what it served before.
 type RouteApplier interface {
 	Apply(ctx context.Context, routes []proxy.AppRoute, retryFailed bool) (failedPorts []int, err error)
+}
+
+// DesiredApplier is the full interface of *proxy.Applier: the routes and the domain
+// part (plan 0006). proxy_apply always uses it when the applier has it, so an apply
+// without domains clears them; an applier without it can only take routes.
+type DesiredApplier interface {
+	ApplyDesired(ctx context.Context, d proxy.Desired, retryFailed bool) (proxy.Result, error)
+}
+
+// domainPart validates and converts the domain fields of a proxy_apply request.
+// Braces are refused in every string that could reach Caddy (E2, D13), and every host
+// must pass proxy.ValidName (which includes SubjectQualifiesForPublicCert).
+func (h *handlers) domainPart(a ApplyArgs) (proxy.TLSPart, bool, error) {
+	var p proxy.TLSPart
+	keepIP := false
+	if len(a.Domains) > MaxDomains {
+		return p, false, opErr(agent.CodeInvalid, "at most %d domains", MaxDomains)
+	}
+	for _, d := range a.Domains {
+		if err := proxy.ValidName(d.Host); err != nil {
+			return p, false, opErr(agent.CodeInvalid, "domain: %v", err)
+		}
+		if (d.Upstream != "") && d.Page != "" {
+			return p, false, opErr(agent.CodeInvalid, "domain %s needs at most one of an upstream and a page", d.Host)
+		}
+		dom := proxy.Domain{Host: d.Host, Test: d.Test, Paused: d.Paused}
+		switch d.Page {
+		case "":
+			dom.Upstream = d.Upstream // the shape is checked by TLSPart.Validate
+		case PageNotRunning:
+			dom.Static = proxy.NotRunning()
+		case PageMaintenance:
+			dom.Static = proxy.Maintenance()
+		default:
+			return p, false, opErr(agent.CodeInvalid, "domain %s: unknown page", d.Host)
+		}
+		p.Domains = append(p.Domains, dom)
+	}
+	if a.Panel != nil {
+		if a.Panel.Domain != "" {
+			if err := proxy.ValidName(a.Panel.Domain); err != nil {
+				return p, false, opErr(agent.CodeInvalid, "panel domain: %v", err)
+			}
+		}
+		p.PanelDomain, keepIP = a.Panel.Domain, a.Panel.KeepIP
+		p.PanelPaused = a.Panel.Paused && a.Panel.Domain != ""
+		if a.Panel.FailedAt != "" {
+			t, err := time.Parse(time.RFC3339Nano, a.Panel.FailedAt)
+			if err != nil {
+				return p, false, opErr(agent.CodeInvalid, "panel failed_at is not a time")
+			}
+			p.PanelFailedAt = t
+		}
+	}
+	if a.ACME != nil {
+		p.ACME = proxy.ACME{Directory: a.ACME.Directory, Email: a.ACME.Email, CARootFile: a.ACME.CARootFile, Issuer: a.ACME.Issuer}
+	}
+	for _, u := range a.Uploaded {
+		if strings.ContainsAny(u, "{}") {
+			return p, false, opErr(agent.CodeInvalid, "an uploaded name holds a brace")
+		}
+	}
+	p.Uploaded = a.Uploaded
+	if err := p.Validate(); err != nil {
+		return p, false, opErr(agent.CodeInvalid, "%v", err)
+	}
+	return p, keepIP, nil
 }
 
 // appRoutes validates a proxy_apply request and converts it. The agent does not
@@ -74,6 +143,10 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if err != nil {
 		return nil, err
 	}
+	tlsPart, keepIP, err := h.domainPart(a)
+	if err != nil {
+		return nil, err
+	}
 	if h.Proxy == nil {
 		return nil, opErr(agent.CodeConflict, "the proxy is not running on this server")
 	}
@@ -88,23 +161,43 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	// missing, foreign or drifted network. AppSubnet is read on each call (it is
 	// recorded lazily, after the agent starts); nothing is cached.
 	subnet := ""
-	for _, r := range a.Routes {
-		if r.Upstream == "" {
-			continue
+	checkUpstream := func(upstream, what string) error {
+		if upstream == "" {
+			return nil
 		}
 		if subnet == "" {
 			s, err := h.recordedSubnet(ctx)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			subnet = s
 		}
-		host, _, _ := net.SplitHostPort(r.Upstream) // shape checked by appRoutes
+		host, _, _ := net.SplitHostPort(upstream) // shape checked by appRoutes and TLSPart.Validate
 		if err := policy.StaticAddr(subnet, "", "", netip.MustParseAddr(host)); err != nil {
-			return nil, opErr(agent.CodePolicy, "route port %d: the upstream is not a host address of the app network's static range", r.Port)
+			return opErr(agent.CodePolicy, "%s: the upstream is not a host address of the app network's static range", what)
+		}
+		return nil
+	}
+	for _, r := range a.Routes {
+		if err := checkUpstream(r.Upstream, "route port "+strconv.Itoa(r.Port)); err != nil {
+			return nil, err
 		}
 	}
-	failed, err := h.Proxy.Apply(ctx, routes, a.RetryFailed)
+	for _, d := range tlsPart.Domains {
+		if err := checkUpstream(d.Upstream, "domain "+d.Host); err != nil {
+			return nil, err
+		}
+	}
+	var failed []int
+	var res proxy.Result
+	if da, ok := h.Proxy.(DesiredApplier); ok {
+		res, err = da.ApplyDesired(ctx, proxy.Desired{Routes: routes, TLS: tlsPart, KeepIP: keepIP, PanelFailedAt: tlsPart.PanelFailedAt}, a.RetryFailed)
+		failed = res.Failed
+	} else if len(a.Domains) > 0 || a.Panel != nil || a.ACME != nil || len(a.Uploaded) > 0 {
+		return nil, opErr(agent.CodeConflict, "the proxy on this server takes no domains")
+	} else {
+		failed, err = h.Proxy.Apply(ctx, routes, a.RetryFailed)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded):
@@ -113,16 +206,30 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		return nil, opErr(agent.CodeCancelled, "cancelled")
 	case errors.Is(err, proxy.ErrNotStarted):
 		return nil, opErr(agent.CodeConflict, "the proxy is not running on this server")
+	case errors.Is(err, proxy.ErrBadDesired):
+		h.Log.Warn("proxy apply refused the domain settings", "err", err)
+		return nil, opErr(agent.CodeInvalid, "the domain settings were refused")
 	default:
 		// Caddy's message can name paths and sockets: keep it in the agent's log.
 		h.Log.Warn("proxy apply failed", "err", err)
+		if res.ConfigError != "" {
+			// Every load failed, but the tables landed (the applier swapped them for what
+			// the running config serves) and the key is remembered: say so as a result with
+			// its fixed sentence, not as a plain failure (plan 0006, Revision 8).
+			failed = res.Failed
+			if failed == nil {
+				failed = []int{}
+			}
+			sort.Ints(failed)
+			return ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}, nil
+		}
 		return nil, opErr(agent.CodeConflict, "the proxy could not apply the routes; the previous routes keep running")
 	}
 	sort.Ints(failed)
 	if failed == nil {
 		failed = []int{}
 	}
-	return ApplyResult{Applied: true, FailedPorts: failed}, nil
+	return ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}, nil
 }
 
 // recordedSubnet is the recorded app subnet, or CodeNotFound while none is
