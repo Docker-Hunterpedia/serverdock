@@ -853,7 +853,7 @@ func TestShutdownDuringTheDrainWritesTheHonestEnd(t *testing.T) {
 	if alive, called := src.wasAlive(oldID); !called || !alive {
 		t.Errorf("the old container's log: called %v, alive at the time %v", called, alive)
 	}
-	if txt, _, err := dl.Read(g.svc, old); err != nil || !strings.Contains(txt, "the previous version's last output") {
+	if txt, _, err := dl.readUnredacted(g.svc, old); err != nil || !strings.Contains(txt, "the previous version's last output") {
 		t.Errorf("the old deploy's log after the restart: %q %v", txt, err)
 	}
 	if g.containerOf(d) == nil || !g.containerOf(d).running {

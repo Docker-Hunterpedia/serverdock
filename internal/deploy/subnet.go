@@ -53,16 +53,20 @@ func ParseAppSubnet(s string) (netip.Prefix, error) {
 	case p.Bits() < minSubnetBits || p.Bits() > maxSubnetBits:
 		return netip.Prefix{}, fmt.Errorf("the size must be /%d to /%d", minSubnetBits, maxSubnetBits)
 	}
-	private := false
-	for _, r := range [...]string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"} {
-		if rp := netip.MustParsePrefix(r); rp.Bits() <= p.Bits() && rp.Contains(p.Addr()) {
-			private = true
-		}
-	}
-	if !private {
+	if !inPrivateSpace(p) {
 		return netip.Prefix{}, errors.New("must be a private range: inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 100.64.0.0/10")
 	}
 	return p, nil
+}
+
+// inPrivateSpace reports whether p lies wholly inside RFC 1918 or 100.64.0.0/10.
+func inPrivateSpace(p netip.Prefix) bool {
+	for _, r := range [...]string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"} {
+		if rp := netip.MustParsePrefix(r); rp.Bits() <= p.Bits() && rp.Contains(p.Addr()) {
+			return true
+		}
+	}
+	return false
 }
 
 // Used is a range that is already taken, and by what.

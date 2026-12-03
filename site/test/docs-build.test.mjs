@@ -193,13 +193,15 @@ test('/security/ and /contributing/ are the root files, with the threat model on
 	assert.match(read(join(out, 'sitemap.xml')), /<loc>https:\/\/serverdock\.oday-bakkour\.com\/docs\/decisions\/0001-license\/<\/loc>/);
 });
 
-test('budgets.json: no HTML exception is needed, because every doc page is under the default 60 KB HTML limit', async () => {
+test('budgets.json: the only HTML exception is /docs/security/, within the plan 0014 cap, and every page passes', async () => {
 	const { measure, validateExceptions } = await import('../scripts/page-weight.mjs');
 	const ex = JSON.parse(read(join(root, 'budgets.json'))).exceptions;
 	assert.deepEqual(validateExceptions(ex), []);
-	// An exception is allowed only for a page over 60 KB (plan 0014 section 4). If /docs/security/
-	// grows past it, this fails with the page named, and an exception needs footprint sign-off.
-	assert.deepEqual(ex, []);
+	// An exception is allowed only for a page over 60 KB, with footprint sign-off (plan 0014
+	// section 4). /docs/security/ crossed 60 KB with the M3b threat-model additions; no other
+	// page may gain one without the same sign-off.
+	assert.deepEqual(ex.map((e) => e.page), ['/docs/security/']);
+	assert.ok(ex[0].html_kb <= 100);
 	assert.deepEqual(measure(out, ex).errs, []);
 });
 

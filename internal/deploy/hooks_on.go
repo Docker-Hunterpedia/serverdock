@@ -35,3 +35,14 @@ func pausePoint(name string) {
 		}
 	}
 }
+
+// enqueueSeam, if a test sets it, runs between the moment a request has read the
+// service's configuration and the moment its enqueue transaction starts, so a test can
+// change the service in that window and see the transaction's own re-checks refuse.
+var enqueueSeam func(point string)
+
+func seam(point string) {
+	if enqueueSeam != nil {
+		enqueueSeam(point)
+	}
+}

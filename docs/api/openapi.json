@@ -356,6 +356,61 @@
             "description": "deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end)",
             "type": "boolean"
           },
+          "config": {
+            "additionalProperties": false,
+            "description": "what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)",
+            "properties": {
+              "cpus_milli": {
+                "type": "integer"
+              },
+              "env_version": {
+                "description": "the number of the environment variables version this deploy runs with; 0 or absent: none",
+                "type": "integer"
+              },
+              "memory_mb": {
+                "type": "integer"
+              },
+              "mounts": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "source": {
+                      "description": "the volume's short name, or the bind source path as saved",
+                      "type": "string"
+                    },
+                    "target": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "source",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "no_new_privileges": {
+                "type": "boolean"
+              },
+              "strategy_forced": {
+                "description": "the service's setting was blue_green, but a writable mount made this deploy stop_first",
+                "type": "boolean"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "deploy": {
             "additionalProperties": false,
             "properties": {
@@ -736,6 +791,150 @@
         ],
         "type": "object"
       },
+      "RegistriesDeleteInput": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
+      "RegistriesDeleteOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
+      "RegistriesListInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "RegistriesListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "registries": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "allow_private": {
+                  "description": "this registry may resolve to a private or this host's own address",
+                  "type": "boolean"
+                },
+                "has_secret": {
+                  "description": "whether a password is stored (it is never returned)",
+                  "type": "boolean"
+                },
+                "host": {
+                  "description": "the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io",
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host",
+                "has_secret",
+                "allow_private",
+                "updated_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "registries"
+        ],
+        "type": "object"
+      },
+      "RegistriesSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_private": {
+            "description": "let this registry resolve to a private-range or this host's own address; loopback still needs --allow-loopback-registry",
+            "type": "boolean"
+          },
+          "host": {
+            "description": "the registry host as it appears in image references, with its port when it has one (ghcr.io, reg.example.com:5000); docker.io, index.docker.io and registry-1.docker.io are Docker Hub",
+            "type": "string"
+          },
+          "keep_secret": {
+            "description": "keep the stored password unchanged (the username may be changed); without it, no secret means no credential: the registry is stored anonymous",
+            "type": "boolean"
+          },
+          "secret": {
+            "description": "the password or access token (8 to 2048 bytes); it is sealed with the master key and never returned",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "username": {
+            "description": "needed with a password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
+      "RegistriesSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "registry": {
+            "additionalProperties": false,
+            "properties": {
+              "allow_private": {
+                "description": "this registry may resolve to a private or this host's own address",
+                "type": "boolean"
+              },
+              "has_secret": {
+                "description": "whether a password is stored (it is never returned)",
+                "type": "boolean"
+              },
+              "host": {
+                "description": "the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io",
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "host",
+              "has_secret",
+              "allow_private",
+              "updated_at"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "registry"
+        ],
+        "type": "object"
+      },
       "ServicesCreateInput": {
         "additionalProperties": false,
         "properties": {
@@ -755,6 +954,37 @@
               "integer",
               "null"
             ]
+          },
+          "env": {
+            "description": "the service's environment variables (version 1); the same rules as services.env_set, without keep",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "keep": {
+                  "description": "keep the current secret of this name unchanged (needs secret: true and no value)",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "description": "a secret is never returned by env_get; at least 8 bytes",
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "the value; omit it when keep is true",
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "name",
+                "secret"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "health": {
             "additionalProperties": false,
@@ -885,11 +1115,49 @@
                   "null"
                 ]
               },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
               "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
               },
               "drain_s": {
                 "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
               },
               "health": {
                 "additionalProperties": false,
@@ -961,11 +1229,59 @@
                   "null"
                 ]
               },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
               "name": {
                 "type": "string"
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -1006,6 +1322,39 @@
               },
               "updated_at": {
                 "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "warnings": {
                 "items": {
@@ -1055,6 +1404,10 @@
       "ServicesDeleteInput": {
         "additionalProperties": false,
         "properties": {
+          "delete_volumes": {
+            "description": "also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted",
+            "type": "boolean"
+          },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
@@ -1090,6 +1443,47 @@
           "service",
           "job",
           "status"
+        ],
+        "type": "object"
+      },
+      "ServicesDeleteResultInput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "description": "the job number services.delete answered with",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "ServicesDeleteResultOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "finished_at": {
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued, running, succeeded, failed or cancelled",
+            "type": "string"
+          },
+          "volumes": {
+            "description": "one sentence per named volume: removed, kept (in use, not ServerDock's, delete_volumes off), or unknown (timed out)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "state"
         ],
         "type": "object"
       },
@@ -1143,6 +1537,192 @@
         ],
         "type": "object"
       },
+      "ServicesEnvGetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesEnvGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the current version is the live one",
+            "type": "boolean"
+          },
+          "live_version": {
+            "description": "the version the live deploy runs (0: none or not available)",
+            "type": "integer"
+          },
+          "lost": {
+            "description": "the variables were lost with the master key; save them again before deploying",
+            "type": "boolean"
+          },
+          "service": {
+            "type": "string"
+          },
+          "vars": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "plain variables only",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "secret"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "the current version number (0: none)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "live_version",
+          "applied",
+          "lost",
+          "vars"
+        ],
+        "type": "object"
+      },
+      "ServicesEnvRevealInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ServicesEnvRevealOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "name",
+          "version",
+          "value"
+        ],
+        "type": "object"
+      },
+      "ServicesEnvSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "description": "the version number env_get returned (0 when there is none); a different current version is refused with 409",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "vars": {
+            "description": "the complete list of variables: what is not listed is removed",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "keep": {
+                  "description": "keep the current secret of this name unchanged (needs secret: true and no value)",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "description": "a secret is never returned by env_get; at least 8 bytes",
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "the value; omit it when keep is true",
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "name",
+                "secret"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "base_version",
+          "vars"
+        ],
+        "type": "object"
+      },
+      "ServicesEnvSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "applied"
+        ],
+        "type": "object"
+      },
       "ServicesGetInput": {
         "additionalProperties": false,
         "properties": {
@@ -1173,11 +1753,49 @@
               "null"
             ]
           },
+          "cpus_milli": {
+            "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+            "type": "integer"
+          },
           "created_at": {
+            "type": "string"
+          },
+          "detached_volumes": {
+            "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "description": "the volume's short name",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "where it appeared inside the container",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "dns_name": {
+            "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
             "type": "string"
           },
           "drain_s": {
             "type": "integer"
+          },
+          "effective_strategy": {
+            "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+            "type": "string"
+          },
+          "env_lost": {
+            "description": "the service's environment variables were lost with the master key; save them again before deploying",
+            "type": "boolean"
           },
           "health": {
             "additionalProperties": false,
@@ -1249,11 +1867,59 @@
               "null"
             ]
           },
+          "last_oom_at": {
+            "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+            "type": "string"
+          },
+          "memory_mb": {
+            "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },
           "needs_attention": {
             "type": "string"
+          },
+          "no_new_privileges": {
+            "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+            "type": "boolean"
+          },
+          "oom": {
+            "additionalProperties": false,
+            "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+            "properties": {
+              "at": {
+                "description": "when the process ran out of memory (UTC)",
+                "type": "string"
+              },
+              "deploy": {
+                "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                "type": "integer"
+              },
+              "live": {
+                "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                "type": "boolean"
+              },
+              "memory_mb": {
+                "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "pending_changes": {
+            "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "project": {
             "type": "string"
@@ -1294,6 +1960,39 @@
           },
           "updated_at": {
             "type": "string"
+          },
+          "volumes": {
+            "description": "the mounts the next deploy uses (volumes and bind mounts)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "description": "volume or bind",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "bind: the host path as saved",
+                  "type": "string"
+                },
+                "read_only": {
+                  "type": "boolean"
+                },
+                "target": {
+                  "description": "where it appears inside the container",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "warnings": {
             "items": {
@@ -1359,11 +2058,49 @@
                     "null"
                   ]
                 },
+                "cpus_milli": {
+                  "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                  "type": "integer"
+                },
                 "created_at": {
+                  "type": "string"
+                },
+                "detached_volumes": {
+                  "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "description": "the volume's short name",
+                        "type": "string"
+                      },
+                      "target": {
+                        "description": "where it appeared inside the container",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "target"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "dns_name": {
+                  "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                   "type": "string"
                 },
                 "drain_s": {
                   "type": "integer"
+                },
+                "effective_strategy": {
+                  "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                  "type": "string"
+                },
+                "env_lost": {
+                  "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                  "type": "boolean"
                 },
                 "health": {
                   "additionalProperties": false,
@@ -1435,11 +2172,59 @@
                     "null"
                   ]
                 },
+                "last_oom_at": {
+                  "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                  "type": "string"
+                },
+                "memory_mb": {
+                  "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                  "type": "integer"
+                },
                 "name": {
                   "type": "string"
                 },
                 "needs_attention": {
                   "type": "string"
+                },
+                "no_new_privileges": {
+                  "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                  "type": "boolean"
+                },
+                "oom": {
+                  "additionalProperties": false,
+                  "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                  "properties": {
+                    "at": {
+                      "description": "when the process ran out of memory (UTC)",
+                      "type": "string"
+                    },
+                    "deploy": {
+                      "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                      "type": "integer"
+                    },
+                    "live": {
+                      "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                      "type": "boolean"
+                    },
+                    "memory_mb": {
+                      "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "pending_changes": {
+                  "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "project": {
                   "type": "string"
@@ -1480,6 +2265,39 @@
                 },
                 "updated_at": {
                   "type": "string"
+                },
+                "volumes": {
+                  "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "description": "volume or bind",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "bind: the host path as saved",
+                        "type": "string"
+                      },
+                      "read_only": {
+                        "type": "boolean"
+                      },
+                      "target": {
+                        "description": "where it appears inside the container",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "target"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "warnings": {
                   "items": {
@@ -1678,11 +2496,49 @@
                   "null"
                 ]
               },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
               "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
               },
               "drain_s": {
                 "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
               },
               "health": {
                 "additionalProperties": false,
@@ -1754,11 +2610,59 @@
                   "null"
                 ]
               },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
               "name": {
                 "type": "string"
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -1799,6 +2703,39 @@
               },
               "updated_at": {
                 "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "warnings": {
                 "items": {
@@ -1977,11 +2914,49 @@
                   "null"
                 ]
               },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
               "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
               },
               "drain_s": {
                 "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
               },
               "health": {
                 "additionalProperties": false,
@@ -2053,11 +3028,59 @@
                   "null"
                 ]
               },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
               "name": {
                 "type": "string"
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -2098,6 +3121,419 @@
               },
               "updated_at": {
                 "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "warnings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "service",
+              "project",
+              "name",
+              "image_ref",
+              "health",
+              "strategy",
+              "drain_s",
+              "stop_grace_s",
+              "state",
+              "routes_stale",
+              "routes_ready",
+              "warnings",
+              "created_at",
+              "updated_at"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "service",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "ServicesSetResourcesInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cpus_milli": {
+            "description": "CPU limit in thousandths of a CPU: at least 50, in steps of 50, at most the host's CPUs x 1000 (500 is half a CPU); omit for no limit",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_mb": {
+            "description": "memory limit in MB, at least 32 and at most the host's memory (the container gets no swap beyond it); omit for no limit",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "no_new_privileges": {
+            "description": "REQUIRED, true or false: set no-new-privileges, so a process in the container cannot gain more rights than it started with (setuid programs stop working). A request without it is refused, so the option is never turned off by leaving it out",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesSetResourcesOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy's routes reflect this change (nothing route-related is waiting)",
+            "type": "boolean"
+          },
+          "deploy": {
+            "additionalProperties": false,
+            "properties": {
+              "deploy": {
+                "description": "the deploy's number within the service",
+                "type": "integer"
+              },
+              "job": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "status": {
+                "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
+                "type": "string"
+              },
+              "superseded": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "service",
+              "deploy",
+              "job",
+              "status"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "additionalProperties": false,
+            "properties": {
+              "active_deploy": {
+                "description": "the number of the live deploy, if any",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "container_port": {
+                "description": "the port the app listens on; null for a worker",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
+                "type": "string"
+              },
+              "drain_s": {
+                "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
+              "health": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "passes": {
+                    "type": "integer"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "timeout_s": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "timeout_s",
+                  "passes"
+                ],
+                "type": "object"
+              },
+              "image_ref": {
+                "description": "the image the next deploy uses",
+                "type": "string"
+              },
+              "last_deploy": {
+                "additionalProperties": false,
+                "description": "the newest deploy of any kind and result; null when the service was never deployed",
+                "properties": {
+                  "app_safe": {
+                    "description": "yes, no or unknown: did the previous version keep serving?",
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "image_ref": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "deploy, redeploy or rollback",
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "reason_code": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "queued, running, succeeded, failed, cancelled or superseded",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "number",
+                  "kind",
+                  "status",
+                  "created_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "needs_attention": {
+                "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "project": {
+                "type": "string"
+              },
+              "public_port": {
+                "description": "the host port the proxy serves; null when not exposed",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "route_error": {
+                "description": "set when the proxy could not open the public port",
+                "type": "string"
+              },
+              "routes_ready": {
+                "description": "false until the first container list has finished: no app route is served before that",
+                "type": "boolean"
+              },
+              "routes_stale": {
+                "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
+                "type": "boolean"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
+                "type": "string"
+              },
+              "state": {
+                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
+                "type": "string"
+              },
+              "stop_grace_s": {
+                "type": "integer"
+              },
+              "strategy": {
+                "description": "blue_green or stop_first",
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "warnings": {
                 "items": {
@@ -2222,11 +3658,49 @@
                   "null"
                 ]
               },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
               "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
               },
               "drain_s": {
                 "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
               },
               "health": {
                 "additionalProperties": false,
@@ -2298,11 +3772,59 @@
                   "null"
                 ]
               },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
               "name": {
                 "type": "string"
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -2343,6 +3865,432 @@
               },
               "updated_at": {
                 "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "warnings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "service",
+              "project",
+              "name",
+              "image_ref",
+              "health",
+              "strategy",
+              "drain_s",
+              "stop_grace_s",
+              "state",
+              "routes_stale",
+              "routes_ready",
+              "warnings",
+              "created_at",
+              "updated_at"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "service",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "ServicesSetVolumesInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "volumes": {
+            "description": "the complete list (at most 10); an entry that is left out is detached, and its data is kept",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "description": "volume or bind",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "volume: 1 to 30 characters, a lowercase letter first, then lowercase letters, digits and -",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "bind: an absolute host path under a --bind-root",
+                  "type": "string"
+                },
+                "read_only": {
+                  "type": "boolean"
+                },
+                "target": {
+                  "description": "an absolute path inside the container",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "volumes"
+        ],
+        "type": "object"
+      },
+      "ServicesSetVolumesOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy's routes reflect this change (nothing route-related is waiting)",
+            "type": "boolean"
+          },
+          "deploy": {
+            "additionalProperties": false,
+            "properties": {
+              "deploy": {
+                "description": "the deploy's number within the service",
+                "type": "integer"
+              },
+              "job": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "status": {
+                "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
+                "type": "string"
+              },
+              "superseded": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "service",
+              "deploy",
+              "job",
+              "status"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "additionalProperties": false,
+            "properties": {
+              "active_deploy": {
+                "description": "the number of the live deploy, if any",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "container_port": {
+                "description": "the port the app listens on; null for a worker",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
+                "type": "string"
+              },
+              "drain_s": {
+                "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
+              "health": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "passes": {
+                    "type": "integer"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "timeout_s": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "timeout_s",
+                  "passes"
+                ],
+                "type": "object"
+              },
+              "image_ref": {
+                "description": "the image the next deploy uses",
+                "type": "string"
+              },
+              "last_deploy": {
+                "additionalProperties": false,
+                "description": "the newest deploy of any kind and result; null when the service was never deployed",
+                "properties": {
+                  "app_safe": {
+                    "description": "yes, no or unknown: did the previous version keep serving?",
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "image_ref": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "deploy, redeploy or rollback",
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "reason_code": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "queued, running, succeeded, failed, cancelled or superseded",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "number",
+                  "kind",
+                  "status",
+                  "created_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "needs_attention": {
+                "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "project": {
+                "type": "string"
+              },
+              "public_port": {
+                "description": "the host port the proxy serves; null when not exposed",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "route_error": {
+                "description": "set when the proxy could not open the public port",
+                "type": "string"
+              },
+              "routes_ready": {
+                "description": "false until the first container list has finished: no app route is served before that",
+                "type": "boolean"
+              },
+              "routes_stale": {
+                "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
+                "type": "boolean"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
+                "type": "string"
+              },
+              "state": {
+                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
+                "type": "string"
+              },
+              "stop_grace_s": {
+                "type": "integer"
+              },
+              "strategy": {
+                "description": "blue_green or stop_first",
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "warnings": {
                 "items": {
@@ -2527,11 +4475,49 @@
                   "null"
                 ]
               },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
               "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
                 "type": "string"
               },
               "drain_s": {
                 "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
               },
               "health": {
                 "additionalProperties": false,
@@ -2603,11 +4589,59 @@
                   "null"
                 ]
               },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
               "name": {
                 "type": "string"
               },
               "needs_attention": {
                 "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "project": {
                 "type": "string"
@@ -2648,6 +4682,39 @@
               },
               "updated_at": {
                 "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "warnings": {
                 "items": {
@@ -2694,6 +4761,31 @@
         ],
         "type": "object"
       },
+      "SystemDockerAckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "the engine version being acknowledged: the engine field of system.docker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "SystemDockerAckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "acknowledged"
+        ],
+        "type": "object"
+      },
       "SystemDockerInput": {
         "additionalProperties": false,
         "properties": {},
@@ -2702,10 +4794,32 @@
       "SystemDockerOutput": {
         "additionalProperties": false,
         "properties": {
+          "acknowledged": {
+            "description": "the engine version an admin last acknowledged; recorded silently on the first run",
+            "type": "string"
+          },
           "api": {
             "type": "string"
           },
           "available": {
+            "type": "boolean"
+          },
+          "bind_warnings": {
+            "description": "admin callers only: what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "binds_enabled": {
+            "description": "whether bind mounts are on: false when ServerDock was started with no --bind-root",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "changed": {
+            "description": "the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack",
             "type": "boolean"
           },
           "engine": {
@@ -2713,6 +4827,22 @@
           },
           "error": {
             "type": "string"
+          },
+          "mem_total_mb": {
+            "description": "the host's memory as Docker reports it, in MB",
+            "type": "integer"
+          },
+          "ncpu": {
+            "description": "the host's CPUs as Docker reports them",
+            "type": "integer"
+          },
+          "pre_28": {
+            "description": "the engine is a recognised version older than 28.0.0: other machines on the local network may be able to reach app ports directly (docs/security.md N13)",
+            "type": "boolean"
+          },
+          "version_unrecognised": {
+            "description": "the engine's version string was not recognised, so nothing is claimed about it",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5179,7 +7309,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it.",
+        "summary": "The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it. The app's secret values and the registry password are removed first; the read is audited (the intent is recorded before the log is read, and no log is shown if it cannot be).",
         "tags": [
           "deploys"
         ],
@@ -5368,6 +7498,552 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/registries.delete": {
+      "post": {
+        "operationId": "registries.delete",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistriesDeleteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RegistriesDeleteOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Remove the stored credentials and settings of a registry host. Later pulls from it send no credentials.",
+        "tags": [
+          "registries"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/registries.list": {
+      "post": {
+        "operationId": "registries.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistriesListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RegistriesListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The registries with stored settings: host, username, whether a password is stored (never the password) and allow_private.",
+        "tags": [
+          "registries"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/registries.set": {
+      "post": {
+        "operationId": "registries.set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistriesSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RegistriesSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Store or replace the credentials and the allow_private setting of one registry host. The host is resolved and its addresses checked first. The password is sealed and never returned.",
+        "tags": [
+          "registries"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
@@ -5731,12 +8407,194 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a service: cancel its queued work, stop and remove its containers, delete its deploy logs and records (and its project if it was the last service). Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "services"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.delete_result": {
+      "post": {
+        "operationId": "services.delete_result",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesDeleteResultInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesDeleteResultOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What a service delete did to each named volume (removed, kept and why, or unknown), by the job number services.delete answered with. The service is gone by then, so the answer is kept on the job.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
@@ -5920,6 +8778,549 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.env_get": {
+      "post": {
+        "operationId": "services.env_get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesEnvGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesEnvGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A service's environment variables: names, whether each is a secret, and the values of plain variables. Secret values and their lengths are never returned.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.env_reveal": {
+      "post": {
+        "operationId": "services.env_reveal",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesEnvRevealInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesEnvRevealOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Show one secret variable of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the value is read.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.env_set": {
+      "post": {
+        "operationId": "services.env_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesEnvSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesEnvSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Replace a service's environment variables (the complete list). The change applies at the next deploy.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
@@ -7198,6 +10599,188 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/services.set_resources": {
+      "post": {
+        "operationId": "services.set_resources",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesSetResourcesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesSetResourcesOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set a service's memory limit, CPU limit and no-new-privileges switch (the complete set: a limit that is left out is removed). Takes effect at the next deploy. A limit above the host's memory or CPUs is refused.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/services.set_source": {
       "post": {
         "operationId": "services.set_source",
@@ -7377,6 +10960,185 @@
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.set_volumes": {
+      "post": {
+        "operationId": "services.set_volumes",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesSetVolumesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesSetVolumesOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
         "x-sd-session-only": false
       }
     },
@@ -7733,13 +11495,195 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Docker engine version and the negotiated API version.",
+        "summary": "Docker engine version, the negotiated API version, and what ServerDock remembers: the acknowledged version, whether it is older than 28 or changed, and the host's memory and CPUs.",
         "tags": [
           "system"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/system.docker_ack": {
+      "post": {
+        "operationId": "system.docker_ack",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemDockerAckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SystemDockerAckOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Acknowledge the Docker engine's current version, which clears the \"engine version changed\" entry. The version must be the one system.docker shows now.",
+        "tags": [
+          "system"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

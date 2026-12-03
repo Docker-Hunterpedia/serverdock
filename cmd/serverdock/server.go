@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -85,6 +86,13 @@ type serverConfig struct {
 	// name a registry on localhost, 127.0.0.0/8 or ::1 (homelab registries; the
 	// integration tests). Link-local and metadata addresses stay refused.
 	AllowLoopbackRegistry bool
+	// BindRoots are the --bind-root directories: the only places a service's bind
+	// mounts may come from (plan 0005, Policy: Bind mounts). None (the default)
+	// means bind mounts are off.
+	BindRoots []string
+	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
+	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
+	ProjectPool string
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -125,7 +133,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Data, "data", "/var/lib/serverdock", "data directory")
 	fs.StringVar(&c.Listen, "listen", ":80", "public listen address (served by the embedded proxy)")
-	var hosts stringList
+	var hosts, bindRoots stringList
 	fs.StringVar(&c.HTTPSListen, "https-listen", ":443", "panel HTTPS listen address (served by the embedded proxy). --listen only redirects to it, using this port as seen inside the process: behind Docker port mapping (for example -p 8443:443) the redirect points at 443")
 	fs.Var(&hosts, "panel-host", "extra DNS name or IP address of the panel, added to its certificate; repeatable")
 	fs.StringVar(&c.ControlSocket, "control-socket", "", "control-plane unix socket (default DATA/run/cp.sock; 0600 inside a 0700 directory)")
@@ -137,12 +145,25 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.DockerSocket, "docker-socket", dockerapi.DefaultSocket, "Docker socket path for the local agent")
 	fs.StringVar(&c.AppSubnet, "app-subnet", "", "subnet of the app network, /24 to /20 (default: the first free /24 in 10.250.0.0/16). Used at first start only; it is never changed afterwards")
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
+	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
+	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
 	if fs.NArg() != 0 {
 		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
+	if c.ProjectPool != "" {
+		if _, err := deploy.ParseProjectPool(c.ProjectPool); err != nil {
+			return c, fmt.Errorf("--project-pool %q: %w", c.ProjectPool, err)
+		}
+	}
+	for _, r := range bindRoots {
+		if r == "" || r[0] != '/' {
+			return c, fmt.Errorf("--bind-root %q must be an absolute path", r)
+		}
+	}
+	c.BindRoots = bindRoots
 	c.AgentSANs = sans
 	c.PanelHosts = hosts
 	if err := c.withDefaults(); err != nil {
@@ -452,7 +473,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err != nil {
 		return err
 	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, log)
+	// Bind mounts are off unless --bind-root names a directory (plan 0005 step 8): with
+	// no roots the rules refuse every source. The agent asks them for one check per
+	// create (Docker's data root is read once), and the control plane uses the same
+	// rules at save and at the check stage.
+	binds, bindWarnings, err := bindRules(cfg, docker, log)
+	if err != nil {
+		return err
+	}
+	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
 	if err != nil {
 		return err
 	}
@@ -493,7 +522,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The action registry behind the REST handler: built-ins and the session-only
 	// auth actions, never auth.admin_reset. The one-time system invoker is
 	// deliberately not taken here, and the api package never receives it.
-	deps := actions.Deps{Version: version, Started: time.Now(), Audit: auditLog, Docker: docker, DB: st.R}
+	// The engine's version and the host's totals (plan 0005 steps 10 and 11): read on every
+	// events (re)connect, kept in memory, and the one place the limits are checked against.
+	// oom turns the stream's oom events into services.last_oom_at (the reconciler) and
+	// answers the health gate (the runner).
+	engine := deploy.NewEngine(deploy.EngineConfig{DB: st, Read: docker.Facts, Log: log})
+	oom := deploy.NewOOMTracker(nil)
+	deps := actions.Deps{Version: version, Started: time.Now(), Audit: auditLog, Docker: docker, Engine: engine, DB: st.R,
+		// What the start worked out about the bind roots (read once, kept in memory): system.docker shows it.
+		BindFacts: func() actions.BindFacts { return actions.BindFacts{Enabled: binds.On(), Warnings: bindWarnings} }}
 	if panel != nil {
 		deps.PanelCert = func() actions.PanelCert {
 			return actions.PanelCert{Fingerprint: panel.Fingerprint, Created: panel.NotBefore, NotAfter: panel.NotAfter,
@@ -501,9 +538,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched})
+	// Environment variables and registry credentials (plan 0005 steps 5 to 7): the
+	// actions, the resolver the runner asks for each pull, and the redactor of every
+	// text a deploy records. All of them decrypt per call and cache nothing.
+	secrets := &deploy.Secrets{DB: st, Box: box}
+	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
-		DB: st, Routes: routes, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved,
-		Exposure: opsClient, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
+		DB: st, Routes: routes, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
 	// The one-time system invoker belongs to the deploy runner: it runs each job as
 	// the actor that queued it (never as the system).
@@ -511,15 +555,30 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	locks := &deploy.ServiceLocks{}
+	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
+	// the runner ensures it and joins each container to it at create, and the resync
+	// removes a network whose project is gone. The runner and the reconciler share the
+	// one project lock.
+	pool := netip.Prefix{}
+	if cfg.ProjectPool != "" {
+		if pool, err = deploy.ParseProjectPool(cfg.ProjectPool); err != nil {
+			return fmt.Errorf("--project-pool: %w", err)
+		}
+	}
+	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log})
+	projectLocks := &deploy.ProjectLocks{}
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
-	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log}
+	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
-		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep, Log: log})
+		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
+		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
 		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
 		DeleteSignal: sched.DeleteSignal, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
-		Instance: installID, Policy: cfg.policyOptions()})
+		Instance: installID, Policy: cfg.policyOptions(),
+		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
+		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
 	srv := api.New(api.Config{

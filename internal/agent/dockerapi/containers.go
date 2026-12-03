@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,15 +16,10 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
-var (
-	fullIDRe   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	createName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
-)
-
 // ValidFullID reports whether id is a full 64-hex container id. Every method
 // that changes a container takes only this form: a name or a short prefix could
 // match a different container than the caller inspected.
-func ValidFullID(id string) bool { return fullIDRe.MatchString(id) }
+func ValidFullID(id string) bool { return isHex64(id) }
 
 // CreateSpec is the container create body. It has only the fields ServerDock
 // is allowed to set (plan 0004, "Policy check"); a field that is not here can't
@@ -34,6 +28,7 @@ type CreateSpec struct {
 	Image            string              `json:"Image"`
 	Labels           map[string]string   `json:"Labels"`
 	ExposedPorts     map[string]struct{} `json:"ExposedPorts,omitempty"`
+	Env              []string            `json:"Env,omitempty"` // NAME=value; values are never put in errors
 	HostConfig       HostConfig          `json:"HostConfig"`
 	NetworkingConfig NetworkingConfig    `json:"NetworkingConfig"`
 }
@@ -44,6 +39,28 @@ type HostConfig struct {
 	LogConfig     LogConfig     `json:"LogConfig"`
 	NetworkMode   string        `json:"NetworkMode"`
 	PidsLimit     int64         `json:"PidsLimit"`
+
+	// M3b: all absent (and so absent from the body) unless ServerDock sets them.
+	Mounts      []Mount  `json:"Mounts,omitempty"`
+	Memory      int64    `json:"Memory,omitempty"`     // bytes
+	MemorySwap  int64    `json:"MemorySwap,omitempty"` // bytes; equal to Memory, so no swap
+	NanoCpus    int64    `json:"NanoCpus,omitempty"`
+	SecurityOpt []string `json:"SecurityOpt,omitempty"`
+}
+
+// Mount is one HostConfig.Mounts entry: a named volume or a bind mount. No
+// VolumeOptions, TmpfsOptions, Consistency or CreateMountpoint can be set.
+type Mount struct {
+	Type        string       `json:"Type"` // "volume" or "bind"
+	Source      string       `json:"Source"`
+	Target      string       `json:"Target"`
+	ReadOnly    bool         `json:"ReadOnly,omitempty"`
+	BindOptions *BindOptions `json:"BindOptions,omitempty"`
+}
+
+// BindOptions is the one bind option ServerDock sets.
+type BindOptions struct {
+	Propagation string `json:"Propagation"`
 }
 
 // RestartPolicy is a Docker restart policy.
@@ -62,9 +79,26 @@ type NetworkingConfig struct {
 	EndpointsConfig map[string]EndpointConfig `json:"EndpointsConfig"`
 }
 
-// EndpointConfig is one network endpoint of a create body.
+// EndpointConfig is one network endpoint of a create body. The app network
+// endpoint carries a static address (IPAMConfig); the project network endpoint
+// carries Aliases only. An empty IPAMConfig is left out of the body.
 type EndpointConfig struct {
-	IPAMConfig EndpointIPAM `json:"IPAMConfig"`
+	IPAMConfig EndpointIPAM `json:"IPAMConfig"` // tags are for the decoder; MarshalJSON writes the body
+	Aliases    []string     `json:"Aliases"`
+}
+
+// MarshalJSON writes IPAMConfig (when it has an address) and Aliases (when
+// set): an M3a endpoint stays byte for byte what it was.
+func (e EndpointConfig) MarshalJSON() ([]byte, error) {
+	var w struct {
+		IPAMConfig *EndpointIPAM `json:"IPAMConfig,omitempty"`
+		Aliases    []string      `json:"Aliases,omitempty"`
+	}
+	if e.IPAMConfig != (EndpointIPAM{}) {
+		w.IPAMConfig = &e.IPAMConfig
+	}
+	w.Aliases = e.Aliases
+	return json.Marshal(w)
 }
 
 // EndpointIPAM carries the static address.
@@ -83,22 +117,26 @@ func (c *Client) ContainerCreate(ctx context.Context, name string, spec CreateSp
 	if verify == nil {
 		return "", errors.New("dockerapi: create needs a verify function")
 	}
-	if !createName.MatchString(name) {
+	if !isName(name, 128) {
 		return "", errors.New("dockerapi: invalid container name")
 	}
 	body, err := spec.Marshal()
 	if err != nil {
 		return "", err
 	}
+	scrub := envScrubber(spec.Env)
 	if err := verify(body); err != nil {
+		if msg := err.Error(); scrub(msg) != msg { // an env value in a check's text: keep the text, not the value
+			return "", errors.New("dockerapi: create refused: " + scrub(msg))
+		}
 		return "", fmt.Errorf("dockerapi: create refused: %w", err)
 	}
 	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/create?name="+url.QueryEscape(name), body)
 	if err != nil {
 		return "", err
 	}
-	if err := statusErr("container create", st, resp, http.StatusCreated); err != nil {
-		return "", err
+	if st != http.StatusCreated {
+		return "", newAPIErrorScrub("container create", st, resp, scrub)
 	}
 	var r struct{ Id string }
 	if err := json.Unmarshal(resp, &r); err != nil || !ValidFullID(r.Id) {
@@ -408,4 +446,22 @@ func (c *Client) ContainerPorts(ctx context.Context) ([]PublishingContainer, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// minScrubLen is the shortest env value removed from an error text: removing
+// "1" or "on" everywhere would only garble the message, and secret values are
+// at least 8 bytes (plan 0005).
+const minScrubLen = 4
+
+// envScrubber returns a function that removes every value of the NAME=value
+// entries (in every form it can take in a text, see secretForms) from a text, so
+// an error from the daemon or a policy check never carries an env value.
+func envScrubber(env []string) func(string) string {
+	var vals []string
+	for _, kv := range env {
+		if _, v, ok := strings.Cut(kv, "="); ok {
+			vals = append(vals, v)
+		}
+	}
+	return scrubberFor(vals)
 }

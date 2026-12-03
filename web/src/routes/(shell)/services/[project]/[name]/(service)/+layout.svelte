@@ -14,6 +14,7 @@
 		appAddress,
 		healthText,
 		mutationMessage,
+		pendingText,
 		repositoryOf,
 		servicePath,
 		sharesPanelText,
@@ -73,9 +74,12 @@
 
 	const svc = $derived(ctx.service);
 	const live = $derived(ctx.live);
-	const onSettings = $derived(page.route.id?.endsWith('/settings') ?? false);
+	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : 'deploys');
+	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : 'Deploys');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const noLive = 'The service has no live version yet. Deploy it first.';
+	const pending = $derived(pendingText(svc?.pending_changes));
+	const forced = $derived(!!svc && svc.strategy !== 'stop_first' && (svc.volumes ?? []).some((m) => !m.read_only) && (svc.effective_strategy ?? 'stop_first') === 'stop_first');
 
 	/** Runs one action: the label is spoken while it runs; the result is said only if this service is still the page. */
 	async function act<T>(ref: string, label: string, fn: () => Promise<T>, done: (out: T) => string) {
@@ -175,7 +179,7 @@
 </script>
 
 <svelte:head>
-	<title>{ctx.notFound ? 'Service not found' : `${onSettings ? 'Settings' : 'Deploys'} · ${ctx.name} · ${ctx.project}`} · ServerDock</title>
+	<title>{ctx.notFound ? 'Service not found' : `${sectionTitle} · ${ctx.name} · ${ctx.project}`} · ServerDock</title>
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
@@ -242,6 +246,7 @@
 					<p>Nothing is running: this service has no live version yet.</p>
 					<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>
 				{/if}
+				{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 			</section>
 
 			<section class="card-s" aria-labelledby="c-traffic" data-testid="card-traffic">
@@ -268,6 +273,7 @@
 				<h2 id="c-strategy">Strategy</h2>
 				<p><strong>{strategyWord(svc.strategy)}</strong></p>
 				<p class="hint">{strategyConsequence(svc.strategy)}</p>
+					{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> The next deploy runs stop-first: a writable mount forces it.</p>{/if}
 				<p class="hint">Drain {svc.drain_s} s · stop grace {svc.stop_grace_s} s</p>
 			</section>
 		</div>
@@ -276,8 +282,9 @@
 
 		<nav aria-label="Service sections" class="subnav">
 			<ul>
-				<li><a href={servicePath(svc)} aria-current={onSettings ? undefined : 'page'}>Deploys</a></li>
-				<li><a href="{servicePath(svc)}/settings" aria-current={onSettings ? 'page' : undefined}>Settings</a></li>
+				<li><a href={servicePath(svc)} aria-current={section === 'deploys' ? 'page' : undefined}>Deploys</a></li>
+				<li><a href="{servicePath(svc)}/environment" aria-current={section === 'environment' ? 'page' : undefined}>Environment</a></li>
+				<li><a href="{servicePath(svc)}/settings" aria-current={section === 'settings' ? 'page' : undefined}>Settings</a></li>
 			</ul>
 		</nav>
 

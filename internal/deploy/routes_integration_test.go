@@ -47,20 +47,20 @@ func itDocker(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// itSubnet returns a /24 in 10.250.0.0/16 that no Docker network uses.
+// itSubnet returns a /24 in 10.250.170-219.0 that overlaps no Docker network. The integration
+// packages run in parallel in one go test, so each picks from its own range (dockerapi 100-139, agentops 140-169, deploy 170-219),
+// and a subnet is compared as a prefix, not as a string (a /25 another test made is
+// not the same text as the /24 around it).
 func itSubnet(t *testing.T) string {
 	t.Helper()
 	used := itDocker(t, "network", "ls", "-q")
-	var inspected string
-	if used != "" {
-		inspected = itDocker(t, append([]string{"network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"}, strings.Fields(used)...)...)
-	}
+	inspected := subnetsOfNetworks(strings.Fields(used))
 	for i := 0; i < 50; i++ {
 		b := make([]byte, 1)
 		_, _ = rand.Read(b)
-		cand := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 250, 100 + b[0]%100, 0}), 24).String()
-		if !strings.Contains(inspected, cand) {
-			return cand
+		cand := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 250, 170 + b[0]%50, 0}), 24)
+		if !overlapsAny(inspected, cand) {
+			return cand.String()
 		}
 	}
 	t.Skip("no free test subnet")
@@ -372,4 +372,30 @@ func TestIntegrationTwentyReloadsUnderLoadCauseNoNon2xx(t *testing.T) {
 	if code != 503 {
 		t.Fatalf("a stopped app answers %d, want the 503 page", code)
 	}
+}
+
+// subnetsOfNetworks inspects each listed network on its own and keeps the subnets of those
+// it could inspect. A network that was removed between the list and the inspect
+// (other tests create and remove networks at the same time) is skipped: its
+// subnet is free again.
+func subnetsOfNetworks(ids []string) string {
+	var out strings.Builder
+	for _, id := range ids {
+		b, err := exec.Command("docker", "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", id).Output()
+		if err == nil {
+			out.Write(b)
+			out.WriteByte(' ')
+		}
+	}
+	return out.String()
+}
+
+// overlapsAny reports whether cand overlaps any prefix in the space-separated list.
+func overlapsAny(list string, cand netip.Prefix) bool {
+	for _, f := range strings.Fields(list) {
+		if p, err := netip.ParsePrefix(f); err == nil && p.Overlaps(cand) {
+			return true
+		}
+	}
+	return false
 }

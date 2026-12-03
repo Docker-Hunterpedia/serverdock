@@ -4,6 +4,7 @@
 import { goto } from '$app/navigation';
 import { ApiError, NETWORK_MESSAGE, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
+import { absolute } from './time';
 
 export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/tree/main/docs';
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
@@ -112,6 +113,18 @@ export function attentionOf(s: Service): Attention[] {
 	if (s.state === 'restarting') out.push({ symbol: '▲', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
 	if (s.route_error) out.push({ symbol: '▲', text: `Route problem: ${s.route_error}` });
+	// The server decides when this shows: until the next successful deploy, or for 24 hours.
+	// It names the limit of the deploy whose container was killed (never the live one's), and
+	// claims nothing about a restart. With no deploy it says nothing about a limit.
+	if (s.oom) {
+		const at = absolute(s.oom.at);
+		let detail = '';
+		if (s.oom.deploy) {
+			const limit = s.oom.memory_mb ? `memory limit ${s.oom.memory_mb} MB` : 'no memory limit';
+			detail = ` (${s.oom.live ? 'the live version' : `deploy #${s.oom.deploy}, not the live version`}, ${limit})`;
+		}
+		out.push({ symbol: '▲', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
+	}
 	switch (s.needs_attention) {
 		case 'delete_interrupted':
 			out.push({ symbol: '▲', text: 'A delete did not finish. Delete the service again to finish it.' });
@@ -533,4 +546,64 @@ export function tailLines(output: string, n: number): string {
 	const lines = output.split('\n');
 	if (lines.length && lines[lines.length - 1] === '') lines.pop();
 	return lines.slice(-n).join('\n');
+}
+
+// ---- M3b: resources, storage, registries, the Docker card (plan 0005 steps 13 and 14) ----
+
+export type Mount = NonNullable<ServiceSchema['volumes']>[number];
+export type SetVolumesInput = Schemas['ServicesSetVolumesInput'];
+export type SetResourcesInput = Schemas['ServicesSetResourcesInput'];
+export type Registry = Schemas['RegistriesListOutput']['registries'][number];
+export type RegistrySetInput = Schemas['RegistriesSetInput'];
+export type DockerInfo = Schemas['SystemDockerOutput'];
+export type DeleteResult = Schemas['ServicesDeleteResultOutput'];
+export type DeleteOutput = Schemas['ServicesDeleteOutput'];
+export type DockerAckOutput = Schemas['SystemDockerAckOutput'];
+
+export const getDocker = (signal?: AbortSignal) => runAction<DockerInfo>('system.docker', {}, signal);
+export const ackDocker = (version: string) => runAction<DockerAckOutput>('system.docker_ack', { version });
+
+export const DOCKER_N13_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
+export const BIND_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/architecture.md';
+export const REGISTRY_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/architecture.md';
+
+/** What changed since the live deploy, in words (services.get's pending_changes). */
+const PENDING_WORDS: Record<string, string> = {
+	environment: 'variables',
+	storage: 'storage',
+	memory: 'memory limit',
+	cpus: 'CPU limit',
+	no_new_privileges: 'no new privileges'
+};
+export function pendingText(list: string[] | undefined): string {
+	const words = (list ?? []).map((p) => PENDING_WORDS[p] ?? p);
+	if (words.length === 0) return '';
+	const joined = words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+	return `Saved, not deployed yet: ${joined}. The next deploy applies ${words.length === 1 ? 'it' : 'them'}.`;
+}
+
+/** A memory limit in a table cell. */
+export const memoryText = (mb: number | undefined) => (mb ? `${mb.toLocaleString('en-US')} MB limit` : 'No limit');
+/** A CPU limit (thousandths of a CPU) as "0.5". */
+export const cpusText = (milli: number | undefined) => (milli ? String(milli / 1000) : '');
+
+/** The OOM line of the Services list and Overview: the fact (last_oom_at), whatever the entry shows. */
+export const oomWhen = (s: { last_oom_at?: string }) => (s.last_oom_at ? absolute(s.last_oom_at) : '');
+
+/** The Docker card's facts and warnings. */
+export const dockerVersionLine = (d: DockerInfo) => `${d.engine ?? 'unknown'}${d.api ? ` (API ${d.api})` : ''}`;
+
+/** A mount as one phrase: "data at /var/lib/postgresql/data, read-write". */
+export function mountText(m: Mount): string {
+	const src = m.kind === 'bind' ? `${m.path ?? '?'} (bind)` : (m.name ?? '?');
+	return `${src} at ${m.target}, ${m.read_only ? 'read-only' : 'read-write'}`;
+}
+export const isWritable = (m: Mount) => !m.read_only;
+
+/** The sentence the Storage page and Deploy now say about stop-first, from the saved mounts. */
+export function stopFirstReason(mounts: Mount[] | undefined): string {
+	const w = (mounts ?? []).find(isWritable);
+	if (!w) return '';
+	const where = w.kind === 'bind' ? w.path : w.name;
+	return `Stop-first is forced: this service has a writable mount (${where} at ${w.target}), and two versions must never write to the same data. Make every mount read-only or remove them to use blue-green again.`;
 }

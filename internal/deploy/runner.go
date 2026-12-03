@@ -11,9 +11,11 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -78,6 +80,52 @@ type RunnerConfig struct {
 	// PruneLogs, if set, deletes the deploy logs of the service beyond its newest
 	// LogKeep deploys; it runs when a deploy finishes (*DeployLogs.Prune).
 	PruneLogs func(ctx context.Context, service int64)
+	// Secrets, if set, gives the Redactor of a deploy (*Secrets.For). The reason
+	// and the stage details a deploy ends with are redacted with it BEFORE they
+	// are cut to 512 or 256 bytes; when it fails they fall back to a fixed text
+	// that names the stage. Nil keeps the M3a behaviour; step 7 sets it.
+	Secrets SecretsFunc
+	// ServiceSecrets is Secrets for the work that has no deploy of its own: the text
+	// of a service delete's Docker errors (*Secrets.ForService). Nil keeps the M3a
+	// behaviour.
+	ServiceSecrets ServiceSecretsFunc
+	// Registries, if set, checks each pull's registry addresses and builds its
+	// credential header (*RegistryResolver). Nil keeps the M3a behaviour.
+	Registries PullAuther
+	// Projects, if set, gives every project its own internal network (plan 0005 step 9): the
+	// check stage ensures it and the container joins it at create with its service name
+	// as the alias. Nil keeps the M3a behaviour (only the app network).
+	Projects *ProjectNets
+	// ProjectLocks is the per-project lock (see locks.go): a deploy holds it shared until
+	// its container is created, a delete and reconciler.remove_network hold it exclusively.
+	// It must be the one the Reconciler is given. Nil means the Runner makes its own.
+	ProjectLocks *ProjectLocks
+	// Binds are the bind rules (*policy.BindRules): the control plane's second check of
+	// the snapshot's bind sources. Nil, or no bind root, means bind mounts are off and
+	// a deploy that records one fails with the reason.
+	Binds BindPolicy
+	// Box opens the env versions at the check stage. Nil means a deploy with
+	// variables fails closed ("the variables cannot be read right now").
+	Box *secretbox.Box
+	// Host gives the Docker host's totals (*Engine). The check stage refuses a memory or
+	// CPU limit above them. Nil means a deploy that carries a limit fails closed (a deploy
+	// with no limit never asks).
+	Host HostFactsSource
+	// OOM answers the health gate's "did an oom event arrive for this container" and is
+	// told when a service is deleted (*OOMTracker; the Reconciler is given the same one).
+	// Nil: a restarted candidate is reported as crashing, never as out of memory.
+	OOM *OOMTracker
+}
+
+// HostFactsSource is the Docker host's facts: *Engine.
+type HostFactsSource interface {
+	Facts(ctx context.Context) (dockerapi.HostFacts, error)
+}
+
+// PullAuther is what the runner asks of the registry settings for each pull:
+// *RegistryResolver. The value it returns is a secret.
+type PullAuther interface {
+	ForPull(ctx context.Context, ref string) (auth string, err error)
 }
 
 // Runner runs the jobs of the scheduler (jobs.RunFunc). Every run, and every
@@ -131,6 +179,16 @@ func (r *Runner) Progress(deploy int64) (agentops.PullProgress, bool) { return r
 func NewRunner(cfg RunnerConfig) *Runner {
 	if cfg.DB == nil || cfg.Jobs == nil || cfg.Inv == nil || cfg.Refresh == nil || cfg.Locks == nil {
 		panic("deploy: NewRunner needs DB, Jobs, Inv, Refresh and Locks")
+	}
+	// A runner that can decrypt variables must redact them and check registries: a
+	// missing hook would fail open (raw error text, no address check), so wiring that
+	// forgets one is a start-up panic, not a quiet leak. A runner with no Box (tests,
+	// M3a behaviour) keeps the nil hooks.
+	if cfg.Box != nil && (cfg.Secrets == nil || cfg.ServiceSecrets == nil || cfg.Registries == nil) {
+		panic("deploy: NewRunner with a Box needs Secrets, ServiceSecrets and Registries")
+	}
+	if cfg.ProjectLocks == nil {
+		cfg.ProjectLocks = &ProjectLocks{}
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
@@ -201,10 +259,7 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	var deleteService int64
 	if j.Kind == jobs.KindServiceDelete {
 		// The target (the Confirm value) is in the job's payload.
-		var p struct {
-			Service int64  `json:"service"`
-			Target  string `json:"target"`
-		}
+		var p deletePayload
 		if err := agent.DecodeArgs(j.Payload, &p); err != nil {
 			return errors.New("the delete job has no target")
 		}

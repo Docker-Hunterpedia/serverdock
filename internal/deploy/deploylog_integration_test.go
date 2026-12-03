@@ -40,7 +40,7 @@ func TestDeployLogCapHoldsForAContainerThatLogs50MiB(t *testing.T) {
 	if err := l.Keep(ctx, d, name); err != nil {
 		t.Fatal(err)
 	}
-	text, truncated, err := l.Read(svc, d)
+	text, truncated, err := l.readUnredacted(svc, d)
 	if err != nil {
 		t.Fatal(err)
 	}

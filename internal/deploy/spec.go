@@ -23,6 +23,25 @@ type CreateInput struct {
 
 	Network string // the app network's name
 	Subnet  string // meta.app_subnet
+
+	// M3b. All of these are optional except Instance, which is required whenever
+	// a volume mount or the project network is used (it names them).
+	Instance string // the install id (32 lowercase hex)
+	// Env is the service's own variables. The four context variables (SD_DEPLOY_ID,
+	// SD_ENV, SD_FQDN, SD_COMMIT) are appended after them; FQDN and Commit are
+	// empty until M4a and M5 give them values.
+	Env          []policy.EnvVar
+	FQDN, Commit string
+	// Mounts are the final mounts: a volume's Source is its Docker name
+	// (policy.VolumeDockerName); a bind's is the resolved real path (the caller
+	// ran policy.BindRules.Resolve; only the shape is checked here).
+	Mounts          []policy.MountExpect
+	MemoryMB        int  // 0 = no limit
+	CPUsMilli       int  // 0 = no limit
+	NoNewPrivileges bool // adds SecurityOpt no-new-privileges:true
+	// ProjectNetwork joins the project network (policy.ProjectNetworkName) with
+	// the service name as its one alias.
+	ProjectNetwork bool
 }
 
 // ContainerName is sd-<project>-<service>-d<deploy id>-a<attempt> (plan 0002).
@@ -72,6 +91,10 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 		}
 		spec.ExposedPorts = map[string]struct{}{strconv.Itoa(in.ContainerPort) + "/tcp": {}}
 	}
+	ex, err := in.applyM3b(&spec)
+	if err != nil {
+		return agentops.CreateArgs{}, err
+	}
 	body, err := spec.Marshal()
 	if err != nil {
 		return agentops.CreateArgs{}, err
@@ -81,6 +104,7 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 		Project: strconv.FormatInt(in.ProjectID, 10), Service: strconv.FormatInt(in.ServiceID, 10),
 		Deploy: strconv.FormatInt(in.DeployID, 10), Attempt: strconv.Itoa(in.Attempt),
 		ContainerPort: in.ContainerPort, Worker: in.ContainerPort == 0,
+		Instance: in.Instance, Exact: ex,
 	}
 	if err := policy.CheckCreateControlPlane(body, exp); err != nil {
 		return agentops.CreateArgs{}, fmt.Errorf("the create request was refused by policy: %w", err)
@@ -89,4 +113,66 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 		Name: ContainerName(in.ProjectName, in.ServiceName, in.DeployID, in.Attempt),
 		Spec: spec, IP: in.IP, ImageID: in.ImageID,
 	}, nil
+}
+
+// applyM3b sets the env, mounts, limits, security option and project endpoint on
+// spec and returns what the check must find (policy.ExactCreate). Errors never
+// echo an env value.
+func (in CreateInput) applyM3b(spec *dockerapi.CreateSpec) (*policy.ExactCreate, error) {
+	ex := &policy.ExactCreate{}
+	if in.Instance != "" && len(in.Instance) != 32 {
+		return nil, errors.New("the install id must be 32 lowercase hex characters")
+	}
+	if err := policy.ValidateEnvSet(in.Env); err != nil {
+		return nil, fmt.Errorf("environment: %w", err)
+	}
+	env := make([]string, 0, len(in.Env)+4)
+	for _, v := range in.Env {
+		env = append(env, v.Name+"="+v.Value)
+	}
+	env = append(env,
+		policy.EnvDeployID+"="+strconv.FormatInt(in.DeployID, 10),
+		policy.EnvEnv+"="+policy.EnvProduction,
+		policy.EnvFQDN+"="+in.FQDN,
+		policy.EnvCommit+"="+in.Commit,
+	)
+	spec.Env, ex.Env = env, env
+
+	for _, m := range in.Mounts {
+		dm := dockerapi.Mount{Type: m.Type, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
+		if m.Type == policy.MountBind {
+			dm.BindOptions = &dockerapi.BindOptions{Propagation: "rprivate"}
+		}
+		spec.HostConfig.Mounts = append(spec.HostConfig.Mounts, dm)
+	}
+	ex.Mounts = in.Mounts
+
+	if in.MemoryMB != 0 {
+		if err := policy.ValidateMemoryMB(in.MemoryMB); err != nil {
+			return nil, err
+		}
+		spec.HostConfig.Memory = int64(in.MemoryMB) << 20
+		spec.HostConfig.MemorySwap = spec.HostConfig.Memory // equal: no swap
+		ex.MemoryMB = in.MemoryMB
+	}
+	if in.CPUsMilli != 0 {
+		if err := policy.ValidateCPUsMilli(in.CPUsMilli); err != nil {
+			return nil, err
+		}
+		spec.HostConfig.NanoCpus = int64(in.CPUsMilli) * 1_000_000
+		ex.CPUsMilli = in.CPUsMilli
+	}
+	if in.NoNewPrivileges {
+		spec.HostConfig.SecurityOpt = []string{"no-new-privileges:true"}
+		ex.NoNewPrivileges = true
+	}
+	if in.ProjectNetwork {
+		if in.Instance == "" {
+			return nil, errors.New("the install id is needed to name the project network")
+		}
+		name := policy.ProjectNetworkName(in.Instance, in.ProjectID)
+		spec.NetworkingConfig.EndpointsConfig[name] = dockerapi.EndpointConfig{Aliases: []string{in.ServiceName}}
+		ex.ProjectNetwork, ex.Alias = name, in.ServiceName
+	}
+	return ex, nil
 }

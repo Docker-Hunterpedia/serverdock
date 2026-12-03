@@ -62,6 +62,36 @@ type fakeDocker struct {
 	pull                         func(w http.ResponseWriter, r *http.Request)
 	events                       func(w http.ResponseWriter, r *http.Request)
 	listExtra                    []map[string]any // raw list entries appended as they are
+
+	// Plan 0005 step 3: volumes and project networks.
+	volumes       map[string]*fakeVolume
+	volInUse      map[string]bool
+	pnets         map[string]*fakeNet // by name
+	pnetRace      *fakeNet            // created by "someone else" while our create is in flight (answers 409)
+	pnetEndpoint  map[string]bool     // network name -> has active endpoints
+	pnetCreates   int
+	deleteQueries []string // raw query of every DELETE
+	pullAuths     []string // X-Registry-Auth values seen on /images/create
+	// errBody makes /containers/create answer 500 with this message.
+	errBody string
+	// createNotFound, if set, runs and /containers/create then answers 404 ("no such image").
+	createNotFound func()
+	// pullErr makes /images/create answer 500 with this message.
+	pullErr string
+}
+
+type fakeVolume struct {
+	Driver  string
+	Labels  map[string]string
+	Options map[string]string
+}
+
+type fakeNet struct {
+	ID, Name, Subnet string
+	Labels           map[string]string
+	Internal         bool
+	Driver           string
+	Options          map[string]string
 }
 
 func containerID(name string) string {
@@ -126,6 +156,11 @@ func (f *fakeDocker) addImage(ref, id string, digests ...string) {
 	f.mu.Unlock()
 }
 
+func (f *fakeDocker) writeVolume(w http.ResponseWriter, name string) {
+	v := f.volumes[name]
+	json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": v.Driver, "Labels": v.Labels, "Options": v.Options})
+}
+
 func (f *fakeDocker) find(idOrName string) *fakeContainer {
 	for _, c := range f.containers {
 		if c.ID == idOrName || c.Name == idOrName {
@@ -151,13 +186,100 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.Method == http.MethodDelete {
+		f.deleteQueries = append(f.deleteQueries, path+"?"+r.URL.RawQuery)
+	}
 	switch {
 	case path == "/info":
 		json.NewEncoder(w).Encode(map[string]string{"DockerRootDir": f.dataRoot})
 	case path == "/images/create":
+		f.pullAuths = append(f.pullAuths, r.Header.Get("X-Registry-Auth"))
+		if f.pullErr != "" {
+			jerr(500, f.pullErr)
+			return
+		}
 		f.mu.Unlock()
 		f.pull(w, r)
 		f.mu.Lock()
+	case path == "/volumes/create":
+		var req struct {
+			Name, Driver string
+			Labels       map[string]string
+		}
+		_ = json.Unmarshal(body, &req)
+		if _, ok := f.volumes[req.Name]; !ok {
+			f.volumes[req.Name] = &fakeVolume{Driver: req.Driver, Labels: req.Labels}
+		}
+		w.WriteHeader(201)
+		f.writeVolume(w, req.Name)
+	case strings.HasPrefix(path, "/volumes/") && r.Method == http.MethodGet:
+		name := strings.TrimPrefix(path, "/volumes/")
+		if _, ok := f.volumes[name]; !ok {
+			jerr(404, "no such volume")
+			return
+		}
+		f.writeVolume(w, name)
+	case strings.HasPrefix(path, "/volumes/") && r.Method == http.MethodDelete:
+		name := strings.TrimPrefix(path, "/volumes/")
+		switch {
+		case f.volumes[name] == nil:
+			jerr(404, "no such volume")
+		case f.volInUse[name]:
+			jerr(409, "remove "+name+": volume is in use")
+		default:
+			delete(f.volumes, name)
+			w.WriteHeader(204)
+		}
+	case strings.HasPrefix(path, "/networks/") && r.Method == http.MethodGet && f.pnets[strings.TrimPrefix(path, "/networks/")] != nil:
+		n := f.pnets[strings.TrimPrefix(path, "/networks/")]
+		json.NewEncoder(w).Encode(map[string]any{
+			"Id": n.ID, "Name": n.Name, "Driver": n.Driver, "Internal": n.Internal, "Labels": n.Labels, "Options": n.Options,
+			"IPAM": map[string]any{"Config": []map[string]string{{"Subnet": n.Subnet}}},
+		})
+	case strings.HasPrefix(path, "/networks/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(path, "/networks/")
+		for name, n := range f.pnets {
+			if n.ID != id {
+				continue
+			}
+			if f.pnetEndpoint[name] {
+				jerr(403, "error while removing network: network "+name+" has active endpoints")
+				return
+			}
+			delete(f.pnets, name)
+			w.WriteHeader(204)
+			return
+		}
+		jerr(404, "no such network")
+	case path == "/networks/create" && !strings.Contains(string(body), `"`+testNet+`"`):
+		var req struct {
+			Name     string
+			Driver   string
+			Internal bool
+			Labels   map[string]string
+			Options  map[string]string
+			IPAM     struct{ Config []struct{ Subnet string } }
+		}
+		_ = json.Unmarshal(body, &req)
+		f.pnetCreates++
+		if f.pnetRace != nil {
+			f.pnets[f.pnetRace.Name] = f.pnetRace
+			f.pnetRace = nil
+			jerr(409, "network with name "+req.Name+" already exists")
+			return
+		}
+		if f.pnets[req.Name] != nil {
+			jerr(409, "network with name "+req.Name+" already exists")
+			return
+		}
+		sub := ""
+		if len(req.IPAM.Config) > 0 {
+			sub = req.IPAM.Config[0].Subnet
+		}
+		f.pnets[req.Name] = &fakeNet{ID: containerID("net-" + req.Name), Name: req.Name, Subnet: sub, Labels: req.Labels,
+			Internal: req.Internal, Driver: req.Driver, Options: req.Options}
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(map[string]string{"Id": f.pnets[req.Name].ID})
 	case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/json"):
 		ref := strings.TrimSuffix(strings.TrimPrefix(path, "/images/"), "/json")
 		if j, ok := f.images[ref]; ok {
@@ -203,6 +325,15 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Query().Get("name")
 		if f.find(name) != nil {
 			jerr(409, "Conflict. The container name is already in use")
+			return
+		}
+		if f.errBody != "" {
+			jerr(500, f.errBody)
+			return
+		}
+		if f.createNotFound != nil {
+			f.createNotFound()
+			jerr(404, "No such image: x")
 			return
 		}
 		f.createBodies = append(f.createBodies, body)
@@ -316,6 +447,9 @@ func newFake() *fakeDocker {
 		netLabels: map[string]string{LabelInstance: testInstance},
 		netUsed:   map[string]string{},
 		dataRoot:  "/var/lib/docker",
+
+		volumes: map[string]*fakeVolume{}, volInUse: map[string]bool{},
+		pnets: map[string]*fakeNet{}, pnetEndpoint: map[string]bool{},
 	}
 	f.pull = func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"status":"Status: Image is up to date for x"}`+"\n")
@@ -410,22 +544,30 @@ func mustAddr(t *testing.T, s string) netip.Addr {
 // in ModeLocal) and returns the hub session in front of it, handshake done.
 func attachAgent(t *testing.T, docker *dockerapi.Client, deps Deps) *hub.Session {
 	t.Helper()
+	return attachAgentAs(t, docker, deps, hub.LocalID, agent.ModeLocal)
+}
+
+// attachAgentAs is attachAgent with the hub's session id and the agent's mode
+// chosen: a remote-mode agent behind the local id, or a local-mode agent behind
+// another id, are the two ways a "remote" setup can be wrong.
+func attachAgentAs(t *testing.T, docker *dockerapi.Client, deps Deps, id string, mode agent.Mode) *hub.Session {
+	t.Helper()
 	ops, err := Handlers(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := hub.New(ctx, "", quiet)
+	h := hub.New(ctx, "", deps.Log)
 	a, b := net.Pipe()
 	var wg sync.WaitGroup
-	wg.Go(func() { _ = h.Attach(ctx, hub.LocalID, a, 0) })
+	wg.Go(func() { _ = h.Attach(ctx, id, a, 0) })
 	wg.Go(func() {
-		_ = agent.Serve(ctx, b, agent.Config{Logs: docker, Version: "t", Mode: agent.ModeLocal, Ops: ops}, 0, quiet)
+		_ = agent.Serve(ctx, b, agent.Config{Logs: docker, Version: "t", Mode: mode, Ops: ops}, 0, deps.Log)
 	})
 	t.Cleanup(func() { cancel(); wg.Wait() })
 	var sess *hub.Session
 	for i := 0; i < 500 && sess == nil; i++ {
-		if s, ok := h.Get(hub.LocalID); ok {
+		if s, ok := h.Get(id); ok {
 			sess = s
 			break
 		}

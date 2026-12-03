@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
@@ -391,5 +392,47 @@ func TestBootRunWaitsForThePanel(t *testing.T) {
 	}
 	if got := strings.Join(s.seq, ","); got != "subnet,check,network_ensure,list" || !r.Ready() {
 		t.Errorf("%s ready=%v", got, r.Ready())
+	}
+}
+
+// A gateway-mode refusal keeps its docs pointer in the reason (which cuts the
+// agent's text to 240 bytes) and does not claim running apps are unaffected.
+func TestBootGatewayModeReasonKeepsTheDocsPointer(t *testing.T) {
+	// The longest message dockerapi builds: a 64-byte network name and a 24-byte mode.
+	msg := "network " + strings.Repeat("n", 64) + ": gateway_mode_ipv4 is \"" + strings.Repeat("m", 24) +
+		"\", not nat; unpublished ports may be reachable from the LAN. Steps: " + dockerapi.GatewayModeDocs
+	if len(msg) > 240 {
+		t.Fatalf("the message is %d bytes; a boot reason keeps 240", len(msg))
+	}
+	b, _, en, _, _, _ := newBooter(t, true)
+	en.err = &agent.OpError{Code: agent.CodeConflict, Msg: msg}
+	_ = b.Run(context.Background())
+	st := b.NetworkStatus()
+	if st.State != NetProblem || !strings.Contains(st.Reason, dockerapi.GatewayModeDocs) {
+		t.Fatalf("%+v", st)
+	}
+	if strings.Contains(st.Reason, "running apps are not affected") {
+		t.Errorf("the reason claims running apps are unaffected: %q", st.Reason)
+	}
+}
+
+// A network-option refusal keeps its docs pointer in the reason (cut to 240
+// bytes) and, like the gateway mode, does not claim running apps are unaffected.
+func TestBootNetworkOptionReasonKeepsTheDocsPointer(t *testing.T) {
+	// The longest message dockerapi builds: a 64-byte network name and a 56-byte option.
+	msg := "network " + strings.Repeat("n", 64) + ": option " + strings.Repeat("o", 56) +
+		" is not one ServerDock sets. Steps: " + dockerapi.OptionsDocs
+	if len(msg) > 240 {
+		t.Fatalf("the message is %d bytes; a boot reason keeps 240", len(msg))
+	}
+	b, _, en, _, _, _ := newBooter(t, true)
+	en.err = &agent.OpError{Code: agent.CodeConflict, Msg: msg}
+	_ = b.Run(context.Background())
+	st := b.NetworkStatus()
+	if st.State != NetProblem || !strings.Contains(st.Reason, dockerapi.OptionsDocs) {
+		t.Fatalf("%+v", st)
+	}
+	if strings.Contains(st.Reason, "running apps are not affected") {
+		t.Errorf("the reason claims running apps are unaffected: %q", st.Reason)
 	}
 }

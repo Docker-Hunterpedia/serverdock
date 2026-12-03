@@ -26,6 +26,7 @@
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import Qr from '../../../../lib/Qr.svelte';
 	import RecoveryCodes from '../../../../lib/RecoveryCodes.svelte';
+	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 
@@ -349,11 +350,7 @@
 	<title>Security · ServerDock</title>
 </svelte:head>
 
-<nav class="subnav" aria-label="Settings">
-	<ul>
-		<li><a href="/settings/security" aria-current="page">Security</a></li>
-	</ul>
-</nav>
+<SettingsNav current="security" />
 
 <PageHeading>Security</PageHeading>
 
@@ -563,24 +560,6 @@
 	h2:focus,
 	h3:focus {
 		outline: none;
-	}
-	.subnav ul {
-		display: flex;
-		list-style: none;
-		gap: 0.5rem;
-		margin: 0 0 1rem;
-		padding: 0;
-	}
-	.subnav a {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--target);
-		padding: 0 0.75rem;
-		color: var(--text);
-		text-decoration: none;
-		border: 1px solid var(--border);
-		border-radius: 0.5rem;
-		font-weight: 700;
 	}
 	.facts div {
 		display: grid;

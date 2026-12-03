@@ -346,7 +346,7 @@ test.describe('New service screen states', () => {
 	test('Advanced open, and an error inside it opens it', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await openNew(page, server);
-		const details = page.locator('details');
+		const details = page.locator('details', { hasText: 'Health timeout' });
 		await expect(details).not.toHaveAttribute('open', '');
 		await page.getByText('Advanced', { exact: true }).click();
 		await expect(details).toHaveAttribute('open', '');
@@ -453,6 +453,26 @@ test.describe('Overview screen states', () => {
 		await expect(list).toContainText('cannot confirm this service');
 		await expect(list).not.toContainText('shop/api');
 		await expectNoAxeViolations(page, 'Overview, needs attention');
+	});
+
+	test('an out-of-memory entry names the service, the time and the limit, and claims no restart', async ({ page, server, admin }) => {
+		await mockServices(page, [
+			serviceFixture({ project: 'shop', name: 'api', state: 'running', active_deploy: 2, last_oom_at: '2026-11-22T14:02:00.000Z', oom: { at: '2026-11-22T14:02:00.000Z', deploy: 2, live: true, memory_mb: 256 } }),
+			serviceFixture({ project: 'shop', name: 'web', state: 'running', active_deploy: 1, last_oom_at: '2026-11-22T14:05:00.000Z', oom: { at: '2026-11-22T14:05:00.000Z', deploy: 3 } }),
+			serviceFixture({ project: 'shop', name: 'db', state: 'running', active_deploy: 1, last_oom_at: '2026-11-20T09:00:00.000Z' }),
+			serviceFixture({ project: 'shop', name: 'cache', state: 'running', active_deploy: 1, last_oom_at: '2026-11-22T14:06:00.000Z', oom: { at: '2026-11-22T14:06:00.000Z' } })
+		]);
+		await mockExposure(page, []);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/`);
+		const list = page.getByTestId('needs-attention');
+		await expect(list).toContainText('A process in shop/api ran out of memory at 2026-11-22 14:02 UTC (the live version, memory limit 256 MB).');
+		await expect(list).toContainText('A process in shop/web ran out of memory at 2026-11-22 14:05 UTC (deploy #3, not the live version, no memory limit).');
+		await expect(list).toContainText('A process in shop/cache ran out of memory at 2026-11-22 14:06 UTC.'); // no deploy: no claim about a limit
+		await expect(list).not.toContainText('shop/db'); // last_oom_at alone does not show: the server decides
+		await expect(page.getByTestId('needs-attention')).toContainText('ran out of memory at 2026-11-22 14:05 UTC (deploy');
+		await expect(list).not.toContainText(/restart/i);
+		await expectNoAxeViolations(page, 'Overview, out of memory');
 	});
 
 	test('the exposure banner lists the containers and links the docs, no axe violations', async ({ page, server, admin }) => {

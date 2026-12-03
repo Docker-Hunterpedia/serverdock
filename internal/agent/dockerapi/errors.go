@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -62,6 +64,13 @@ func isNoSpace(msg string) bool {
 // newAPIError builds an APIError from a status and the (small) response body;
 // op is the request path, cut at the query.
 func newAPIError(op string, status int, body []byte) *APIError {
+	return newAPIErrorScrub(op, status, body, nil)
+}
+
+// newAPIErrorScrub is newAPIError with a scrub that runs on the decoded message
+// before it is cleaned and cut: a secret must be removed while it is still
+// whole, not after a cut or a clean has changed its bytes.
+func newAPIErrorScrub(op string, status int, body []byte, scrub func(string) string) *APIError {
 	op, _, _ = strings.Cut(op, "?")
 	var m struct {
 		Message string `json:"message"`
@@ -71,6 +80,9 @@ func newAPIError(op string, status int, body []byte) *APIError {
 		msg = m.Message
 	} else {
 		msg = string(body)
+	}
+	if scrub != nil {
+		msg = scrub(msg)
 	}
 	return &APIError{Op: op, Status: status, Msg: agent.CleanText(msg, maxErrMsg)}
 }
@@ -92,3 +104,74 @@ func statusErr(op string, st int, body []byte, ok ...int) error {
 type PullError struct{ Msg string }
 
 func (e *PullError) Error() string { return "dockerapi: pull: " + e.Msg }
+
+// scrubError removes the secrets that scrub knows from err's text. Typed errors
+// keep their type (an *APIError or *PullError is copied with a scrubbed Msg);
+// any other error whose text changes becomes a plain error with the scrubbed
+// text (callers that branch on a sentinel must scrub before wrapping it).
+func scrubError(err error, scrub func(string) string) error {
+	if err == nil {
+		return nil
+	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		cp := *ae
+		cp.Msg = scrub(cp.Msg)
+		return &cp
+	}
+	var pe *PullError
+	if errors.As(err, &pe) {
+		return &PullError{Msg: scrub(pe.Msg)}
+	}
+	if msg := err.Error(); scrub(msg) != msg {
+		return errors.New(scrub(msg))
+	}
+	return err
+}
+
+// secretForms expands each secret into the forms it can take in an error text:
+// as is, cleaned the way CleanText would write it (a tab becomes a space), JSON
+// escaped, %q escaped and URL escaped. Values under minScrubLen bytes are
+// dropped: they cannot leave a fragment of that size, and removing "1" or "on"
+// everywhere would only garble the message. The longest forms come first, so a
+// form that contains another is removed whole.
+func secretForms(vals []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(v string) {
+		if len(v) >= minScrubLen && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	for _, v := range vals {
+		if len(v) < minScrubLen {
+			continue
+		}
+		add(v)
+		add(agent.CleanText(v, len(v)))
+		if j, err := json.Marshal(v); err == nil {
+			add(string(j[1 : len(j)-1]))
+		}
+		q := fmt.Sprintf("%q", v)
+		add(q[1 : len(q)-1])
+		add(url.QueryEscape(v))
+		add(url.PathEscape(v))
+	}
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
+
+// scrubberFor returns a function that removes every form of vals from a text.
+func scrubberFor(vals []string) func(string) string {
+	forms := secretForms(vals)
+	if len(forms) == 0 {
+		return func(s string) string { return s }
+	}
+	return func(s string) string {
+		for _, f := range forms {
+			s = strings.ReplaceAll(s, f, "[redacted]")
+		}
+		return s
+	}
+}

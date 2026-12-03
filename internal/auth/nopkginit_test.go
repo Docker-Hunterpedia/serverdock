@@ -11,12 +11,13 @@ import (
 
 // Agent mode links these packages, and S4 has under 1 MB of headroom, so they do
 // no work at load: no init(), and no package-level call except errors.New and the
-// sync.Once helpers (which only wrap a func).
+// sync.Once helpers (which only wrap a func). internal/agent itself (protocol.go,
+// v1.go) still has a regexp and a reflect.TypeOf at load; that is not checked here yet.
 func TestNoPackageLevelWorkInNewPackages(t *testing.T) {
 	allowedCalls := map[string]bool{"errors.New": true, "sync.OnceValue": true, "sync.OnceValues": true, "sync.OnceFunc": true}
 	// M3a step 4a adds the deploy packages: jobs, deploy, agentops (and policy, once
 	// step 5 creates it: a missing directory is skipped, never silently passed).
-	dirs := []string{".", "../secretbox", "../datadir", "../api", "../jobs", "../deploy", "../agentops", "../policy"}
+	dirs := []string{".", "../secretbox", "../datadir", "../api", "../jobs", "../deploy", "../agentops", "../policy", "../agent/dockerapi", "../agent/proxy"}
 	fset := token.NewFileSet()
 	checked := 0
 	for _, dir := range dirs {
@@ -55,6 +56,9 @@ func TestNoPackageLevelWorkInNewPackages(t *testing.T) {
 								if !ok {
 									return true
 								}
+								if _, paren := call.Fun.(*ast.ParenExpr); paren {
+									return true // a conversion such as (*T)(nil)
+								}
 								name := callName(call.Fun)
 								if !allowedCalls[name] && !isConversion(name) {
 									t.Errorf("%s: package-level call %s runs at load", fset.Position(call.Pos()), name)
@@ -67,7 +71,7 @@ func TestNoPackageLevelWorkInNewPackages(t *testing.T) {
 			}
 		}
 	}
-	for _, must := range []string{"../jobs", "../deploy", "../agentops"} {
+	for _, must := range []string{"../jobs", "../deploy", "../agentops", "../policy", "../agent/dockerapi", "../agent/proxy"} {
 		if files, _ := filepath.Glob(filepath.Join(must, "*.go")); len(files) == 0 {
 			t.Errorf("%s has no files: the package moved, update this list", must)
 		}

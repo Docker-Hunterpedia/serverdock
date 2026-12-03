@@ -453,6 +453,13 @@ func FuzzCheckCreate(f *testing.F) {
 		mod(m)
 		f.Add(enc(m))
 	}
+	f.Add(enc(m3bTree(f, true)))
+	f.Add(enc(m3bTree(f, false)))
+	for _, mod := range m3bRefusals {
+		m := m3bTree(f, true)
+		mod(m)
+		f.Add(enc(m))
+	}
 	// The allowed bodies, as canonical JSON, for the property below.
 	canon := func(b []byte) string {
 		var m map[string]any
@@ -489,7 +496,39 @@ func FuzzCheckCreate(f *testing.F) {
 		// decoder can read nothing the tree did not show (no duplicate or
 		// case-variant key was accepted).
 		if !allowed[canon(b)] {
-			t.Fatalf("accepted a body outside the allowed shapes: %q", b)
+			// Only a body with M3b fields may be outside the M3a shapes, and it
+			// must fit the full schema exactly (no key dropped, duplicated or
+			// matched case-insensitively behind the checker's back).
+			if !hasM3bField(b) {
+				t.Fatalf("accepted a body outside the allowed shapes: %q", b)
+			}
+		}
+		if err := acceptedShapeOK(b); err != nil {
+			t.Fatalf("accepted %q: %v", b, err)
 		}
 	})
+}
+
+// hasM3bField reports whether a body carries one of the fields M3b added.
+func hasM3bField(b []byte) bool {
+	var m map[string]any
+	if json.Unmarshal(b, &m) != nil {
+		return false
+	}
+	if _, ok := m["Env"]; ok {
+		return true
+	}
+	if hc, ok := m["HostConfig"].(map[string]any); ok {
+		for _, k := range []string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt"} {
+			if _, ok := hc[k]; ok {
+				return true
+			}
+		}
+	}
+	if nc, ok := m["NetworkingConfig"].(map[string]any); ok {
+		if ec, ok := nc["EndpointsConfig"].(map[string]any); ok && len(ec) > 1 {
+			return true
+		}
+	}
+	return false
 }

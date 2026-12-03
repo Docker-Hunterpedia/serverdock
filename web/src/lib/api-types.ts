@@ -200,7 +200,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it. */
+        /** The log of a deploy: its stages and the tail of its container's output (at most 1 MiB, cleaned). Container output can hold credentials, so an API token needs write scope; MCP never gets it. The app's secret values and the registry password are removed first; the read is audited (the intent is recorded before the log is read, and no log is shown if it cannot be). */
         post: operations["deploys.log"];
         delete?: never;
         options?: never;
@@ -219,6 +219,57 @@ export interface paths {
         put?: never;
         /** List the projects and how many services each has. */
         post: operations["projects.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/registries.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the stored credentials and settings of a registry host. Later pulls from it send no credentials. */
+        post: operations["registries.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/registries.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The registries with stored settings: host, username, whether a password is stored (never the password) and allow_private. */
+        post: operations["registries.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/registries.set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store or replace the credentials and the allow_private setting of one registry host. The host is resolved and its addresses checked first. The password is sealed and never returned. */
+        post: operations["registries.set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -251,8 +302,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a service: cancel its queued work, stop and remove its containers, delete its deploy logs and records (and its project if it was the last service). Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["services.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.delete_result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a service delete did to each named volume (removed, kept and why, or unknown), by the job number services.delete answered with. The service is gone by then, so the answer is kept on the job. */
+        post: operations["services.delete_result"];
         delete?: never;
         options?: never;
         head?: never;
@@ -270,6 +338,57 @@ export interface paths {
         put?: never;
         /** Queue a deploy of a service, optionally of another tag or digest of its current repository. A newer deploy replaces older queued ones. */
         post: operations["services.deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.env_get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's environment variables: names, whether each is a secret, and the values of plain variables. Secret values and their lengths are never returned. */
+        post: operations["services.env_get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.env_reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show one secret variable of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the value is read. */
+        post: operations["services.env_reveal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.env_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace a service's environment variables (the complete list). The change applies at the next deploy. */
+        post: operations["services.env_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -395,6 +514,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.set_resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set a service's memory limit, CPU limit and no-new-privileges switch (the complete set: a limit that is left out is removed). Takes effect at the next deploy. A limit above the host's memory or CPUs is refused. */
+        post: operations["services.set_resources"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.set_source": {
         parameters: {
             query?: never;
@@ -406,6 +542,23 @@ export interface paths {
         put?: never;
         /** Change which image repository or registry a service deploys. Takes effect at the next deploy. */
         post: operations["services.set_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.set_volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["services.set_volumes"];
         delete?: never;
         options?: never;
         head?: never;
@@ -438,8 +591,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Docker engine version and the negotiated API version. */
+        /** Docker engine version, the negotiated API version, and what ServerDock remembers: the acknowledged version, whether it is older than 28 or changed, and the host's memory and CPUs. */
         post: operations["system.docker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/system.docker_ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge the Docker engine's current version, which clears the "engine version changed" entry. The version must be the one system.docker shows now. */
+        post: operations["system.docker_ack"];
         delete?: never;
         options?: never;
         head?: never;
@@ -806,6 +976,24 @@ export interface components {
         DeploysGetOutput: {
             /** @description deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end) */
             cancellable: boolean;
+            /** @description what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none) */
+            config?: {
+                cpus_milli?: number;
+                /** @description the number of the environment variables version this deploy runs with; 0 or absent: none */
+                env_version?: number;
+                memory_mb?: number;
+                mounts?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    read_only?: boolean;
+                    /** @description the volume's short name, or the bind source path as saved */
+                    source: string;
+                    target: string;
+                }[];
+                no_new_privileges?: boolean;
+                /** @description the service's setting was blue_green, but a writable mount made this deploy stop_first */
+                strategy_forced?: boolean;
+            } | null;
             deploy: {
                 /** @description this is the service's live deploy */
                 active: boolean;
@@ -924,12 +1112,72 @@ export interface components {
                 services: number;
             }[];
         };
+        RegistriesDeleteInput: {
+            host: string;
+        };
+        RegistriesDeleteOutput: {
+            host: string;
+        };
+        RegistriesListInput: Record<string, never>;
+        RegistriesListOutput: {
+            registries: {
+                /** @description this registry may resolve to a private or this host's own address */
+                allow_private: boolean;
+                /** @description whether a password is stored (it is never returned) */
+                has_secret: boolean;
+                /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
+                host: string;
+                updated_at: string;
+                username?: string;
+            }[];
+        };
+        RegistriesSetInput: {
+            /** @description let this registry resolve to a private-range or this host's own address; loopback still needs --allow-loopback-registry */
+            allow_private?: boolean;
+            /** @description the registry host as it appears in image references, with its port when it has one (ghcr.io, reg.example.com:5000); docker.io, index.docker.io and registry-1.docker.io are Docker Hub */
+            host: string;
+            /** @description keep the stored password unchanged (the username may be changed); without it, no secret means no credential: the registry is stored anonymous */
+            keep_secret?: boolean;
+            /**
+             * Format: password
+             * @description the password or access token (8 to 2048 bytes); it is sealed with the master key and never returned
+             */
+            secret?: string;
+            /** @description needed with a password */
+            username?: string;
+        };
+        RegistriesSetOutput: {
+            notice?: string;
+            registry: {
+                /** @description this registry may resolve to a private or this host's own address */
+                allow_private: boolean;
+                /** @description whether a password is stored (it is never returned) */
+                has_secret: boolean;
+                /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
+                host: string;
+                updated_at: string;
+                username?: string;
+            };
+        };
         ServicesCreateInput: {
             container_port?: number | null;
             /** @description true queues the service's first deploy right after it is created */
             deploy?: boolean;
             /** @description 10 to 300, default 10 */
             drain_s?: number | null;
+            /** @description the service's environment variables (version 1); the same rules as services.env_set, without keep */
+            env?: {
+                /** @description keep the current secret of this name unchanged (needs secret: true and no value) */
+                keep?: boolean;
+                name: string;
+                /** @description a secret is never returned by env_get; at least 8 bytes */
+                secret: boolean;
+                /**
+                 * Format: password
+                 * @description the value; omit it when keep is true
+                 */
+                value?: string;
+            }[];
             health?: {
                 /** @description http, tcp or running (default: tcp with a container port, running without) */
                 kind?: string;
@@ -969,8 +1217,23 @@ export interface components {
                 active_deploy?: number | null;
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -993,8 +1256,27 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
                 name: string;
                 needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1012,6 +1294,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1019,6 +1313,8 @@ export interface components {
             };
         };
         ServicesDeleteInput: {
+            /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted */
+            delete_volumes?: boolean;
             /** @description <project>/<service> */
             service: string;
         };
@@ -1030,6 +1326,19 @@ export interface components {
             service: string;
             /** @description queued: the delete runs when the service's running work has ended; queued deploys and restarts of it were cancelled */
             status: string;
+        };
+        ServicesDeleteResultInput: {
+            /** @description the job number services.delete answered with */
+            job: number;
+        };
+        ServicesDeleteResultOutput: {
+            finished_at?: string;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description queued, running, succeeded, failed or cancelled */
+            state: string;
+            /** @description one sentence per named volume: removed, kept (in use, not ServerDock's, delete_volumes off), or unknown (timed out) */
+            volumes?: string[];
         };
         ServicesDeployInput: {
             /** @description another tag or digest of the service's current repository (changing the repository needs services.set_source) */
@@ -1047,6 +1356,63 @@ export interface components {
             status: string;
             superseded?: number;
         };
+        ServicesEnvGetInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesEnvGetOutput: {
+            /** @description the current version is the live one */
+            applied: boolean;
+            /** @description the version the live deploy runs (0: none or not available) */
+            live_version: number;
+            /** @description the variables were lost with the master key; save them again before deploying */
+            lost: boolean;
+            service: string;
+            vars: {
+                name: string;
+                secret: boolean;
+                /** @description plain variables only */
+                value?: string | null;
+            }[];
+            /** @description the current version number (0: none) */
+            version: number;
+        };
+        ServicesEnvRevealInput: {
+            name: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesEnvRevealOutput: {
+            name: string;
+            service: string;
+            value: string;
+            version: number;
+        };
+        ServicesEnvSetInput: {
+            /** @description the version number env_get returned (0 when there is none); a different current version is refused with 409 */
+            base_version: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the complete list of variables: what is not listed is removed */
+            vars: {
+                /** @description keep the current secret of this name unchanged (needs secret: true and no value) */
+                keep?: boolean;
+                name: string;
+                /** @description a secret is never returned by env_get; at least 8 bytes */
+                secret: boolean;
+                /**
+                 * Format: password
+                 * @description the value; omit it when keep is true
+                 */
+                value?: string;
+            }[];
+        };
+        ServicesEnvSetOutput: {
+            applied: boolean;
+            notice?: string;
+            service: string;
+            version: number;
+        };
         ServicesGetInput: {
             /** @description <project>/<service> */
             service: string;
@@ -1056,8 +1422,23 @@ export interface components {
             active_deploy?: number | null;
             /** @description the port the app listens on; null for a worker */
             container_port?: number | null;
+            /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+            cpus_milli?: number;
             created_at: string;
+            /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+            detached_volumes?: {
+                /** @description the volume's short name */
+                name: string;
+                /** @description where it appeared inside the container */
+                target: string;
+            }[];
+            /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+            dns_name?: string;
             drain_s: number;
+            /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+            effective_strategy?: string;
+            /** @description the service's environment variables were lost with the master key; save them again before deploying */
+            env_lost?: boolean;
             health: {
                 kind: string;
                 passes: number;
@@ -1080,8 +1461,27 @@ export interface components {
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
                 status: string;
             } | null;
+            /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+            last_oom_at?: string;
+            /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+            memory_mb?: number;
             name: string;
             needs_attention?: string;
+            /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+            no_new_privileges?: boolean;
+            /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+            oom?: {
+                /** @description when the process ran out of memory (UTC) */
+                at: string;
+                /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                deploy?: number;
+                /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                live?: boolean;
+                /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                memory_mb?: number;
+            } | null;
+            /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+            pending_changes?: string[];
             project: string;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
@@ -1099,6 +1499,18 @@ export interface components {
             /** @description blue_green or stop_first */
             strategy: string;
             updated_at: string;
+            /** @description the mounts the next deploy uses (volumes and bind mounts) */
+            volumes?: {
+                /** @description volume or bind */
+                kind: string;
+                /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                name?: string;
+                /** @description bind: the host path as saved */
+                path?: string;
+                read_only?: boolean;
+                /** @description where it appears inside the container */
+                target: string;
+            }[];
             warnings: {
                 code: string;
                 message: string;
@@ -1111,8 +1523,23 @@ export interface components {
                 active_deploy?: number | null;
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1135,8 +1562,27 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
                 name: string;
                 needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1154,6 +1600,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1208,8 +1666,23 @@ export interface components {
                 active_deploy?: number | null;
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1232,8 +1705,27 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
                 name: string;
                 needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1251,6 +1743,18 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1300,8 +1804,23 @@ export interface components {
                 active_deploy?: number | null;
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1324,8 +1843,27 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
                 name: string;
                 needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1343,6 +1881,142 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
+                warnings: {
+                    code: string;
+                    message: string;
+                }[];
+            };
+        };
+        ServicesSetResourcesInput: {
+            /** @description CPU limit in thousandths of a CPU: at least 50, in steps of 50, at most the host's CPUs x 1000 (500 is half a CPU); omit for no limit */
+            cpus_milli?: number | null;
+            /** @description memory limit in MB, at least 32 and at most the host's memory (the container gets no swap beyond it); omit for no limit */
+            memory_mb?: number | null;
+            /** @description REQUIRED, true or false: set no-new-privileges, so a process in the container cannot gain more rights than it started with (setuid programs stop working). A request without it is refused, so the option is never turned off by leaving it out */
+            no_new_privileges?: boolean | null;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesSetResourcesOutput: {
+            /** @description the proxy's routes reflect this change (nothing route-related is waiting) */
+            applied: boolean;
+            deploy?: {
+                /** @description the deploy's number within the service */
+                deploy: number;
+                job: number;
+                /** @description <project>/<service> */
+                service: string;
+                /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
+                status: string;
+                superseded?: number;
+            } | null;
+            notice?: string;
+            service: {
+                /** @description the number of the live deploy, if any */
+                active_deploy?: number | null;
+                /** @description the port the app listens on; null for a worker */
+                container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
+                created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
+                drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
+                health: {
+                    kind: string;
+                    passes: number;
+                    path?: string;
+                    timeout_s: number;
+                };
+                /** @description the image the next deploy uses */
+                image_ref: string;
+                /** @description the newest deploy of any kind and result; null when the service was never deployed */
+                last_deploy?: {
+                    /** @description yes, no or unknown: did the previous version keep serving? */
+                    app_safe?: string;
+                    created_at: string;
+                    finished_at?: string;
+                    image_ref?: string;
+                    /** @description deploy, redeploy or rollback */
+                    kind: string;
+                    number: number;
+                    reason_code?: string;
+                    /** @description queued, running, succeeded, failed, cancelled or superseded */
+                    status: string;
+                } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
+                name: string;
+                needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
+                project: string;
+                /** @description the host port the proxy serves; null when not exposed */
+                public_port?: number | null;
+                /** @description set when the proxy could not open the public port */
+                route_error?: string;
+                /** @description false until the first container list has finished: no app route is served before that */
+                routes_ready: boolean;
+                /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
+                routes_stale: boolean;
+                /** @description <project>/<service>: the name every service action takes */
+                service: string;
+                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
+                state: string;
+                stop_grace_s: number;
+                /** @description blue_green or stop_first */
+                strategy: string;
+                updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1374,8 +2048,23 @@ export interface components {
                 active_deploy?: number | null;
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1398,8 +2087,27 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
                 name: string;
                 needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1417,6 +2125,148 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
+                warnings: {
+                    code: string;
+                    message: string;
+                }[];
+            };
+        };
+        ServicesSetVolumesInput: {
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the complete list (at most 10); an entry that is left out is detached, and its data is kept */
+            volumes: {
+                /** @description volume or bind */
+                kind: string;
+                /** @description volume: 1 to 30 characters, a lowercase letter first, then lowercase letters, digits and - */
+                name?: string;
+                /** @description bind: an absolute host path under a --bind-root */
+                path?: string;
+                read_only?: boolean;
+                /** @description an absolute path inside the container */
+                target: string;
+            }[];
+        };
+        ServicesSetVolumesOutput: {
+            /** @description the proxy's routes reflect this change (nothing route-related is waiting) */
+            applied: boolean;
+            deploy?: {
+                /** @description the deploy's number within the service */
+                deploy: number;
+                job: number;
+                /** @description <project>/<service> */
+                service: string;
+                /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
+                status: string;
+                superseded?: number;
+            } | null;
+            notice?: string;
+            service: {
+                /** @description the number of the live deploy, if any */
+                active_deploy?: number | null;
+                /** @description the port the app listens on; null for a worker */
+                container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
+                created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
+                drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
+                health: {
+                    kind: string;
+                    passes: number;
+                    path?: string;
+                    timeout_s: number;
+                };
+                /** @description the image the next deploy uses */
+                image_ref: string;
+                /** @description the newest deploy of any kind and result; null when the service was never deployed */
+                last_deploy?: {
+                    /** @description yes, no or unknown: did the previous version keep serving? */
+                    app_safe?: string;
+                    created_at: string;
+                    finished_at?: string;
+                    image_ref?: string;
+                    /** @description deploy, redeploy or rollback */
+                    kind: string;
+                    number: number;
+                    reason_code?: string;
+                    /** @description queued, running, succeeded, failed, cancelled or superseded */
+                    status: string;
+                } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
+                name: string;
+                needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
+                project: string;
+                /** @description the host port the proxy serves; null when not exposed */
+                public_port?: number | null;
+                /** @description set when the proxy could not open the public port */
+                route_error?: string;
+                /** @description false until the first container list has finished: no app route is served before that */
+                routes_ready: boolean;
+                /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
+                routes_stale: boolean;
+                /** @description <project>/<service>: the name every service action takes */
+                service: string;
+                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
+                state: string;
+                stop_grace_s: number;
+                /** @description blue_green or stop_first */
+                strategy: string;
+                updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
@@ -1462,8 +2312,23 @@ export interface components {
                 active_deploy?: number | null;
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
                 created_at: string;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
                 drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
                 health: {
                     kind: string;
                     passes: number;
@@ -1486,8 +2351,27 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
                 name: string;
                 needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
                 project: string;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
@@ -1505,18 +2389,53 @@ export interface components {
                 /** @description blue_green or stop_first */
                 strategy: string;
                 updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
                 warnings: {
                     code: string;
                     message: string;
                 }[];
             };
         };
+        SystemDockerAckInput: {
+            /** @description the engine version being acknowledged: the engine field of system.docker */
+            version: string;
+        };
+        SystemDockerAckOutput: {
+            acknowledged: string;
+        };
         SystemDockerInput: Record<string, never>;
         SystemDockerOutput: {
+            /** @description the engine version an admin last acknowledged; recorded silently on the first run */
+            acknowledged?: string;
             api?: string;
             available: boolean;
+            /** @description admin callers only: what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group */
+            bind_warnings?: string[];
+            /** @description whether bind mounts are on: false when ServerDock was started with no --bind-root */
+            binds_enabled?: boolean | null;
+            /** @description the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack */
+            changed?: boolean;
             engine?: string;
             error?: string;
+            /** @description the host's memory as Docker reports it, in MB */
+            mem_total_mb?: number;
+            /** @description the host's CPUs as Docker reports them */
+            ncpu?: number;
+            /** @description the engine is a recognised version older than 28.0.0: other machines on the local network may be able to reach app ports directly (docs/security.md N13) */
+            pre_28?: boolean;
+            /** @description the engine's version string was not recognised, so nothing is claimed about it */
+            version_unrecognised?: boolean;
         };
         SystemExposureInput: Record<string, never>;
         SystemExposureOutput: {
@@ -3122,6 +4041,357 @@ export interface operations {
             };
         };
     };
+    "registries.delete": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "registries.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "registries.set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.create": {
         parameters: {
             query?: never;
@@ -3358,6 +4628,123 @@ export interface operations {
             };
         };
     };
+    "services.delete_result": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesDeleteResultInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesDeleteResultOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.deploy": {
         parameters: {
             query?: never;
@@ -3384,6 +4771,357 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesDeployOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.env_get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesEnvGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesEnvGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.env_reveal": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesEnvRevealInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesEnvRevealOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.env_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesEnvSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesEnvSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -4294,6 +6032,123 @@ export interface operations {
             };
         };
     };
+    "services.set_resources": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesSetResourcesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesSetResourcesOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.set_source": {
         parameters: {
             query?: never;
@@ -4320,6 +6175,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesSetSourceOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.set_volumes": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesSetVolumesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesSetVolumesOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -4554,6 +6526,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["SystemDockerOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "system.docker_ack": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemDockerAckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["SystemDockerAckOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

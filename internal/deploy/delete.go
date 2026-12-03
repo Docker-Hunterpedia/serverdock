@@ -3,7 +3,9 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // This file is services.delete (queuing) and jobs.run_service_delete (running),
@@ -34,6 +37,13 @@ import (
 // mutate of ApplyRoutes under the route lock: the route goes with the rows. Deleting
 // an EXPOSED service changes the set of public ports, so that apply reloads Caddy:
 // one of the documented reload cases, not a zero-drop one.
+
+// deletePayload is the payload of a service delete job (jobs.Store.EnqueueDelete).
+type deletePayload struct {
+	Service       int64  `json:"service"`
+	Target        string `json:"target"`
+	DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+}
 
 // ConfirmAgainMessage is why a delete job fails when its fresh-2FA window passed
 // while it waited (a long stop grace plus queueing behind other work).
@@ -90,9 +100,25 @@ type RunDeleteOut struct {
 	Status  string `json:"status"`
 	// Containers is how many containers were removed.
 	Containers int `json:"containers"`
+	// Volumes says what happened to each named volume of the service: removed, kept
+	// ("kept: in use by another container", "kept: delete_volumes was off") or already
+	// gone. Detached volumes are listed too. Bind mounts are never touched.
+	Volumes []string `json:"volumes,omitempty"`
 }
 
-func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceRefIn) (DeleteOut, error) {
+// ServiceDeleteIn is the input of services.delete.
+type ServiceDeleteIn struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	// DeleteVolumes also removes the service's named volumes (the detached ones too) and
+	// their data. It is asked for each delete and never remembered: a "delete again" after
+	// a refusal asks again. A volume that a container still uses is kept.
+	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted"`
+}
+
+// Validate implements actions.Validator.
+func (in ServiceDeleteIn) Validate() error { _, _, err := splitRef(in.Service); return err }
+
+func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
 	if d.Jobs == nil {
 		return DeleteOut{}, actions.Unavailable("deletes are not available on this server")
 	}
@@ -101,7 +127,7 @@ func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceRefIn) (
 		return DeleteOut{}, err
 	}
 	target := r.project + "/" + r.name
-	out, err := d.Jobs.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS})
+	out, err := d.Jobs.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS, DeleteVolumes: in.DeleteVolumes})
 	switch {
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeleteOut{}, actions.Conflict("%s is already being deleted", target)
@@ -175,14 +201,23 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 	if err != nil {
 		return RunDeleteOut{}, errors.New("the job could not be read")
 	}
-	var p struct {
-		Service int64  `json:"service"`
-		Target  string `json:"target"`
-	}
+	var p deletePayload
 	if err := agent.DecodeArgs(j.Payload, &p); err != nil || p.Service < 1 || p.Target == "" {
 		return RunDeleteOut{}, errors.New("the job has no service")
 	}
 	out := RunDeleteOut{Service: p.Target}
+	defer func() { r.saveDeleteResult(jobID, out.Volumes) }() // also on a failure: what was done to the volumes is told
+	// The project of a service never changes. The delete takes NO project lock while it
+	// works (a slow volume removal must not hold up the project's other services): the
+	// project's exclusive lock is taken only at the end, after the service lock is let
+	// go, to remove the network (lock order: project, then service; the delete holds only
+	// one of them at a time).
+	var project int64
+	if r.cfg.Projects != nil {
+		if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, p.Service).Scan(&project); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, errors.New("the service could not be read")
+		}
+	}
 	unlock, err := r.cfg.Locks.Lock(ctx, p.Service)
 	if err != nil {
 		return out, context.Cause(ctx)
@@ -246,7 +281,7 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 	lcancel()
 	if err != nil {
 		r.cfg.Tracker.State().MarkUnknown(p.Service)
-		return fail("Docker could not list the containers: " + opText(err, "no answer"))
+		return fail("Docker could not list the containers: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "no answer"))
 	}
 	svc := strconv.FormatInt(p.Service, 10)
 	for _, c := range list.Containers {
@@ -257,20 +292,31 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 		err := r.cfg.Ops.ContainerStop(sctx, c.ID, grace)
 		cancel()
 		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-			return fail("a container of the service could not be stopped: " + opText(err, "Docker did not answer"))
+			return fail("a container of the service could not be stopped: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
 		}
 		if !agentops.IsCode(err, agent.CodeNotFound) {
 			rctx, rcancel := step(RemoveBound)
 			err = r.cfg.Ops.ContainerRemove(rctx, c.ID)
 			rcancel()
 			if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-				return fail("a container of the service could not be removed: " + opText(err, "Docker did not answer"))
+				return fail("a container of the service could not be removed: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
 			}
 		}
 		r.cfg.Tracker.Untrack(c.ID)
 		out.Containers++
 	}
 	r.cfg.Tracker.State().ClearUnknown(p.Service)
+
+	// 1b. The named volumes, AFTER the containers (a volume is not in use once its
+	// container is gone) and BEFORE the rows (a failure leaves the rows, so the delete
+	// can be run again). Under the service's lock like every volume operation.
+	if exists {
+		notes, ferr := r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		out.Volumes = notes
+		if ferr != nil {
+			return fail(ferr.Error())
+		}
+	}
 
 	// 2. The deploy logs (container output is not kept: the logs go too).
 	if err := removeLogs(r.cfg.LogRoot, p.Service); err != nil {
@@ -281,8 +327,14 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 	// 3. The rows, as the mutate of ApplyRoutes: the route entry goes with them. Not a
 	// retry of other services' failed ports (a failed port is not this delete's).
 	if exists {
+		seam("delete:before_rows")
 		dctx, dcancel := step(SwitchBound + ApplyBound)
-		err = r.cfg.Routes.DeleteRoutes(dctx, p.Service, func() error { return r.deleteRows(dctx, p.Service) })
+		var projectGone bool
+		err = r.cfg.Routes.DeleteRoutes(dctx, p.Service, func() error {
+			var derr error
+			projectGone, derr = r.deleteRows(dctx, p.Service)
+			return derr
+		})
 		dcancel()
 		var me *MutateError
 		switch {
@@ -294,16 +346,44 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 			// not confirm the final list (Routes is marked stale: services.get says so).
 			r.cfg.Log.Warn("the proxy did not confirm the routes after a service delete", "service", p.Service, "err", err.Error())
 		}
+		// The project's row went with its last service (decided in the same transaction as
+		// the delete). The service is gone, so its lock is let go (idempotent), and the
+		// network is removed after the commit under the project's EXCLUSIVE lock: a deploy
+		// of a sibling that is between its network ensure and its create is waited for, and
+		// a not_found counts as done because the lock is held. A project lock that cannot be
+		// had in time leaves the network to the resync rule.
+		if projectGone && r.cfg.Projects != nil {
+			unlock()
+			seam("delete:before_network_remove")
+			lctx, lcancel := context.WithTimeout(ctx, SwitchBound)
+			unlockP, lerr := r.cfg.ProjectLocks.Lock(lctx, project)
+			lcancel()
+			if lerr != nil {
+				r.cfg.Log.Warn("a project's network was left in place: its lock was busy; the resync removes it", "project", project)
+			} else {
+				r.removeProjectNetwork(ctx, project)
+				unlockP()
+			}
+		}
 	}
 	r.cfg.Tracker.State().ClearDeleteFailed(p.Service)
 	out.Status = "deleted"
+	if len(out.Volumes) > 0 {
+		// The outcome of each volume is in the action's output and here; the audit row
+		// holds only ok or error, so the server log is where an operator reads that a
+		// volume was kept.
+		r.cfg.Log.Info("a service was deleted", "service", p.Target, "volumes", strings.Join(out.Volumes, "; "))
+	}
 	return out, nil
 }
 
 // deleteRows deletes the service (its deploys and stages go with it) and, when it
-// was the last one, its project. One transaction.
-func (r *Runner) deleteRows(ctx context.Context, service int64) error {
-	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+// was the last one, its project. One transaction. It reports whether the project row
+// was deleted, decided inside that transaction: a service created in the same project
+// meanwhile keeps the row, and then the network stays.
+func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone bool, err error) {
+	err = r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		projectGone = false
 		var project int64
 		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&project); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -314,9 +394,37 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
-		return err
+		res, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		projectGone = n == 1
+		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+	r.cfg.OOM.Forget(service) // the service's coalescing timestamp goes with it
+	return projectGone, nil
+}
+
+// removeProjectNetwork removes the network of a project whose row was just deleted,
+// never forced. The caller holds the project's exclusive lock, so a not_found counts
+// as done. A network that cannot be removed (a container of the project still exists
+// in some state, or an endpoint of something else is connected) is left in place and
+// logged: it is not this delete's failure, and the resync rule tries again when its
+// owner is gone.
+func (r *Runner) removeProjectNetwork(ctx context.Context, project int64) {
+	rctx, cancel := context.WithTimeout(ctx, RemoveBound)
+	defer cancel()
+	err := r.cfg.Projects.Remove(rctx, project)
+	switch {
+	case err == nil, agentops.IsCode(err, agent.CodeNotFound):
+		r.cfg.Log.Info("a project's network was removed with its last service", "project", project)
+	default:
+		r.cfg.Log.Warn("a project's network was left in place after its last service was deleted", "project", project, "err", agent.CleanText(err.Error(), 200))
+	}
 }
 
 // setAttention records needs_attention on a service, best effort.
@@ -342,4 +450,150 @@ func (r *Runner) flagConfirmAgain(service int64) {
 	}); err != nil {
 		r.cfg.Log.Error("a service's attention flag could not be written", "service", service, "err", err.Error())
 	}
+}
+
+// VolumeRemoveBound bounds one volume_remove from the control plane: the agent's op
+// budget (an inspect and a remove of up to five minutes) plus a minute.
+const VolumeRemoveBound = 6 * time.Minute
+
+// deleteVolumes removes (or reports) the service's named volumes, detached ones
+// included, and returns one sentence per volume. Without remove it only lists
+// them. A volume that a container still uses is kept: that does not fail the
+// delete. A timeout means the outcome is UNKNOWN (the volume may be gone): the
+// removal is asked again once; "not found" then means it was removed, a conflict
+// that it is in use, and another timeout fails the delete rather than guess (the
+// service's rows are still there, so it can be run again). Bind host directories
+// are never touched: they have no row here.
+func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) ([]string, error) {
+	qctx, cancel := context.WithTimeout(ctx, recordBound)
+	rows, err := r.cfg.DB.R.QueryContext(qctx, `SELECT name FROM service_volumes WHERE service_id = ? AND kind = 'volume' ORDER BY name`, service)
+	if err != nil {
+		cancel()
+		return nil, errors.New("the service's volumes could not be read")
+	}
+	var shorts []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			cancel()
+			return nil, errors.New("the service's volumes could not be read")
+		}
+		shorts = append(shorts, n)
+	}
+	err = rows.Err()
+	rows.Close()
+	cancel()
+	if err != nil {
+		return nil, errors.New("the service's volumes could not be read")
+	}
+	var notes []string
+	for _, short := range shorts {
+		name := policy.VolumeDockerName(r.cfg.Instance, service, short)
+		if !remove {
+			notes = append(notes, "volume "+name+" kept: delete_volumes off")
+			continue
+		}
+		note, err := r.removeVolume(ctx, service, name)
+		if err != nil {
+			notes = append(notes, "volume "+name+" unknown: Docker did not confirm it; delete again")
+			return notes, err
+		}
+		notes = append(notes, note)
+	}
+	return notes, nil
+}
+
+func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (string, error) {
+	var last error
+	for try := 0; try < 2; try++ {
+		vctx, cancel := context.WithTimeout(ctx, VolumeRemoveBound)
+		err := r.cfg.Ops.VolumeRemove(vctx, name, service)
+		cancel()
+		switch {
+		case err == nil:
+			return "volume " + name + " removed", nil
+		case agentops.IsCode(err, agent.CodeNotFound):
+			if try == 0 {
+				return "volume " + name + " was already gone", nil
+			}
+			return "volume " + name + " removed", nil // the first answer was a timeout: it is gone now
+		case agentops.IsCode(err, agent.CodeConflict):
+			return "volume " + name + " kept: in use by another container", nil
+		case agentops.IsCode(err, agent.CodeRefusedUnowned):
+			return "volume " + name + " kept: not ServerDock's (no ServerDock labels, another driver, options or owner)", nil
+		case isDockerTrouble(err):
+			last = err // the outcome is unknown until it is asked again; the service's state is not touched
+			continue
+		}
+		return "", fmt.Errorf("volume %s could not be removed: %s", name, serviceOpText(ctx, r.cfg.ServiceSecrets, service, err, "Docker did not answer"))
+	}
+	return "", fmt.Errorf("the state of volume %s is unknown: Docker did not answer in time (%s); delete again to retry", name, serviceOpText(ctx, r.cfg.ServiceSecrets, service, last, "no answer"))
+}
+
+// saveDeleteResult writes the per-volume sentences into jobs.result (a JSON array, at most
+// 4 KiB: sentences are dropped from the end, and a last one says so). Best effort: a failed
+// write is logged and never fails the delete.
+func (r *Runner) saveDeleteResult(job int64, notes []string) {
+	if len(notes) == 0 || r.cfg.Jobs == nil {
+		return
+	}
+	out := append([]string(nil), notes...)
+	enc := func() string { b, _ := json.Marshal(out); return string(b) }
+	for len(enc()) > jobs.MaxResultBytes && len(out) > 1 {
+		out = out[:len(out)-1]
+		out[len(out)-1] = "more volumes: see the server log"
+	}
+	text := enc()
+	if len(text) > jobs.MaxResultBytes {
+		text = `["see the server log"]`
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), recordBound)
+	defer cancel()
+	if err := r.cfg.Jobs.SetResult(ctx, job, text); err != nil {
+		r.cfg.Log.Warn("a delete's volume result could not be saved", "job", job, "err", err.Error())
+	}
+}
+
+// DeleteResultIn is the input of services.delete_result.
+type DeleteResultIn struct {
+	Job int64 `json:"job" doc:"the job number services.delete answered with"`
+}
+
+// Validate implements actions.Validator.
+func (in DeleteResultIn) Validate() error {
+	if in.Job < 1 {
+		return errors.New("job must be a job number")
+	}
+	return nil
+}
+
+// DeleteResultOut is what a service delete did, read after the service is gone.
+type DeleteResultOut struct {
+	Service  string   `json:"service" doc:"<project>/<service>"`
+	State    string   `json:"state" doc:"queued, running, succeeded, failed or cancelled"`
+	Finished string   `json:"finished_at,omitempty"`
+	Volumes  []string `json:"volumes,omitempty" doc:"one sentence per named volume: removed, kept (in use, not ServerDock's, delete_volumes off), or unknown (timed out)"`
+}
+
+func (d *svcDeps) deleteResult(ctx context.Context, in DeleteResultIn) (DeleteResultOut, error) {
+	var out DeleteResultOut
+	var payload string
+	var fin, res sql.NullString
+	err := d.DB.R.QueryRowContext(ctx, `SELECT state, finished_at, result, payload_json FROM jobs WHERE id = ? AND kind = 'service_delete'`, in.Job).Scan(&out.State, &fin, &res, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, actions.NotFound("no such delete")
+	}
+	if err != nil {
+		return out, err
+	}
+	var p deletePayload
+	if err := json.Unmarshal([]byte(payload), &p); err != nil {
+		return out, errors.New("the delete's record cannot be read")
+	}
+	out.Service, out.Finished = p.Target, fin.String
+	if res.Valid {
+		_ = json.Unmarshal([]byte(res.String), &out.Volumes)
+	}
+	return out, nil
 }

@@ -142,7 +142,7 @@ func (r *Runner) runRestart(ctx context.Context, _ actions.Call, jobID int64) (R
 	// when it is ours and carries this service and its live deploy.
 	ids, lerr := rn.oldContainers(ctx, active)
 	if lerr != nil {
-		return out, errors.New("Docker could not look for the container: " + opText(lerr, "no answer"))
+		return out, errors.New("Docker could not look for the container: " + rn.opText(lerr, "no answer"))
 	}
 	o := &oldVersion{ip: ip.String, port: snap.ContainerPort, health: snap.Health}
 	for _, id := range ids {
@@ -152,7 +152,7 @@ func (r *Runner) runRestart(ctx context.Context, _ actions.Call, jobID int64) (R
 			if agentops.IsCode(err, agent.CodeNotFound) {
 				continue
 			}
-			return out, errors.New("Docker could not inspect the container: " + opText(err, "no answer"))
+			return out, errors.New("Docker could not inspect the container: " + rn.opText(err, "no answer"))
 		}
 		if rn.oldOurs(st, id) {
 			o.ids = append(o.ids, id)
@@ -180,7 +180,7 @@ func (r *Runner) runRestart(ctx context.Context, _ actions.Call, jobID int64) (R
 			if ctx.Err() != nil {
 				return out, context.Cause(ctx)
 			}
-			return out, errors.New("the container could not be restarted: " + opText(err, "Docker did not answer"))
+			return out, errors.New("the container could not be restarted: " + rn.opText(err, "Docker did not answer"))
 		}
 	}
 	reason, unverified := rn.gateOld(ctx)

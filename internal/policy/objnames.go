@@ -1,0 +1,63 @@
+package policy
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// MaxObjectID is the largest id the id labels hold (^[1-9][0-9]{0,17}$).
+const MaxObjectID = 999999999999999999
+
+// ValidObjectID reports whether n can be a project or service id label.
+func ValidObjectID(n int64) bool { return n >= 1 && n <= MaxObjectID }
+
+// AppNetworkName is the app network's name for an install id (32 lowercase hex
+// characters, of which the first 8 are used): serverdock-<id8>.
+func AppNetworkName(instance string) string { return "serverdock-" + instance[:8] }
+
+// ProjectNetworkName is the name of a project's network: serverdock-<install
+// id[:8]>-p<project id>.
+func ProjectNetworkName(instance string, project int64) string {
+	return AppNetworkName(instance) + "-p" + strconv.FormatInt(project, 10)
+}
+
+// ParseProjectNetworkName returns N for a name that is exactly
+// ProjectNetworkName(instance, N) with N a canonical positive id.
+func ParseProjectNetworkName(instance, name string) (int64, bool) {
+	rest, ok := strings.CutPrefix(name, AppNetworkName(instance)+"-p")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || !ValidObjectID(n) || strconv.FormatInt(n, 10) != rest {
+		return 0, false
+	}
+	return n, true
+}
+
+// VolumePrefix is what every Docker volume name of a service starts with:
+// sd-<install id[:8]>-s<service id>-.
+func VolumePrefix(instance string, service int64) string {
+	return "sd-" + instance[:8] + "-s" + strconv.FormatInt(service, 10) + "-"
+}
+
+// VolumeDockerName is the Docker name of a service's named volume: VolumePrefix
+// followed by the short name.
+func VolumeDockerName(instance string, service int64, short string) string {
+	return VolumePrefix(instance, service) + short
+}
+
+// CheckVolumeDockerName requires name to be exactly VolumeDockerName(instance,
+// service, x) for a short name x that passes ValidateVolumeName: a volume name
+// can only name a volume of the service it is given with.
+func CheckVolumeDockerName(instance string, service int64, name string) error {
+	if !ValidObjectID(service) {
+		return errors.New("the service must be a positive id")
+	}
+	short, ok := strings.CutPrefix(name, VolumePrefix(instance, service))
+	if !ok || ValidateVolumeName(short) != nil {
+		return errors.New("the volume name must be sd-<install>-s<service>-<name> for this service")
+	}
+	return nil
+}

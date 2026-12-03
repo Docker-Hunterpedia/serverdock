@@ -35,11 +35,17 @@ import (
 type countingCaller struct {
 	c   agentops.Caller
 	ops sync.Map // name -> *atomic.Int64
+	// onOp, if set, runs before each op is forwarded (a test uses it to change Docker
+	// between two ops of one deploy).
+	onOp func(op string)
 }
 
 func (c *countingCaller) Call(ctx context.Context, op string, args any, onLine func(agent.Line)) (json.RawMessage, error) {
 	v, _ := c.ops.LoadOrStore(op, new(atomic.Int64))
 	v.(*atomic.Int64).Add(1)
+	if c.onOp != nil {
+		c.onOp(op)
+	}
 	return c.c.Call(ctx, op, args, onLine)
 }
 
@@ -101,6 +107,14 @@ func (x *itRunner) deploy(t *testing.T, s Snapshot) (int64, error) {
 		t.Fatalf("pick: %v %v", ok, err)
 	}
 	_, runErr := x.r.runDeploy(x.g.ctx, actions.Call{}, j.ID)
+	// End the job as the scheduler would, so the next deploy of the service can be picked.
+	state, text := jobs.StateSucceeded, ""
+	if runErr != nil {
+		state, text = jobs.StateFailed, runErr.Error()
+	}
+	if err := x.js.Finish(context.Background(), j.ID, state, text); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
 	return out.DeployID, runErr
 }
 

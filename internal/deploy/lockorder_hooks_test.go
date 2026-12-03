@@ -19,6 +19,7 @@ func newChecker() *lockChecker {
 // The checker itself: the right order is silent, every reversal is recorded.
 func TestLockOrderCheckerCatchesReversals(t *testing.T) {
 	ok := newChecker()
+	ok.taken(lockProject, inst, 1)
 	ok.taken(lockService, inst, 1)
 	ok.taken(lockAlloc, inst, 0)
 	ok.taken(lockRoute, inst, 0)
@@ -27,6 +28,7 @@ func TestLockOrderCheckerCatchesReversals(t *testing.T) {
 	ok.taken(lockRoute, inst, 0) // after releasing the allocation lock, the route lock alone is fine
 	ok.released(lockRoute, inst, 0)
 	ok.released(lockService, inst, 1)
+	ok.released(lockProject, inst, 1)
 	if len(ok.violations) != 0 {
 		t.Fatalf("the right order was reported: %v", ok.violations)
 	}
@@ -36,6 +38,10 @@ func TestLockOrderCheckerCatchesReversals(t *testing.T) {
 		"allocation after route":   func(c *lockChecker) { c.taken(lockRoute, inst, 0); c.taken(lockAlloc, inst, 0) },
 		"two services":             func(c *lockChecker) { c.taken(lockService, inst, 1); c.taken(lockService, inst, 2) },
 		"route twice":              func(c *lockChecker) { c.taken(lockRoute, inst, 0); c.taken(lockRoute, inst, 0) },
+		"project after service":    func(c *lockChecker) { c.taken(lockService, inst, 1); c.taken(lockProject, inst, 1) },
+		"project after allocation": func(c *lockChecker) { c.taken(lockAlloc, inst, 0); c.taken(lockProject, inst, 1) },
+		"project after route":      func(c *lockChecker) { c.taken(lockRoute, inst, 0); c.taken(lockProject, inst, 1) },
+		"two projects":             func(c *lockChecker) { c.taken(lockProject, inst, 1); c.taken(lockProject, inst, 2) },
 	} {
 		c := newChecker()
 		steps(c)

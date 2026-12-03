@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -82,6 +83,11 @@ type DeployLogs struct {
 	Src  LogSource
 	Log  *slog.Logger
 	Now  func() time.Time
+	// Secrets, if set, gives the Redactor of a deploy (plan 0005 step 5): what Keep
+	// writes and what ReadRedacted returns have those secrets removed, and a
+	// failure to gather them fails closed (no log is kept, no log is shown). Nil
+	// keeps the M3a behaviour; step 7 sets it when env versions can exist.
+	Secrets SecretsFunc
 
 	semOnce sync.Once
 	sem     chan struct{}
@@ -264,6 +270,12 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	if !recent {
 		return ErrOlderDeploy
 	}
+	var rd *redact.Redactor
+	if l.Secrets != nil {
+		if rd, err = l.Secrets(ctx, deploy); err != nil {
+			return ErrSecretsUnavailable // fail closed: no file is written
+		}
+	}
 	final, err := logFile(l.Root, h.service, deploy)
 	if err != nil {
 		return err
@@ -332,28 +344,38 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		gz.Reset(tmp)
 		cw := &countWriter{w: gz}
 		last := round == maxTailRounds || tail == 1
-		l.writeHead(ctx, cw, h, stages, container, note)
+		l.writeHead(ctx, cw, rd, h, stages, container, note)
 		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
 			return errors.New("the deploy's header is too large")
 		}
 		lc := &lineCounter{w: cw}
-		lc.Write((*buf)[:first])
-		n, err := io.CopyBuffer(lc, io.LimitReader(src, room-int64(first)), *buf)
+		rw := rd.Writer(lc) // secrets are removed before a byte reaches the file, across chunk boundaries
+		rw.Write((*buf)[:first])
+		n, err := io.CopyBuffer(rw, io.LimitReader(src, room-int64(first)), *buf)
 		n += int64(first)
+		cut := false
+		if err == nil && n >= room {
+			var one [1]byte
+			m, _ := io.ReadAtLeast(src, one[:], 1)
+			cut = m > 0
+		}
+		if err == nil {
+			// The source was cut at the cap: what the writer holds back may be the start
+			// of a secret whose end was cut off, so it is dropped, not flushed.
+			if cut {
+				err = rw.CloseTruncated()
+			} else {
+				err = rw.Close()
+			}
+		}
 		if err != nil {
 			var we *writeError
 			if errors.As(err, &we) {
 				return fmt.Errorf("the log file could not be written: %s", cleanErr(we.err))
 			}
 			return fmt.Errorf("the container's log could not be read: %s", cleanErr(err))
-		}
-		cut := false
-		if n >= room {
-			var one [1]byte
-			m, _ := io.ReadAtLeast(src, one[:], 1)
-			cut = m > 0
 		}
 		if cut && !last {
 			// Ask again for as many lines as fitted, at most half of this round's.
@@ -484,8 +506,10 @@ func (l *DeployLogs) stageLines(ctx context.Context, deploy int64) ([]string, er
 	return out, rows.Err()
 }
 
-func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, h deployHead, stages []string, container, note string) {
-	c := func(s string) string { return agent.CleanText(s, 300) }
+func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redactor, h deployHead, stages []string, container, note string) {
+	// Clean first, then redact, then cut: a secret with a control character inside
+	// would otherwise be rebuilt by the clean, and a cut first could split one.
+	c := func(s string) string { return cleanRedactCut(rd, s, 300) }
 	image := ""
 	if snap, err := ParseSnapshot(h.snapshot); err == nil {
 		image = snap.ImageRef
@@ -503,14 +527,72 @@ func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, h deployHead, sta
 		fmt.Fprintf(w, "this attempt: %s\n", c(note))
 	}
 	for _, s := range stages {
-		fmt.Fprintln(w, s)
+		fmt.Fprintln(w, cleanRedactCut(rd, s, 1<<10))
 	}
 }
 
-// Read returns the log of a deploy as text: the decompressed file read through a
-// 1 MiB limit (a hostile file cannot expand in memory), cleaned of control and
-// bidirectional characters. truncated is true when the file held more.
-func (l *DeployLogs) Read(service, deploy int64) (text string, truncated bool, err error) {
+// cleanWide is the least cap of the first clean in cleanRedactCut: well above any
+// text a reason, a detail or a header line is cut to.
+const cleanWide = 1 << 20
+
+// wideCap is the cap of the first clean of a text of len(s) bytes: at least
+// cleanWide, and never less than three times the text, because each invalid byte
+// becomes a 3-byte U+FFFD and a clean that reached its cap would cut the tail before
+// the redaction saw it (the same reason read() uses 3*len). A text longer than 1 MiB
+// is therefore never cut by the first clean.
+func wideCap(n int) int { return max(cleanWide, 3*n) }
+
+// cleanRedactCut makes text safe to store: it is cleaned (with a wide cap), then the
+// secrets are removed, then it is cut to max. The order is the point: redacting
+// first lets the clean rebuild a secret that had a control or bidirectional
+// character inside it, and cutting first can split a secret.
+func cleanRedactCut(rd *redact.Redactor, s string, max int) string {
+	return agent.CleanText(rd.String(agent.CleanText(s, wideCap(len(s)))), max)
+}
+
+// readUnredacted returns the log of a deploy as text: the decompressed file read
+// through a 1 MiB limit (a hostile file cannot expand in memory), cleaned of control
+// and bidirectional characters. truncated is true when the file held more. It is NOT
+// exported: nothing outside this file may show a log without the redaction
+// (ReadRedacted); only the tests that look at the file's own format call it.
+func (l *DeployLogs) readUnredacted(service, deploy int64) (text string, truncated bool, err error) {
+	return l.read(service, deploy, nil)
+}
+
+// ReadRedacted returns the log of a deploy with the deploy's secrets removed from the
+// text BEFORE it is cut to LogMaxBytes (a secret split by the cut would otherwise
+// leak its start), cleaned of control and bidirectional characters. truncated is true
+// when the file held more. If the secrets cannot be gathered (or no hook is set) it
+// returns ErrSecretsUnavailable and reads nothing ("the log cannot be shown safely
+// right now"): it never falls back to the raw text.
+func (l *DeployLogs) ReadRedacted(ctx context.Context, service, deploy int64) (string, bool, error) {
+	if l == nil || l.Root == "" {
+		return "", false, ErrNoLog // logs are not kept on this server: nothing to hide
+	}
+	// A deploy with no log file has nothing to hide: say so before the secrets are
+	// gathered (a deploy that never ran a container, or one whose record cannot be
+	// read, must still be told "no log", not "cannot be shown safely"). The file is
+	// looked at again by read().
+	if p, err := logFile(l.Root, service, deploy); err == nil {
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			return "", false, ErrNoLog
+		}
+	}
+	if l.Secrets == nil {
+		return "", false, ErrSecretsUnavailable
+	}
+	// The secrets are gathered INSIDE the read's slot: a read that would be refused as
+	// busy must not have decrypted anything first.
+	return l.read(service, deploy, func() (*redact.Redactor, error) {
+		rd, err := l.Secrets(ctx, deploy)
+		if err != nil {
+			return nil, ErrSecretsUnavailable
+		}
+		return rd, nil
+	})
+}
+
+func (l *DeployLogs) read(service, deploy int64, getRD func() (*redact.Redactor, error)) (text string, truncated bool, err error) {
 	if l == nil || l.Root == "" {
 		return "", false, ErrNoLog
 	}
@@ -522,6 +604,12 @@ func (l *DeployLogs) Read(service, deploy int64) (text string, truncated bool, e
 		return "", false, ErrLogBusy
 	}
 	defer l.release()
+	var rd *redact.Redactor
+	if getRD != nil {
+		if rd, err = getRD(); err != nil {
+			return "", false, err
+		}
+	}
 	if !plainDirs(l.Root, filepath.Dir(p)) {
 		return "", false, ErrNoLog
 	}
@@ -549,13 +637,32 @@ func (l *DeployLogs) Read(service, deploy int64) (text string, truncated bool, e
 	if err != nil {
 		return "", false, errors.New("the log file is damaged")
 	}
+	// With secrets to hide, read past the cap by the longest form, so a secret that
+	// straddles the cap is whole when it is redacted (the cut comes after).
+	room := int64(LogMaxBytes + 1)
+	if rd != nil {
+		room += int64(rd.MaxLen())
+	}
 	var buf bytes.Buffer
-	buf.Grow(int(min(max(hint, 512), LogMaxBytes+1)))
-	_, err = buf.ReadFrom(io.LimitReader(zr, LogMaxBytes+1))
+	buf.Grow(int(min(max(hint, 512), room)))
+	_, err = buf.ReadFrom(io.LimitReader(zr, room))
 	if err != nil && buf.Len() == 0 {
 		return "", false, errors.New("the log file is damaged")
 	}
 	b := buf.Bytes()
+	if rd != nil {
+		// Clean (wide cap), redact, then cut: the clean must not rebuild a secret and
+		// the cut must never fall inside one. The read hit its limit: more may exist.
+		hit := int64(len(b)) >= room
+		// 3*len: each lone invalid byte becomes a 3-byte U+FFFD, so the clean can never reach its cap
+		// and cut the tail before the redaction sees it.
+		red := rd.String(agent.CleanLogBytes(b, 3*len(b)))
+		truncated = hit || len(red) > LogMaxBytes
+		if len(red) <= LogMaxBytes {
+			return red, truncated, nil // already clean: a second pass would only copy it
+		}
+		return agent.CleanLogText(red, LogMaxBytes), truncated, nil
+	}
 	if len(b) > LogMaxBytes {
 		b, truncated = b[:LogMaxBytes], true
 	}

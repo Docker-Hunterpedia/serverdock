@@ -760,7 +760,7 @@ func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 	}
 	found := map[string]bool{}
 	for _, a := range g.reg.List() {
-		if a.Name != ActionRemoveContainer && a.Name != ActionFinishDeploy {
+		if a.Name != ActionRemoveContainer && a.Name != ActionFinishDeploy && a.Name != ActionRemoveNetwork {
 			continue
 		}
 		found[a.Name] = true
@@ -768,7 +768,7 @@ func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 			t.Errorf("%s: console-only=%v system=%q job-only=%v", a.Name, a.ConsoleOnly, a.System, a.JobOnly)
 		}
 	}
-	if len(found) != 2 {
+	if len(found) != 3 {
 		t.Fatalf("registered: %v", found)
 	}
 	raw, _ := json.Marshal(RemoveContainerIn{Container: strings.Repeat("a", 64), Service: 1, Deploy: 1, Grace: 1})
@@ -1327,6 +1327,16 @@ func TestAResyncRequestMadeWhileTheStreamIsDownIsKept(t *testing.T) {
 	g.start(false)
 	_, job := g.deploy(g.svc)
 	g.wait(job)
+	// onDone runs just after the job's state is final, so the request can land a moment after
+	// wait returns: wait for it. While the stream is down nothing can take it, so seeing it
+	// here (and still there a moment later) is what "kept" means.
+	g.until("the request is recorded while the stream is down", func() bool {
+		g.rec.svcMu.Lock()
+		defer g.rec.svcMu.Unlock()
+		_, ok := g.rec.svcWant[g.svc]
+		return ok
+	})
+	time.Sleep(50 * time.Millisecond)
 	g.rec.svcMu.Lock()
 	_, kept := g.rec.svcWant[g.svc]
 	g.rec.svcMu.Unlock()

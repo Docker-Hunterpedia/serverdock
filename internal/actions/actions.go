@@ -85,6 +85,12 @@ type Def[In Validator, Out any] struct {
 	// Sensitive actions are audited intent-first and need fresh 2FA from users;
 	// tokens, MCP and webhooks are denied. Secret reveals are Sensitive reads.
 	Sensitive bool
+	// AuditRead makes a read leave an audit trail without the Sensitive rules:
+	// an intent row is written before the read runs and an outcome row after.
+	// If the intent row cannot be written, the read does not run and returns no
+	// data (audit.ErrAuditUnavailable). There is no 2FA prompt and tokens keep
+	// their scope; use Sensitive for that. Register panics unless Risk is Read.
+	AuditRead bool
 	// SessionOnly actions refuse every actor except a user session (token, auth
 	// and user management).
 	SessionOnly bool
@@ -184,6 +190,7 @@ type action struct {
 	risk          Risk
 	scope         Scope
 	sensitive     bool
+	auditRead     bool
 	sessionOnly   bool
 	consoleOnly   bool
 	jobOnly       bool
@@ -246,6 +253,8 @@ func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
 		mustf("Summary is required")
 	case d.Execute == nil:
 		mustf("Execute is required")
+	case d.AuditRead && d.Risk != RiskRead:
+		mustf("AuditRead is for read actions (a mutate or destructive action is always audited)")
 	case d.RemovesAccess && d.Risk == RiskRead:
 		mustf("RemovesAccess is for mutate or destructive actions")
 	case d.ConsoleOnly && d.System == "":
@@ -287,7 +296,7 @@ func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
 		mustf("%v", err)
 	}
 
-	a := &action{name: d.Name, summary: d.Summary, risk: d.Risk, scope: d.Scope, sensitive: d.Sensitive,
+	a := &action{name: d.Name, summary: d.Summary, risk: d.Risk, scope: d.Scope, sensitive: d.Sensitive, auditRead: d.AuditRead,
 		sessionOnly: d.SessionOnly, consoleOnly: d.ConsoleOnly, jobOnly: d.JobOnly, removesAccess: d.RemovesAccess, system: d.System, webhookOK: d.WebhookAllowed, inType: inType, outType: reflect.TypeFor[Out]()}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		var in In
@@ -444,6 +453,7 @@ type Info struct {
 	Risk          Risk
 	Scope         Scope
 	Sensitive     bool
+	AuditRead     bool
 	SessionOnly   bool
 	ConsoleOnly   bool
 	JobOnly       bool
@@ -460,7 +470,7 @@ func (r *Registry) List() []Info {
 	defer r.mu.RUnlock()
 	out := make([]Info, 0, len(r.actions))
 	for _, a := range r.actions {
-		out = append(out, Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive,
+		out = append(out, Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
 			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, InputType: a.inType, OutputType: a.outType})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -473,7 +483,7 @@ func (r *Registry) Lookup(name string) (Info, bool) {
 	if err != nil {
 		return Info{}, false
 	}
-	return Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive,
+	return Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
 		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, InputType: a.inType, OutputType: a.outType}, true
 }
 
@@ -560,8 +570,8 @@ func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name strin
 			return Result{Out: out}, markExec(err)
 		}
 	}
-	if act.risk == RiskRead && !act.sensitive {
-		res, err := protect(ctx, run) // plain reads are not audited
+	if act.risk == RiskRead && !act.sensitive && !act.auditRead {
+		res, err := protect(ctx, run) // plain reads are not audited (Sensitive and AuditRead reads are)
 		return res, redactExec(p.rd, err)
 	}
 	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.target,

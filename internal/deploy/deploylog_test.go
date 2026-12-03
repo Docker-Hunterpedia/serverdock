@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,7 +115,7 @@ func newLogRig(t *testing.T, opts ...rigOpt) *logRig {
 		c.PruneLogs = func(ctx context.Context, s int64) { l.dl.Prune(ctx, s) }
 	})
 	l.rrig = newRRig(t, opts...)
-	l.dl = &DeployLogs{Root: l.root, DB: l.st, Src: l.src}
+	l.dl = &DeployLogs{Root: l.root, DB: l.st, Src: l.src, Secrets: noSecrets}
 	l.src.ops = l.ops
 	RegisterDeployReadActions(l.reg, DeployReadDeps{DB: l.st, Progress: l.runner.Progress, Logs: l.dl})
 	return l
@@ -125,7 +127,7 @@ func (l *logRig) text(deploy int64) string {
 	if err := l.st.R.QueryRow(`SELECT service_id FROM deploys WHERE id = ?`, deploy).Scan(&svc); err != nil {
 		l.t.Fatal(err)
 	}
-	s, _, err := l.dl.Read(svc, deploy)
+	s, _, err := l.dl.readUnredacted(svc, deploy)
 	if err != nil {
 		l.t.Fatalf("log of deploy %d: %v", deploy, err)
 	}
@@ -223,7 +225,7 @@ func TestDeployLogDirectoryIsTightenedAndLinksAreRefused(t *testing.T) {
 	if ents, _ := os.ReadDir(elsewhere); len(ents) != 0 {
 		t.Errorf("something was written outside the root: %v", ents)
 	}
-	if _, _, err := g.dl.Read(g.svc, d); !errors.Is(err, ErrNoLog) {
+	if _, _, err := g.dl.readUnredacted(g.svc, d); !errors.Is(err, ErrNoLog) {
 		t.Errorf("a read through a symlinked directory: %v", err)
 	}
 	// The file itself is a link to a readable file elsewhere.
@@ -232,7 +234,7 @@ func TestDeployLogDirectoryIsTightenedAndLinksAreRefused(t *testing.T) {
 	secret := filepath.Join(elsewhere, "secret")
 	os.WriteFile(secret, []byte("not a log"), 0o600)
 	os.Symlink(secret, filepath.Join(dir, strconv.FormatInt(d, 10)+".log.gz"))
-	if _, _, err := g.dl.Read(g.svc, d); err == nil || errors.Is(err, ErrNoLog) {
+	if _, _, err := g.dl.readUnredacted(g.svc, d); err == nil || errors.Is(err, ErrNoLog) {
 		t.Errorf("a symlinked log file was followed: %v", err)
 	}
 	if g.dl.Kept(g.svc)[d] {
@@ -289,7 +291,7 @@ func TestDeployLogCapHoldsForHugeOutput(t *testing.T) {
 	if served > 6<<20 {
 		t.Errorf("%d bytes were read from a 50 MiB output: the cap does not stop the read", served)
 	}
-	text, truncated, err := g.dl.Read(g.svc, d)
+	text, truncated, err := g.dl.readUnredacted(g.svc, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +324,7 @@ func TestDeployLogReadIsLimitedAgainstAGzipBomb(t *testing.T) {
 	}
 	zw.Close()
 	f.Close()
-	text, truncated, err := g.dl.Read(g.svc, d)
+	text, truncated, err := g.dl.readUnredacted(g.svc, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +597,7 @@ func TestOrphansTailIsKeptOnResync(t *testing.T) {
 	if alive, called := src.wasAlive(id); !called || !alive {
 		t.Errorf("the orphan's log: called %v, alive at the time %v", called, alive)
 	}
-	s, _, err := l.Read(g.svc, dead)
+	s, _, err := l.readUnredacted(g.svc, dead)
 	if err != nil || !strings.Contains(s, "the orphan's last words") {
 		t.Errorf("%q %v", s, err)
 	}
@@ -897,7 +899,7 @@ func TestDeployLogKeepsTheNewestLinesWhenTheTailDoesNotFit(t *testing.T) {
 	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
 		t.Fatal(err)
 	}
-	text, truncated, err := g.dl.Read(g.svc, d)
+	text, truncated, err := g.dl.readUnredacted(g.svc, d)
 	if err != nil || truncated {
 		t.Fatalf("%v %v", err, truncated)
 	}
@@ -925,7 +927,7 @@ func TestDeployLogSaysHonestlyWhenTheNewestLineCannotFit(t *testing.T) {
 	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
 		t.Fatal(err)
 	}
-	text, truncated, err := g.dl.Read(g.svc, d)
+	text, truncated, err := g.dl.readUnredacted(g.svc, d)
 	if err != nil || truncated || len(text) > LogMaxBytes {
 		t.Fatalf("%v %v %d", err, truncated, len(text))
 	}
@@ -979,7 +981,7 @@ func TestDeployLogDirectoryLinksAreNeverFollowed(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outside, "99.log.gz")); err != nil {
 		t.Error("Prune deleted through a linked service directory")
 	}
-	if _, _, err := g.dl.Read(g.svc, d); !errors.Is(err, ErrNoLog) {
+	if _, _, err := g.dl.readUnredacted(g.svc, d); !errors.Is(err, ErrNoLog) {
 		t.Errorf("Read: %v", err)
 	}
 	// The root is a link.
@@ -1133,7 +1135,7 @@ func TestDeployLogReadsAreCappedAtTwoAtOnce(t *testing.T) {
 		t.Fatal("two slots were not free")
 	}
 	t0 := time.Now()
-	if _, _, err := g.dl.Read(g.svc, d); !errors.Is(err, ErrLogBusy) || time.Since(t0) > 3*time.Second {
+	if _, _, err := g.dl.readUnredacted(g.svc, d); !errors.Is(err, ErrLogBusy) || time.Since(t0) > 3*time.Second {
 		t.Errorf("a third read: %v after %v", err, time.Since(t0))
 	}
 	// Through the action: unavailable, with a clear message.
@@ -1142,9 +1144,35 @@ func TestDeployLogReadsAreCappedAtTwoAtOnce(t *testing.T) {
 	}
 	g.dl.release()
 	g.dl.release()
-	if _, _, err := g.dl.Read(g.svc, d); err != nil {
+	if _, _, err := g.dl.readUnredacted(g.svc, d); err != nil {
 		t.Errorf("after the slots were free: %v", err)
 	}
+}
+
+// A read that is refused as busy has gathered no secret: the slot is taken first.
+func TestBusyLogReadNeverCallsSecrets(t *testing.T) {
+	g := newLogRig(t)
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.set("c1", "x")
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { calls.Add(1); return redact.ForSecrets(), nil }
+	if !g.dl.acquire() || !g.dl.acquire() {
+		t.Fatal("two slots were not free")
+	}
+	if _, _, err := g.dl.ReadRedacted(context.Background(), g.svc, d); !errors.Is(err, ErrLogBusy) {
+		t.Fatalf("a third read: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Errorf("a read refused as busy gathered secrets (%d calls)", calls.Load())
+	}
+	g.dl.release()
+	if _, _, err := g.dl.ReadRedacted(context.Background(), g.svc, d); err != nil || calls.Load() != 1 {
+		t.Errorf("a read with a free slot: %v, %d calls", err, calls.Load())
+	}
+	g.dl.release()
 }
 
 // A read of a large log allocates about three times its size, not seven.
@@ -1158,7 +1186,7 @@ func TestDeployLogReadAllocatesLittle(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	text, _, err := g.dl.Read(g.svc, d)
+	text, _, err := g.dl.readUnredacted(g.svc, d)
 	runtime.ReadMemStats(&after)
 	if err != nil || len(text) < 700<<10 {
 		t.Fatalf("%v %d", err, len(text))
@@ -1278,3 +1306,6 @@ func TestDeployLogHeaderCannotForgeTheContainerOutputSeparator(t *testing.T) {
 		t.Errorf("the container's output must come last:\n%s", txt)
 	}
 }
+
+// noSecrets is the Secrets hook of a rig whose deploys hold no secret.
+func noSecrets(context.Context, int64) (*redact.Redactor, error) { return redact.ForSecrets(), nil }

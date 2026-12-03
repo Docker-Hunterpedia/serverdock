@@ -97,7 +97,7 @@ func TestProtocolTypesTagEveryField(t *testing.T) {
 	}
 	for _, v := range []any{PullArgs{}, PullProgress{}, PullResult{}, ImageInspectArgs{}, ImageInfo{}, CreateArgs{}, CreateResult{},
 		IDArgs{}, GraceArgs{}, Empty{}, ContainerState{}, ListResult{}, PortsResult{}, NetworkArgs{}, NetworkResult{}, UsedAddrs{},
-		Event{}, HealthArgs{}, HealthResult{}} {
+		Event{}, HealthArgs{}, HealthResult{}, VolumeArgs{}, VolumeResult{}, ProjectNetworkArgs{}, ProjectNetworkResult{}, NetworkRemoveArgs{}} {
 		walk(reflect.TypeOf(v))
 	}
 	if len(seen) < 15 {

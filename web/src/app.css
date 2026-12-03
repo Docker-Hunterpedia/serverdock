@@ -284,6 +284,13 @@ button[aria-disabled='true'] {
 	opacity: 0.7;
 	cursor: not-allowed;
 }
+/* The destructive confirm (delete, discard): a heavy border and the text colour, never the primary style. */
+button.danger-confirm {
+	background: var(--bg);
+	color: var(--text);
+	border: 2px solid var(--danger);
+	font-weight: 700;
+}
 button.link {
 	background: none;
 	border: 0;

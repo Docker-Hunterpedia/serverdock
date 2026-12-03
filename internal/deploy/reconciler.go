@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"log/slog"
 	"math/rand/v2"
 	"strconv"
@@ -77,7 +78,28 @@ type ReconcilerConfig struct {
 	// SweepLogs, if set, runs once in the first resync: it removes the deploy-log
 	// directories of services that no longer exist (*DeployLogs.Sweep).
 	SweepLogs func(ctx context.Context)
-	Log       *slog.Logger
+	// ServiceSecrets hides a service's secrets in the text of the container actions'
+	// errors (*Secrets.ForService); nil keeps the M3a behaviour. The log an action keeps
+	// is redacted by KeepLog (*DeployLogs.Keep) with its own hook.
+	ServiceSecrets ServiceSecretsFunc
+	// Projects, if set, turns on the orphan-network rule of the full resync: a project
+	// network of this install whose project has no row is removed (never forced) by
+	// reconciler.remove_network. ProjectLocks must be the Runner's; the resync takes
+	// a project's lock with TryLock only and skips a busy project.
+	Projects     *ProjectNets
+	ProjectLocks *ProjectLocks
+	// Box is the master key; with it set ServiceSecrets is required (NewReconciler
+	// panics otherwise), so a wiring that forgets the redactor cannot start.
+	Box *secretbox.Box
+	// OOM, if set, turns the events stream's `oom` events into services.last_oom_at (at
+	// most one write per service per minute) and answers the health gate's "did this
+	// container run out of memory" (plan 0005 step 10). It must be the Runner's.
+	OOM *OOMTracker
+	// Engine, if set, reads the engine's version and the host's totals on every
+	// successful events (re)connect (plan 0005 step 11). A failed read never fails the
+	// resync.
+	Engine *Engine
+	Log    *slog.Logger
 
 	// Tunables (zero means the default; tests shorten them).
 	BackoffMin time.Duration // 1 s
@@ -117,6 +139,12 @@ type Reconciler struct {
 func NewReconciler(cfg ReconcilerConfig) *Reconciler {
 	if cfg.DB == nil || cfg.Ops == nil || cfg.Routes == nil || cfg.Locks == nil || cfg.Act == nil {
 		panic("deploy: NewReconciler needs DB, Ops, Routes, Locks and Act")
+	}
+	if cfg.Box != nil && cfg.ServiceSecrets == nil {
+		panic("deploy: NewReconciler with a Box needs ServiceSecrets")
+	}
+	if cfg.Projects != nil && cfg.ProjectLocks == nil {
+		panic("deploy: NewReconciler with Projects needs the Runner's ProjectLocks")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
@@ -286,6 +314,13 @@ func newEventQueue(max int) *eventQueue {
 	return &eventQueue{ids: map[string]int64{}, max: max, wake: make(chan struct{}, 1)}
 }
 
+// onEvent is the events callback: the oom bookkeeping (a mutex and two maps, nothing
+// that waits), then the queue.
+func (rc *Reconciler) onEvent(e agentops.Event) error {
+	rc.cfg.OOM.Note(e)
+	return rc.q.add(e)
+}
+
 func (q *eventQueue) add(e agentops.Event) error {
 	svc, _ := strconv.ParseInt(e.Service, 10, 64)
 	q.mu.Lock()
@@ -383,7 +418,7 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 	done := make(chan error, 1)
 	var once sync.Once
 	go func() {
-		done <- rc.cfg.Ops.Events(cctx, func() { once.Do(func() { close(opened) }) }, rc.q.add)
+		done <- rc.cfg.Ops.Events(cctx, func() { once.Do(func() { close(opened) }) }, rc.onEvent)
 	}()
 	join := func() { cancel(); <-done }
 
@@ -429,6 +464,10 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 		return false, err
 	}
 	rc.up.Store(true)
+	// The engine's version and the host's totals, read once per connection, AFTER the first
+	// resync: the start gate and the routes never wait for it. A failure is logged by
+	// Observe and never fails this connection (Facts and Status read again on demand).
+	rc.cfg.Engine.Observe(cctx)
 	for {
 		select {
 		case <-rc.q.wake:
@@ -459,6 +498,9 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 // full resync instead. An error other than a container that is gone ends the
 // connection (the state is then unknown until the reconnect's resync).
 func (rc *Reconciler) drain(ctx context.Context) error {
+	// An oom event decided its write in the callback; it is written here, on the one
+	// goroutine that handles events.
+	rc.cfg.OOM.Flush(ctx, rc.cfg.DB, rc.cfg.Log)
 	for ctx.Err() == nil {
 		ids, overflow := rc.q.take()
 		if overflow {

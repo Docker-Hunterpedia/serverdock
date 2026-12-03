@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Label keys on every container ServerDock creates.
@@ -46,6 +48,30 @@ type CreateExpect struct {
 	// no HTTP entry) requires ExposedPorts to be absent.
 	ContainerPort int
 	Worker        bool
+
+	// Exact is set by the control plane only: the values it built. With it, the
+	// body must match them exactly. The agent leaves it nil and the checker then
+	// judges shape only (names, sizes, ranges), plus what it can tie to the
+	// labels: a volume's service id and the project endpoint's project id.
+	Exact *ExactCreate
+}
+
+// MountExpect is one expected mount.
+type MountExpect struct {
+	Type, Source, Target string
+	ReadOnly             bool
+}
+
+// ExactCreate is what the control plane built for the M3b fields. A zero value
+// expects a body with none of them (the M3a shape).
+type ExactCreate struct {
+	Env             []string      // exactly the list, in order; empty: Env absent
+	Mounts          []MountExpect // exactly the list, in order; empty: Mounts absent
+	MemoryMB        int           // Memory and MemorySwap = MemoryMB MiB; 0: both absent
+	CPUsMilli       int           // NanoCpus = CPUsMilli x 10^6; 0: absent
+	NoNewPrivileges bool          // SecurityOpt = ["no-new-privileges:true"]; false: absent
+	ProjectNetwork  string        // the second endpoint's network name; "": none
+	Alias           string        // that endpoint's one alias (the service name)
 }
 
 // Limits on the body the checker is willing to parse. The one allowed shape is
@@ -92,7 +118,7 @@ func checkCreate(body []byte, exp CreateExpect, agent bool) error {
 	if err != nil {
 		return err
 	}
-	if err := keysOf(root, "body", []string{"Image", "Labels", "HostConfig", "NetworkingConfig"}, []string{"ExposedPorts"}); err != nil {
+	if err := keysOf(root, "body", []string{"Image", "Labels", "HostConfig", "NetworkingConfig"}, []string{"ExposedPorts", "Env"}); err != nil {
 		return err
 	}
 	if s, ok := root["Image"].(string); !ok || s != exp.ImageID {
@@ -101,6 +127,7 @@ func checkCreate(body []byte, exp CreateExpect, agent bool) error {
 	if err := checkLabels(root["Labels"], exp, agent); err != nil {
 		return err
 	}
+	ids := idsOf(root["Labels"], exp)
 	if ep, ok := root["ExposedPorts"]; ok {
 		if exp.Worker {
 			return errors.New("ExposedPorts must be absent for a service with no container port")
@@ -109,10 +136,43 @@ func checkCreate(body []byte, exp CreateExpect, agent bool) error {
 			return err
 		}
 	}
-	if err := checkHostConfig(root["HostConfig"], exp); err != nil {
+	if err := checkEnv(root, ids, exp.Exact); err != nil {
 		return err
 	}
-	return checkNetworking(root["NetworkingConfig"], exp)
+	if err := checkHostConfig(root["HostConfig"], exp, ids); err != nil {
+		return err
+	}
+	return checkNetworking(root["NetworkingConfig"], exp, ids)
+}
+
+// labelIDs are the label values the body carries, already checked by
+// checkLabels (against the expectations when it has them).
+type labelIDs struct{ project, service, deploy string }
+
+func idsOf(labels any, exp CreateExpect) labelIDs {
+	m, _ := labels.(map[string]any)
+	get := func(k string) string { s, _ := m[k].(string); return s }
+	return labelIDs{project: get(LabelProject), service: get(LabelService), deploy: get(LabelDeploy)}
+}
+
+// checkEnv judges the optional Env array. Absent is allowed unless the control
+// plane expects a list.
+func checkEnv(root map[string]any, ids labelIDs, ex *ExactCreate) error {
+	raw, present := root["Env"]
+	if !present {
+		if ex != nil && len(ex.Env) > 0 {
+			return errors.New("Env is missing")
+		}
+		return nil
+	}
+	got, err := checkEnvList(raw, ids.deploy)
+	if err != nil {
+		return err
+	}
+	if ex != nil && !slices.Equal(got, ex.Env) {
+		return errors.New("Env is not the list the deploy built")
+	}
+	return nil
 }
 
 func (e CreateExpect) validate(agent bool) error {
@@ -126,7 +186,7 @@ func (e CreateExpect) validate(agent bool) error {
 	if err != nil || !ip.Is4() || ip.String() != e.IP {
 		return errors.New("incomplete expectations: address")
 	}
-	if agent && !instanceRe().MatchString(e.Instance) {
+	if (agent || e.Instance != "") && !instanceRe().MatchString(e.Instance) {
 		return errors.New("incomplete expectations: instance")
 	}
 	if err := StaticAddr(e.Subnet, e.Gateway, e.IPRange, ip); err != nil {
@@ -224,12 +284,13 @@ func checkExposed(v any, port int) error {
 	return nil
 }
 
-func checkHostConfig(v any, exp CreateExpect) error {
+func checkHostConfig(v any, exp CreateExpect, ids labelIDs) error {
 	hc, ok := v.(map[string]any)
 	if !ok {
 		return errors.New("HostConfig must be an object")
 	}
-	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit"}, nil); err != nil {
+	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit"},
+		[]string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt"}); err != nil {
 		return err
 	}
 	rp, ok := hc["RestartPolicy"].(map[string]any)
@@ -271,10 +332,16 @@ func checkHostConfig(v any, exp CreateExpect) error {
 	if hc["PidsLimit"] != json.Number(strconv.Itoa(PidsLimit)) {
 		return fmt.Errorf("HostConfig.PidsLimit must be %d", PidsLimit)
 	}
-	return nil
+	if err := checkMounts(hc, exp, ids); err != nil {
+		return err
+	}
+	if err := checkLimits(hc, exp.Exact); err != nil {
+		return err
+	}
+	return checkSecurityOpt(hc, exp.Exact)
 }
 
-func checkNetworking(v any, exp CreateExpect) error {
+func checkNetworking(v any, exp CreateExpect, ids labelIDs) error {
 	nc, ok := v.(map[string]any)
 	if !ok {
 		return errors.New("NetworkingConfig must be an object")
@@ -286,7 +353,17 @@ func checkNetworking(v any, exp CreateExpect) error {
 	if !ok {
 		return errors.New("NetworkingConfig.EndpointsConfig must be an object")
 	}
-	if err := keysOf(ec, "NetworkingConfig.EndpointsConfig", []string{exp.Network}, nil); err != nil {
+	// The app network always; at most one more, the project's.
+	if _, ok := ec[exp.Network]; !ok {
+		return fmt.Errorf("NetworkingConfig.EndpointsConfig: missing %s", shown(exp.Network))
+	}
+	var extra []string
+	for k := range ec {
+		if k != exp.Network {
+			extra = append(extra, k)
+		}
+	}
+	if err := checkProjectEndpoint(ec, extra, exp, ids); err != nil {
 		return err
 	}
 	ep, ok := ec[exp.Network].(map[string]any)
@@ -344,6 +421,11 @@ func keysOf(m map[string]any, where string, must, may []string) error {
 func parseStrict(b []byte) (map[string]any, error) {
 	if len(b) == 0 || len(b) > maxCreateBody {
 		return nil, errors.New("the create body is empty or too large")
+	}
+	if !utf8.Valid(b) {
+		// encoding/json would read each bad byte as U+FFFD; another decoder might
+		// not. A body that is not UTF-8 is refused, never repaired.
+		return nil, errors.New("the create body is not valid UTF-8")
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()

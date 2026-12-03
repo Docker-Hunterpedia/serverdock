@@ -352,6 +352,7 @@ Full step plan in **Part B**.
 ## M3b — Service configuration
 
 - **Goal:** env vars and secrets, private registries, persistent volumes, service DNS, resource limits.
+- **Status (2026-12-02):** implemented by [plan 0005](0005-m3b-service-configuration.md) steps 1 to 15 on PR #15 (not merged). The measurements, the RC result and the open reviews are in [Revision 11](0005-m3b-service-configuration.md#revision-11-step-15-record-and-close).
 - **Roadmap items:** env vars & secrets (encrypted, audited reveal); private registry credentials; persistent volumes; per-project network with service DNS; per-app CPU/RAM limits; deploy context variables; Docker RC in CI; Docker version-change warning.
 - **Packages:** `internal/deploy`, `internal/secretbox`, `internal/agent/dockerapi` (networks, volumes, `X-Registry-Auth`), `internal/store`, `web/`, CI integration matrix.
 - **Key decisions:**
@@ -369,10 +370,10 @@ Full step plan in **Part B**.
   - name resolution between services;
   - stop-first triggered by a volume;
   - OOM reported;
-  - **RC matrix: Docker stable + latest RC**;
+  - **RC matrix: Docker stable + latest RC** *(amended by plan 0005 step 12, QM3b-6: the RC is a second CI job, `integration-rc`, that is not a required check; see the exit evidence)*;
   - Playwright.
 - **Reviewers:** `security` (required), `systems`, `footprint`, `accessibility`.
-- **Exit evidence:** RC matrix green; sentinel tests green; bench green.
+- **Exit evidence:** RC leg green **or carrying a written Docker-bug note, checked by the maintainer in the release PR** (amended by plan 0005 step 12, QM3b-6: the RC job is never a required check, so a Docker release candidate that breaks something does not block merges; the release checklist in `CONTRIBUTING.md` names the check); sentinel tests green; bench green.
 
 ## M4a — Domains and automatic HTTPS
 

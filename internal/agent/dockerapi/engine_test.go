@@ -47,8 +47,14 @@ func (e *engine) count() int { e.mu.Lock(); defer e.mu.Unlock(); return len(e.re
 // handled) and returns a client with a short deadline of 300 ms.
 func startEngine(t *testing.T, h func(w http.ResponseWriter, r *http.Request)) (*Client, *engine) {
 	t.Helper()
+	return startEngineAPI(t, "1.45", h)
+}
+
+// startEngineAPI is startEngine for a daemon that reports API version api.
+func startEngineAPI(t *testing.T, api string, h func(w http.ResponseWriter, r *http.Request)) (*Client, *engine) {
+	t.Helper()
 	e := &engine{h: h}
-	fd := &fakeDocker{api: "1.45"}
+	fd := &fakeDocker{api: api}
 	dir, err := os.MkdirTemp("", "sd")
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +79,7 @@ func startEngine(t *testing.T, h func(w http.ResponseWriter, r *http.Request)) (
 	c := New(sock)
 	c.short = 300 * time.Millisecond
 	c.slack = 300 * time.Millisecond
+	c.volRemove = 1500 * time.Millisecond // longer than short, as in production
 	t.Cleanup(c.Close)
 	return c, e
 }
@@ -134,6 +141,14 @@ func allOps() []op {
 		{"NetworkSubnets", 200, `[]`, func(c *Client) error { _, err := c.NetworkSubnets(ctx); return err }},
 		{"DataRoot", 200, `{"DockerRootDir":"/var/lib/docker"}`, func(c *Client) error { _, err := c.DataRoot(ctx); return err }},
 		{"ImagePull", 200, `{"status":"Status: Image is up to date for nginx:1"}` + "\r\n", func(c *Client) error { return c.ImagePull(ctx, "nginx:1", nil) }},
+		{"ImagePullAuth", 200, `{"status":"Status: Image is up to date for nginx:1"}` + "\r\n", func(c *Client) error { return c.ImagePullAuth(ctx, "nginx:1", "dXNlcjpwdw", nil) }},
+		{"VolumeCreate", 201, `{"Name":"sd-a-s1-data","Driver":"local"}`, func(c *Client) error {
+			_, err := c.VolumeCreate(ctx, "sd-a-s1-data", map[string]string{"serverdock.managed": "1"})
+			return err
+		}},
+		{"VolumeInspect", 200, `{"Name":"sd-a-s1-data","Driver":"local"}`, func(c *Client) error { _, err := c.VolumeInspect(ctx, "sd-a-s1-data"); return err }},
+		{"VolumeRemove", 204, ``, func(c *Client) error { return c.VolumeRemove(ctx, "sd-a-s1-data") }},
+		{"Facts", 200, `{"Version":"29.1.0","ApiVersion":"1.52","MemTotal":1,"NCPU":1,"DockerRootDir":"/x"}`, func(c *Client) error { _, err := c.Facts(ctx); return err }},
 		{"Events", 200, ``, func(c *Client) error { return c.Events(ctx, nil, func(Event) error { return nil }) }},
 	}
 }

@@ -2,13 +2,13 @@ package dockerapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -39,8 +39,6 @@ func validRef(ref string) bool {
 	return ref[0] != '/' && ref[0] != '-'
 }
 
-var digestRefRe = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
-
 // validPullRef is validRef plus the rule that a pull names exactly one image: a
 // ref with no tag and no digest makes the daemon pull every tag of the
 // repository. The last path segment must carry ":tag" (a registry port such as
@@ -52,7 +50,7 @@ func validPullRef(ref string) bool {
 		return false
 	}
 	if strings.Contains(ref, "@") {
-		return digestRefRe.MatchString(ref) && strings.Count(ref, "@") == 1
+		return endsWithDigest(ref) && strings.Count(ref, "@") == 1
 	}
 	last := ref[strings.LastIndex(ref, "/")+1:]
 	_, tag, ok := strings.Cut(last, ":")
@@ -92,10 +90,93 @@ type layerState struct {
 // run ImageInspect after a pull, to learn the image id and to prove the image is
 // there before reporting success.
 func (c *Client) ImagePull(ctx context.Context, ref string, onProgress func(PullProgress)) error {
+	return c.ImagePullAuth(ctx, ref, "", onProgress)
+}
+
+// MaxRegistryAuth bounds the X-Registry-Auth value ImagePullAuth accepts.
+const MaxRegistryAuth = 4 << 10
+
+// validRegistryAuth reports whether auth is base64url text (padded or not) of
+// at most MaxRegistryAuth bytes: the only form that is safe in a header.
+func validRegistryAuth(auth string) bool {
+	if auth == "" || len(auth) > MaxRegistryAuth {
+		return false
+	}
+	for i := 0; i < len(auth); i++ {
+		c := auth[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '=':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ValidRegistryAuth reports whether auth is acceptable as an ImagePullAuth value.
+func ValidRegistryAuth(auth string) bool { return validRegistryAuth(auth) }
+
+// authScrubber returns a function that removes everything derived from auth
+// from a text: the header value (with and without padding), its decoded JSON,
+// the password and tokens in it, the decoded "auth" field (user:pass) and its
+// standard base64, each in the forms of secretForms. It never returns the auth
+// itself.
+func authScrubber(auth string) func(string) string {
+	if auth == "" {
+		return func(s string) string { return s }
+	}
+	vals := []string{auth, strings.TrimRight(auth, "=")}
+	if raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(auth, "=")); err == nil {
+		vals = append(vals, string(raw))
+		var cred struct {
+			Username      string `json:"username"`
+			Password      string `json:"password"`
+			IdentityToken string `json:"identitytoken"`
+			RegistryToken string `json:"registrytoken"`
+			Auth          string `json:"auth"`
+		}
+		if json.Unmarshal(raw, &cred) == nil {
+			vals = append(vals, cred.Password, cred.IdentityToken, cred.RegistryToken, cred.Auth)
+			if cred.Password != "" {
+				up := cred.Username + ":" + cred.Password
+				vals = append(vals, up, base64.StdEncoding.EncodeToString([]byte(up)), base64.RawStdEncoding.EncodeToString([]byte(up)),
+					base64.URLEncoding.EncodeToString([]byte(up)))
+			}
+			if cred.Auth != "" {
+				for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+					if d, err := enc.DecodeString(cred.Auth); err == nil {
+						vals = append(vals, string(d))
+						if _, pw, ok := strings.Cut(string(d), ":"); ok {
+							vals = append(vals, pw)
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+	return scrubberFor(vals)
+}
+
+// ImagePullAuth is ImagePull with an optional X-Registry-Auth value (base64url
+// of the credential JSON; "" sends no header). The header goes on the one pull
+// request only. It is never echoed: it, its decoded form and the password in it
+// are removed by value from every error text. A pull of an image that needs no
+// credential must pass "".
+func (c *Client) ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(PullProgress)) (err error) {
 	if !validPullRef(ref) {
 		return errors.New("dockerapi: image reference needs a tag or a sha256 digest")
 	}
-	resp, err := c.stream(ctx, http.MethodPost, "/images/create?fromImage="+url.QueryEscape(ref), nil)
+	var hdr map[string]string
+	scrub := authScrubber(auth)
+	if auth != "" {
+		if !validRegistryAuth(auth) {
+			return errors.New("dockerapi: invalid registry auth value")
+		}
+		hdr = map[string]string{"X-Registry-Auth": auth}
+		defer func() { err = scrubError(err, scrub) }()
+	}
+	resp, err := c.streamWith(ctx, http.MethodPost, "/images/create?fromImage="+url.QueryEscape(ref), nil, hdr, scrub)
 	if err != nil {
 		return err
 	}
@@ -136,12 +217,13 @@ func (c *Client) ImagePull(ctx context.Context, ref string, onProgress func(Pull
 			if m.ErrorDetail != nil && m.ErrorDetail.Message != "" {
 				msg = m.ErrorDetail.Message
 			}
+			msg = scrub(msg)
 			if isNoSpace(msg) {
 				return fmt.Errorf("%w: %s", ErrDiskFull, agent.CleanText(msg, maxErrMsg))
 			}
 			return &PullError{Msg: agent.CleanText(msg, maxErrMsg)}
 		}
-		p.Status = agent.CleanText(m.Status, maxErrMsg)
+		p.Status = agent.CleanText(scrub(m.Status), maxErrMsg)
 		switch {
 		case strings.HasPrefix(m.Status, "Status: Downloaded newer image for "),
 			strings.HasPrefix(m.Status, "Status: Image is up to date for "):
@@ -214,8 +296,6 @@ const (
 	maxImageText = 256 // bytes kept per entry
 )
 
-var imageIDRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
 // ImageInspect inspects an image by reference or id.
 func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error) {
 	if !validRef(ref) {
@@ -240,7 +320,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 	if err := json.Unmarshal(body, &r); err != nil {
 		return ImageInfo{}, fmt.Errorf("dockerapi: image inspect: %w", err)
 	}
-	if !imageIDRe.MatchString(r.ID) {
+	if !isImageID(r.ID) {
 		return ImageInfo{}, errors.New("dockerapi: image inspect: bad image id")
 	}
 	info := ImageInfo{ID: r.ID, RepoDigests: capList(r.RepoDigests)}

@@ -32,7 +32,7 @@ const notes: Record<string, string> = {
 const stages = stageList.map((st, i) => ({ name: st.label, note: notes[st.key], state: `step ${i + 1}` }));
 const pipeline = ['Idea', 'Plan', 'Plan review', 'Build', 'Tests', 'Reviews by specialists', 'The maintainer decides', 'Merge'];
 const rows = [
-	{ id: 'deploy', title: 'Deploy from a container image', text: 'Fill in a project, a name and a public image, and ServerDock deploys it as one container. Only public images work for now.', screen: s.form, eager: true },
+	{ id: 'deploy', title: 'Deploy from a container image', text: 'Fill in a project, a name and a public image, and ServerDock deploys it as one container. Private registry credentials come with M3b.', screen: s.form, eager: true },
 	{ id: 'blue-green', title: 'Blue-green deploys', text: 'The new version starts next to the old one. Traffic switches only after the new version passes its health check; if it fails, the old version keeps serving and the deploy rolls back. A deploy of one app does not reload the proxy. Stop-first is available per service for apps that cannot run two versions at once.', screen: s.live, stages: true },
 	{ id: 'state', title: 'Every service shows its true state, including unknown', text: 'The services list says Running when it knows, and Unknown when it does not. It never guesses.', screen: s.services },
 	{ id: 'rollback', title: 'Deploy history with one-click rollback', text: 'Each service keeps its deploy history, and the last 10 deploy logs. A replaced deploy has a Roll back button that runs that deploy\u2019s saved image again.', screen: s.detail },
@@ -102,7 +102,7 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 ];
 ---
 
-<Base title="Features" description="What ServerDock does today (milestones M1 to M3a) and what is planned, by phase. Pre-release: there is no install script yet." path="/features/">
+<Base title="Features" description={`What ServerDock does today (milestones ${doneRange}) and what is planned, by phase. Pre-release: there is no install script yet.`} path="/features/">
 	<div class="page-head">
 		<h1>Features</h1>
 		<p class="lead">ServerDock is pre-release. This page lists what is built and tested today, then what is planned. Nothing planned is shown as available.</p>

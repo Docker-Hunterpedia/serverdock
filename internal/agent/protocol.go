@@ -35,6 +35,11 @@ const (
 	OpNetworkInspect   = "network_inspect"
 	OpHealthCheck      = "health_check"
 	OpProxyApply       = "proxy_apply"
+	// Plan 0005 step 3 (ADR 0012 addendum A): volumes and project networks.
+	OpVolumeEnsure         = "volume_ensure"
+	OpVolumeRemove         = "volume_remove"
+	OpProjectNetworkEnsure = "project_network_ensure"
+	OpNetworkRemove        = "network_remove"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -84,6 +89,11 @@ var opSpecs = []OpSpec{
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the
 	// bind-failure retries (a reload does not wait for the old servers' grace).
 	{Name: OpProxyApply, Timeout: ProxyApplyTimeout},
+	// Plan 0005 step 3. Local-only like every state-changing op.
+	{Name: OpVolumeEnsure, Timeout: 3 * shortOpTimeout},         // inspect + create + inspect
+	{Name: OpVolumeRemove, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)
+	{Name: OpProjectNetworkEnsure, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
+	{Name: OpNetworkRemove, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
 }
 
 const (
@@ -95,6 +105,9 @@ const (
 	// shortOpTimeout covers an op that makes a few short Docker calls (each is
 	// bounded at 30 s by the Docker client).
 	shortOpTimeout = 45 * time.Second
+	// volumeRemoveOpTimeout covers the inspect (30 s) and a volume removal of up
+	// to 5 minutes, with a margin. A timeout means the outcome is unknown.
+	volumeRemoveOpTimeout = 6 * time.Minute
 	// stopOpTimeout covers a stop or restart: the longest grace (300 s), the
 	// Docker client's margin (15 s) and the inspect before it.
 	stopOpTimeout = 390 * time.Second

@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -72,6 +73,19 @@ type ServiceDeps struct {
 	ReservedPorts []int
 	// Exposure lists the containers that publish host ports (system.exposure).
 	Exposure PortLister
+	// Box seals the variables of services.create with env (the master key). Nil makes
+	// a create with variables answer 503.
+	Box *secretbox.Box
+	// Binds are the bind rules (*policy.BindRules); nil, or with no bind root, means
+	// bind mounts are off and services.set_volumes refuses a bind entry.
+	Binds BindPolicy
+	// Containers lists this install's containers (*agentops.Client): the overlap rule
+	// counts every container's bind sources. Nil refuses a bind entry (no answer, no save).
+	Containers ContainerLister
+	// Host gives the Docker host's totals (*Engine) for services.set_resources, which
+	// refuses a memory or CPU limit above them. Nil: a limit cannot be saved (503); a
+	// request that clears the limits needs nothing.
+	Host HostFactsSource
 	// Jobs queues deploys (services.deploy, services.create with deploy:true) and
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
@@ -162,12 +176,51 @@ type ServiceOut struct {
 	ActiveDeploy   *int           `json:"active_deploy" doc:"the number of the live deploy, if any"`
 	LastDeploy     *LastDeployOut `json:"last_deploy" doc:"the newest deploy of any kind and result; null when the service was never deployed"`
 	NeedsAttention string         `json:"needs_attention,omitempty"`
-	RoutesStale    bool           `json:"routes_stale" doc:"true while the proxy may not match the desired routes (the last apply failed); Try again"`
-	RoutesReady    bool           `json:"routes_ready" doc:"false until the first container list has finished: no app route is served before that"`
-	RouteError     string         `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
-	Warnings       []Warning      `json:"warnings"`
-	CreatedAt      string         `json:"created_at"`
-	UpdatedAt      string         `json:"updated_at"`
+	// EnvLost: the variables were deleted with a lost master key (admin reset
+	// --forget-app-secrets); deploying is refused until they are saved again.
+	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	// DNSName is the name the project's other services reach this one at (its service
+	// name: the alias on the project's network). A service gets it at its next deploy.
+	DNSName string `json:"dns_name,omitempty" doc:"the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops"`
+	// Volumes are the service's mounts as saved (the ones the next deploy uses); a
+	// detached one is not listed.
+	Volumes []VolumeOut `json:"volumes,omitempty" doc:"the mounts the next deploy uses (volumes and bind mounts)"`
+	// DetachedVolumes are named volumes removed from the service whose data is still on
+	// the server (a delete with delete_volumes removes them too). services.get only.
+	DetachedVolumes []DetachedVolumeOut `json:"detached_volumes,omitempty" doc:"named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)"`
+	// EffectiveStrategy is what the next deploy would run with; it differs from
+	// strategy when a writable volume forces stop_first.
+	EffectiveStrategy string `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
+	// PendingChanges names what was changed since the live deploy and applies at the
+	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
+	// nothing is live.
+	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges"`
+	// The limits as saved (the next deploy uses them; 0 is no limit) and the OOM entry.
+	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
+	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
+	NoNewPrivileges bool `json:"no_new_privileges,omitempty" doc:"the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with"`
+	// LastOOMAt is when a process of the service last ran out of memory (the events
+	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
+	// the stream is missed.
+	LastOOMAt string `json:"last_oom_at,omitempty" doc:"when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed"`
+	// OOM is the Overview entry: set while it shows, which is until the next successful
+	// deploy or for 24 hours, decided when it is read.
+	OOM         *OOMOut   `json:"oom,omitempty" doc:"set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours"`
+	RoutesStale bool      `json:"routes_stale" doc:"true while the proxy may not match the desired routes (the last apply failed); Try again"`
+	RoutesReady bool      `json:"routes_ready" doc:"false until the first container list has finished: no app route is served before that"`
+	RouteError  string    `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
+	Warnings    []Warning `json:"warnings"`
+	CreatedAt   string    `json:"created_at"`
+	UpdatedAt   string    `json:"updated_at"`
+}
+
+// OOMOut is the out-of-memory entry of a service. It makes no claim that the
+// container restarted.
+type OOMOut struct {
+	At       string `json:"at" doc:"when the process ran out of memory (UTC)"`
+	Deploy   int    `json:"deploy,omitempty" doc:"the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit"`
+	Live     bool   `json:"live,omitempty" doc:"that deploy is the service's live version (false: a candidate or an older version)"`
+	MemoryMB int    `json:"memory_mb,omitempty" doc:"the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set"`
 }
 
 // LastDeployOut is the newest deploy of a service, enough for a list row and the
@@ -266,6 +319,10 @@ type ServiceCreateIn struct {
 	DrainS        *int      `json:"drain_s,omitempty" doc:"10 to 300, default 10"`
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
+	// Env are the service's first variables, saved with the service as env version 1
+	// in one transaction (no half-created service). The values are secrets as far as
+	// the audit trail is concerned, plain ones too.
+	Env []EnvVarIn `json:"env,omitempty" doc:"the service's environment variables (version 1); the same rules as services.env_set, without keep"`
 }
 
 // Validate implements actions.Validator. It checks everything that does not
@@ -280,8 +337,20 @@ func (in ServiceCreateIn) Validate() error {
 	if _, err := policy.ParseRef(in.ImageRef); err != nil {
 		return fmt.Errorf("image_ref: %w", err)
 	}
-	_, err := in.settings()
-	return err
+	if _, err := in.settings(); err != nil {
+		return err
+	}
+	if len(in.Env) == 0 {
+		return nil
+	}
+	vars := make([]policy.EnvVar, len(in.Env))
+	for i, v := range in.Env {
+		if v.Keep {
+			return fmt.Errorf("variable %q: keep needs an existing secret, and a new service has none", shownName(v.Name))
+		}
+		vars[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+	}
+	return policy.ValidateEnvSet(vars)
 }
 
 func (in ServiceCreateIn) target() string { return in.Project + "/" + in.Name }
@@ -527,7 +596,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			if err != nil {
 				return ServiceOut{}, err
 			}
-			return d.out(row), nil
+			return d.out(ctx, row)
 		},
 	})
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
@@ -544,11 +613,25 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			return d.update(ctx, c, in)
 		},
 	})
+	actions.Register(r, actions.Def[SetVolumesIn, ServiceChangeOut]{
+		Name: "services.set_volumes", Summary: "Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in SetVolumesIn) string { return in.Service },
+		Execute: func(ctx context.Context, _ actions.Call, in SetVolumesIn) (ServiceChangeOut, error) {
+			return d.setVolumes(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[SetResourcesIn, ServiceChangeOut]{
+		Name: "services.set_resources", Summary: "Set a service's memory limit, CPU limit and no-new-privileges switch (the complete set: a limit that is left out is removed). Takes effect at the next deploy. A limit above the host's memory or CPUs is refused.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in SetResourcesIn) string { return in.Service },
+		Execute: func(ctx context.Context, _ actions.Call, in SetResourcesIn) (ServiceChangeOut, error) {
+			return d.setResources(ctx, in)
+		},
+	})
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
-			return d.setSource(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
+			return d.setSource(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[PublicPortIn, ServiceChangeOut]{
@@ -578,9 +661,14 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.public_port, s.health_kind, s.health_path,
 	s.health_timeout_s, s.health_passes, s.strategy, s.drain_s, s.stop_grace_s,
 	s.active_deploy_id, d.number, d.ip, s.needs_attention, s.created_at, s.updated_at,
-	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at`
+	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
+	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
+	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
+	s.last_oom_deploy_id, od.number, od.snapshot_json`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
+	LEFT JOIN deploys od ON od.id = s.last_oom_deploy_id AND od.service_id = s.id
 	LEFT JOIN deploys ld ON ld.id = (SELECT x.id FROM deploys x WHERE x.service_id = s.id ORDER BY x.number DESC LIMIT 1)`
 
 // svcRow is a service row.
@@ -597,6 +685,21 @@ type svcRow struct {
 	activeIP, attention        sql.NullString
 	created, updated           string
 	last                       lastRow
+	// M3b: what the live deploy's snapshot records (activeSnap, "" when none is live)
+	// and the configuration now, for pending_changes and effective_strategy.
+	activeSnap sql.NullString
+	envLost    bool
+	memoryMB   sql.NullInt64
+	cpusMilli  sql.NullInt64
+	nnp        bool
+	envID      sql.NullInt64
+	envNumber  sql.NullInt64
+	// lastOOM is services.last_oom_at; lastOK is when the service's newest succeeded
+	// deploy finished (the OOM entry hides after it).
+	lastOOM, lastOK sql.NullString
+	// oomDeploy is the deploy whose container was killed, with its number and snapshot.
+	oomDeploy, oomNumber sql.NullInt64
+	oomSnap              sql.NullString
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -610,9 +713,12 @@ type rowScanner interface{ Scan(dest ...any) error }
 
 func scanService(s rowScanner) (svcRow, error) {
 	var r svcRow
+	var lost, nnp int
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
-		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished)
+		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap)
+	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
 
@@ -642,7 +748,47 @@ func intPtr(n sql.NullInt64) *int {
 }
 
 // out turns a row into the API shape, with the state and the warnings.
-func (d *svcDeps) out(r svcRow) ServiceOut {
+func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
+	mounts, err := loadMounts(ctx, d.DB.R, r.id)
+	if err != nil {
+		return ServiceOut{}, err
+	}
+	o := d.outWith(r, mounts)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT name, target FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NOT NULL ORDER BY id`, r.id)
+	if err != nil {
+		return ServiceOut{}, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var v DetachedVolumeOut
+		if err := rows.Scan(&v.Name, &v.Target); err != nil {
+			return ServiceOut{}, err
+		}
+		if !seen[v.Name] {
+			seen[v.Name] = true
+			o.DetachedVolumes = append(o.DetachedVolumes, v)
+		}
+	}
+	return o, rows.Err()
+}
+
+// DetachedVolumeOut is a volume removed from a service, its data kept.
+type DetachedVolumeOut struct {
+	Name   string `json:"name" doc:"the volume's short name"`
+	Target string `json:"target" doc:"where it appeared inside the container"`
+}
+
+// frozenOf is the service's configuration as its row (and its mounts) say, with no
+// further query.
+func frozenOf(r svcRow, mounts []SnapMount) frozen {
+	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp}
+}
+
+// outWith is out with the service's mounts already read (services.list reads them
+// for every service in one query, after its own cursor is closed).
+func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 	o := ServiceOut{
 		Service: r.project + "/" + r.name, Project: r.project, Name: r.name, ImageRef: r.imageRef,
 		ContainerPort: intPtr(r.containerPort), PublicPort: intPtr(r.publicPort),
@@ -652,6 +798,20 @@ func (d *svcDeps) out(r svcRow) ServiceOut {
 		RoutesReady: d.Routes.Ready(), RoutesStale: d.Routes.Stale(), Warnings: []Warning{}, CreatedAt: r.created, UpdatedAt: r.updated,
 	}
 	o.State = d.state(r)
+	o.EnvLost = r.envLost
+	o.Volumes = volumesOf(mounts)
+	o.DNSName = r.name
+	o.EffectiveStrategy = r.strategy
+	f := frozenOf(r, mounts)
+	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
+	o.PendingChanges = pendingChanges(f, r.activeSnap)
+	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	if r.lastOOM.Valid {
+		o.LastOOMAt = r.lastOOM.String
+		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {
+			o.OOM = oomOut(r, at)
+		}
+	}
 	if r.last.number.Valid {
 		o.LastDeploy = &LastDeployOut{Number: int(r.last.number.Int64), Kind: r.last.kind.String, Status: r.last.status.String,
 			ReasonCode: r.last.reasonCode.String, AppSafe: r.last.appSafe.String, ImageRef: r.last.imageRef.String,
@@ -666,6 +826,59 @@ func (d *svcDeps) out(r svcRow) ServiceOut {
 		o.Warnings = append(o.Warnings, Warning{Code: WarnSharesPanelAddress, Message: SharesPanelAddressMessage(port)})
 	}
 	return o
+}
+
+// oomOut names the killed container's deploy: its number, whether it is the live version,
+// and the memory limit ITS snapshot carried. When the event named no deploy (or the deploy
+// is gone, or its snapshot cannot be read) nothing is claimed about the limit: Deploy is 0
+// and MemoryMB is 0, and a reader must not take that for "no limit".
+func oomOut(r svcRow, at time.Time) *OOMOut {
+	o := &OOMOut{At: at.UTC().Format(timeLayout)}
+	if !r.oomDeploy.Valid || !r.oomNumber.Valid || !r.oomSnap.Valid {
+		return o
+	}
+	snap, err := ParseSnapshot(r.oomSnap.String)
+	if err != nil {
+		return o
+	}
+	o.Deploy = int(r.oomNumber.Int64)
+	o.MemoryMB = snap.MemoryMB
+	o.Live = r.activeDeploy.Valid && r.activeDeploy.Int64 == r.oomDeploy.Int64
+	return o
+}
+
+// pendingChanges compares the service's configuration now with the live deploy's
+// snapshot (not with the previous deploy: a variable saved and saved back is no
+// change). Nothing live, or a snapshot that cannot be read, means no comparison.
+func pendingChanges(f frozen, active sql.NullString) []string {
+	out := []string{}
+	if !active.Valid {
+		return out
+	}
+	snap, err := ParseSnapshot(active.String)
+	if err != nil {
+		return out
+	}
+	if f.envID != snap.EnvVersionID {
+		out = append(out, "environment")
+	}
+	same := len(f.mounts) == len(snap.Mounts)
+	for i := 0; same && i < len(f.mounts); i++ {
+		same = f.mounts[i] == snap.Mounts[i]
+	}
+	if !same {
+		out = append(out, "storage")
+	}
+	if f.memoryMB != snap.MemoryMB {
+		out = append(out, "memory")
+	}
+	if f.cpusMilli != snap.CPUsMilli {
+		out = append(out, "cpus")
+	}
+	if f.nnp != snap.NoNewPrivileges {
+		out = append(out, "no_new_privileges")
+	}
+	return out
 }
 
 // SharesPanelAddressMessage is the SEC6 wording (plan 0004). The action layer
@@ -727,20 +940,40 @@ func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 }
 
 func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
-	rs, err := d.DB.R.QueryContext(ctx, `SELECT `+serviceCols+serviceFrom+` ORDER BY p.name, s.name`)
+	// The reader pool has two connections: a cursor that is held open while another
+	// query runs on the same pool can deadlock two concurrent lists. So the service
+	// rows are read and the cursor closed, then the mounts of ALL services in one
+	// query, and the rest is done in memory.
+	rows, err := d.listRows(ctx)
 	if err != nil {
 		return ServicesOut{}, err
 	}
+	mounts, err := loadAllMounts(ctx, d.DB.R)
+	if err != nil {
+		return ServicesOut{}, err
+	}
+	out := ServicesOut{Services: make([]ServiceOut, 0, len(rows))}
+	for _, r := range rows {
+		out.Services = append(out.Services, d.outWith(r, mounts[r.id]))
+	}
+	return out, nil
+}
+
+func (d *svcDeps) listRows(ctx context.Context) ([]svcRow, error) {
+	rs, err := d.DB.R.QueryContext(ctx, `SELECT `+serviceCols+serviceFrom+` ORDER BY p.name, s.name`)
+	if err != nil {
+		return nil, err
+	}
 	defer rs.Close()
-	out := ServicesOut{Services: []ServiceOut{}}
+	var rows []svcRow
 	for rs.Next() {
 		r, err := scanService(rs)
 		if err != nil {
-			return ServicesOut{}, err
+			return nil, err
 		}
-		out.Services = append(out.Services, d.out(r))
+		rows = append(rows, r)
 	}
-	return out, rs.Err()
+	return rows, rs.Err()
 }
 
 // ---- writing ----
@@ -791,6 +1024,9 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 	if err != nil {
 		return ServiceChangeOut{}, actions.InvalidInput("%v", err)
 	}
+	if len(in.Env) > 0 && d.Box == nil {
+		return ServiceChangeOut{}, errEnvUnreadable()
+	}
 	if in.PublicPort != nil {
 		if err := d.checkPort(ctx, d.DB.R, *in.PublicPort, 0); err != nil {
 			return ServiceChangeOut{}, err
@@ -837,6 +1073,24 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				return err
 			}
 			id, err = res.LastInsertId()
+			if err != nil {
+				return err
+			}
+			if len(in.Env) == 0 {
+				return nil
+			}
+			// The variables, in the same transaction: the service row first (the version
+			// belongs to it), then version 1, then the pointer (a trigger refuses a
+			// pointer to another service's version, so it is set by an UPDATE).
+			vars := make([]envDocVar, len(in.Env))
+			for i, v := range in.Env {
+				vars[i] = envDocVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+			}
+			vid, err := insertEnvVersion(ctx, tx, d.Box, id, 1, vars, c.Actor, now)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id)
 			return err
 		})
 	}
@@ -863,7 +1117,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		return ServiceChangeOut{}, err
 	}
 	applied, notice := d.outcome(in.PublicPort != nil, row.publicPort, routeErr)
-	out := ServiceChangeOut{Service: d.out(row), Applied: applied, Notice: notice}
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	out := ServiceChangeOut{Service: so, Applied: applied, Notice: notice}
 	if in.Deploy {
 		q, err := d.queueDeploy(ctx, c, row, row.imageRef)
 		if err != nil {
@@ -922,6 +1180,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 			if !policy.SameRepository(cur.imageRef, pull) {
 				return actions.InvalidInput("changing the image repository needs services.set_source")
 			}
+			if pull != cur.imageRef { // an image change (a new tag or digest): QM3b-11
+				if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
+					return err
+				}
+			}
 			image = pull
 		}
 		cport := cur.containerPort
@@ -965,10 +1228,14 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: d.out(row), Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
 }
 
-func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceChangeOut, error) {
+func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
 	pull, err := d.checkImage(in.ImageRef)
 	if err != nil {
 		return ServiceChangeOut{}, err
@@ -977,6 +1244,9 @@ func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceCha
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
+			return err
+		}
+		if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
 			return err
 		}
 		id = cur.id
@@ -990,7 +1260,11 @@ func (d *svcDeps) setSource(ctx context.Context, in ServiceSourceIn) (ServiceCha
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: d.out(row), Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
 }
 
 // ensureBound bounds the lazy boot an action may run: a hung Docker must not
@@ -1058,7 +1332,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 	}
 	if !want.Valid && !cur.publicPort.Valid {
 		// Clearing a port that is not set: nothing to write and no route involved.
-		return ServiceChangeOut{Service: d.out(cur), Applied: true}, nil
+		so, oerr := d.out(ctx, cur)
+		if oerr != nil {
+			return ServiceChangeOut{}, oerr
+		}
+		return ServiceChangeOut{Service: so, Applied: true}, nil
 	}
 	if d.NoProxy {
 		// Clearing a port with no proxy: only the setting changes, no route exists.
@@ -1066,7 +1344,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 			return ServiceChangeOut{}, err
 		}
 		row, err := d.loadID(ctx, cur.id)
-		return ServiceChangeOut{Service: d.out(row), Applied: true}, err
+		so, oerr := d.out(ctx, row)
+		if oerr != nil {
+			return ServiceChangeOut{}, oerr
+		}
+		return ServiceChangeOut{Service: so, Applied: true}, err
 	}
 	d.ensureRoutes(ctx)
 	var routeErr error
@@ -1086,7 +1368,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 		return ServiceChangeOut{}, err
 	}
 	applied, notice := d.outcome(true, row.publicPort, routeErr)
-	return ServiceChangeOut{Service: d.out(row), Applied: applied, Notice: notice}, nil
+	so, oerr := d.out(ctx, row)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: applied, Notice: notice}, nil
 }
 
 // writePort is the DB write that ApplyRoutes runs as its mutate function: it
@@ -1117,7 +1403,11 @@ func (d *svcDeps) retryPort(ctx context.Context, in ServiceRefIn) (ServiceChange
 	d.ensureRoutes(ctx)
 	routeErr := d.Routes.Refresh(ctx)
 	applied, notice := d.outcome(true, cur.publicPort, routeErr)
-	return ServiceChangeOut{Service: d.out(cur), Applied: applied, Notice: notice}, nil
+	so, oerr := d.out(ctx, cur)
+	if oerr != nil {
+		return ServiceChangeOut{}, oerr
+	}
+	return ServiceChangeOut{Service: so, Applied: applied, Notice: notice}, nil
 }
 
 // ---- exposure ----
