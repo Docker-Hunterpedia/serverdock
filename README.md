@@ -20,6 +20,7 @@ ServerDock is a self-hosted PaaS and server manager built around those details. 
 > **Status: pre-release.** Phase 1 is in progress. Deploying from an image is built and tested; there is no install script yet. The early usable version arrives with milestone M7a. See [what works today](#what-works-today).
 
 Website: [serverdock.oday-bakkour.com](https://serverdock.oday-bakkour.com) (the same docs, rendered, with the benchmark evidence).
+Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/projects/serverdock).
 
 ## The details we care about
 
