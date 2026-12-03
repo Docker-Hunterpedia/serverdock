@@ -94,7 +94,9 @@ jobs:
     needs: build
     name: e2e (shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 20, not 10: main runs add WebKit, and after the 2026-12 redesign a shard took over 10 minutes
+    # there (pull requests stay at 3 to 5). Hitting the ceiling cancels the shard and skips the deploy.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
