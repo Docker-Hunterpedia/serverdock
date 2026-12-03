@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,14 +20,10 @@ import (
 
 // Caddy keeps global state, so tests here must not run in parallel.
 
+// freeAddr is 127.0.0.1 with a port from freePort (below the ephemeral range, never repeated).
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
+	return "127.0.0.1:" + strconv.Itoa(freePort(t))
 }
 
 func hostPort(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
