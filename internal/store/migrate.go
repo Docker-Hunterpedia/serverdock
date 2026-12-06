@@ -36,8 +36,36 @@ type Options struct {
 	FreeSpace func(dir string) (uint64, error)
 	Now       func() time.Time
 
+	// Status, if set, is told what the migration is doing ("backing up the
+	// database", "migrating 2 of 3"), for the service manager's status line. It
+	// runs on the migrating goroutine and must not block.
+	Status func(string)
+
 	// afterBackup is a test hook run on the finished backup before it is verified.
 	afterBackup func(path string)
+}
+
+// RefusalError marks a failure that no restart can fix: the database is newer
+// than this binary, a migration was edited, the history has gaps, a migration
+// breaks a foreign key, or there is no room for the backup. The server exits with
+// code 78 for it, so systemd does not restart it in a loop.
+type RefusalError struct{ Err error }
+
+func (e *RefusalError) Error() string { return e.Err.Error() }
+func (e *RefusalError) Unwrap() error { return e.Err }
+
+// IsRefusal reports whether err is (or wraps) a RefusalError.
+func IsRefusal(err error) bool {
+	var r *RefusalError
+	return errors.As(err, &r)
+}
+
+func refuse(err error) error { return &RefusalError{Err: err} }
+
+func (o *Options) status(s string) {
+	if o.Status != nil {
+		o.Status(s)
+	}
 }
 
 func (o *Options) defaults() {
@@ -141,13 +169,13 @@ func schemaState(ctx context.Context, q interface {
 	case tables["meta"]:
 		var v string
 		if err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&v); err != nil || v != "1" {
-			return false, false, nil, errors.New("store: meta table without schema_version 1: not a ServerDock database this version understands")
+			return false, false, nil, refuse(errors.New("store: meta table without schema_version 1: not a ServerDock database this version understands"))
 		}
 		return false, true, nil, nil
 	case len(tables) == 0:
 		return true, false, nil, nil
 	}
-	return false, false, nil, errors.New("store: the database has tables but no meta or schema_migrations: not a ServerDock database")
+	return false, false, nil, refuse(errors.New("store: the database has tables but no meta or schema_migrations: not a ServerDock database"))
 }
 
 // verifyApplied refuses an applied version we do not know (a newer ServerDock
@@ -155,16 +183,16 @@ func schemaState(ctx context.Context, q interface {
 func verifyApplied(ms []Migration, rows []applied) (max int, err error) {
 	for _, a := range rows {
 		if a.version < 1 || a.version > len(ms) {
-			return 0, fmt.Errorf("store: the database has migration %d applied, but this ServerDock only knows up to %d: it was written by a newer version; refusing to start", a.version, len(ms))
+			return 0, refuse(fmt.Errorf("store: the database has migration %d applied, but this ServerDock only knows up to %d: it was written by a newer version; refusing to start", a.version, len(ms)))
 		}
 		if want := sum(ms[a.version-1]); a.sha != want {
-			return 0, fmt.Errorf("store: migration %d (%s) was changed after it was applied (checksum mismatch); refusing to start", a.version, ms[a.version-1].Name)
+			return 0, refuse(fmt.Errorf("store: migration %d (%s) was changed after it was applied (checksum mismatch); refusing to start", a.version, ms[a.version-1].Name))
 		}
 		max = max2(max, a.version)
 	}
 	// Versions are distinct and all >= 1, so len(rows) == max means exactly 1..max.
 	if len(rows) != max {
-		return 0, fmt.Errorf("store: the migration history has gaps (%d rows recorded, highest version %d); refusing to start", len(rows), max)
+		return 0, refuse(fmt.Errorf("store: the migration history has gaps (%d rows recorded, highest version %d); refusing to start", len(rows), max))
 	}
 	return max, nil
 }
@@ -208,6 +236,7 @@ func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) error {
 	// included) touches it, but only when a migration is actually pending; a
 	// new one has nothing to lose.
 	if !fresh && cur < len(ms) {
+		opts.status("backing up the database before migrating")
 		if err := backupBeforeMigrating(ctx, conn, dir, cur, len(ms), opts); err != nil {
 			return err
 		}
@@ -217,7 +246,8 @@ func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) error {
 			return err
 		}
 	}
-	for _, m := range ms[cur:] {
+	for i, m := range ms[cur:] {
+		opts.status(fmt.Sprintf("migrating %d of %d", i+1, len(ms)-cur))
 		if err := applyOne(ctx, conn, m, opts.Now()); err != nil {
 			return err
 		}
@@ -290,7 +320,7 @@ func applyOne(ctx context.Context, conn *sql.Conn, m Migration, now time.Time) (
 	bad := fk.Next()
 	_ = fk.Close()
 	if bad {
-		return rollback(errors.New("foreign_key_check found violations; the migration was rolled back and ServerDock will not start"))
+		return rollback(refuse(errors.New("foreign_key_check found violations; the migration was rolled back and ServerDock will not start")))
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return rollback(err)
@@ -309,7 +339,7 @@ func backupBeforeMigrating(ctx context.Context, conn *sql.Conn, dir string, from
 		return fmt.Errorf("store: checking free space: %w", err)
 	}
 	if free < need {
-		return fmt.Errorf("store: not enough free disk space to back up the database before migrating (%d MiB free, need %d MiB); free some space and start again. The database was not touched", free>>20, need>>20)
+		return refuse(fmt.Errorf("store: not enough free disk space to back up the database before migrating (%d MiB free, need %d MiB); free some space, then run: sudo serverdock start. The database was not touched", free>>20, need>>20))
 	}
 	bdir := filepath.Join(dir, backupDir)
 	if err := os.MkdirAll(bdir, 0o700); err != nil {

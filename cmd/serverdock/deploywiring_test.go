@@ -742,35 +742,35 @@ const mountinfoForWarnings = `28 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1
 func TestBindRootMustBeNosuidNodevOrWarns(t *testing.T) {
 	mi := func() io.Reader { return strings.NewReader(mountinfoForWarnings) }
 	grp := func() io.Reader { return strings.NewReader("serverdock:x:1000:serverdock\nstaff:x:50:alice\n") }
-	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), grp(), 1000, "serverdock"); len(w) != 0 {
+	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), grp(), 1000, "serverdock", false); len(w) != 0 {
 		t.Errorf("a nosuid,nodev root with a private group warned: %v", w)
 	}
-	w := bindRootWarnings([]string{"/srv/nodev/x", "/home/bind", "/srv/safe/y"}, mi(), grp(), 1000, "serverdock")
+	w := bindRootWarnings([]string{"/srv/nodev/x", "/home/bind", "/srv/safe/y"}, mi(), grp(), 1000, "serverdock", false)
 	if len(w) != 2 || !strings.Contains(w[0], "/srv/nodev/x") || !strings.Contains(w[0], "nodev") || strings.Contains(w[0], "nosuid and") ||
 		!strings.Contains(w[1], "/home/bind") || !strings.Contains(w[1], "nosuid and nodev") {
 		t.Errorf("warnings: %q", w)
 	}
 	// Another member in ServerDock's group is warned about; ServerDock's own name is not.
-	w = bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("serverdock:x:1000:serverdock,mallory\n"), 1000, "serverdock")
+	w = bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("serverdock:x:1000:serverdock,mallory\n"), 1000, "serverdock", false)
 	if len(w) != 1 || !strings.Contains(w[0], "mallory") || strings.Contains(w[0], "serverdock,") {
 		t.Errorf("group warning: %q", w)
 	}
 	// What cannot be read is a warning, never a silent pass.
-	w = bindRootWarnings([]string{"/srv/safe/bind"}, nil, nil, 1000, "serverdock")
+	w = bindRootWarnings([]string{"/srv/safe/bind"}, nil, nil, 1000, "serverdock", false)
 	if len(w) != 2 || !strings.Contains(w[0], "mount table") || !strings.Contains(w[1], "group file") {
 		t.Errorf("unreadable files: %q", w)
 	}
 	// With no roots, or running as group 0, there is nothing to say.
-	if w := bindRootWarnings(nil, mi(), grp(), 1000, "x"); len(w) != 0 {
+	if w := bindRootWarnings(nil, mi(), grp(), 1000, "x", false); len(w) != 0 {
 		t.Errorf("no roots: %v", w)
 	}
 	// Running as group 0 has no "other members of our group" to say; root's group having
 	// members other than root is said (the rules trust group 0 like root).
-	w = bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:root,mallory\n"), 0, "x")
+	w = bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:root,mallory\n"), 0, "x", false)
 	if len(w) != 1 || !strings.Contains(w[0], "gid 0") || !strings.Contains(w[0], "mallory") || !strings.Contains(w[0], "(mallory)") {
 		t.Errorf("group 0: %v", w)
 	}
-	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:root\nserverdock:x:1000:\n"), 1000, "serverdock"); len(w) != 0 {
+	if w := bindRootWarnings([]string{"/srv/safe/bind"}, mi(), strings.NewReader("root:x:0:root\nserverdock:x:1000:\n"), 1000, "serverdock", false); len(w) != 0 {
 		t.Errorf("a clean root group warned: %v", w)
 	}
 }

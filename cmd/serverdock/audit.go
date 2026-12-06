@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -18,7 +19,7 @@ import (
 // and creates no files). Exit codes: 0 chain valid, 1 chain broken, 2 could not
 // check.
 func auditMain(args []string, stdout, stderr io.Writer) int {
-	return auditVerifyCmd(args, stdout, stderr, store.OpenReadOnly)
+	return auditVerifyAs(args, stdout, stderr, store.OpenReadOnly, os.Geteuid())
 }
 
 type openRO func(dir string, opts store.ReadOnlyOptions) (*store.ReadOnly, error)
@@ -42,6 +43,13 @@ func checkOnce(dir string, open openRO) (res audit.VerifyResult, autoImmutable b
 }
 
 func auditVerifyCmd(args []string, stdout, stderr io.Writer, open openRO) int {
+	return auditVerifyAs(args, stdout, stderr, open, os.Geteuid())
+}
+
+// auditVerifyAs is auditVerifyCmd for a given effective uid. As root against a data
+// directory owned by another user it refuses and prints the command to run as that
+// user (plan 0009 D14a), exit 2 (could not check).
+func auditVerifyAs(args []string, stdout, stderr io.Writer, open openRO, euid int) int {
 	if len(args) == 0 || args[0] != "verify" {
 		fmt.Fprintln(stderr, "usage: serverdock audit verify [--data DIR]")
 		return 2
@@ -57,6 +65,9 @@ func auditVerifyCmd(args []string, stdout, stderr io.Writer, open openRO) int {
 	}
 	if fs.NArg() != 0 {
 		fmt.Fprintf(stderr, "serverdock audit verify: unexpected arguments: %v\n", fs.Args())
+		return 2
+	}
+	if st, err := os.Stat(*data); err == nil && refuseRootOnForeignData("audit verify", *data, st, euid, stderr) {
 		return 2
 	}
 	res, auto, err := checkOnce(*data, open)

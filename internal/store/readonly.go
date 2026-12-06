@@ -135,6 +135,32 @@ func openReadOnly(dir string, opts ReadOnlyOptions, ms []Migration) (*ReadOnly, 
 	return &ReadOnly{DB: db, Schema: schema, AutoImmutable: auto}, nil
 }
 
+var errEmptySchema = errors.New("store: the database is empty (no schema)")
+
+// CheckCompatible says whether the database in dir is one this binary may start on:
+// the very check a start makes (verifyApplied over the recorded history), done
+// read-only, with no migration, no lock and no file created. No database, or an
+// empty one, is compatible. A newer schema, an edited migration or a gap is a
+// RefusalError. It cannot read a database with an unmerged write-ahead log while
+// no server runs; that error is returned as it is (not a verdict).
+func CheckCompatible(dir string) error {
+	return checkCompatible(dir, builtin)
+}
+
+func checkCompatible(dir string, ms []Migration) error {
+	if _, err := os.Stat(filepath.Join(dir, fileName)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	ro, err := openReadOnly(dir, ReadOnlyOptions{}, ms)
+	if errors.Is(err, errEmptySchema) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ro.Close()
+}
+
 func roSchema(ctx context.Context, db *sql.DB, ms []Migration) (string, error) {
 	fresh, phase0, rows, err := schemaState(ctx, db)
 	if err != nil {
@@ -142,7 +168,7 @@ func roSchema(ctx context.Context, db *sql.DB, ms []Migration) (string, error) {
 	}
 	switch {
 	case fresh:
-		return "", errors.New("store: the database is empty (no schema)")
+		return "", errEmptySchema
 	case phase0:
 		return "v1 (unadopted)", nil
 	}

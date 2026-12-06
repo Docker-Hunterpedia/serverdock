@@ -221,11 +221,36 @@ func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*p
 	if merr == nil {
 		mir = mi
 	}
-	warnings := bindRootWarnings(rules.Roots(), mir, grp, uint32(os.Getegid()), currentUserName())
+	warnings := bindRootWarnings(rules.Roots(), mir, grp, uint32(os.Getegid()), currentUserName(), noNewPrivsSet())
 	for _, w := range warnings {
 		log.Warn(w)
 	}
 	return rules, warnings, nil
+}
+
+// nosuidUnknown is the warning for a bind root whose nosuid flag cannot be seen from inside the service.
+func nosuidUnknown(root string) string {
+	return "whether the bind root " + root + " is on a nosuid mount is unknown from inside the service (systemd shows nosuid on every mount here); see: sudo serverdock doctor"
+}
+
+// noNewPrivsSet reports whether this process has NoNewPrivs set (/proc/self/status).
+func noNewPrivsSet() bool {
+	f, err := os.Open("/proc/self/status")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return parseNoNewPrivs(f)
+}
+
+func parseNoNewPrivs(r io.Reader) bool {
+	b, _ := io.ReadAll(io.LimitReader(r, 64<<10))
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "NoNewPrivs:"); ok {
+			return strings.TrimSpace(v) == "1"
+		}
+	}
+	return false
 }
 
 // currentUserName is the name of ServerDock's own user, "" when it cannot be read.
@@ -250,7 +275,14 @@ func currentUserName() string {
 //
 // mountinfo and group may be nil (the file could not be opened): that is a warning
 // of its own, never a silent pass.
-func bindRootWarnings(roots []string, mountinfo, group io.Reader, gid uint32, self string) []string {
+//
+// noNewPrivs is true when the process has NoNewPrivs set (the systemd unit's
+// NoNewPrivileges=yes): systemd then adds nosuid to every mount in the service's own
+// view, so mountinfo shows nosuid whether or not the host mount has it (plan 0009
+// step 1, F1). The nosuid flag is then reported as unknown, never as present; nodev
+// is not added that way and is still checked. `sudo serverdock doctor` reads the
+// host's mount table, outside the service.
+func bindRootWarnings(roots []string, mountinfo, group io.Reader, gid uint32, self string, noNewPrivs bool) []string {
 	var out []string
 	var table []byte
 	if mountinfo != nil {
@@ -265,9 +297,9 @@ func bindRootWarnings(roots []string, mountinfo, group io.Reader, gid uint32, se
 		switch {
 		case err != nil:
 			out = append(out, "the mount of the bind root "+root+" could not be found, so ServerDock cannot tell whether it is mounted nosuid,nodev; mount it that way")
-		case !mf.NoSuid || !mf.NoDev:
+		case !mf.NoSuid && !noNewPrivs || !mf.NoDev:
 			var missing []string
-			if !mf.NoSuid {
+			if !mf.NoSuid && !noNewPrivs {
 				missing = append(missing, "nosuid")
 			}
 			if !mf.NoDev {
@@ -275,6 +307,9 @@ func bindRootWarnings(roots []string, mountinfo, group io.Reader, gid uint32, se
 			}
 			out = append(out, "the bind root "+root+" is on the filesystem mounted at "+mf.MountPoint+" without "+strings.Join(missing, " and ")+
 				": a container with a writable bind mount can leave a setuid file or a device node there; put the bind root on a nosuid,nodev mount")
+		}
+		if noNewPrivs && err == nil {
+			out = append(out, nosuidUnknown(root))
 		}
 	}
 	if len(roots) > 0 {

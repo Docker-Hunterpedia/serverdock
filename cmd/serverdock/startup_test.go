@@ -182,7 +182,7 @@ func TestBinaryRefusesLooseDataDirWithoutTouchingIt(t *testing.T) {
 	os.Mkdir(data, 0o755)
 	os.Chmod(data, 0o755)
 	res := testbin.Run(t, testbin.Options{Args: []string{"server", "--data", data, "--control-socket", filepath.Join(testbin.ShortDir(t), "c.sock"), "--proxy=false"}})
-	if res.Code != 1 || !strings.Contains(res.Stderr, "chmod 700 "+data) {
+	if res.Code != 78 || !strings.Contains(res.Stderr, "chmod 700 "+data) {
 		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
 	}
 	if ents, _ := os.ReadDir(data); len(ents) != 0 {
