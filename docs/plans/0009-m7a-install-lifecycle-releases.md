@@ -1,0 +1,756 @@
+# Plan 0009 — Phase 1 M7a: install script, lifecycle, signed releases
+
+**Status:** DRAFT, **Revision 1 (review fixes, 2026-12-06)**, for the round 2 review. Round 1 verdicts: `reviewer` REVISE, `security` REVISE, `systems` APPROVE with conditions, `footprint` APPROVE with conditions; every finding is resolved in [Revision 1](#revision-1-review-fixes). The maintainer answered QM7a-1 to QM7a-13 on 2026-12-06 (all as recommended; [answers](#maintainer-answers-2026-12-06)), so ADRs [0016](../decisions/0016-install-shape.md) and [0017](../decisions/0017-release-signing.md) record the accepted decisions but stay **Proposed** until this plan is approved. No step may start before approval.
+
+**Author:** planner (AI) · **Date:** 2026-12-06, revised 2026-12-06 (Revision 1)
+
+**Roadmap:** Phase 1, milestone M7a of [plan 0002](0002-phase-1-mvp-solo.md) (run order 6). With M3a, M3b and M4a it completes the **early usable version** (plan 0002 Revision 1). It serves these roadmap items (plan 0002 Part C numbering):
+- **1** "Install script with pre-flight checks": the M7a part (install, pre-flight, server checks).
+- **2** "Signed releases; `serverdock bench` published with each release": all of it. The roadmap's "(cosign)" is replaced by ADR 0017.
+- **17** "Supported Docker range published; pre-flight": the M7a part.
+- **18** "`uninstall`, `start/stop/status`, `doctor --bundle`": all of it.
+- **20** "Self-update": the M7a part only: **update with `serverdock upgrade`, which re-installs a verified release in place** (no trial boot, no automatic rollback; those are M7b).
+- **23** "Accessible, phone-usable UI": the small Overview addition in step 12.
+- The Phase 1 exit row "Full `bench/run.sh` on a 1 GB VPS": the **first** run (on the maintainer's Hetzner test host, plan 0002 Q6), plus the cut-down loaded run.
+
+This plan is AI-written and not confirmed by the maintainer.
+
+**Binding inputs:**
+- **Plan 0002:** phase-wide rules 1–11; the M7a section, item by item in [Traceability](#plan-0002-m7a-section--where); Revision 1 (milestone order; the early-use rules: apps with disposable or externally backed-up data until M6, copy `DATA` before each reinstall until M7b, the operating rules; the two accepted risks); the footprint allocation (re-based for S4 by this plan, [Footprint budget](#footprint-budget)); Q4, Q5, Q6, Q7 (Docker Engine 25+); Part C's exit rows for M7a; the M7b section's demands on M7a (`Type=notify`, `EXTEND_TIMEOUT_USEC`, `Restart=always`, the version capability, the hand-off to `serverdock update`).
+- **Plan 0006 (M4a), merged on `main` as `28efb70`:** Revision 12 "Still open" and the hand-offs to 0009 ([Carried items](#carried-items-what-joins-m7a-and-what-does-not)).
+- **Plan 0005 (M3b), merged as `51fcb00`:** Revision 11's follow-ups, among them the Docker RC item whose deadline is "before the M3b release tag"; M3b had no tag, so **the first tag is M7a's**.
+- **`docs/security.md` (Draft 6):** asset 10, threat class A10, rules 10 and 11, gaps G11 and G14, the accepted risks, the M3a hand-offs to 0009 (a `doctor` check of the app subnet; a negative `OOMScoreAdjust`).
+- **ADRs:** [0008](../decisions/0008-footprint-gates.md), [0010](../decisions/0010-panel-tls-and-auth.md) (setup token only by path; `admin reset` only as the owner of `DATA`), [0011](../decisions/0011-footprint-ceiling.md).
+- **`docs/architecture.md`:** the control-socket section; the `GODEBUG=disablethp=1` sentence for the unit; "downgrades are refused" and the M7b note that **restoring an older database makes the reconciler's orphan rule remove live containers the older database does not know** (Failure-handling rules); Background work.
+- **Code at `main` (`28efb70`):** `cmd/serverdock/main.go` (subcommands; `version` from `-ldflags -X main.version`), `server.go` (flags only; `store.Open` runs migrations **before** the proxy starts, so apps are offline during migrations; `SD_AGENT_TOKEN` from the environment), `admin.go` (refuses root on a `DATA` owned by another uid), `internal/store/readonly.go` (`OpenReadOnly`), `internal/store` (`verifyApplied`, the migration checksum and gap checks), `internal/datadir` (`SecretPaths`), `internal/api` (`GET /healthz`), `Makefile`, `.github/workflows/ci.yml` (Docker's apt key fingerprint `9DC858229FC7DD38854AE2D88D81803C0EBFCD88`), `CONTRIBUTING.md` (release checklist; a release workflow builds `web/build` itself), `site/src/data/status.json`.
+- **The M4a CI bench** (plan 0006 Revision 12, run 46845642337 at `cafc545`), the M7a baseline: **S2 live watcher 57.1 MB, S4 48.0 MB**, idle CPU 0.01 % / 0.00 %, **binary 20.7 MB gzip**.
+
+## Revision 1 (review fixes)
+
+2026-12-06. Round 1: `reviewer` REVISE, `security` REVISE, `systems` APPROVE with conditions, `footprint` APPROVE with conditions. The maintainer's answers to QM7a-1 to QM7a-13 are recorded [below](#maintainer-answers-2026-12-06). Where a reviewer offered options, the recommended one is applied and listed under [Decisions taken in Revision 1, for the maintainer to veto](#decisions-taken-in-revision-1-for-the-maintainer-to-veto).
+
+### The biggest changes
+
+1. **Updates go through the installed binary.** `sudo serverdock upgrade [--version V]` downloads the new release, verifies it with the installed binary's embedded keys, and runs the verified new binary's installer. `install.sh` is for fresh installs and repair; on an install that has a usable binary it points to `serverdock upgrade` and refuses without `--reinstall`.
+2. **Root never runs a file the service user can change without checking it.** `/usr/local/bin/serverdock` is a root-owned wrapper that copies the installed binary into a root-only directory, checks the copy against the signed manifest kept beside it with a root-held key set (`/etc/serverdock/keys/`), and runs the copy.
+3. **One rule for an existing `DATA`.** Downgrade and "reinstall over kept data" are one path guarded only by verification and the server's own compatibility check (`store.CheckCompatible`); `--downgrade-to X` is needed only as consent when a usable installed binary reports a newer version. The `DATA` copy excludes `bin/`, and both restore forms are tested literally.
+4. **The maintainer rebuilds before signing.** Builds run in a pinned build image in CI and on the maintainer's machine; the maintainer signs only a manifest generated from their own build, after `make release-verify` shows it equals CI's byte for byte.
+5. **Starts that cannot succeed stop.** Every deterministic start refusal exits with code 78, and the unit has `RestartPreventExitStatus=78`; the migration heartbeat is capped at 10 minutes, after which the server aborts the migration cleanly and exits 78.
+6. **`--no-verify` is gone**, the mirror is a flag (`--base-url`), and `install.json` and the `.new` machinery are gone (`server.env` is written once and never touched).
+
+### Findings → resolution
+
+| ID | Finding | Resolution | Where |
+|---|---|---|---|
+| RV-H1 / SYS-H1 | Restore-then-downgrade breaks: the copied `DATA` contains `bin/`, and the binary lives in `DATA` | One "install over existing `DATA`" rule guarded by verification and `store.CheckCompatible` only; `--downgrade-to X` only as consent when a **usable** installed binary reports a newer version; the lifecycle event records what is known (`from: unknown`, `schema N`); the copy command has `--exclude=./bin`; step 11 follows the doc's two restore forms literally (extract over `DATA`; empty then extract); the orphan-removal warning (architecture.md, Failure-handling rules) in D10, `docs/install.md` and step 11; M7b note: state archives exclude `bin/` and `.prev` | D5, D10, steps 6a, 11, 15, hand-offs |
+| SEC-H1 / RV-H2 | "Existing installs don't depend on GitHub" was false: re-running `install.sh` trusts the new script | Option (a): `sudo serverdock upgrade` (D4a). The installed binary, run as its own process after the wrapper's check, downloads and verifies with its own keys. `install.sh` on an install with a usable binary refuses and points to it, unless `--reinstall`. D4 says "the previously installed binary at `DATA/bin/serverdock`, run as its own process". `docs/security.md`'s "tampered `install.sh`" row (about line 220) is reworded in step 15 | D4, D4a, D5, steps 8, 15 |
+| SEC-H2 | The maintainer would sign whatever CI built | Mandatory local rebuild (D21): the maintainer checks tag → commit, builds in the pinned build image from their own clone, regenerates the manifest including the stamped `install.sh` and wrapper, runs `make release-verify` (byte diff against CI's manifest), signs only their own manifest. V11 is **no-fallback**: the Go binary with the embedded SPA must be bit-identical between CI and the local build | D21, ADR 0017, steps 1, 10b |
+| SYS-H2 | `Restart=always` plus a start timeout loops forever with every app offline (migrations run before the proxy) | Exit code **78** for every deterministic start refusal (database newer than the binary, migration checksum or gap, foreign-key violation, no space for the pre-migrate backup, bad flag, bad token file, refused data directory, the migration cap); `RestartPreventExitStatus=78` in the unit; at the cap the server cancels the migration (transaction rolled back, the backup `.tmp` removed), logs why and exits 78; the installer says whether systemd will retry. M7b note: trial and rollback exits never use 78 | D7, D8, the unit, step 2, hand-offs |
+| RV-H3 | `admin reset` is refused as root on a systemd install, and `serverdock` has no login shell | Documented form `sudo -u serverdock serverdock admin reset --data /var/lib/serverdock`; the refusal prints that exact command (also `audit verify` and every other command that must run as `DATA`'s owner); the wrapper runs the installed binary directly for a non-root caller; step 11 scenario "lost TOTP → reset → sign in" | D14a, steps 2, 7, 11, 15 |
+| SYS-M1 | D8's departure confirmed, but the cap must bound the outage | Heartbeat (60 s windows every 20 s) while the runner's goroutine runs; **cap 10 minutes** (revisit at M8); at the cap self-abort and exit 78; tests: cap reached → no `READY`, exit 78, no restart; `systemctl stop` mid-migration → clean rollback, no backup `.tmp` | D8, step 2 |
+| SYS-M2 + RV-M1 | Installer not resumable; incomplete runs undefined | Fixed write order (D5a); "re-running the same command always finishes an interrupted run"; an incomplete fresh install is finished as fresh, reusing what exists; anything the guards do not cover is refused with an explanation; `TestKilledAfterEachStepThenRerunConverges`; `lifecycle.json` events carry `to` and an event id, are recorded only if `to` equals the starting binary's version, and the audit row is idempotent on the event id; leftovers (`bin/.serverdock.new.*`, stale staging directories) swept at install start, with M7b's names reserved; `status` and `doctor` flag "the running binary is not the installed one" | D5a, D19, steps 5, 6a, 6b |
+| SYS-M3 | The downgrade guard must be exactly the server's check | `store.CheckCompatible(dir)` exported, read-only, calling `verifyApplied`; the target binary runs it on `DATA`; an installed binary whose `version --json` fails, times out or is missing is "no usable binary" | D5, steps 2, 6a |
+| SYS-M4 | No timeouts on external calls; the installer can hang or die with the SSH session | Timeouts on every external call (installed binary 10 s, Docker 10 s, `systemctl show` 5 s); `systemctl restart --no-block`, then a 1 s poll of `ActiveState`, `SubState`, `Result`, `StatusText` that prints each new `STATUS=`, overall limit `TimeoutStartSec` + the cap + 60 s; on Ctrl-C, SIGHUP or a dropped SSH session: "the start continues; check `sudo serverdock status`"; SIGHUP ignored during writes | D7a, step 6b |
+| SYS-M5 | `install.json` and the `.new` machinery are code for little value | Removed. `server.env` is written once if missing and never touched; changed defaults are announced in the CHANGELOG. Fresh detection (RV-L2) uses files that exist anyway, so `install.json` is not kept | D6, ADR 0016 |
+| SEC-M1 | Root runs a binary the service user can write | The signed manifest and signature are kept beside the binary (`DATA/bin/serverdock-release.txt{,.sig}`); a root-held key set in `/etc/serverdock/keys/` (root, 0644); `/usr/local/bin/serverdock` is a root-owned wrapper that copies the binary into `/run/serverdock-cli/` (root, 0700), verifies the signature and the copy's hash, and runs the copy; refusal on mismatch; `doctor` reports it; `openssl` required in every non-fresh mode | D4b, steps 6a, 7, 9 |
+| SEC-M2 | `SupplementaryGroups=` taken from the socket's group unchecked | Resolve the socket (honour `DOCKER_HOST`; refuse `tcp://` and rootless sockets), `Lstat`, require a socket owned by uid 0 with mode 0660; refuse gid 0 and the groups `root`, `sudo`, `wheel`, `adm`; otherwise require the group to be named `docker` or given with `--docker-group`; a test per refusal | D1, D11, step 4 |
+| SEC-M3 | Docker's apt key fetched and parsed on the host | Docker's armoured key ships inside the signed release (`docker.asc`, a manifest entry); its bytes are written to `/etc/apt/keyrings/docker.asc` (0644); a test pins its SHA-256 and confirms the fingerprint; nothing fetched or parsed on the host; `VERSION_CODENAME` and arch allowlisted; only `https://download.docker.com/linux/{debian,ubuntu}`; `apt-get` with `</dev/null`; accepted risk: a permanent root-trusted apt source | D12, step 7 |
+| SEC-M4 | `--no-verify`; an environment-variable mirror | `--no-verify` removed (`openssl` comes with `ca-certificates` on every target; the refusal says how to install it); the mirror is `--base-url` (sudo's `env_reset` drops environment variables) | D4, D22 |
+| SEC-M5 | `doctor --bundle` could leak through drop-ins and free text | Drop-ins as file names and directive names only, every `Environment=`/`EnvironmentFile=`/`ExecStart=` value redacted; pattern redaction (URL userinfo, `Authorization`/`Bearer`, PEM blocks, ServerDock token prefixes, `token=`, `password=`, `secret=`); output opened `O_CREAT|O_EXCL|O_NOFOLLOW` 0600; `TestBundleSentinels` extended (drop-in secret, userinfo URL, API token) | D15, step 9 |
+| RV-M2 | Plan 0002's operating rules not carried | `df -h` before each update, prune old images by hand with care for rollback images, the SSH tunnel or a 443 allowlist, the copy-`DATA` rule: in the update printout, `docs/install.md`, `README.md` and the site wording; a traceability row | D10, the printout, website table, Traceability |
+| RV-M3 | Site lists distributions without evidence; no source for Docker on Ubuntu 26.04 | The site, README and CHANGELOG list only distribution/arch pairs with a recorded real install ("Install evidence" table in research 07; a site test checks the list against it). Docker's Ubuntu page lists "Resolute 26.04 (LTS)" ([Docker docs](https://docs.docker.com/engine/install/ubuntu/)), so 26.04 stays if step 16 records an install. M4a flips to done only if gate 3 passed. The flipped wording says there are no ServerDock state backups yet | website table, steps 16, 17 |
+| RV-M4 | No check before publishing | `release-preflight.yml` (`workflow_dispatch`): after the `.sig` upload, downloads the draft assets with the job token, serves them on loopback, and installs from them with `--base-url` on fresh amd64 and arm64 runners; `RELEASING.md` makes publishing depend on it; the post-publish `release-check.yml` stays | D21, step 10a |
+| RV-M5 | The copy instruction came before the jobs state | The printout and the docs show jobs and "wait for running jobs to finish" **before** the copy instruction | D9, D10, the printout |
+| RV-M6 | A failed unit could refuse to start again | The installer runs `systemctl reset-failed serverdock` before the restart | D7a |
+| RV-M7 | Steps 6 and 9 too large; step 7 deserves its own review | Step 6 → 6a (detection, guards, refusals, placement) and 6b (prompts, start, printout, lifecycle writer); step 7 alone; step 9 → 10a (workflows) and 10b (`RELEASING.md`, the weekly reproducibility job, SEC12); batch table redone | Steps, Batching |
+| RV-M8 | The hosts for steps 1 and 16 were not named | Fresh throwaway VMs created by the maintainer on Hetzner Cloud (Debian 12, Debian 13, Ubuntu 22.04, 24.04, 26.04, and an arm64 instance) for steps 1 and 16; V13 needs a provider with a real 1 GB plan (QM7a-14); without one, the 800 MiB threshold is labelled a guess | steps 1, 16, QM7a-14 |
+| FP-1 | Health client details | `DisableKeepAlives`, `CloseIdleConnections` after the check, a time-based deadline of at least 30 s (sized from V14, time to `READY` on the smallest host) | D7, step 2 |
+| FP-2 | The D8 ticker must be gone after start | Ticker stopped when the runner returns; `TestGoroutineCountAfterReadyEqualsM4aIdle` | step 2 |
+| FP-3 | Docker data root: an unprivileged `statfs` likely fails; thresholds disagreed; one disk counted twice | Docker's data root is **out of the Overview until M8** (root-only in `install --check` and `doctor`); one threshold table for install, `doctor` and the Overview; checks dedupe on `st_dev`; V15 records whether the service user can `statfs` the data root | D11, D16a, step 12 |
+| FP-4 | Budget lines missing | `install.sh` ≤ 400 lines and 20 KiB, the wrapper ≤ 80 lines, CI-checked with a POSIX-only test; binary gzip ≤ **21.5 MB** for M7a; the SBOM tool is installed with `go install` outside the module and a CI check proves `go.mod`, `go.sum` and `go mod graph` unchanged | Footprint budget, steps 7, 10a |
+| FP-5 | QM7a-13 conditions | Accepted, with the written re-base reason in plan 0002's S4 row and in architecture.md ("S4 measured 48.0 MB on M4a CI; allocation re-based from 46.9 to 48.0 + 0.5; tripwire 50 unchanged"); judged on the median of at least 3 CI runs; a single run in (48.5, 50) is a warning; S2 judged against 57.1 + 0.5; M8's collector needs its own allocation | Footprint budget, step 15 |
+| FP-6 | Reproducibility job cost; idle RSS row | One CI rebuild job only: **weekly** (and on changes to the build files), artifact retention ≤ 7 days, nothing kept; the release itself is cross-checked by the maintainer's rebuild (SYS-L8); step 16 records the systemd-installed idle RSS as a required row in research 07; Background work gets the start-up-only rows (D7 health request, D8 heartbeat, `lifecycle.json` read); swap warning below 1.5 GiB RAM; `MemAvailable` shown | Footprint budget, steps 10b, 15, 16 |
+| RV-L1 | Onboarding server checks: where | Stated departure: the server checks live on the Overview, not in the first-run screens (they matter after setup too) | D16a |
+| RV-L2 | `install.sh`'s fresh rule vs Go's | One conservative rule (fresh = no unit file, no `/var/lib/serverdock`, no `serverdock` user), implemented in both and tested together (`TestScriptAndGoAgreeOnFresh`) | D5, steps 6a, 7 |
+| RV-L3 | Format versions | `lifecycle.json` and `status --json` carry `"format": 1`; a binary that finds a higher format reads what it knows, never rewrites the file, and logs it | D14, D19 |
+| RV-L4 | Failed upgrade events overwritten | `lifecycle.json` holds up to 8 events (4 KiB cap), oldest dropped with a dropped count | D19 |
+| RV-L5 | Flags through a pipe | `curl … \| sudo sh -s -- --flags` documented and tested | D22, step 7 |
+| RV-L6 | ADR 0017's minisign and cosign rows | Minisign's SLH-DSA default kept with its source (`security` confirmed it); the cosign row now says keyed and PIV signing exist but need a custom build | ADR 0017 |
+| SYS-L1 | StartLimitBurst and M7b | Written down: `StartLimitBurst` must stay ≥ M7b's attempts + 2 (3 + 2 = 5) | the unit notes, hand-offs |
+| SYS-L2 | OOMScoreAdjust; MemoryMax | `-500` confirmed; `MemoryMax=512M` added (a leak cannot take the host's memory; far above the 200-name peak of about 90 MiB); checked in V3 | the unit |
+| SYS-L3 | Drop-ins can override hardening | `install` and `doctor` compare the effective `systemctl show` values with ours and warn on each override | D11, D15, step 4 |
+| SYS-L4 | `READY` vs the boot pass | Stated: `deploy.ResolveInterrupted` runs before any listener, so `READY` already comes after interrupted jobs are settled; a test pins the order | D7, step 2 |
+| SYS-L5 | `status --json` format | `"format": 1` (with RV-L3) | D14 |
+| SYS-L6 | Uninstall and jobs; resumable uninstall | The jobs prompt (D9) before uninstall; each uninstall step is idempotent and a re-run finishes | D16, step 8 |
+| SYS-L7 | One code path | One install path with guards; mode names are only for printing | D5 |
+| SYS-L8 | Steps 11–13 as small PRs; one rebuild job | The Y4 copy (step 13) and the security split (step 14) land as **separate small PRs** with their own reviews, any time before step 15; the Overview checks (step 12) stay in the milestone because they use `internal/checks`. One rebuild job (FP-6) | Steps, Batching |
+| SEC-L1 | The "hashed bytes are renamed bytes" claim | Reworded: it covers the network and the staging directory, not a hostile service uid (root-equivalent anyway); the service is **stopped before placement**; mode and owner set with `fchmod`/`fchown` on the open descriptor | D4, step 6a |
+| SEC-L2 | Downloaded names | A downloaded name must equal exactly `serverdock-linux-<arch>`, `install.sh` or `docker.asc`; a leading `.` or `/` is refused | D3, step 3 |
+| SEC-L3 | `RELEASING.md` details | Keys generated on the device, PIN and touch for every signature, PIV attestation certificates committed, key ids published outside releases (README, the site, `SECURITY.md`) | step 10b, ADR 0017 |
+| SEC-L4 | Security floor | The manifest carries `floor X.Y.Z`; installing or upgrading to a version below the floor of the binary or script doing it is refused unless `--allow-below-floor`, which is recorded in the lifecycle event | D3, D5 |
+| SEC-L5 | More unit confinement | `NoExecPaths=/` with `ExecPaths=/var/lib/serverdock/bin/`, `PrivateIPC=yes`, `RemoveIPC=yes`, `ProtectProc=invisible`, each checked in V3 | the unit, step 1 |
+| SEC-L6 | Immutable releases and a tag ruleset | Maintainer actions, listed in step 10b and `RELEASING.md`: enable GitHub immutable releases and a ruleset protecting `v*` tags | step 10b |
+| SEC-L7 | Staging cleanup; child stdin | The Go side removes the `--stage` directory; every child process runs with `</dev/null` | D4, step 6b |
+| SEC-L8 | Purge safety | The service is stopped before purge; removal goes through `os.Root` (openat-based; the toolchain is Go 1.27), so nothing outside `DATA` can be reached | D16, step 8 |
+| SEC (threat model) | Step 14 additions | A10 rows: maintainer workstation, GitHub or Action compromise during the draft window, the upgrade path's trust, the mirror, Docker's apt repository, the installed-binary integrity check; accepted risks updated; G11 and G14 close only when their tests exist | step 15 |
+
+### Decisions taken in Revision 1, for the maintainer to veto
+
+1. **`sudo serverdock upgrade`** is the update command (SEC-H1 option a); `install.sh` refuses on an install with a usable binary unless `--reinstall`.
+2. **A root-owned wrapper** at `/usr/local/bin/serverdock` that copies, verifies and runs the binary for root (SEC-M1), with keys in `/etc/serverdock/keys/`. This makes `openssl` a requirement for root commands on an installed system.
+3. **One "install over existing `DATA`" rule**; `--downgrade-to` only as consent (RV-H1/SYS-H1).
+4. **Mandatory local rebuild before signing, in a pinned build image**; signing only the local manifest (SEC-H2). This needs a container runtime on the maintainer's machine.
+5. **Exit code 78 with `RestartPreventExitStatus=78`** for deterministic start refusals; **a 10-minute migration cap** (SYS-H2, SYS-M1).
+6. **`--no-verify` removed**; the mirror is `--base-url` (SEC-M4).
+7. **No `install.json`, no `.new` files**; `server.env` written once (SYS-M5).
+8. **Docker's apt key ships in the signed release** (SEC-M3).
+9. **One CI rebuild job (weekly)**; each release is cross-checked by the maintainer's rebuild, not by a second CI build (FP-6, SYS-L8).
+10. **`MemoryMax=512M`** in the unit (SYS-L2).
+11. **The Y4 copy and the security-doc split as separate small PRs** (SYS-L8).
+12. **Docker's data-root free space out of the Overview until M8** (FP-3).
+
+### Rejected or narrowed
+
+- **Nothing rejected.**
+- **Narrowed:** SEC-M1's "copy" is made per command by the wrapper (a copy into `/run/serverdock-cli/`, checked each time), not kept as a second permanent root-owned binary: a permanent copy would go stale after M7b's self-update swaps `DATA/bin/serverdock`.
+- **Reconciled:** FP-6 (make the nightly job weekly) and SYS-L8 (keep only one rebuild) are both met by keeping the weekly job and dropping the release-time CI double build, since the maintainer's rebuild now cross-checks every release.
+
+## Maintainer answers (2026-12-06)
+
+Given directly to the coordinator in chat on 2026-12-06:
+- **QM7a-1:** install shape as ADR 0016: accepted.
+- **QM7a-2:** ECDSA P-256 on two hardware tokens; the maintainer signs locally; CI never signs: accepted.
+- **QM7a-3 to QM7a-12:** as recommended: the five distributions on amd64 and arm64; `v0.1.0` and `-rc.N`, a minor per milestone; Docker only after asking, from Docker's repository; the setup token is not printed; the site flips after v0.1.0, stage "Early use (pre-1.0)"; GitHub release URLs only; one stateless app plus one app with a disposable database for the pre-dogfood run (the maintainer names them at step 16); S11 to M8's entry; the Y4 debounce later; the thresholds.
+- **QM7a-13:** as recommended, with `footprint`'s conditions (FP-5).
+
+## Entry gate
+
+1. **M4a is merged** (`28efb70`, PR #35) with its CI bench recorded. Met. Its still-open exit items move into M7a's release gates (step 16).
+2. **This plan is approved by `reviewer`,** with sign-off from `security` (required), `systems` (required) and `footprint`.
+3. **The maintainer has answered QM7a-1 and QM7a-2.** Met (2026-12-06). QM7a-14 is due before step 1's V13; QM7a-15 before the round 2 review.
+4. **Step 1 gate:** step 1 finishes before any other step starts; its findings go into this plan as Revision 2. A finding against a **no-fallback** item stops the milestone until the plan is revised; a **named-fallback** item takes its fallback, reviewed by the step's reviewers.
+
+## Goal
+
+1. **One command installs a verified, signed release** on a fresh Debian or Ubuntu VPS (amd64 or arm64) with Docker Engine 25 or later, as a hardened systemd service, and reports success only once the server has said it is ready.
+2. **`sudo serverdock upgrade` updates in place** (or, with consent, installs an older release over a restored `DATA`), keeping `DATA` and the user's configuration, verified by the installed binary's own keys, refusing what is unverifiable, below the security floor or incompatible with the database, and saying honestly what happened. Re-running `install.sh` finishes an interrupted install and, with `--reinstall`, repairs a broken one.
+3. **Lifecycle commands that tell the truth:** `status`, `start`, `stop`, `upgrade`, `uninstall` (a dry run first), `doctor`, `doctor --bundle` (redacted, secrets excluded), `bench`, `verify-manifest`, `version --json`.
+4. **A release pipeline** that builds reproducible amd64 and arm64 binaries in a pinned build image, publishes checksums, attestations and an SBOM, and is **signed by the maintainer with a hardware key over a manifest from the maintainer's own rebuild**.
+5. **v0.1.0 is the early usable version**, released only after its gates (step 16).
+6. **The docs and the website say so, honestly,** only once the release is published, listing only what was really installed.
+7. **Footprint:** no new timer, goroutine or cache at idle; no new runtime dependency; S2 judged against 57.1 + 0.5 MB, S4 against 48.0 + 0.5 MB; binary ≤ 21.5 MB gzip.
+
+## Out of scope
+
+- **Self-update, the trial boot and automatic rollback** (M7b, ADR 0018). `serverdock upgrade` re-installs; it keeps no `.prev` and does not roll back on its own.
+- **ServerDock state backups, the daily housekeeping job, rehearse restore, `state restore`** (M7b). Until M7b the operator copies `DATA` by hand before each update.
+- **App-data backups** (M6). Early use stays limited to apps whose data is disposable or backed up elsewhere.
+- **Disk alerts, automatic image cleanup, "update available"** (M8). M7a only shows low free space for `DATA` at read time.
+- **A container image as a supported install**, other distributions, 32-bit ARM, IPv6-only hosts without a mirror, air-gapped installs (Phase 5), remote-agent installs (Phase 2).
+- **Automatic removal of apps on uninstall** (the exact Docker commands are printed).
+- **Signing in CI**, keyless signing, any key handled by an agent, and **`--no-verify`**.
+- **Installing or upgrading Docker without asking**, the convenience script, changing an existing Docker.
+- **A docs site and the first-deploy guide** (M9); M7a writes `docs/install.md`, which the existing site renders.
+- **The M4a scaled pause debounce, the renewals-after-a-failed-load measurement, the M3b S10/S11 scripts** (QM7a-10, QM7a-11).
+
+## Decisions
+
+1. **D1. Install shape (ADR 0016, accepted by the maintainer).** A systemd service `serverdock.service` (`Type=notify`, `Restart=always`, `RestartPreventExitStatus=78`), run by a static system user `serverdock`, ports 80 and 443 through the ambient `CAP_NET_BIND_SERVICE`, a hardened unit. `DATA` is `/var/lib/serverdock` (0700); the binary is `/var/lib/serverdock/bin/serverdock`, with its signed manifest and signature beside it; `/usr/local/bin/serverdock` is a root-owned wrapper (D4b); root's key set is in `/etc/serverdock/keys/`. **Docker access** comes from `SupplementaryGroups=` with a checked group (SEC-M2): the socket is resolved (honouring `DOCKER_HOST`; `tcp://` and rootless sockets refused), `Lstat`ed, and must be owned by uid 0 with mode 0660; gid 0 and the groups `root`, `sudo`, `wheel`, `adm` are refused; otherwise the group must be named `docker` or be given with `--docker-group NAME`. The unit file is ours and replaced on install; user changes go in drop-ins or in `/etc/serverdock/server.env`.
+
+2. **D2. `install.sh` bootstraps a fresh install; the verified binary installs.** The script (POSIX `sh`, ≤ 400 lines and 20 KiB, shellcheck-clean) checks root, Linux, systemd, architecture and tools; on an existing install with a usable binary it refuses and prints `sudo serverdock upgrade` (unless `--reinstall`); otherwise it downloads the manifest, signature and binary into a root-owned staging directory, verifies them with `openssl`, offers Docker when it is missing or older than 25 (after asking), and runs the **verified** binary: `serverdock install --check`, then `serverdock install`. `install`, `upgrade` and `verify-manifest` are recorded CLI exceptions beside `admin reset` and `state restore`.
+
+3. **D3. Signing (ADR 0017, accepted by the maintainer).** One strict text manifest per release binds the version, the security floor, and the OS, arch, file name, size and SHA-256 of every artifact (the binaries, `install.sh`, `docker.asc`); a file name must be exactly `serverdock-linux-<arch>`, `install.sh` or `docker.asc` (no leading `.` or `/`). A DER ECDSA P-256 signature over it. A key set (current and next) embedded in the binary, stamped into `install.sh` and the wrapper, and written to `/etc/serverdock/keys/`. The maintainer signs locally, with a hardware key, a manifest **generated from their own rebuild** (D21). GitHub attestations and an attested CycloneDX SBOM are an extra (closes G14).
+
+4. **D4. Verification rules.**
+   - **Fresh install:** `install.sh` verifies the manifest with `openssl dgst -sha256 -verify` against its embedded keys, requiring exit status 0 **and** `Verified OK`; without `openssl` it refuses and says how to install it (`apt-get install openssl`). There is **no `--no-verify`**.
+   - **Update (`serverdock upgrade`, D4a):** the **previously installed binary at `DATA/bin/serverdock`, run as its own process** (for root, through the wrapper's check, D4b), verifies the new manifest with **its own** embedded keys before anything else runs.
+   - **`install.sh --reinstall` on an existing install** (repair, or an install whose binary is unusable): `openssl` with the script's keys, plus the installed binary's `verify-manifest` when it is usable; every verifier that can run must pass.
+   - The manifest's version equals the requested version; its floor is respected (D5); its entry for this OS and arch names the file downloaded.
+   - **Placement:** the service is **stopped first**; the verified binary copies itself into a temporary file in `DATA/bin/`, sets mode and owner with `fchmod`/`fchown` on the open descriptor, hashes the bytes through that descriptor against the manifest, fsyncs, renames it to `bin/serverdock`, writes the manifest and signature beside it the same way, and fsyncs the directory. Nothing is followed through a symlink. **This protects against the network and the staging directory, not against a hostile service user**, who is root-equivalent through Docker anyway (SEC-L1).
+   - The Go side removes the staging directory when it finishes; every child process runs with `</dev/null` (SEC-L7).
+
+5. **D4a. `serverdock upgrade [--version V] [--downgrade-to V] [--allow-below-floor] [--base-url URL] [--yes]`** (root). It runs from the installed binary (through the wrapper), downloads `serverdock-release.txt` (latest: `…/releases/latest/download/`; else `…/releases/download/vV/`) and its signature into a root-owned staging directory, verifies them with its own keys, downloads the binary for this arch, checks its hash, and runs `<new> install --stage …`, which verifies again with **its** keys (a second check) and continues as D5. A release whose version equals the installed one says "already installed" and exits 0 (repair is `install.sh --reinstall`). When the installed binary has the M7b `self-update` capability, `upgrade` hands over to `serverdock update` (M7b defines it).
+
+6. **D4b. The root wrapper** (`/usr/local/bin/serverdock`, root, 0755, POSIX `sh`, ≤ 80 lines). For root: copy `DATA/bin/serverdock` into a new file under `/run/serverdock-cli/` (root, 0700, `mktemp`), verify `DATA/bin/serverdock-release.txt.sig` with `openssl` against `/etc/serverdock/keys/*.pem`, check the manifest's version line and the copy's SHA-256 against the entry for this arch, then `exec` the copy (the Go program unlinks its own file at start when it runs from `/run/serverdock-cli/`). On any mismatch it refuses: "the installed binary does not match its signed manifest; repair with `install.sh --reinstall`". For a **non-root caller** (for example `sudo -u serverdock serverdock admin reset`) it runs `DATA/bin/serverdock` directly: that user can change the file anyway, so a check adds nothing. `doctor` reports the same check. Each root command pays about 0.2 s (a 57 MB copy and hash).
+
+7. **D5. Install modes: one path with guards** (SYS-L7; mode names are only printed). The target binary decides from what it finds: the unit file (with our header), the `serverdock` user, `DATA/serverdock.db`, and the installed binary's `version --json` (10 s timeout; a failure, a timeout or no binary means **no usable binary**). Guards, in order:
+
+   | Guard | Refused when |
+   |---|---|
+   | ownership | a `serverdock.service` without our header; `DATA` owned by another uid or not 0700 (the exact `chown`/`chmod` command is printed, never run) |
+   | verification | D4 not met |
+   | floor | the target is below the floor of the binary or script running the install, unless `--allow-below-floor` (recorded) |
+   | compatibility | `DATA` has a database and the **target** binary's `store.CheckCompatible(DATA)` fails (newer schema, checksum or gap): the server's own check, read-only (SYS-M3) |
+   | consent | a **usable** installed binary reports a **newer** version and `--downgrade-to` does not name the target |
+   | M7b | the installed binary has `self-update` and the target is newer (use `serverdock update`); `DATA/update.json` in `trial` or `rolling_back` (every case) |
+   | concurrency | another installer holds `/run/serverdock-install.lock` (flock) |
+
+   Then one path: prompts (D9, D10), write order (D5a), start (D7a). Printed names: **fresh** (no `DATA` database), **repair** (same version), **upgrade** (newer), **downgrade** (older, with consent), **install over existing `DATA`** (no usable binary; `from: unknown`). **Fresh detection** is one conservative rule shared by `install.sh` and Go (RV-L2): fresh = no unit file, no `/var/lib/serverdock`, no `serverdock` user. An incomplete fresh install (some of those exist, no database) is finished as fresh, reusing what exists. **Anything the guards do not cover is refused with an explanation.** Every run says which case it is before changing anything.
+
+8. **D5a. Write order and resumability** (SYS-M2, RV-M1). (1) checks and prompts, nothing written; (2) the `serverdock` user and group, `DATA` (0700), `DATA/bin/`, `/etc/serverdock/` and `keys/`, `server.env` if missing; (3) sweep leftovers: `DATA/bin/.serverdock.new.*` (M7a's temporary name; M7b's names `serverdock.new` and `serverdock.prev` are reserved and never swept by M7a) and staging directories `/var/lib/.serverdock-install.*` older than an hour; (4) stop the service; place the binary, manifest and signature atomically (D4); (5) our unit atomically, then the wrapper and the root key set atomically; (6) append the event to `DATA/lifecycle.json` (D19); (7) `daemon-reload`, `enable`, `reset-failed`, `restart --no-block`, wait (D7a). **Re-running the same command always finishes an interrupted run**: every step checks what is already there and does only what is missing. `TestKilledAfterEachStepThenRerunConverges`.
+
+9. **D6. Never touch the user's configuration** (SYS-M5). `server.env` is written once, when missing, and never changed; a changed default is announced in the CHANGELOG. Drop-ins are never touched. Our unit file is always replaced and says so in its header.
+
+10. **D7. Success only after `READY=1`.** The server sends `READY=1` (stdlib `sd_notify`) only after: `deploy.ResolveInterrupted` settled interrupted jobs (it already runs before any listener, SYS-L4), migrations finished, the panel is loaded by the proxy, a database ping, and **one health request** through the real path (with the proxy: `GET /healthz` on the loopback HTTPS listener, `Host: 127.0.0.1`, the panel leaf as the only trusted root; without it: the control socket with `Host: 127.0.0.1` and one `X-Forwarded-For`). The health client has `DisableKeepAlives`, closes idle connections after the check, and retries until a **time-based deadline of 30 s** (FP-1; adjusted by V14). Docker being down does not hold back `READY`. If the deadline passes, the server logs why and exits 1 (systemd may retry: a health failure can be transient). `STOPPING=1` at shutdown; `STATUS=` lines through the start (`migrating 2 of 3`, `starting the proxy`, `ready`).
+    - **Exit code 78** (`EX_CONFIG`) for every **deterministic** start refusal: a database newer than the binary, a migration checksum mismatch or gap, a foreign-key violation, no space for the pre-migrate backup, a bad flag, a bad token file, a refused data directory, and the migration cap (D8). The unit's `RestartPreventExitStatus=78` stops the restart loop; `status` and the installer say "ServerDock refused to start and systemd will not retry: <reason from the journal>". M7b's trial and rollback exits never use 78.
+
+11. **D7a. Waiting for the start** (SYS-M4, RV-M6). Every external call has a timeout (installed binary 10 s, Docker 10 s, `systemctl show` 5 s, each other `systemctl` action 30 s). The installer runs `systemctl reset-failed serverdock`, then `systemctl restart --no-block serverdock`, then polls `ActiveState`, `SubState`, `Result`, `StatusText` and `ExecMainStatus` every second, printing each new `STATUS=` line, until active (success), failed (with exit 78: "will not retry"; otherwise: "systemd will retry"), or `TimeoutStartSec` + the cap + 60 s (13 minutes; then "unknown; check `sudo serverdock status`"). On Ctrl-C, SIGHUP or a dropped session it prints "the start continues in the background; check `sudo serverdock status`". SIGHUP is ignored during the writes of D5a. **It never prints "installed" or "upgraded" before the unit is active.**
+
+12. **D8. The migration heartbeat, capped** (SYS-M1). The unit sets `TimeoutStartSec=120`. While the migration runner's goroutine runs (including its pre-migrate backup), a start-up-only goroutine sends `EXTEND_TIMEOUT_USEC=60000000` every 20 s; it stops when the runner returns. **At 10 minutes in all** the server cancels the migration (the transaction is rolled back, the backup `.tmp` removed), logs "the migration did not finish within 10 minutes; nothing was changed; see docs/install.md", and exits 78. `systemctl stop` during a migration rolls it back the same way. This departs from plan 0002's "while migrations make progress" (confirmed by `systems`): a single long statement reports no progress. The 10-minute bound is an outage bound for every app (migrations run before the proxy); revisit at M8.
+
+13. **D9. Jobs before anything else** (plan 0002, RV-M5). Before an update, downgrade, repair or uninstall stops the service, the installer reads `status --json` from the installed binary (for root through the wrapper; 10 s timeout). It shows running and queued jobs (kind, target, id) **first**, with "wait for them to finish if you can"; the prompt reads `/dev/tty`, defaults to **no**, and without a TTY refuses unless `--yes`. If `status` fails, the state is "unknown" and it asks the same way. M3a's boot pass settles an interrupted deploy.
+
+14. **D10. Operating rules and the `DATA` copy** (plan 0002 early-use rules until M7b; RV-M2). After the jobs (D9), the update printout and `docs/install.md` show the operating rules: check free space with `df -h`; prune old images by hand with `docker image prune`, keeping the images of deploys you may roll back to; reach the panel over an SSH tunnel or allow 443 only from your addresses until M4b; and **copy `DATA` off the server first**, with one tested command run from the operator's own machine that streams the copy encrypted and never stages plaintext on the server:
+    ```sh
+    umask 077
+    ssh root@SERVER 'systemctl stop serverdock && tar -C /var/lib/serverdock --exclude=./bin -cf - .' \
+      | age -r AGE_PUBLIC_KEY > "serverdock-data-$(date +%Y%m%d).tar.age"
+    ```
+    with a `sudo` form and `age -p` as the alternative. `bin/` is excluded: the copy holds data, not a binary, and an old binary must never come back with a restore. The text says what the copy holds (the database, `keys/master.key`, `pki/`, `caddy/` with unsealed certificate keys, `agent.token`, pre-migrate backups, deploy logs), to keep it like a password, and that old copies stay live secrets until M7b's archives. **Restore, two tested forms:** stop the service, then either extract over `DATA`, or empty `DATA` (`find /var/lib/serverdock -mindepth 1 -delete`) and extract; then `sudo serverdock upgrade --version OLD --downgrade-to OLD` (extracted over: the newer binary is still there and asks for consent) or `install.sh --version OLD --reinstall` (emptied: no binary). **Warning, printed and documented:** restoring an older database makes the reconciler remove the containers of deploys the older database does not know (architecture.md, Failure-handling rules); apps deployed after the copy are removed and must be deployed again. The update prompt asks "Have you copied DATA off this server? [y/N]" (tty, default no; `--yes` skips).
+
+15. **D11. Pre-flight checks** (`install --check`; the post-install subset in `doctor`). **Refuse** unless `--skip-check NAME` (printed and recorded in the lifecycle event); **warn** never stops. One threshold table serves install, `doctor` and the Overview (FP-3); two paths on one file system (same `st_dev`) are reported once.
+
+    | Check | Refuse | Warn |
+    |---|---|---|
+    | OS and init | not Linux; PID 1 not systemd | |
+    | Architecture | not `x86_64`/`aarch64` | |
+    | Distribution | not Debian 12/13, Ubuntu 22.04/24.04/26.04 (`--skip-check os`, untested) | |
+    | Kernel | | below 5.12 (non-recursive read-only binds) |
+    | cgroup | | v1 |
+    | Memory | `MemTotal` below 512 MiB | below 800 MiB (a guess unless V13 measures a 1 GB plan); no swap with `MemTotal` below 1.5 GiB; `MemAvailable` shown |
+    | `DATA`'s file system | below 1 GiB free | below 3 GiB free |
+    | Docker's data root (root only; not on the Overview until M8) | | below 5 GiB free |
+    | Docker | not reachable; engine below 25.0.0 (exit 10); Docker from snap; a `tcp://` or rootless socket; the D1 group refusals | 25 to 27 (N13) |
+    | Ports 80, 443 | a listener that is not ServerDock (`/proc/net/tcp{,6}` and `/proc/*/fd`); a container publishing 80 or 443 | an active `ufw` without 80/443 allowed (informational) |
+    | Clock | | not synchronised, or unknown |
+    | IPv4 route | | no IPv4 default route (GitHub and many registries need IPv4; use `--base-url` with a mirror) |
+    | Unit overrides (`doctor`, non-fresh installs) | | an effective `systemctl show` value that differs from our unit (a drop-in overriding hardening, SYS-L3) |
+
+    Plain text, words and symbols, no colour; `--json`. Exit codes: 0 ok, 10 Docker missing or too old, 1 any other refusal.
+
+16. **D12. Docker installation, only after asking** (QM7a-5, SEC-M3). When Docker is missing or below 25 on a supported distribution, `install.sh` offers (tty, default no; unattended only with `--install-docker`) to install Docker Engine from Docker's apt repository as Docker documents it ([Ubuntu](https://docs.docker.com/engine/install/ubuntu/), [Debian](https://docs.docker.com/engine/install/debian/)). **Docker's armoured key ships inside the signed release** (`docker.asc`, a manifest entry); the script writes those exact bytes to `/etc/apt/keyrings/docker.asc` (0644), and nothing is fetched or parsed on the host; a repository test pins the file's SHA-256 and confirms its fingerprint is `9DC858229FC7DD38854AE2D88D81803C0EBFCD88`. `VERSION_CODENAME` must be one of `bookworm`, `trixie`, `jammy`, `noble`, `resolute`, the arch `amd64` or `arm64`, and the source URI exactly `https://download.docker.com/linux/debian` or `…/ubuntu`; `apt-get` runs with `</dev/null`. Never the convenience script; never a change to an existing Docker (25 to 27 only warns). For the record: Debian 12's `docker.io` is 20.10 (refused), Debian 13's is 26.1.5 (accepted with the N13 warning), Ubuntu's `-updates` carry 29.1.3 ([Debian](https://packages.debian.org/search?keywords=docker.io&searchon=names&exact=1&suite=all&section=all), [Launchpad](https://launchpad.net/ubuntu/+source/docker.io-app)).
+
+17. **D13. First-run hand-off.** After a fresh install: the panel URL on this server's own global addresses (no outside "what is my IP" service), "behind NAT, use the public address"; the SSH-tunnel form; the panel certificate's fingerprint; **where the setup token is** (`sudo cat /var/lib/serverdock/setup-token`), that it lasts an hour and a restart writes a new one, **never the token itself**; the early-use and operating rules in short with a link to `docs/install.md`. The panel domain is not set by the installer (it needs a signed-in admin with fresh 2FA); the closing text says how (A/AAAA record, 80 and 443 open, Settings › Panel address) and recommends the SSH tunnel or a 443 allowlist until M4b.
+
+18. **D14. `status`, `start`, `stop`** (root, through the wrapper). `start`/`stop` run `systemctl` (argv) and say what it means. `status` combines `systemctl show` (state, main PID, start time, result, exit status: 78 is shown as "refused to start; systemd will not retry") with `store.OpenReadOnly` (schema, admin set up, running and queued jobs, setup pending, panel domain) and the installed version; it flags **"the running binary is not the installed one"** (the main process's `/proc/<pid>/exe` is deleted or differs from `DATA/bin/serverdock`) and pending events in `lifecycle.json`. Stale `running` jobs after a crash are shown as such. Exit codes: 0 running, 3 stopped, 4 unknown. `--json` with `"format": 1`.
+
+19. **D14a. Commands that must run as `DATA`'s owner** (RV-H3). `admin reset`, `audit verify` and any command that opens `DATA` for writing refuse root on a `DATA` owned by `serverdock` (ADR 0010, decision 10) and print the exact command: `sudo -u serverdock serverdock admin reset --data /var/lib/serverdock`. The wrapper runs the binary directly for a non-root caller, so this works although `serverdock` has no login shell. `docs/install.md` has a "Lost password or authenticator" section.
+
+20. **D15. `doctor` and `doctor --bundle`.** `doctor` runs the D11 post-install checks plus: our unit active, drop-ins listed and **effective values compared** with ours; the wrapper's binary check (D4b); `DATA` and every `SecretPaths` entry's mode and owner (`DATA/caddy` directories 0700, files 0600, `locks/*.lock` exempt); the panel leaf's expiry, the panel domain, keep-IP; the app subnet against host routes, interfaces and Docker networks; the bind roots' mount flags and group members; system CA roots present; 80/443 owned by ServerDock; "the running binary is not the installed one". It is offline-first (files, read-only database, Docker; never the control socket), so in-memory counters such as the dropped certificate events are not in it (they are on Settings › Panel address); the output says so. `--bundle FILE` opens the file `O_CREAT|O_EXCL|O_NOFOLLOW` with mode 0600 and writes a tar.gz: version JSON, status, the doctor report, our unit, **drop-ins as file names and directive names only, with every `Environment=`, `EnvironmentFile=` and `ExecStart=` value redacted**, `server.env` reduced to its `SERVERDOCK_FLAGS=` line, the last 2,000 journal lines, Docker facts, a listing of `DATA` (names, sizes, modes, owners), database facts. **Excluded:** `DATA/keys`, `pki`, `caddy`, `setup-token`, `agent.token`, `backups/`, `deploy-logs/` contents, `lifecycle.json`, the database file. Every text goes through the exact-value redactor with the install's known secrets **and** a pattern redactor (URL userinfo, `Authorization:` and `Bearer` values, PEM blocks, ServerDock token prefixes such as `sd_`, `token=`, `password=`, `secret=` values); if the known secrets cannot be read, the journal and deploy reasons are left out and the bundle says so.
+
+21. **D16. `uninstall`** (root). The jobs prompt (D9) first; then the plan, and a prompt (tty, default no); `--dry-run` only prints. It stops and disables the service, removes our unit, the binary with its manifest, the wrapper and `/etc/serverdock/keys/`, runs `daemon-reload`, and **keeps `DATA`, `server.env` and the user**. It lists the apps' containers, networks and volumes of this install, still running but offline, with the exact `docker` commands, quoted. **`--purge`** also removes `DATA`, `/etc/serverdock` and the user after the operator types the host name; the service is stopped first and removal goes through `os.Root`, so nothing outside `DATA` is reached (SEC-L8). Each step is idempotent; a re-run finishes an interrupted uninstall (SYS-L6).
+
+22. **D16a. Server checks on the Overview** (step 12). One read action, `system.checks` (`read` scope, lazy, the 30 s answer reuse that `system.exposure` uses), returns `{id, state, title, detail, docs}` for: **not supervised** (no `NOTIFY_SOCKET` and no `INVOCATION_ID`), **low disk on `DATA`'s file system** (the D11 thresholds, `statfs` at read time), **clock** (timesyncd's `/run/systemd/timesync/synchronized`, else unknown; `ProtectClock` denies `adjtimex`). Docker's data root is **not** shown until M8 (an unprivileged `statfs` likely fails, V15). Departure from plan 0002's "onboarding server checks" (RV-L1): the checks live on the Overview, not in the first-run screens.
+
+23. **D17. `serverdock bench`** measures the running service: `MainPID`; after a warm-up (2 min) it samples `/proc/<pid>/status` and `/proc/<pid>/stat` every second for 5 min; it reports medians, the version, kernel, Docker version, `MemTotal`, and the number of services and domains. A job during the window marks the result **"not idle"**. Text and `--json`.
+
+24. **D18. Version reporting.** `-X main.version=X.Y.Z`, SemVer-checked at build. `version --json`: `format`, version, commit and its time (`debug.ReadBuildInfo`), Go version, OS, arch, `ui`, the highest database `schema` it knows, `capabilities` (`["verify-manifest", "lifecycle-v1", "upgrade-v1"]`; M7b adds `"self-update"`). Version scheme: `v0.1.0`, `v0.1.0-rc.N`, a minor per milestone until 1.0.
+
+25. **D19. Lifecycle events in the audit log** (SYS-M2, RV-L3, RV-L4). `DATA/lifecycle.json` (0600, owner `serverdock`, ≤ 4 KiB): `{"format": 1, "events": [...], "dropped": N}`, up to 8 events, oldest dropped; each event has an id (random 128 bits), kind (`install`, `upgrade`, `repair`, `downgrade`, `install-over-data`), `from` (a version or `"unknown"`), `to`, the schema found, the time, the `--skip-check` overrides and `--allow-below-floor`. At its next start, after migrations, the server records **only events whose `to` equals its own version**, one `system` audit row each (`system.lifecycle_recorded`, executor `console`, **idempotent on the event id**), and removes those events; others stay (a failed upgrade's event is kept until a matching binary starts, and `status` shows it). A higher `format` is read as far as known, never rewritten, and logged; a malformed file is renamed `lifecycle.json.bad` and never blocks the start.
+
+26. **D20. The agent token in a file (G11).** `server` and `agent` gain `--agent-token-file PATH` (owner the running user, no group or other permission, else exit 78). The unit never sets `SD_AGENT_TOKEN`; `DATA/agent.token` stays the default; `SD_AGENT_TOKEN` keeps working with a warning.
+
+27. **D21. Release pipeline** (SEC-H2, RV-M4, FP-6).
+    1. **Pinned build image.** `build/release.Dockerfile` (a Go image and Node, both pinned by digest; versions from `go.mod`'s `toolchain` and `web/.nvmrc`). `make release-build VERSION=X.Y.Z` builds both binaries in it: `npm ci --ignore-scripts && npm run build`, then `CGO_ENABLED=0 go build -tags spa -trimpath -ldflags "-s -w -X main.version=$V"` per arch. `make release-manifest` stamps `install.sh` and the wrapper and writes the manifest. The same targets run in CI and on the maintainer's machine.
+    2. **`release.yml`** on `push: tags: ['v*']` only, in the `release` environment (tags `v*`, the maintainer as required reviewer; "Prevent self-review" off because there is one maintainer): build in the image; smoke `version --json` and a start to `READY` under a transient unit on `ubuntu-24.04` and natively on `ubuntu-24.04-arm`; SBOM (`cyclonedx-gomod` installed with `go install` outside the module, pinned; a step fails if `go.mod`, `go.sum` or `go mod graph` changed); `actions/attest` for every artifact and the SBOM (`id-token: write`, `attestations: write`); a **draft** release (`contents: write` only in that job) with the assets, the commit id, and notes taken verbatim from `CHANGELOG.md` (fails if the section is missing). No signature, no key.
+    3. **The maintainer's rebuild** (`RELEASING.md`, required): clone, check that the tag points to the commit named in the draft, `make release-build release-manifest`, `make release-verify` (downloads CI's manifest and diffs it byte for byte with the local one; any difference stops the release), sign **the local manifest** with the hardware key, check it with `serverdock verify-manifest`, upload the `.sig`.
+    4. **`release-preflight.yml`** (`workflow_dispatch`, after the upload): downloads the draft's assets with the job token, serves them on loopback, and runs `install.sh --base-url http://127.0.0.1:…` on fresh `ubuntu-24.04` and `ubuntu-24.04-arm` runners (a fresh install, then `serverdock upgrade` from the previous release when one exists). **Publishing depends on it** (`RELEASING.md`).
+    5. Publish; **`release-check.yml`** on `release: published` runs the published `install.sh` on fresh runners and fails loudly.
+    6. **One CI rebuild job:** `reproducible.yml`, weekly and on changes to the build files, builds twice in the image and compares; artifacts kept ≤ 7 days, nothing published.
+    Every Action pinned by SHA; no `pull_request_target`; values reach `run:` through `env:` only (rule 11).
+
+28. **D22. Artifacts and URLs.** `serverdock-linux-amd64`, `serverdock-linux-arm64` (raw, about 57 MB), `install.sh`, `docker.asc`, `serverdock-release.txt`, `.sig`, `SHA256SUMS`, `sbom.cdx.json`, `bench.txt`. Canonical URL `https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh` ([GitHub: linking to releases](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)); `latest` skips pre-releases, so RCs use `…/releases/download/v0.1.0-rc.N/install.sh`. `install.sh` installs the release it came from unless `--version`. Flags through a pipe: `curl --proto '=https' --tlsv1.2 -fsSL <url> | sudo sh -s -- --flags` (documented and tested, RV-L5). `--base-url URL` (https; http only for a loopback host) points at a mirror; signatures make a mirror safe. The script is one `main` called on its last line.
+
+29. **D23. Changelog and release notes.** `## v0.1.0 — <date>`: **What it is** (the early usable version, its limits, **no ServerDock state backups yet**), **Install** (the command, checking the script first, the key ids), **Breaking changes**, **Known limits and accepted risks**, **Footprint** (CI and VPS numbers), **For people who ran development builds**. The release body is that section verbatim.
+
+30. **D24. Research file numbers.** `docs/research/07-phase1-vps-bench.md` (with an "Install evidence" table) and `08-dogfood.md`; step 15 updates plan 0002's references.
+
+## Design
+
+### Overview
+
+```
+fresh:   curl … install.sh | sudo sh
+           install.sh: root, Linux, systemd, arch, curl, openssl; fresh rule (else → "use sudo serverdock upgrade")
+             ├─ manifest + .sig → openssl with the script's keys
+             ├─ binary → SHA-256 (staging: root 0700 under /var/lib)
+             ├─ serverdock install --check → exit 10 → offer Docker (key from the release) → check again
+             └─ exec serverdock install  (verified binary, root)
+
+update:  sudo serverdock upgrade
+           wrapper: copy DATA/bin/serverdock → /run/serverdock-cli/, verify .sig (openssl, /etc/serverdock/keys), hash → exec copy
+             installed binary: manifest + .sig → verify with its own keys → binary → hash → exec <new> install --stage …
+
+install (target binary, both paths):
+   guards (D5) → jobs (D9) → rules + DATA-copy question (D10)
+   → user, DATA, /etc → sweep → stop → place binary + manifest + .sig → unit, wrapper, keys → lifecycle.json
+   → daemon-reload, enable, reset-failed, restart --no-block → poll STATUS until active / failed (78?) / limit
+   → honest result + printout
+```
+
+### The unit (draft; every line is checked in step 1)
+
+```ini
+# Written by `serverdock install`; replaced on every install.
+# Put your changes in a drop-in (systemctl edit serverdock) or in /etc/serverdock/server.env.
+[Unit]
+Description=ServerDock server manager
+Documentation=https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=serverdock
+Group=serverdock
+SupplementaryGroups=docker
+EnvironmentFile=-/etc/serverdock/server.env
+Environment=GODEBUG=disablethp=1
+ExecStart=/var/lib/serverdock/bin/serverdock server --data /var/lib/serverdock $SERVERDOCK_FLAGS
+Restart=always
+RestartSec=5s
+RestartPreventExitStatus=78
+TimeoutStartSec=120s
+TimeoutStopSec=60s
+MemoryMax=512M
+OOMScoreAdjust=-500
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/serverdock
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+RemoveIPC=yes
+ProtectProc=invisible
+NoExecPaths=/
+ExecPaths=/var/lib/serverdock/bin/
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Notes:
+- **`Wants=docker.service`, not `Requires=`:** a Docker restart must not stop ServerDock.
+- **`SupplementaryGroups=`** is the checked group (D1).
+- **`$SERVERDOCK_FLAGS`** is split on white space; values cannot contain spaces.
+- **`AF_NETLINK`** is needed for the app-subnet check (interfaces and routes).
+- **`ProtectClock=yes`** denies `adjtimex`, so the clock check reads timesyncd's file.
+- **`OOMScoreAdjust=-500`** (confirmed by `systems`): killed after the apps, not exempt. **`MemoryMax=512M`:** a leak cannot take the host; far above the measured peaks (about 61 MB with 50 new names, about 90 MiB extrapolated at 200).
+- **`StartLimitBurst=5` in 10 minutes;** M7b must keep it ≥ its attempts + 2 (SYS-L1).
+- **`RestartPreventExitStatus=78`:** deterministic refusals are not retried (D7).
+- **`NoExecPaths=/` with `ExecPaths=/var/lib/serverdock/bin/`:** the server executes nothing else (it runs no external program); M7b's `serverdock.new --self-check` is in the same directory.
+- **`ProtectProc=invisible`** hides other users' processes; V3 checks that the container detection and anything else that reads `/proc` still work.
+
+### `server.env` (written once, never touched)
+
+```sh
+# ServerDock server flags. Edit, then: sudo systemctl restart serverdock
+# One line, flags separated by spaces; values cannot contain spaces.
+# Examples: --panel-host panel.example.com   --bind-root /srv/serverdock
+# Never put secrets here (use --agent-token-file for the agent token).
+SERVERDOCK_FLAGS=
+```
+
+### Manifest and verification (`internal/release`)
+
+```
+serverdock-release-manifest 1
+version 0.1.0
+floor 0.1.0
+file serverdock-linux-amd64 linux amd64 <size> <sha256>
+file serverdock-linux-arm64 linux arm64 <size> <sha256>
+file install.sh any any <size> <sha256>
+file docker.asc any any <size> <sha256>
+```
+
+- `ParseManifest` refuses anything else (over 16 KiB, CR, tabs, double spaces, unknown keywords, duplicates, non-hex or upper-case hashes, a version or floor that is not SemVer, a floor above the version, a file name other than the allowed ones, a leading `.` or `/`). `FuzzParseManifest`.
+- `Verify(manifest, sig, keys)`: SHA-256, then `ecdsa.VerifyASN1` with each key; a signature over 80 bytes is refused first. Key id: the first 16 hex digits of the SHA-256 of the SPKI DER.
+- `KeySet` from `internal/release/keys/current.pem` and `next.pem` (`go:embed`, parsed with `sync.OnceValue`). **Until the maintainer commits real public keys, the files hold a placeholder that fails every verification and fails the release workflow.** Tests embed throwaway keys generated at test time under the `releasetestkeys` tag; a test asserts the release build reports only the production key ids.
+- `verify-manifest --manifest F --sig F --version V --os linux --arch A [--file NAME --sha256 H]` prints the key id that verified, or names the failure (exit 1).
+
+### `install.sh` (shape)
+
+POSIX `sh`, `set -eu`, every expansion quoted, no `eval`, one `main "$@"` on the last line, ≤ 400 lines and 20 KiB. Flags: `--version V`, `--yes`, `--install-docker`, `--reinstall`, `--downgrade-to V`, `--allow-below-floor`, `--skip-check NAME`, `--docker-group NAME`, `--base-url URL`; unknown flags refused.
+1. Root, Linux, `systemctl` and `/run/systemd/system`, `uname -m` → `amd64`/`arm64`, `curl`, `openssl` (refuse without it, with the install hint).
+2. The fresh rule. Not fresh and a usable installed binary (the wrapper's check passes and `version --json` answers within 10 s): refuse with "ServerDock X.Y.Z is installed; update with `sudo serverdock upgrade`", unless `--reinstall`.
+3. Staging: `mktemp -d /var/lib/.serverdock-install.XXXXXX` (root, 0700; `/tmp` is often `noexec`); removed by a trap.
+4. Manifest and signature; `openssl` with the embedded keys (exit 0 and `Verified OK`); with `--reinstall` and a usable installed binary, also its `verify-manifest`.
+5. Version and floor; the line for `linux <arch>`; download; `sha256sum`; `chmod 0700`.
+6. `install --check`; on exit 10, offer Docker (D12) using `docker.asc` from the same verified manifest; check again.
+7. `exec "$stage/serverdock" install --stage "$stage" --manifest … --sig … [flags]`.
+
+### Update printout (example)
+
+```
+ServerDock 0.1.0 is installed. This release is 0.2.0: an UPGRADE.
+
+Jobs right now: 1 running (deploy of shop/api, job 42). Wait for it to finish if you can.
+
+  - DATA (/var/lib/serverdock) and /etc/serverdock/server.env are kept.
+  - The service stops while it updates: apps' public ports and domains do not answer meanwhile
+    (seconds, or up to 10 minutes if the database is migrated).
+  - Before updating: check free space (df -h), and prune old images by hand if the disk is filling,
+    keeping the images of deploys you may roll back to.
+  - There is no automatic way back. To go back, restore your copy of DATA and run
+    sudo serverdock upgrade --version 0.1.0 --downgrade-to 0.1.0
+
+Copy DATA off this server first (run on your own machine):
+  ssh root@SERVER 'systemctl stop serverdock && tar -C /var/lib/serverdock --exclude=./bin -cf - .' | age -r AGE_PUBLIC_KEY > serverdock-data.tar.age
+
+Have you copied DATA off this server, and do you want to upgrade now? [y/N]
+```
+
+### Website and docs
+
+| Where | Now | When it flips | To |
+|---|---|---|---|
+| `site/src/data/status.json` | `install_script: "not yet"`, M4a and M7a "next" | **step 17, after v0.1.0 is published and `release-check.yml` is green** | `install_script: "available (early use)"`, `release: "v0.1.0"`, M7a "done"; **M4a "done" only if its real-domain check (step 16, gate 3) passed** |
+| Home, Features, Roadmap, the styleguide callout | "There is no install script yet …" | step 17 | "Early use (pre-1.0). One command installs it on <the distributions and architectures with a recorded install> with Docker 25+. Only for apps whose data is disposable or backed up elsewhere, until app backups arrive. No self-update and no ServerDock state backups yet: copy its data before each update, and update with `sudo serverdock upgrade`." with links to `/docs/install/` and the release |
+| Site tests | assert "not yet" | step 17 | the new invariant: "available (early use)" only if the roadmap box is ticked and `status.json.release` names a `## vX.Y.Z` heading in `CHANGELOG.md`; **the listed distribution/arch pairs equal the "Install evidence" table in research 07**; no "download now" or "production ready" |
+| `README.md`, `CONTRIBUTING.md` line 3 | "no install script yet" | step 17 | the command, the early-use and operating rules, the key ids, a link to `docs/install.md` |
+| `SECURITY.md` | | step 10b | the release key ids and how to verify (published outside releases, SEC-L3) |
+| `docs/install.md` (new; in `site/src/docs.config.ts`) | | step 15, "Not released yet" until step 17 | requirements; the command; checking the script against the signed manifest first, with the key ids; what the installer does; first run; the panel domain (DNS, firewall, Cloudflare); server checks; the early-use and operating rules; the `DATA` copy, both restore forms and the orphan-removal warning; update, repair, downgrade; lost password or authenticator (D14a); uninstall; `doctor --bundle`; exit code 78; troubleshooting; the supported Docker range |
+
+## Carried items: what joins M7a and what does not
+
+| Item (source) | Decision | Where |
+|---|---|---|
+| **M4a manual real-domain check** (0006 Rev 12) | **Release gate**, on the RC installed by `install.sh` | step 16 |
+| M4a and M3b screen-reader passes | **Release gates** (with M7a's UI) | step 16 |
+| Paused-identifier decision (0006 Rev 12 Q1) | **Maintainer decision before v0.1.0** | step 16 |
+| Y3: 200-name lag re-run with the data directory kept | **Release gate (measurement)** | step 16 |
+| Y4 (copy) | **In**, a separate small PR | step 13 |
+| Y4 (scaled debounce) | Out (QM7a-11, answered): accepted-risk line | step 15 |
+| Renewals after a failed load with ACME; `acme_contact_default` fixture; the 200-name test | Out | — |
+| `/docs/security/` split | **In, before any new text**; a separate small PR | step 14 |
+| Docker RC `TwentyReloads` item (deadline: the first tag) | **Release gate** | step 16 |
+| arm64 bench start-up failure | **In as far as shipping needs it** (native arm64 smoke and install e2e; arm64 dropped from v0.1.0 if the binary does not start); the bench harness fix and arm64 footprint claims stay out | steps 10a, 11 |
+| M3b S11 loop and scripts | Out (QM7a-10, answered): M8 entry | — |
+| Registries hint (pull-only token) | **In** | steps 12, 15 |
+| G11 | **In** | step 2 |
+| G14 | **In** (ADR 0017) | step 10a |
+| SEC12 (no TCP debug listener) | **In** | steps 10b, 11 |
+| `GODEBUG=disablethp=1` | **In** (unit only) | steps 6a, 15 |
+| Negative `OOMScoreAdjust`; app-subnet `doctor` check | **In** | steps 4, 6a |
+| M4a `doctor` items; `--bundle` excludes `DATA/caddy` | **In**, except the in-memory dropped-event count | steps 4, 9 |
+| DNS, firewall, Cloudflare docs; SSH tunnel; the loaded bench's issuer | **In** | steps 15, 16 |
+| Plan 0002 operating rules (RV-M2) | **In** | D10, steps 6b, 15, 17 |
+| S4 re-base (QM7a-13, answered with FP-5) | **In** | Footprint budget, step 15 |
+
+## Footprint budget
+
+**Judged against (FP-5, QM7a-13):** S2 57.1 + 0.5 MB; **S4 48.0 + 0.5 MB** (plan 0002's 46.9 is re-based: "S4 measured 48.0 MB on M4a CI; allocation re-based from 46.9 to 48.0 + 0.5; tripwire 50 unchanged", written into plan 0002's S4 row and `docs/architecture.md` in step 15). Judged on the **median of at least 3 CI runs**; a single run between 48.5 and 50 MB is a warning, not a failure. **M8's collector needs its own S4 allocation** (plan 0011). Tripwires 80 / 50, ceilings 200 / 100 (ADR 0011).
+
+| | M4a (CI) | M7a estimate | Limit | Cost |
+|---|---|---|---|---|
+| **S2 live watcher** | 57.1 MB | +0 to 0.5 MB | 57.6 judged; tripwire 80 | code pages only |
+| **S4** | 48.0 MB | +0 to 0.3 MB | 48.5 judged (median of ≥ 3); tripwire 50 | file-backed pages; nothing in agent mode runs the new code |
+| Idle CPU | 0.01 % / 0.00 % | unchanged | < 1 % / < 0.5 % | no timer |
+| Start-up only | — | D8 heartbeat (≤ 10 min, migrations only); D7 health request (≤ 30 s, no keep-alive); `lifecycle.json` read | not idle | gone before `READY` (`TestGoroutineCountAfterReadyEqualsM4aIdle`) |
+| Binary (gzip) | 20.7 MB | +0.3 to 0.8 MB (stdlib only) | **≤ 21.5 MB for M7a**; budget 40 | |
+| `install.sh` / wrapper | — | — | **≤ 400 lines and 20 KiB / ≤ 80 lines**, CI-checked | |
+| SPA JS | M4a | +1 to 3 KB | ≤ 250 KB first load | |
+| Hosts with THP `always` | +1.6 to 4.2 MB | removed by `GODEBUG=disablethp=1` | | lowers RSS |
+| Disk | — | the binary (~57 MB) and its manifest in `DATA/bin`; staging removed; the wrapper's copy in `/run/serverdock-cli/` only while a root command runs | | |
+| Dependencies | — | none; the SBOM tool is CI-only, installed outside the module, and CI proves `go.mod`, `go.sum` and `go mod graph` unchanged | rule 4 | |
+| CI | — | one weekly reproducibility job (≤ 7-day artifacts, nothing published) | | |
+
+**Raises idle RAM?** No. No timer, goroutine, cache or subscription in a running server; `system.checks` works inside the request. **Background work gets three start-up-only rows** (the D8 heartbeat, the D7 health request, the `lifecycle.json` read), all gone before `READY`.
+
+**Footprint rules for new Go code:** no package-level work in `internal/install`, `internal/checks`, `internal/release`, `internal/bundle` (`nopkginit`); no new runtime dependency (binary diff; a rule 4 row if anything appears); agent mode registers none of it.
+
+**Measured:** every Go step's PR records the CI S2 and S4 medians against M4a's; step 16 records the release numbers (S2, S4 median of ≥ 3, VmHWM as a watch figure, binary, SPA), the VPS bench (full `bench/run.sh`, the cut-down loaded run with its issuer named) and, **as a required row, the idle RSS of the systemd-installed service** (`serverdock bench`) in `docs/research/07-phase1-vps-bench.md`. Over the tripwires without a convincing reason → reopen ADR 0004/0011 before M7b.
+
+## Security notes
+
+- **New inputs:** the manifest and signature (`FuzzParseManifest`, `FuzzVerify`); the flags of `install.sh`, `install`, `upgrade` and the wrapper; `/etc/os-release`, `/proc/net/tcp{,6}`, `/proc/*/fd`, `/proc/meminfo`, `/proc/<pid>/…`, mountinfo (`FuzzOSRelease`, `FuzzProcNetTCP`); `DATA/lifecycle.json` (4 KiB cap, strict JSON, `FuzzLifecycleEvent`; forgeable by the service user, who can already write its own database); `status --json` as read by the installer (format-checked, size-capped); `server.env` (parsed by systemd).
+- **Privileges:** root runs `install.sh`, `install`, `upgrade`, `uninstall`, `start`, `stop`, `status`, `doctor`, `bench`, **always through the wrapper's verified copy** once installed (D4b). Root writes inside `DATA` refuse symlinks, set modes on descriptors and never chown existing data; purge goes through `os.Root`; the service is stopped before placement and purge. The service user is root-equivalent through Docker, so these rules are defence in depth, not a boundary.
+- **Docker group:** checked (D1); no group that grants more than Docker is ever added.
+- **Secrets:** the setup token is never printed (path only); `DATA/keys` is never touched; no secret in `Environment=`; `doctor --bundle` excludes the secret paths, redacts by value and by pattern, and fails closed; **the signing key never reaches CI or an agent** (the maintainer generates it on the device; PIN and touch for every signature). Sentinel tests cover the installer's output, the journal lines it prints, `doctor`, `status --json` and the bundle.
+- **Supply chain (A10):** a signed manifest over the maintainer's own rebuild; the installed binary verifies updates; the wrapper verifies the installed binary for root; the security floor; attestations and SBOM; the `release` environment; immutable releases and a `v*` tag ruleset (maintainer actions); SHA-pinned Actions; no `pull_request_target`; `env:`-only values in `run:`. Docker's apt key ships inside the signed release.
+- **Attack surface added to a running server:** one read action (`system.checks`; a route matrix row). No new listener; the release binary holds only `:80` and `:443` TCP and no UDP socket (SEC12).
+- **Prompts** read `/dev/tty`, default to no, and refuse without a TTY unless `--yes`; `--yes` never implies `--install-docker`, `--downgrade-to`, `--allow-below-floor` or `--purge`.
+- **Accepted risks to add** (step 15): new installs trust `install.sh` from GitHub over HTTPS (the docs show how to check it against the signed manifest first); an install that never upgrades keeps trusting a retired key; GitHub or an Action compromised during the draft window can change what CI built, which the maintainer's rebuild and byte diff catch before signing; a compromised maintainer workstation can sign what it builds; a downgrade or install over `DATA` runs whatever the operator restored, and an older database removes newer apps' containers; the service can rewrite its own binary, which root then refuses to run unless it matches its signed manifest; Docker's apt repository is a permanent root-trusted source once installed; attestations are optional; IPv6-only hosts need a mirror; a name paused before any validation is reported honestly, but Try again can wait up to 70 minutes.
+
+## Steps (each sized for one implementer session; batches in [Batching](#batching))
+
+1. **Spike on real hosts: the unit, notify, openssl, reproducibility. (Gate.)**
+   - Hosts: **fresh throwaway VMs created by the maintainer** on Hetzner Cloud (Debian 12 with Docker from Docker's repository, Debian 13 with its own `docker.io` 26.1.5, Ubuntu 24.04, and an arm64 instance), plus GitHub `ubuntu-24.04` and `ubuntu-24.04-arm` runners; V13 on a provider with a real 1 GB plan (QM7a-14).
+   - Items:
+
+     | V | Question | Class |
+     |---|---|---|
+     | V1 | Docker socket access under `ProtectSystem=strict`, `PrivateDevices`, `SupplementaryGroups`: deploy, events, Docker restart | **no fallback** |
+     | V2 | `:80`/`:443` with the ambient capability, `NoNewPrivileges`, the bounding set | **no fallback** |
+     | V3 | each of `SystemCallFilter`, `MemoryDenyWriteExecute`, `RestrictNamespaces`, `RestrictAddressFamilies`, `PrivateIPC`, `RemoveIPC`, `ProtectProc=invisible`, `NoExecPaths`/`ExecPaths`, `MemoryMax`: the full M3a/M3b/M4a smoke (deploy, volume, bind root, a domain on the internal issuer, the container detection) | named fallback: drop the failing line with its reason |
+     | V4 | no write outside `DATA` (journal: no EROFS; an `strace` sample) | named fallback: `HOME`/`XDG_*` set to `DATA` |
+     | V5 | bind-root checks inside the service's namespace (mountinfo flags, `EvalSymlinks`, roots under `/home` and `/srv`) | named fallback: roots under `/home` documented as unsupported |
+     | V6 | `READY` and `--no-block` polling; `EXTEND_TIMEOUT_USEC` past `TimeoutStartSec`; a timeout once the messages stop; exit 78 not restarted | **no fallback** |
+     | V7 | `Restart=always`, `StartLimitBurst` | informational |
+     | V8 | `OOMScoreAdjust`, `GODEBUG` applied | informational |
+     | V9 | `systemd-analyze security serverdock` score | informational |
+     | V10 | `openssl dgst -sha256 -verify` on Debian 12/13 and Ubuntu 22.04/24.04/26.04: exit status and output for good, bad and malformed signatures; `openssl` present on the cloud images | **no fallback** |
+     | V11 | the Go binary with its embedded SPA is **bit-identical** between two CI builds in the pinned image, on both arches, **and** between CI and the same image run on a developer machine (macOS with a container runtime, the maintainer's case) | **no fallback** (SEC-H2) |
+     | V12 | `/tmp` `noexec` on any image; staging under `/var/lib` works | informational |
+     | V13 | `MemTotal` on a real 1 GB plan | informational (without it, 800 MiB is labelled a guess) |
+     | V14 | time from `systemctl start` to `READY` on the smallest host (sizes the health deadline) | informational |
+     | V15 | whether the service user can `statfs` Docker's data root | informational (FP-3) |
+   - Tests: scripts and outputs under `spike/m7a/` with the unit as tested.
+   - Footprint: S2 RSS under the unit vs a plain run (THP recorded).
+   - Reviewers: `reviewer`, `systems` (required), `security` (required).
+
+2. **The server side: `sd_notify`, `READY`, the heartbeat and its cap, exit 78, `CheckCompatible`, `version --json`, `lifecycle.json`, `--agent-token-file`, the owner-command messages.**
+   - Do: `internal/sdnotify`; D7 (the health client per FP-1); D8 with the cancellation and rollback; exit 78 for every refusal listed in D7; `store.CheckCompatible(dir)` (read-only, `verifyApplied`); D18; D19's reader; D20; D14a's messages in `admin` and `audit`.
+   - Tests: `TestReadyOnlyAfterResolveMigrationsAndHealth` (the order on a fake notify socket); `TestHealthClientNoKeepAliveAndDeadline`; `TestNoReadyWhenHealthFailsExit1`; `TestReadyNotHeldByDockerDown`; `TestHeartbeatWhileMigratingStopsAfter`; `TestMigrationCapAbortsRollsBackExit78` (no `READY`, no backup `.tmp`); `TestStopDuringMigrationRollsBack`; `TestEveryDeterministicRefusalExits78` (table: newer database, checksum, gap, FK, no space, bad flag, bad token file, refused `DATA`); `TestCheckCompatibleEqualsServerCheck` (same verdicts as a start on the fixture databases); `TestAbstractNotifySocket`; `TestNoNotifyWithoutSocket`; `TestStoppingSentAtShutdown`; `TestVersionJSONFields`; `TestLifecycleEventsRecordedOnlyForOwnVersion`; `TestLifecycleAuditIdempotentOnEventID`; `TestLifecycleHigherFormatKept`; `TestMalformedLifecycleRenamedStartContinues`; `FuzzLifecycleEvent`; `TestAgentTokenFileRefusals`; `TestAdminResetAsRootPrintsTheSudoCommand`; `TestAuditVerifyAsRootPrintsTheSudoCommand`; `TestGoroutineCountAfterReadyEqualsM4aIdle`; `nopkginit`.
+   - Footprint: CI S2 and S4 medians; goroutine dump.
+   - Reviewers: `reviewer`, `systems` (required), `security`, `footprint`.
+
+3. **Release manifest and verification.**
+   - Do: `internal/release` (manifest with `floor`, the allowed names, `Verify`, `KeySet`, placeholders, `releasetestkeys`), `verify-manifest`, `make release-manifest`.
+   - Tests: `TestManifestStrictFormatTable`; `TestManifestFileNamesExact`; `TestManifestFloorRules`; `FuzzParseManifest`; `TestVerifyAcceptsCurrentAndNextKey`; `TestVerifyRefusesUnknownKey`; `TestVerifyRefusesTamperedAndOversized`; `FuzzVerify`; `TestVerifyManifestCommandChecksVersionOSArchHash`; `TestPlaceholderKeysFailClosed`; `TestReleaseBuildEmbedsOnlyProductionKeyIDs`; `TestOpenSSLSignatureVerifiesInGoAndBack`.
+   - Footprint: binary diff; CI S4 median.
+   - Reviewers: `reviewer`, `security` (required).
+
+4. **Checks: `internal/checks`, `install --check`, `doctor` (report).**
+   - Do: D11 (one threshold table, `st_dev` dedupe), D1's Docker socket and group checks, D15's report items (effective unit values, the wrapper check), fakeable inputs, text and JSON, exit codes.
+   - Tests: a table per check; `TestDockerSocketRefusals` (`tcp://`, rootless, not uid 0, not 0660, gid 0, `sudo`/`wheel`/`adm`/`root`, an unnamed group without `--docker-group`); `TestPortOwnerFromProcNetAndFd`; `TestPublishedContainerPortRefused`; `TestSnapDockerRefused`; `TestDockerBelow25ExitCode10`; `TestDocker25To27WarnsN13`; `TestMemoryAndSwapThresholds`; `TestDiskThresholdsSharedWithOverview`; `TestSameFilesystemReportedOnce`; `TestUnsupportedOSRefusedUnlessSkipped`; `TestSkipCheckRecorded`; `TestCaddyDirModesWithLocksExempt`; `TestEffectiveUnitOverrideWarns`; `TestDoctorNeverOpensTheControlSocket`; `TestDoctorReadsTheDatabaseReadOnly`; `FuzzOSRelease`; `FuzzProcNetTCP`; `TestCheckOutputHasNoColourAndWordsForEveryState`.
+   - Footprint: binary diff; CI S4 median.
+   - Reviewers: `reviewer`, `security` (required), `systems`.
+
+5. **`status`, `start`, `stop`, `bench`.**
+   - Do: D14, D17.
+   - Tests: `TestStatusExitCodes`; `TestStatusShowsExit78AsNoRetry`; `TestStatusListsJobs`; `TestStatusStaleRunningJobsAfterACrash`; `TestStatusRunningBinaryNotInstalled`; `TestStatusShowsPendingLifecycleEvents`; `TestStatusJSONFormat1`; `TestStatusAsRootCreatesNoFile`; `TestStartPrintsSuccessOnlyWhenActive`; `TestBenchMedians`; `TestBenchNotIdleWhenAJobRuns`; `TestBenchRefusesWithoutMainPID`.
+   - Footprint: none at idle.
+   - Reviewers: `reviewer`, `systems`.
+
+6a. **`install`, part 1: guards, write order, placement.**
+   - Do: D5 (the guards and printed names); D5a steps 2 to 5 (user, directories, sweep, stop, placement through descriptors, unit, wrapper and root keys); the unit and `server.env` templates (the unit as step 1 left it); the install lock.
+   - Tests (a fake root under a temp directory, a fake `systemctl`): `TestGuardTable` (every guard and printed name); `TestScriptAndGoAgreeOnFresh` (fixtures shared with step 7); `TestIncompleteFreshFinishedAsFresh`; `TestUncoveredStateRefusedWithExplanation`; `TestDowngradeConsentOnlyWithUsableNewerBinary`; `TestInstallOverDataWithoutBinaryNeedsNoConsent`; `TestCompatibilityGuardUsesCheckCompatible`; `TestBelowFloorRefusedUnlessAllowed`; `TestNoUsableBinaryOnVersionTimeout`; `TestForeignUnitRefused`; `TestDataOwnedByAnotherUIDRefusedWithTheCommand`; `TestServiceStoppedBeforePlacement`; `TestModeSetOnDescriptorAndHashedThroughIt`; `TestSymlinkedBinOrTargetRefused`; `TestManifestAndSigPlacedBesideBinary`; `TestServerEnvWrittenOnceNeverTouched`; `TestDropInsUntouched`; `TestSweepRemovesOnlyM7aLeftovers` (M7b names kept); `TestKilledAfterEachStepThenRerunConverges`; `TestSecondInstallerRefusedByLock`; `TestSelfUpdateCapabilityRefusesUpgrade`; `TestUpdateJSONTrialOrRollingBackRefusesEveryMode`.
+   - Footprint: binary diff.
+   - Reviewers: `reviewer`, `security` (required), `systems` (required).
+
+6b. **`install`, part 2: prompts, start, printout, lifecycle writer.**
+   - Do: D9, D10 (the printout text and the question), D5a steps 6 and 7, D7a (timeouts, `reset-failed`, `--no-block` polling, signals), D13, D19's writer, staging removal, `</dev/null` children.
+   - Tests: `TestJobsShownBeforeCopyInstruction`; `TestJobsPromptDefaultsNoAndRefusesWithoutTTY`; `TestStatusFailureIsUnknownAndAsks`; `TestCopyQuestionSkippedOnlyWithYes`; `TestOperatingRulesInUpdatePrintout`; `TestResetFailedBeforeRestart`; `TestPollPrintsEachStatusLine`; `TestSuccessOnlyWhenActive`; `TestExit78ReportedAsNoRetry`; `TestOverallLimitSaysUnknown`; `TestSIGHUPDuringWritesIgnored`; `TestCtrlCSaysStartContinues`; `TestEveryExternalCallHasATimeout`; `TestFirstRunPrintoutHasNoToken`; `TestNoOutsideIPServiceIsCalled`; `TestLifecycleEventAppendedWithIDAndTo`; `TestLifecycleKeepsEightAndCountsDropped`; `TestStagingRemovedByGo`; `TestChildrenGetNullStdin`.
+   - Footprint: binary diff.
+   - Reviewers: `reviewer`, `security` (required), `systems` (required).
+
+7. **`install.sh` and the root wrapper.** (Reviewed alone.)
+   - Do: the script (D2, D4, D12, D22, the shape above), the wrapper (D4b), the stamping template, shellcheck and the POSIX-only and size checks in CI, `docker.asc` in the repository with its pinned SHA-256.
+   - Tests (Go-driven; the scripts run in `debian:12`, `debian:13`, `ubuntu:22.04`, `ubuntu:24.04` and `ubuntu:26.04` containers against a local HTTPS release server with test keys, with a stub `systemctl`): `TestScriptRefusesWithoutRoot`; `TestScriptRefusesWithoutOpenSSL`; `TestScriptRefusesUnknownFlag`; `TestScriptArchMapping`; `TestScriptRefusesTamperedManifest`, `…WrongArch`, `…Older`, `…WrongHash`, `…UnexpectedFileName`; `TestScriptPointsToUpgradeWhenInstalled`; `TestScriptReinstallNeedsBothVerifiers`; `TestScriptStagesUnderVarLibAndCleansUp`; `TestScriptCutOffDownloadRunsNothing`; `TestScriptFlagsThroughPipe` (`sh -s --`); `TestScriptDockerOfferDefaultsNo`; `TestScriptWritesShippedDockerKeyBytes`; `TestDockerKeyPinnedAndFingerprint` (`gpg --show-keys` in CI); `TestScriptDockerCodenameAndArchAllowlist`; `TestScriptYesNeedsInstallDocker`; `TestScriptStampedKeysEqualRepositoryKeys`; `TestWrapperRunsVerifiedCopyForRoot`; `TestWrapperRefusesTamperedBinaryOrManifest`; `TestWrapperRunsDirectlyForNonRoot`; `TestScriptAndGoAgreeOnFresh`; shellcheck; `TestScriptsArePOSIXAndWithinSize`.
+   - Footprint: script sizes.
+   - Reviewers: `reviewer`, `security` (required).
+
+8. **`serverdock upgrade` and `uninstall`.**
+   - Do: D4a; D16 (the jobs prompt, idempotent steps, `os.Root` purge, the service stopped first).
+   - Tests: `TestUpgradeVerifiesWithInstalledKeysBeforeRunningNew` (a manifest signed by an unknown key never reaches the new binary); `TestUpgradeLatestResolvesFromManifest`; `TestUpgradeSameVersionSaysAlreadyInstalled`; `TestUpgradeBaseURLHTTPSOrLoopbackOnly`; `TestUpgradeHandsOverToUpdateWithSelfUpdate`; `TestUninstallJobsPromptFirst`; `TestUninstallDryRunChangesNothing`; `TestUninstallKeepsDataEnvAndUser`; `TestUninstallListsAppResourcesQuoted`; `TestUninstallRerunFinishes`; `TestPurgeNeedsHostName`; `TestPurgeStopsServiceFirst`; `TestPurgeNeverLeavesDataThroughLinks`.
+   - Footprint: binary diff.
+   - Reviewers: `reviewer`, `security` (required), `systems` (required).
+
+9. **`doctor --bundle`.**
+   - Do: D15's bundle (`internal/bundle`).
+   - Tests: `TestBundleExcludesSecretPathsDeployLogsLifecycleAndDB`; `TestBundleDropInsNamesOnly`; `TestBundlePatternRedaction` (a userinfo URL, `Authorization`, `Bearer`, PEM, an `sd_` token, `token=`, `password=`, `secret=`); `TestBundleFailsClosedWithoutSecrets`; **`TestBundleSentinels`** (an env secret, a registry password, an uploaded key, the setup token, the agent token, the master key, an API token, a secret in a drop-in, a userinfo URL: none in the decompressed bytes); `TestBundleOpenExclNoFollow0600`; `TestBundleListsDataWithoutContents`.
+   - Footprint: binary diff.
+   - Reviewers: `reviewer`, `security` (required).
+
+10a. **Release workflows.**
+   - Do: `build/release.Dockerfile`, `make release-build`, `release.yml`, `release-preflight.yml`, `release-check.yml` (D21 items 1, 2, 4 and 5); the SBOM step with the `go.mod`/`go.sum`/`go mod graph` check; the arm64 smoke to `READY`.
+   - Tests: `workflow_dispatch` dry runs that stop before `gh release create`; `TestChangelogSectionExtraction`; `TestReleaseVersionMustBeSemVer`; `actionlint` (pinned, CI-only) and the SHA-pin check; the dry run shows attestations; the preflight against a test-key draft.
+   - Footprint: `bench.txt` for the tag.
+   - Reviewers: `reviewer`, `security` (required), `footprint`.
+
+10b. **`RELEASING.md`, `make release-verify`, the reproducibility job, SEC12.**
+   - Do: `RELEASING.md` (keys generated on the device, PIN and touch for every signature, PIV attestation certificates committed, key ids in README, the site and `SECURITY.md`; the tag → commit check; the required rebuild and `make release-verify`; signing the local manifest; the preflight before publishing; rotation; marking a broken release; **maintainer actions: create the `release` environment, enable immutable releases, add a `v*` tag ruleset**); `make release-verify`; `reproducible.yml` (weekly and on build-file changes, ≤ 7-day artifacts); the SEC12 release-binary test; `CONTRIBUTING.md`'s release checklist gains step 16's gates. **The maintainer creates keys and settings; no agent does.**
+   - Tests: `TestReleaseVerifyDiffsManifests` (a one-byte difference stops it); the reproducibility job green twice; `TestReleaseBinaryHoldsOnly80And443`.
+   - Footprint: CI cost recorded.
+   - Reviewers: `reviewer`, `security` (required), `footprint`.
+
+11. **Install end-to-end on real systemd.**
+    - Do: `install-e2e.yml` (nightly, release branches, `ci:full`; a release gate from step 16), one fresh runner VM per scenario on `ubuntu-22.04`, `ubuntu-24.04` and `ubuntu-24.04-arm`, from a local release directory signed with test keys.
+    - Scenarios: fresh install → `READY`, the printout, the panel on `:443`, the token file present and never printed; **`serverdock upgrade`** with an admin (TOTP), an image app with a domain (internal issuer) and a changed `server.env`: the same TOTP signs in, the app keeps serving (requests counted, outage measured), `DATA/keys` and `DATA/pki` byte-identical, `server.env` byte-identical, a pre-migrate backup after a schema change, no setup token written, one `system.lifecycle_recorded` row; `install.sh` on that install points to `upgrade`; `--reinstall` repairs; older refused; **the copy command exactly as documented** (ssh to localhost, `--exclude=./bin`) leaves no file on the server; **restore by extract-over then `upgrade --downgrade-to`**, and **restore by empty-then-extract then `install.sh --reinstall --version OLD`**, each with a tampered artifact refused first, then success, the audit row (`from: unknown` in the second) and the orphan removal of a newer app's container as documented; a newer schema refused; a re-run during a deploy (jobs shown first, no TTY refused, `--yes` settles); a never-`READY` binary reported as failed; a slow migration past `TimeoutStartSec` succeeds; **the cap reached → exit 78, no restart, `status` says so**; killed mid-install, then a re-run converges; **lost TOTP → `sudo -u serverdock serverdock admin reset --data /var/lib/serverdock` → a setup token → sign in**; a tampered `DATA/bin/serverdock` → the wrapper refuses and `doctor` reports it; `uninstall` dry run, default, re-run, `--purge`; `doctor` clean; bundle sentinels on a real install; only `:80` and `:443` held; `systemd-analyze security` not worse than step 1.
+    - Footprint: idle RSS after `READY` (report).
+    - Reviewers: `reviewer`, `systems` (required), `security`.
+
+12. **UI: server checks on the Overview; the Registries hint.**
+    - Do: mockups and a screenshot review first; `system.checks` (D16a); the attention items and the Server-card clock line; the hint string; screenshots through CI.
+    - States: none failing; not supervised; low disk on `DATA`; clock not synchronised; clock unknown (card line only).
+    - Tests (all 8 projects): zero axe violations; a word and a symbol for each state; the docs link; no new idle request; `TestSystemChecksIsReadScopeAndLazy`; `TestNotSupervisedDetection`; `TestLowDiskUsesSharedThresholds`; `TestNoDockerRootOnOverview`.
+    - Reviewers: `reviewer`, `accessibility` (required), `security`.
+
+13. **M4a Y4: honest copy for a name paused before any recorded failure.** (A separate small PR, any time before step 15.)
+    - Do: a distinct reason `acme_paused_untried` and the copy "Paused before a check could run: several setting changes in a short time restarted it. It retries by itself at <time>."; no change to the budget.
+    - Tests: `TestPausedUntriedHasItsOwnReasonAndCopy`; `TestPausedAfterFailuresKeepsTheOldCopy`; the D10a tests unchanged; Playwright (8 projects).
+    - Reviewers: `reviewer`, `systems` (required), `accessibility`.
+
+14. **Split `/docs/security/` before it grows.** (A separate small PR, before step 15.)
+    - Do: a model page (`docs/security.md`) and an evidence page (`docs/security-evidence.md`); stubs for moved anchors; `site/src/docs.config.ts`; page budgets; a test that every old anchor resolves.
+    - Tests: the anchor test; `npm test`, `npm run gates`; the link checker.
+    - Reviewers: `reviewer`, `security` (required), `footprint`, `accessibility`.
+
+15. **Docs: install guide, threat model, architecture, ADRs, plan 0002.**
+    - Do: `docs/install.md` ("Not released yet" until step 17; contents in the website table); `docs/security.md` (A10 rows: maintainer workstation, GitHub or Action compromise during the draft window, the upgrade path's trust, the mirror, Docker's apt repository, the installed-binary check; the "tampered `install.sh`" row reworded (SEC-H1); the accepted risks above; G11 and G14 closed **only with their test names**); the M7a surface on the evidence page; `docs/architecture.md` (layout, unit, modes, `upgrade`, the wrapper, `sd_notify`, exit 78, the three start-up-only Background rows, the `GODEBUG` sentence, the S4 re-base sentence); ADRs 0016 and 0017 Accepted; the roadmap; plan 0002 (research numbers, the S4 row with its reason, the Q4/Q5/Q6 answers, the M7b notes); `README.md` and `CONTRIBUTING.md` text prepared, not flipped.
+    - Tests: the link checker; `TestEveryUnattendedDestructiveActionIsListedInTheThreatModel`; every backticked test name exists.
+    - Reviewers: `reviewer`, `security` (required), `systems`, `footprint` (the re-base text), `accessibility`.
+
+16. **Release candidate and release gates.** (Mostly the maintainer's and the orchestrator's work.)
+    - Do: tag `v0.1.0-rc.1`; the maintainer rebuilds, verifies and signs; `release-preflight.yml` green; publish as a pre-release; `release-check.yml` green. Then, each recorded:
+      1. **fresh installs recorded** on fresh maintainer-created VMs: Hetzner Debian 12 (Docker through the offer), Debian 13 (`docker.io` 26.1.5, N13 warning), Ubuntu 22.04, 24.04 and 26.04, and one arm64 instance; each pair goes into research 07's **"Install evidence"** table (only these are listed on the site);
+      2. **an update recorded** (`rc.1` → `rc.2` with `serverdock upgrade`) with an admin, an app and a domain;
+      3. **the M4a manual real-domain check** (plan 0006's checklist, including idle VmRSS with 0 and 3 domains);
+      4. **the VPS bench**: full `bench/run.sh`, `serverdock bench` on the systemd install (**a required row**), the cut-down loaded run with its issuer named; the host facts and the statement "3.8 GiB host, container capped at 1 GiB";
+      5. **release numbers**: S2, S4 (median of ≥ 3), VmHWM as a watch figure, binary (≤ 21.5 MB gzip), SPA;
+      6. **Y3**;
+      7. **the Docker RC item** and the `CONTRIBUTING.md` RC lines;
+      8. **screen-reader passes** for M3b's, M4a's and M7a's screens;
+      9. **the paused-identifier decision**;
+      10. **the first pre-dogfood run** in `docs/research/08-dogfood.md` (the maintainer names the apps);
+      11. `install-e2e.yml` green on the RC commit;
+      12. the fixture database from the recorded update kept for M7b (`internal/store/testdata/`).
+    - A failed gate blocks v0.1.0; its fix is its own reviewed change and a new RC.
+    - Reviewers: `reviewer`, `security` (required), `systems`, `footprint` (required: every release), `accessibility`.
+
+17. **Release v0.1.0, flip the docs and the site, record and close.**
+    - Do: the CHANGELOG section (D23); tag; rebuild, verify, sign; preflight; publish; `release-check.yml` green; **then** one PR flips the site and docs (website table), ticks the roadmap boxes ("built in M7a"; "built in M4a" only if gate 3 passed), and closes this plan.
+    - Tests: `npm test`, `npm run gates` and Playwright in `site/` (including the evidence-list test); the link checker; CI green.
+    - Reviewers: `reviewer`, `security` (required), `footprint`, `accessibility`.
+
+### Batching
+
+| Batch | Steps | Reviewers |
+|---|---|---|
+| A | 1 (gate, alone) | reviewer, systems, security |
+| B | 2, 3 | reviewer, systems, security, footprint |
+| C | 4, 5 | reviewer, security, systems |
+| D | 6a, 6b | reviewer, security, systems |
+| E | 7 (alone) | reviewer, security |
+| F | 8, 9 | reviewer, security, systems |
+| G | 10a, 10b | reviewer, security, footprint |
+| H | 11 (alone) | reviewer, systems, security |
+| I | 12 (alone) | reviewer, accessibility, security |
+| small PRs | 13 and 14, each its own PR, any time before batch J | 13: reviewer, systems, accessibility · 14: reviewer, security, footprint, accessibility |
+| J | 15 | reviewer, security, systems, footprint, accessibility |
+| K | 16 | reviewer, security, systems, footprint, accessibility (+ maintainer) |
+| L | 17 | reviewer, security, footprint, accessibility |
+
+## Test plan
+
+- **Unit:** every test named in the steps.
+- **Shell:** shellcheck, the POSIX-only and size checks, the container matrix of step 7.
+- **Integration on real systemd:** step 11 on three runner images; a release gate from step 16.
+- **Release pipeline:** the dry runs and the preflight of step 10a; the weekly reproducibility job; `make release-verify` at every release; `release-check.yml` after publishing.
+- **Sentinel suite (rule 7):** installer output, the journal lines it prints, `doctor`, `status --json`, the bundle (decompressed).
+- **Fuzz:** `FuzzParseManifest`, `FuzzVerify`, `FuzzLifecycleEvent`, `FuzzOSRelease`, `FuzzProcNetTCP`; seeds in CI, 5 minutes each locally.
+- **Route matrix:** `system.checks`.
+- **Playwright + axe:** steps 12 and 13 in all 8 projects; the manual screen-reader pass in step 16.
+- **Bench:** CI on every Go step; the VPS bench and the systemd-installed row in step 16.
+- **Manual (step 16, on fresh maintainer-created VMs and the Hetzner bench host):** the install evidence for each listed distribution and architecture; the Docker offer accepted on Debian 12, and the refusal paths; an update; the copy and both restore forms exactly as documented; uninstall and install over kept data; lost-TOTP recovery; the M4a real-domain checklist; `serverdock bench`. A true 1 GB VPS run stays an M9 item unless QM7a-14 finds one now.
+
+## Reviews required
+
+- **`reviewer`:** the plan and every step.
+- **`security`** (required): the plan; steps 1, 3, 4, 6a, 6b, 7, 8, 9, 10a, 10b, 14, 15, 16, 17.
+- **`systems`** (required): the plan; steps 1, 2, 6a, 6b, 8, 11, 13 (required), 4, 5, 15, 16.
+- **`footprint`:** the plan; steps 2, 10a, 10b, 14, 15, 16 (required, every release), 17.
+- **`accessibility`:** steps 12 and 13 (required), 14, 15, 16, 17.
+
+## Risks
+
+| # | Risk | Likelihood | Mitigation |
+|---|---|---|---|
+| R1 | A hardening line breaks Docker access, Caddy or the bind checks on some host | medium | V1–V5 on four VMs; named fallbacks; step 11 under the real unit |
+| R2 | The unit's namespace changes what the bind-root checks see | medium | V5; the warning stays a warning |
+| R3 | A hardware key is lost at release time | low | the next key on a second token kept offline; `RELEASING.md` rotation |
+| R4 | `openssl` differs between distributions | low | V10; exit status 0 and `Verified OK` both required |
+| R5 | The build is not bit-identical between CI and the maintainer's machine | medium | V11 is no-fallback; the pinned build image; work stops until it is reproducible |
+| R6 | IPv6-only hosts cannot reach `github.com` ([community discussion](https://github.com/orgs/community/discussions/10539)) | medium | a pre-flight warning; the `--base-url` mirror |
+| R7 | A migration takes longer than 10 minutes on a real install | low | the cap aborts cleanly with exit 78 and says so; revisit at M8 |
+| R8 | An operator updates without copying `DATA` | medium | the prompt; the printout; the pre-migrate backup; M7b replaces the rule |
+| R9 | The real-domain check finds a defect late | medium | it runs on the RC; a fix and a new RC |
+| R10 | The wrapper's `openssl` check fails on a host where `openssl` was removed | low | the wrapper says how to install it; `doctor` checks; non-root commands are unaffected |
+| R11 | The arm64 binary does not start | low to medium | native smoke and e2e; arm64 dropped rather than shipped untested |
+| R12 | A restored older database removes newer apps' containers | medium | the printed and documented warning; tested so the behaviour is known |
+| R13 | `RestartPreventExitStatus=78` leaves apps offline after a refusal | low | intended (retrying cannot help); `status` and the installer say why and what to do |
+| R14 | The site flips before the release works, or lists an untested platform | low | the flip after publication and green checks; the evidence-list test |
+
+## Traceability
+
+### Roadmap items → steps
+
+| Item | Steps |
+|---|---|
+| Install script with pre-flight checks | 1, 4, 6a, 6b, 7, 11, 15 |
+| Signed releases; `serverdock bench` with each release | 3, 5, 10a, 10b, 16, 17 |
+| `uninstall`, `start/stop/status`, `doctor --bundle` | 4, 5, 8, 9 |
+| Supported Docker range published; pre-flight | 4, 7, 15 |
+| Update until M7b (`serverdock upgrade`) | 2, 6a, 6b, 8, 11 |
+| Accessible UI | 12, 13 |
+| First VPS bench | 16 |
+
+### Plan 0002 M7a section → where
+
+| Requirement | Where |
+|---|---|
+| Install shape → ADR 0016 (Q4), each unit setting checked against Docker access | D1, the unit, step 1, ADR 0016 |
+| `Type=notify`, `READY=1` after the health check | D7, step 2 |
+| `EXTEND_TIMEOUT_USEC` while migrations run | D8 (departure confirmed, cap 10 min), steps 2, 11 |
+| Pre-flight enforces Docker 25+, offers Docker after asking | D11, D12, steps 4, 7 |
+| Signing → ADR 0017; manifest bindings; key set and rotation; stdlib ECDSA; protected environment | D3, D21, ADR 0017, steps 3, 10a, 10b |
+| Refuse when unverifiable; never `--no-verify` in upgrade, repair, downgrade | D4 (`--no-verify` removed entirely), steps 6a, 7, 8, 11 |
+| `doctor --bundle` redacted, exclusions, read-only database | D15, step 9 |
+| No TCP debug listener in the release binary | steps 10b, 11 |
+| Re-run upgrades in place, verification through the installed binary, hashed = renamed bytes, older refused, repair, downgrade with audit row, `DATA` and config untouched, running-jobs prompt, success only after `READY`, pre-migrate backup, proxy down for seconds | D4, D4a, D5, D5a, D6, D7a, D9, D19, steps 6a, 6b, 8, 11 (updates now go through `serverdock upgrade`; `install.sh --reinstall` repairs) |
+| After M7b, one upgrade path; the hop rewrites the unit | D4a, D5 (M7b guard), D18, hand-offs |
+| **Operating rules before M7b** (copy `DATA` including the master key; what the copy holds; `df -h`; prune images by hand; SSH tunnel or 443 allowlist; restore and downgrade) | D10, the printout, steps 6b, 11, 15, 17 |
+| VPS bench at the M7a exit with the cut-down loaded run | step 16 |
+| Footprint | Footprint budget (S4 re-based, FP-5) |
+| Plan 0002's test list | steps 3, 6a, 6b, 7, 8, 9, 11 |
+| Exit evidence: signed pre-release, fresh install, re-run upgrade, VPS bench, early-use rules published, first pre-dogfood run | steps 16, 17 |
+
+### Notes this plan hands to later plans
+
+- **0010 (M7b):** the `self-update` capability and the `update.json` guard are in `install` (D5); `serverdock upgrade` hands over to `serverdock update`; the unit already has `Restart=always`, `TimeoutStartSec`, `Type=notify`, **`RestartPreventExitStatus=78` (trial and rollback exits must never use 78)** and `StartLimitBurst=5` (**keep it ≥ attempts + 2**); `NoExecPaths`/`ExecPaths` already allow `bin/`; M7b's names `serverdock.new` and `serverdock.prev` are reserved; **state archives exclude `bin/` and `.prev`**; the self-update must write the new manifest and signature beside the binary so the root wrapper keeps working; the D8 heartbeat and its cap are reusable; `lifecycle.json` can carry update events; the fixture database from step 16's recorded update is the first M7b test fixture; the restore flow must account for the orphan rule (architecture.md).
+- **0011 (M8):** the S11 loop and scripts (QM7a-10); disk alerts replace the read-time item and bring Docker's data root to the Overview; the Y4 debounce (QM7a-11); revisit the 10-minute migration cap; **the collector needs its own S4 allocation** (FP-5).
+- **0012 (M9):** the docs site builds on `docs/install.md`; the final bench on a true 1 GB VPS; `system.checks` is a safe MCP read.
+- **Phase 2:** remote-agent install reuses `install.sh`, the manifest and the wrapper with an `agent` mode.
+
+## Questions for the maintainer
+
+QM7a-1 to QM7a-13 are answered ([Maintainer answers](#maintainer-answers-2026-12-06)). New in Revision 1:
+
+14. **QM7a-14 — A real 1 GB plan for V13** *(before step 1)*. Which provider and plan can you create a throwaway 1 GB VM on, for an hour? Recommended: any provider whose smallest plan is 1 GB; if none, the 800 MiB warning is labelled a guess in the output and the docs until M9's 1 GB run.
+15. **QM7a-15 — The vetoes** *(before the round 2 review)*. Do you veto any of the twelve [decisions taken in Revision 1](#decisions-taken-in-revision-1-for-the-maintainer-to-veto)? Recommended: none. The ones that cost you something are 2 (`openssl` needed for root commands on the server) and 4 (a container runtime on your machine for the rebuild, and about 10 more minutes per release).
+
+## Sources
+
+External facts (fetched or searched 2026-12-06):
+- systemd: [sd_notify](https://www.freedesktop.org/software/systemd/man/latest/sd_notify.html), [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html), [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)
+- Linux [capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html)
+- Docker: [Install on Ubuntu](https://docs.docker.com/engine/install/ubuntu/) (lists Ubuntu 22.04, 24.04 and 26.04 "Resolute"; the apt repository; the convenience-script warning), [Install on Debian](https://docs.docker.com/engine/install/debian/), [post-install](https://docs.docker.com/engine/install/linux-postinstall/); the apt key fingerprint as pinned in `ci.yml` ([docker/docs PR 11990](https://github.com/docker/docs/pull/11990/files))
+- Packages: [Debian `docker.io`](https://packages.debian.org/search?keywords=docker.io&searchon=names&exact=1&suite=all&section=all), [Ubuntu `docker.io-app`](https://launchpad.net/ubuntu/+source/docker.io-app), [Debian `ca-certificates`](https://packages.debian.org/trixie/ca-certificates), [Debian 13 `apt`](https://packages.debian.org/trixie/apt)
+- Signing: [cosign verify](https://docs.sigstore.dev/cosign/verifying/verify/), [minisign](https://jedisct1.github.io/minisign/), [openssl-dgst](https://docs.openssl.org/3.0/man1/openssl-dgst/), [YubiKey PIV](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-apps-piv.html), [YubiKey 5.7](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/5.7-firmware-specifics.html), [AWS KMS key specs](https://docs.aws.amazon.com/kms/latest/developerguide/symm-asymm-choose-key-spec.html)
+- GitHub: [artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [environments](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment), [linking to releases](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases), IPv6 (user reports: [discussion 10539](https://github.com/orgs/community/discussions/10539), [Caddy community](https://caddy.community/t/the-struggle-to-get-caddy-installed-in-an-ipv6-only-machine/8067))
+- Go: [reproducible builds](https://go.dev/blog/rebuild)
+
+Not verified and marked as such: the exit status of `openssl dgst -verify` (V10); Docker socket access under `ProtectSystem=strict` (V1); `MemTotal` on a 1 GB plan (V13); bit-identical builds across CI and a developer machine (V11); whether the service user can `statfs` Docker's data root (V15); GitHub's IPv6 status (user reports).
