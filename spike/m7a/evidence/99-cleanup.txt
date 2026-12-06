@@ -1,0 +1,61 @@
+
+=== unit
+
+=== docker: containers, networks, volumes, images, build cache (the host had none of them at the start)
+60e76528019c
+0835507ae52e
+64bcf580d336
+324ddc0b23b4
+serverdock-eef068df
+serverdock-eef068df-p1
+sd-eef068df-s1-data
+Untagged: 127.0.0.1:5000/sd-testapp:1
+Deleted: sha256:908f0e2147a998e36513170051f2156d06c8bb63b709a2a76ecd8ef4f7186d64
+Untagged: registry:2
+Deleted: sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+Total:	6.922MB
+
+=== bind roots, directories, user
+
+=== spike files in /home/oday
+.bash_history
+.bash_logout
+.bashrc
+.cache
+.claude
+.claude.json
+.config
+.cua-driver
+.docker
+.gitconfig
+.local
+.npm
+.nvm
+.profile
+.ssh
+.sudo_as_admin_successful
+.tmux.conf
+.wget-hsts
+
+=== what is left: state check
+unit files: 0
+loaded serverdock units: 0
+user: none   group: none
+  ls: cannot access '/var/lib/serverdock': No such file or directory
+  ls: cannot access '/var/lib/serverdock-cli': No such file or directory
+  ls: cannot access '/etc/serverdock': No such file or directory
+  ls: cannot access '/srv/sd-bind-t': No such file or directory
+  ls: cannot access '/home/sd-bind-h': No such file or directory
+mounts: 0   docker:
+  containers: 0
+  images: 0
+  volumes: 0
+bridge host none 
+listening:
+  0.0.0.0:22
+  127.0.0.53%lo:53
+  127.0.0.54:53
+  [::]:22
+docker.service: active (restarted by V1; not otherwise changed)
+sudoers.d: 90-serverdock-step1 README 
+ufw: Status: inactive

@@ -1,0 +1,46 @@
+host: Ubuntu 24.04.4 LTS  OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)
+signature: 71 bytes DER; key id (first 16 hex of sha256 of the SPKI DER): 5f266d7158628c4c
+
+good                                         exit=0   output=Verified OK
+good signature, checked with another key     exit=1   output=Verification failure
+tampered manifest (one byte appended)        exit=1   output=Verification failure
+empty manifest                               exit=1   output=Verification failure
+signature by another key                     exit=1   output=Verification failure
+SHA-512 signature checked as SHA-256         exit=1   output=Verification failure
+one bit flipped inside the DER body          exit=1   output=Verification failure
+DER header byte destroyed                    exit=1   output=Error verifying data
+truncated to half                            exit=1   output=Error verifying data
+empty signature file                         exit=1   output=Error reading signature file empty.sig
+72 random bytes                              exit=1   output=Error verifying data
+text instead of a signature                  exit=1   output=Error verifying data
+valid DER + 4096 zero bytes                  exit=1   output=Error verifying data
+valid DER + 7 trailing garbage bytes         exit=1   output=Error verifying data
+raw r||s (64 bytes, no DER)                  exit=1   output=Error verifying data
+70 zero bytes                                exit=1   output=Error verifying data
+signature file missing                       exit=1   output=Error opening signature file nosuch.sig|40270FFA917B0000:error:80000002:system library:BIO_new_file:No such fi
+manifest file missing                        exit=1   output=nosuch.txt: No such file or directory|4097907C7C720000:error:80000002:system library:file_ctrl:No such file or
+public key file missing                      exit=1   output=Could not open file or uri for loading public key from nosuch.pem|40A73920897E0000:error:16000069:STORE routin
+public key file is garbage                   exit=1   output=Could not read public key from garbage.pem
+
+--- the "exit status 0 AND Verified OK" rule: which cases print Verified OK with a nonzero exit, or exit 0 without it?
+good           exit=0 verified_ok=yes
+flipped-mid    exit=1 verified_ok=no
+flipped-hdr    exit=1 verified_ok=no
+truncated      exit=1 verified_ok=no
+empty          exit=1 verified_ok=no
+random72       exit=1 verified_ok=no
+text           exit=1 verified_ok=no
+big4k          exit=1 verified_ok=no
+trailing       exit=1 verified_ok=no
+raw64          exit=1 verified_ok=no
+zeros          exit=1 verified_ok=no
+sha512         exit=1 verified_ok=no
+wrongkey       exit=1 verified_ok=no
+
+--- openssl present and its package: /usr/bin/openssl openssl: /usr/bin/openssl
+--- copy back: public key, manifest, good signature (no private key)
+total 12
+-rw------- 1 oday oday  71 Dec  6 11:30 good.sig
+-rw------- 1 oday oday 267 Dec  6 11:30 manifest.txt
+-rw------- 1 oday oday 178 Dec  6 11:30 pub.pem
+private key files left in work dir: 0

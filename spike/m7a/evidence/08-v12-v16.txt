@@ -1,0 +1,80 @@
+
+=== V12 mount options and sizes (this image)
+/tmp                     / ext4 rw,relatime 22.9G 8.9G
+/var/tmp                 / ext4 rw,relatime 22.9G 8.9G
+/run                     /run tmpfs rw,nosuid,nodev,noexec,relatime,size=400940k,mode=755,inode64 391.5M 390M
+/dev/shm                 /dev/shm tmpfs rw,nosuid,nodev,inode64 1.9G 1.9G
+/var/lib                 / ext4 rw,relatime 22.9G 8.9G
+/var/lib/serverdock-cli  / ext4 rw,relatime 22.9G 8.9G
+/var/lib/docker          / ext4 rw,relatime 22.9G 8.9G
+MemTotal: MemTotal:        4009364 kB
+  Filesystem                         Size  Used Avail Use% Mounted on
+  tmpfs                              392M  1.6M  390M   1% /run
+  /dev/mapper/ubuntu--vg-ubuntu--lv   23G   13G  8.9G  60% /
+  /dev/mapper/ubuntu--vg-ubuntu--lv   23G   13G  8.9G  60% /
+--- exec tests as root of the same 57 MB binary from each place
+/var/lib/.serverdock-install.qztZxB          rc=0 serverdock 0.0.0-spike ui=spa
+/var/lib/serverdock-cli                      rc=0 serverdock 0.0.0-spike ui=spa
+/run                                         rc=126 /home/oday/08-v12-v16.sh: line 20: /run/x.0xmMfM: Permission denied
+/tmp                                         rc=0 serverdock 0.0.0-spike ui=spa
+/dev/shm                                     rc=0 serverdock 0.0.0-spike ui=spa
+--- /var/lib/serverdock-cli as the serverdock user (the service must not write there)
+ls: cannot open directory '/var/lib/serverdock-cli': Permission denied
+touch: cannot touch '/var/lib/serverdock-cli/x': Permission denied
+
+=== V16 scratch upgrade flow through the draft wrapper
+-- A baseline
+-- B install v1: staging copy (the download), verify, place pair + binary, remove staging
+2dc9e58454a21342
+-- C first root command (cache miss: copy + hash + rename into the cache)
+serverdock 0.0.0-spike ui=spa
+   took .288226283 s
+-- D second root command (cache hit)
+serverdock 0.0.0-spike ui=spa
+   took .077406405 s
+-- E upgrade to v2: staging copy of v2 while the wrapper runs v1 (the nested status --json would be a cache hit)
+serverdock 0.0.0-spike ui=spa
+7e5130245c103873
+-- G first root command after the update (cache holds v1; v2 copied in, v1 deleted: two copies exist for an instant)
+2dc9e58454a2 <- before
+serverdock 0.0.0-spike ui=spa
+   took .245147416 s
+7e5130245c10 <- after
+-- F two signed pairs present (an interrupted placement, or M7b's swap window): every root command copies and hashes
+serverdock 0.0.0-spike ui=spa
+   took .339094266 s
+serverdock 0.0.0-spike ui=spa
+   took .280549094 s
+-- H three parallel root commands (cache hits): Shmem must not move
+-- I1 the installed binary is tampered with, the cache still holds the verified copy: the cache-hit path never reads DATA/bin/serverdock
+serverdock 0.0.0-spike ui=spa
+wrapper rc=0  (0 = it ran the verified cached copy)
+-- I2 same, cache empty: copy + hash finds no signed manifest listing the hash, so it must refuse
+serverdock: the installed binary does not match a signed manifest; repair with install.sh --reinstall
+wrapper rc=1  (1 = refused)
+-- J end
+
+=== V16 summary (samples every ~0.03 s: 266)
+baseline: Shmem 1408 kB, /run used 1.6 MiB, /var/lib used 13295.5 MiB, / used 13295.5 MiB
+phase (from its mark to the next)                                                                     Shmem max   /run max /var/lib +max       / +max
+A baseline                                                                                              1408 kB     1.6 MiB       0.0 MiB       0.0 MiB
+B install v1: staging copy (the download), verify, place pair + binary, remove staging                  1368 kB     1.6 MiB     108.1 MiB     108.1 MiB
+C first root command (cache miss: copy + hash + rename into the cache)                                  1368 kB     1.6 MiB     108.1 MiB     108.1 MiB
+D second root command (cache hit)                                                                       1368 kB     1.6 MiB     108.1 MiB     108.1 MiB
+E upgrade to v2: staging copy of v2 while the wrapper runs v1 (the nested status --json would be a c    1368 kB     1.6 MiB     216.2 MiB     216.2 MiB
+G first root command after the update (cache holds v1; v2 copied in, v1 deleted: two copies exist fo    1368 kB     1.6 MiB     162.2 MiB     162.2 MiB
+F two signed pairs present (an interrupted placement, or M7b's swap window): every root command copi    1368 kB     1.6 MiB     162.2 MiB     162.2 MiB
+H three parallel root commands (cache hits): Shmem must not move                                        1368 kB     1.6 MiB     108.2 MiB     108.2 MiB
+I1 the installed binary is tampered with, the cache still holds the verified copy: the cache-hit pat    1368 kB     1.6 MiB     108.1 MiB     108.1 MiB
+I2 same, cache empty: copy + hash finds no signed manifest listing the hash, so it must refuse          1368 kB     1.6 MiB     108.1 MiB     108.1 MiB
+J end                                                                                                   1368 kB     1.6 MiB      54.1 MiB      54.1 MiB
+whole run: Shmem min/max 1368/1408 kB (delta 0 kB); /run max 1.6 MiB (base 1.6); /var/lib peak above baseline 216.2 MiB; / peak above baseline 216.2 MiB
+--- the scratch cache and data at the end
+55M	/var/lib/sd-scratch/data/bin
+/dev/mapper/ubuntu--vg-ubuntu--lv   23G   14G  8.8G  60% /
+--- wrapper size: 44 lines (the plan's limit: 80), 2486 bytes
+
+=== cleanup of the V16 scratch
+total 8
+drwx------  2 root root 4096 Dec  6 12:12 .
+drwxr-xr-x 54 root root 4096 Dec  6 12:12 ..

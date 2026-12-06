@@ -1,0 +1,90 @@
+
+=== fresh DATA (bin/ kept), start, attach strace
+pid 1096375 healthy; unit memory.peak at once: 12185600
+
+=== V3 smoke: sign in, three services (volume, bind on /srv tmpfs root, bind on /home root), redeploys
+setup: signed in
+create: vol deployed on 18080
+create: bindt deployed on 18081
+create: bindh deployed on 18082
+persist: vol kept "marker-vol" across a redeploy
+persist: bindt kept "marker-bindt" across a redeploy
+persist: bindh kept "marker-bindh" across a redeploy
+
+=== V3 smoke: a domain on the internal issuer
+domain: added spike-app.example.org state=setting_up code= issuer=
+domain: spike-app.example.org state=setting_up code= issuer=
+domain: spike-app.example.org state=not_public code=not_public issuer=Caddy Local Authority - ECC Intermediate
+--- TLS handshake for spike-app.example.org (internal issuer)
+http 200
+subject=
+issuer=CN = Caddy Local Authority - ECC Intermediate
+notBefore=Dec  6 12:11:23 2026 GMT
+notAfter=Dec  7 00:11:23 2026 GMT
+--- the app answers through the proxy
+app-724ff20c5fb4
+
+=== V1 part 2: the event stream and a Docker restart
+sd-spike-bindh-d6-a1 Up 4 seconds
+sd-spike-bindt-d5-a1 Up 17 seconds
+sd-spike-vol-d4-a1 Up 29 seconds
+sd-spike-registry Up 50 minutes
+docker back after 12 s; serverdock still: active, main pid 1096375 (was 1096375)
+--- serverdock journal across the Docker restart
+time=2026-12-06T12:11:38.873Z level=WARN msg="the Docker event stream ended; reconnecting" err="the event stream ended" in=1s
+sd-spike-bindh-d6-a1 Up 8 seconds
+sd-spike-bindt-d5-a1 Up 8 seconds
+sd-spike-vol-d4-a1 Up 8 seconds
+sd-spike-registry Up 8 seconds
+redeploy: vol ok
+redeploy: bindt ok
+redeploy: bindh ok
+ok
+ok
+ok
+
+=== stop strace; memory.peak and accounting
+memory.peak (bytes): 32710656  = 31 MiB
+memory.current: 22011904   memory.max: 536870912   events: low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 
+Result=success
+NRestarts=0
+MemoryCurrent=22011904
+MemoryPeak=32710656
+MemoryMax=536870912
+ActiveState=active
+--- cgroup members now:
+1096375 /var/lib/serverdock/bin/serverdock server --data /var/lib/serverdock --tls-issuer internal --allow-loopback-registry --bind-root /srv/sd-bind-t --bind-root /home/sd-bind-h 
+
+=== V4: journal since the fresh start: EROFS, permission, denied, seccomp
+31 /home/oday/out/journal-smoke.txt
+EROFS lines: 0
+--- kernel/audit messages naming serverdock (seccomp, apparmor)
+--- strace: failed syscalls by errno
+1174 EAGAIN
+177 EPERM
+172 EINVAL
+102 ENODATA
+99 ENOENT
+45 ETIMEDOUT
+20 EINPROGRESS
+16 ERESTARTSYS
+6 EFAULT
+3 EEXIST
+2 ENOTTY
+2 EINTR
+--- strace: EROFS, EPERM, EACCES, ENOSYS detail; epoll_ctl EPERM (epoll on a regular file) left out
+--- strace: every distinct path opened for writing or created that failed
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/tmp", AT_REMOVEDIR) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/tmp", 0) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/setup-token.tmp3400453313", AT_REMOVEDIR) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/setup-token.tmp3400453313", 0) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/pki/panel.pem.tmp1294592386", AT_REMOVEDIR) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/pki/panel.pem.tmp1294592386", 0) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/pki/panel.fingerprint.tmp3246834974", AT_REMOVEDIR) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/pki/panel.fingerprint.tmp3246834974", 0) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/keys/master.key.tmp3768716762", AT_REMOVEDIR) = -1 ENOENT (No such file or directory)
+      1 unlinkat(AT_FDCWD, "/var/lib/serverdock/keys/master.key.tmp3768716762", 0) = -1 ENOENT (No such file or directory)
+      1 openat(AT_FDCWD, "/var/lib/serverdock/caddy/locks/issue_cert_spike-app.example.org.lock", O_RDWR|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+      1 mkdirat(AT_FDCWD, "/var/lib/serverdock/deploy-logs/3", 0700) = -1 EEXIST (File exists)
+      1 mkdirat(AT_FDCWD, "/var/lib/serverdock/deploy-logs/2", 0700) = -1 EEXIST (File exists)
+      1 mkdirat(AT_FDCWD, "/var/lib/serverdock/deploy-logs/1", 0700) = -1 EEXIST (File exists)

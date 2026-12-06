@@ -1,0 +1,25 @@
+host: rw,relatime
+all hardening lines (without NoExecPaths)            -> ro,nosuid,relatime
+all, without NoNewPrivileges                         -> ro,relatime
+all, without ProtectSystem                           -> ro,nosuid,relatime
+all, without ProtectHome                             -> rw,nosuid,relatime
+all, without PrivateTmp                              -> ro,nosuid,relatime
+all, without PrivateDevices                          -> ro,nosuid,relatime
+all, without PrivateIPC                              -> ro,nosuid,relatime
+all, without ProtectProc                             -> ro,nosuid,relatime
+all, without ProtectKernelTunables                   -> ro,nosuid,relatime
+all, without ProtectKernelModules                    -> ro,nosuid,relatime
+all, without ProtectKernelLogs                       -> ro,nosuid,relatime
+all, without ProtectControlGroups                    -> ro,nosuid,relatime
+all, without ProtectHostname                         -> ro,nosuid,relatime
+all, without ProtectClock                            -> ro,nosuid,relatime
+all, without RestrictNamespaces                      -> ro,nosuid,relatime
+all, without RestrictSUIDSGID                        -> ro,nosuid,relatime
+all, without LockPersonality                         -> ro,nosuid,relatime
+all, without MemoryDenyWriteExecute                  -> ro,nosuid,relatime
+all, without ReadWritePaths                          -> ro,nosuid,relatime
+all, without User|Group|SupplementaryGroups|AmbientCapabilities|CapabilityBoundingSet -> ro,nosuid,relatime
+only NoExecPaths=/ (+ExecPaths=/usr/bin/)            -> rw,noexec,relatime
+only User=serverdock                                 -> rw,relatime
+only NoNewPrivileges=yes                             -> rw,relatime
+only ProtectSystem=strict                            -> rw,relatime

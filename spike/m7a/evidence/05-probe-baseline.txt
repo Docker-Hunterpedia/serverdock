@@ -1,0 +1,75 @@
+User                       uid/gid/groups                               999 987 [988]
+Process status             NoNewPrivs                                   0
+Process status             Seccomp                                      0
+Process status             CapInh                                       0000000000000000
+Process status             CapPrm                                       0000000000000000
+Process status             CapEff                                       0000000000000000
+Process status             CapBnd                                       000001ffffffffff
+Process status             CapAmb                                       0000000000000000
+SupplementaryGroups        GET /_ping on /var/run/docker.sock           HTTP/1.0 200 OK
+AmbientCapabilities        listen :80                                   listen tcp :80: bind: permission denied
+AmbientCapabilities        listen :443                                  listen tcp :443: bind: permission denied
+AmbientCapabilities        listen 127.0.0.1:81                          listen tcp 127.0.0.1:81: bind: permission denied
+NoExecPaths=/              exec /bin/true                               ok
+ExecPaths=bin/             exec DATA/bin/serverdock version             ok
+MemoryDenyWriteExecute     mmap anonymous RWX                           ok
+MemoryDenyWriteExecute     mprotect RW -> RWX                           ok
+RestrictNamespaces         unshare CLONE_NEWUSER                        invalid argument
+RestrictNamespaces         unshare CLONE_NEWNS                          operation not permitted
+RestrictNamespaces         unshare CLONE_NEWNET                         operation not permitted
+RestrictAddressFamilies    socket AF_UNIX                               ok
+RestrictAddressFamilies    socket AF_INET                               ok
+RestrictAddressFamilies    socket AF_INET6                              ok
+RestrictAddressFamilies    socket AF_NETLINK                            ok
+RestrictAddressFamilies    socket AF_PACKET                             operation not permitted
+RestrictAddressFamilies    socket AF_VSOCK                              ok
+RestrictAddressFamilies    socket AF_BLUETOOTH                          ok
+SystemCallFilter           perf_event_open (@debug, not in @system-service) permission denied (allowed shows as bad address)
+SystemCallFilter           process_vm_readv (@debug)                    ok
+SystemCallFilter           personality(query) (@default)                ok
+LockPersonality            personality(PER_LINUX32)                     ok
+ProtectClock               adjtimex(modes=0) read                       ok
+RestrictRealtime           sched_setscheduler(SCHED_FIFO)               invalid argument
+ProtectHostname            sethostname                                  operation not permitted
+RestrictSUIDSGID           chmod 04755 on own file in DATA              ok
+ProtectSystem=strict       create /etc/sd-probe                         permission denied
+ProtectSystem=strict       create /usr/sd-probe                         permission denied
+ProtectSystem=strict       create /var/lib/sd-probe                     permission denied
+ProtectSystem=strict       create /var/lib/serverdock-cli/x             permission denied
+ReadWritePaths=DATA        create DATA/.sd-probe                        ok
+ProtectHome=read-only      create /home/sd-probe                        permission denied
+PrivateTmp                 create /tmp/sd-probe                         ok
+PrivateTmp                 see /tmp/sd-host-marker made by the host     ok
+PrivateIPC                 see /dev/shm/sd-host-marker                  ok
+PrivateDevices             stat /dev/mem                                ok
+PrivateDevices             stat /dev/kmsg                               ok
+PrivateDevices             stat /dev/sda                                ok
+PrivateDevices             stat /dev/null                               ok
+PrivateDevices             stat /dev/urandom                            ok
+ProtectProc=invisible      read /proc/1/status                          ok
+ProtectProc=invisible      numeric entries in /proc                     205
+ProtectProc=invisible      read /proc/net/tcp                           ok
+ProtectProc=invisible      read /proc/self/mountinfo                    ok
+ProtectProc=invisible      read /proc/meminfo                           ok
+ProtectKernelTunables      write /proc/sys/vm/swappiness (open rw)      permission denied
+ProtectKernelTunables      read /proc/kallsyms                          ok
+ProtectKernelTunables      read thp setting in /sys                     ok
+ProtectKernelTunables      create /sys/kernel/sd-probe                  permission denied
+ProtectControlGroups       create /sys/fs/cgroup/sd-probe               permission denied
+ProtectKernelLogs          syslog(READ_ALL)                             operation not permitted
+SystemCallFilter           mount (@mount, not allowed)                  bad address
+AF_NETLINK                 net.Interfaces (14 found)                    ok
+AF_NETLINK                 route dump (1456 bytes)                      ok
+container detection        stat /.dockerenv (host: ENOENT expected)     no such file or directory
+container detection        stat /run/.containerenv (host: ENOENT expected) no such file or directory
+namespaces                 /proc/self/ns/ipc                            ipc:[4026531839] ok
+namespaces                 /proc/self/ns/mnt                            mnt:[4026531841] ok
+namespaces                 /proc/self/ns/pid                            pid:[4026531836] ok
+namespaces                 /proc/self/ns/net                            net:[4026531840] ok
+namespaces                 /proc/self/ns/user                           user:[4026531837] ok
+namespaces                 /proc/self/ns/uts                            uts:[4026531838] ok
+namespaces                 /proc/self/ns/cgroup                         cgroup:[4026531835] ok
+V15 statfs                 statfs /var/lib/docker                       ok
+V15 statfs                 statfs /var/lib/docker/overlay2              permission denied
+V15 statfs                 statfs /var/lib (parent)                     ok
+V15 statfs                 statfs /var/lib/docker/ (blocks)             9084 MiB avail

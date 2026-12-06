@@ -1,0 +1,31 @@
+Started serverdock.service - ServerDock server manager.
+time=2026-12-06T12:10:38.349Z level=INFO msg="master key created" path=/var/lib/serverdock/keys/master.key
+time=2026-12-06T12:10:38.366Z level=INFO msg="panel certificate" sha256=72:7E:3B:E2:25:35:CC:36:56:D7:95:9A:12:7D:F1:78:7D:3F:43:40:7D:9A:68:40:26:BE:52:3B:C5:BE:C2:45 expires=2029-03-10 file=/var/lib/serverdock/pki/panel.pem
+time=2026-12-06T12:10:38.371Z level=INFO msg="no admin yet: setup token written to /var/lib/serverdock/setup-token (expires 13:10 UTC); panel certificate SHA-256 72:7E:3B:E2:25:35:CC:36:56:D7:95:9A:12:7D:F1:78:7D:3F:43:40:7D:9A:68:40:26:BE:52:3B:C5:BE:C2:45; safest first run: ssh -L 8443:127.0.0.1:443 you@this-server, then open https://localhost:8443/setup"
+time=2026-12-06T12:10:38.372Z level=INFO msg="audit log" rows=0 head="" boot_id=62f6654ad7e8de858c57856d77bf887e
+time=2026-12-06T12:10:38.390Z level=INFO msg="docker engine" version=29.7.2 api=1.52
+time=2026-12-06T12:10:38.404Z level=INFO msg="app subnet recorded" subnet=10.250.0.0/24
+time=2026-12-06T12:10:38.414Z level=INFO msg="bind mounts are on" roots="[/srv/sd-bind-t /home/sd-bind-h]"
+time=2026-12-06T12:10:38.418Z level=WARN msg="the bind root /home/sd-bind-h is on the filesystem mounted at / without nodev: a container with a writable bind mount can leave a setuid file or a device node there; put the bind root on a nosuid,nodev mount"
+time=2026-12-06T12:10:38.423Z level=WARN msg="the ACME directory or issuer changed since the last start: certificates are counted as not yet obtained from it"
+time=2026-12-06T12:10:38.429Z level=INFO msg="control plane listening" socket=/var/lib/serverdock/run/cp.sock
+time=2026-12-06T12:10:38.429Z level=INFO msg="agent connected" agent=local remote=in-process
+{"level":"warn","ts":1796559038.4371805,"logger":"admin","msg":"admin endpoint disabled"}
+{"level":"warn","ts":1796559038.4606674,"logger":"http","msg":"HTTP/2 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559038.4609349,"logger":"http","msg":"HTTP/3 skipped because it requires TLS","network":"tcp","addr":":80"}
+time=2026-12-06T12:10:38.462Z level=INFO msg="proxy listening" listen=:80 upstream=unix//var/lib/serverdock/run/cp.sock
+time=2026-12-06T12:10:38.538Z level=INFO msg="the Docker engine's version was recorded as the baseline (a later change will ask for an acknowledgement)" version=29.7.2 mem_total_mb=3915 ncpu=2
+time=2026-12-06T12:10:38.662Z level=WARN msg="admin account created" username=admin from=127.0.0.1 via=ip
+{"level":"warn","ts":1796559040.6927402,"logger":"admin","msg":"admin endpoint disabled"}
+{"level":"warn","ts":1796559040.7033896,"logger":"http","msg":"HTTP/2 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559040.7034962,"logger":"http","msg":"HTTP/3 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559042.7821066,"logger":"admin","msg":"admin endpoint disabled"}
+{"level":"warn","ts":1796559042.7887177,"logger":"http","msg":"HTTP/2 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559042.7888846,"logger":"http","msg":"HTTP/3 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559044.8800066,"logger":"admin","msg":"admin endpoint disabled"}
+{"level":"warn","ts":1796559044.8935323,"logger":"http","msg":"HTTP/2 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559044.8936863,"logger":"http","msg":"HTTP/3 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559083.2745838,"logger":"admin","msg":"admin endpoint disabled"}
+{"level":"warn","ts":1796559083.2888956,"logger":"http","msg":"HTTP/2 skipped because it requires TLS","network":"tcp","addr":":80"}
+{"level":"warn","ts":1796559083.2891793,"logger":"http","msg":"HTTP/3 skipped because it requires TLS","network":"tcp","addr":":80"}
+time=2026-12-06T12:11:38.873Z level=WARN msg="the Docker event stream ended; reconnecting" err="the event stream ended" in=1s

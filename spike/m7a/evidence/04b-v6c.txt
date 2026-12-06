@@ -1,0 +1,60 @@
+
+=== V6c messages stop: EXTEND at 0,20,40,60,80 s (last at 80 s), then silence, no READY; TimeoutStartSec=120s
+11:36:11 +0s  StatusText= Result=success NRestarts=0 ExecMainStatus=0 ActiveState=activating SubState=start 
+11:36:12 +1s  StatusText=migrating 1 of 1 Result=success NRestarts=0 ExecMainStatus=0 ActiveState=activating SubState=start 
+11:38:32 +141s  StatusText=migrating 1 of 1 Result=timeout NRestarts=0 ExecMainStatus=15 ActiveState=activating SubState=auto-restart 
+11:38:37 +146s  StatusText=migrating 1 of 1 Result=success NRestarts=1 ExecMainStatus=0 ActiveState=activating SubState=start 
+Dec 06 11:35:11.498740 oday systemd[1]: serverdock-notify.service: Scheduled restart job, restart counter is at 5.
+Dec 06 11:35:11.499000 oday systemd[1]: serverdock-notify.service: Start request repeated too quickly.
+Dec 06 11:35:11.499009 oday systemd[1]: serverdock-notify.service: Failed with result 'exit-code'.
+Dec 06 11:35:11.499099 oday systemd[1]: Failed to start serverdock-notify.service - ServerDock server manager.
+Dec 06 11:35:35.114291 oday systemd[1]: Starting serverdock-notify.service - ServerDock server manager...
+Dec 06 11:35:35.184532 oday notify[1052367]: 11:35:35.184 start, NOTIFY_SOCKET="/run/systemd/notify"
+Dec 06 11:35:35.184532 oday notify[1052367]: exiting 1
+Dec 06 11:35:35.186563 oday systemd[1]: serverdock-notify.service: Main process exited, code=exited, status=1/FAILURE
+Dec 06 11:35:35.186823 oday systemd[1]: serverdock-notify.service: Failed with result 'exit-code'.
+Dec 06 11:35:35.187873 oday systemd[1]: Failed to start serverdock-notify.service - ServerDock server manager.
+Dec 06 11:35:37.143026 oday systemd[1]: Stopped serverdock-notify.service - ServerDock server manager.
+Dec 06 11:36:11.522109 oday systemd[1]: Starting serverdock-notify.service - ServerDock server manager...
+Dec 06 11:36:11.610584 oday notify[1052596]: 11:36:11.610 start, NOTIFY_SOCKET="/run/systemd/notify"
+Dec 06 11:36:11.610584 oday notify[1052596]: 11:36:11.610 sent "STATUS=migrating 1 of 1\nEXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:36:31.616671 oday notify[1052596]: 11:36:31.616 sent "EXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:36:51.635958 oday notify[1052596]: 11:36:51.635 sent "EXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:37:11.650782 oday notify[1052596]: 11:37:11.650 sent "EXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:37:31.670142 oday notify[1052596]: 11:37:31.669 sent "EXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:37:51.689321 oday notify[1052596]: no more messages; waiting for systemd to time out
+Dec 06 11:38:31.747987 oday systemd[1]: serverdock-notify.service: start operation timed out. Terminating.
+Dec 06 11:38:31.750694 oday systemd[1]: serverdock-notify.service: Failed with result 'timeout'.
+Dec 06 11:38:31.751044 oday systemd[1]: Failed to start serverdock-notify.service - ServerDock server manager.
+Dec 06 11:38:36.998789 oday systemd[1]: serverdock-notify.service: Scheduled restart job, restart counter is at 1.
+Dec 06 11:38:37.019011 oday systemd[1]: Starting serverdock-notify.service - ServerDock server manager...
+Dec 06 11:38:37.082827 oday notify[1053392]: 11:38:37.082 start, NOTIFY_SOCKET="/run/systemd/notify"
+Dec 06 11:38:37.083683 oday notify[1053392]: 11:38:37.083 sent "STATUS=migrating 1 of 1\nEXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:38:57.084834 oday notify[1053392]: 11:38:57.084 sent "EXTEND_TIMEOUT_USEC=60000000"
+expected if the timeout is max(TimeoutStartSec, last EXTEND + 60 s) = max(120, 140) s; a shorter rule would fire at 80 + 60 = 140 s too, so also run the case below
+
+=== V6c2 EXTEND at 0 and 20 s only (last at 20 s: last+60 = 80 s < TimeoutStartSec 120 s): does systemd time out at 80 s or at 120 s?
+11:39:07 +0s  StatusText= Result=success NRestarts=0 ExecMainStatus=0 ActiveState=activating SubState=start 
+11:39:08 +1s  StatusText=migrating 1 of 1 Result=success NRestarts=0 ExecMainStatus=0 ActiveState=activating SubState=start 
+11:41:08 +121s  StatusText=migrating 1 of 1 Result=timeout NRestarts=0 ExecMainStatus=15 ActiveState=activating SubState=auto-restart 
+11:41:13 +126s  StatusText=migrating 1 of 1 Result=success NRestarts=1 ExecMainStatus=0 ActiveState=activating SubState=start 
+Dec 06 11:38:31.747987 oday systemd[1]: serverdock-notify.service: start operation timed out. Terminating.
+Dec 06 11:38:31.750694 oday systemd[1]: serverdock-notify.service: Failed with result 'timeout'.
+Dec 06 11:38:31.751044 oday systemd[1]: Failed to start serverdock-notify.service - ServerDock server manager.
+Dec 06 11:38:36.998789 oday systemd[1]: serverdock-notify.service: Scheduled restart job, restart counter is at 1.
+Dec 06 11:38:37.019011 oday systemd[1]: Starting serverdock-notify.service - ServerDock server manager...
+Dec 06 11:38:37.082827 oday notify[1053392]: 11:38:37.082 start, NOTIFY_SOCKET="/run/systemd/notify"
+Dec 06 11:38:37.083683 oday notify[1053392]: 11:38:37.083 sent "STATUS=migrating 1 of 1\nEXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:39:07.054999 oday systemd[1]: serverdock-notify.service: Deactivated successfully.
+Dec 06 11:39:07.055446 oday systemd[1]: Stopped serverdock-notify.service - ServerDock server manager.
+Dec 06 11:39:07.572053 oday systemd[1]: Starting serverdock-notify.service - ServerDock server manager...
+Dec 06 11:39:07.635668 oday notify[1053606]: 11:39:07.635 start, NOTIFY_SOCKET="/run/systemd/notify"
+Dec 06 11:39:07.636667 oday notify[1053606]: 11:39:07.635 sent "STATUS=migrating 1 of 1\nEXTEND_TIMEOUT_USEC=60000000"
+Dec 06 11:39:47.672759 oday notify[1053606]: no more messages; waiting for systemd to time out
+Dec 06 11:41:07.747914 oday systemd[1]: serverdock-notify.service: start operation timed out. Terminating.
+Dec 06 11:41:07.749876 oday systemd[1]: serverdock-notify.service: Failed with result 'timeout'.
+Dec 06 11:41:07.750575 oday systemd[1]: Failed to start serverdock-notify.service - ServerDock server manager.
+Dec 06 11:41:12.998793 oday systemd[1]: serverdock-notify.service: Scheduled restart job, restart counter is at 1.
+Dec 06 11:41:13.011886 oday systemd[1]: Starting serverdock-notify.service - ServerDock server manager...
+Dec 06 11:41:13.086330 oday notify[1054251]: 11:41:13.086 start, NOTIFY_SOCKET="/run/systemd/notify"
+Dec 06 11:41:13.087364 oday notify[1054251]: 11:41:13.086 sent "STATUS=migrating 1 of 1\nEXTEND_TIMEOUT_USEC=60000000"
