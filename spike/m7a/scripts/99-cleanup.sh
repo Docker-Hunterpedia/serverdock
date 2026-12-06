@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts srv-dev back as the step 1 spike found it (Docker with no containers and no images,
+# Puts host back as the step 1 spike found it (Docker with no containers and no images,
 # only SSH listening). Run as root. It prints what it removes and what is left.
 set -u
 say() { printf '\n=== %s\n' "$*"; }
@@ -20,9 +20,9 @@ umount /srv/sd-bind-t 2>/dev/null; rm -rf /srv/sd-bind-t /home/sd-bind-h
 rm -rf /var/lib/serverdock /var/lib/serverdock-cli /etc/serverdock /etc/serverdock-scratch /var/lib/sd-scratch /var/lib/.serverdock-install.* /root/v16.key
 rm -f /tmp/sd-host-marker /dev/shm/sd-host-marker
 userdel serverdock 2>&1; getent group serverdock >/dev/null && groupdel serverdock
-say "spike files in /home/oday"
-rm -rf /home/oday/{serverdock-linux-amd64,smoke-linux-amd64,notify-linux-amd64,probe-linux-amd64,serverdock.service,wrapper-draft.sh,smoke.state,out,v10,testapp} /home/oday/0*.sh /home/oday/9*.sh
-ls -A /home/oday
+say "spike files in /home/admin"
+rm -rf /home/admin/{serverdock-linux-amd64,smoke-linux-amd64,notify-linux-amd64,probe-linux-amd64,serverdock.service,wrapper-draft.sh,smoke.state,out,v10,testapp} /home/admin/0*.sh /home/admin/9*.sh
+ls -A /home/admin
 say "what is left: state check"
 echo "unit files: $(ls /etc/systemd/system | grep -ci 'serverdock\|sd-spike')"; systemctl list-units --all --no-legend 'serverdock*' | wc -l | sed 's/^/loaded serverdock units: /'
 echo "user: $(getent passwd serverdock || echo none)   group: $(getent group serverdock || echo none)"

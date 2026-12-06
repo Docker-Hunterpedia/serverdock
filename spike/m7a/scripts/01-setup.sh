@@ -3,7 +3,7 @@
 # unit needs: the serverdock user, DATA, the bind roots, a local registry holding the
 # test app image. Idempotent. Everything it creates is removed by 99-cleanup.sh.
 set -eu
-SRC=${SRC:-/home/oday}
+SRC=${SRC:-/home/admin}
 id serverdock >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/serverdock --no-create-home --shell /usr/sbin/nologin serverdock
 install -d -m 0700 -o serverdock -g serverdock /var/lib/serverdock
 install -d -m 0755 -o serverdock -g serverdock /var/lib/serverdock/bin

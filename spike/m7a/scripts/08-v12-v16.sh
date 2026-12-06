@@ -5,8 +5,8 @@
 # throwaway generated here and deleted at the end.
 set -u
 say() { printf '\n=== %s\n' "$*"; }
-OUT=/home/oday/out; mkdir -p $OUT
-BIN=/home/oday/serverdock-linux-amd64
+OUT=/home/admin/out; mkdir -p $OUT
+BIN=/home/admin/serverdock-linux-amd64
 
 say "V12 mount options and sizes (this image)"
 for d in /tmp /var/tmp /run /dev/shm /var/lib /var/lib/serverdock-cli /var/lib/docker; do
@@ -42,7 +42,7 @@ mkmanifest() { # mkmanifest VERSION FILE OUTDIR
    "$1" "$(stat -c %s "$2")" "$(sha256sum "$2" | cut -d' ' -f1)" "$(printf y | sha256sum | cut -d' ' -f1)" > "$3/serverdock-release-$1.txt"
   openssl dgst -sha256 -sign /root/v16.key -out "$3/serverdock-release-$1.txt.sig" "$3/serverdock-release-$1.txt"
 }
-W="env SD_DATA=$D SD_CLI=$CLI SD_KEYS=$K sh /home/oday/wrapper-draft.sh"
+W="env SD_DATA=$D SD_CLI=$CLI SD_KEYS=$K sh /home/admin/wrapper-draft.sh"
 df_used() { stat -f -c '%b %f %S' "$1" | awk '{print ($1-$2)*$3}'; }
 SAMP=$OUT/v16-samples.txt; : > $SAMP
 ( while :; do
@@ -109,7 +109,7 @@ for i,(t,name) in enumerate(marks):
 print("whole run: Shmem min/max %d/%d kB (delta %d kB); /run max %.1f MiB (base %.1f); /var/lib peak above baseline %.1f MiB; / peak above baseline %.1f MiB"%(min(x[1] for x in rows),max(x[1] for x in rows),max(x[1] for x in rows)-base[1],max(x[2] for x in rows)/1048576,base[2]/1048576,(max(x[3] for x in rows)-base[3])/1048576,(max(x[4] for x in rows)-base[4])/1048576))
 PY
 echo "--- the scratch cache and data at the end"; du -sh $CLI/cache $D/bin 2>/dev/null; df -h / | tail -1
-echo "--- wrapper size: $(wc -l < /home/oday/wrapper-draft.sh) lines (the plan's limit: 80), $(wc -c < /home/oday/wrapper-draft.sh) bytes"
+echo "--- wrapper size: $(wc -l < /home/admin/wrapper-draft.sh) lines (the plan's limit: 80), $(wc -c < /home/admin/wrapper-draft.sh) bytes"
 
 say "cleanup of the V16 scratch"
 shred -u /root/v16.key 2>/dev/null || rm -f /root/v16.key

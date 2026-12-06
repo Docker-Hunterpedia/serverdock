@@ -56,7 +56,7 @@ ActiveState=active
 1096375 /var/lib/serverdock/bin/serverdock server --data /var/lib/serverdock --tls-issuer internal --allow-loopback-registry --bind-root /srv/sd-bind-t --bind-root /home/sd-bind-h 
 
 === V4: journal since the fresh start: EROFS, permission, denied, seccomp
-31 /home/oday/out/journal-smoke.txt
+31 /home/admin/out/journal-smoke.txt
 EROFS lines: 0
 --- kernel/audit messages naming serverdock (seccomp, apparmor)
 --- strace: failed syscalls by errno

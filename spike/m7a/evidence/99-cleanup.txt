@@ -17,25 +17,8 @@ Total:	6.922MB
 
 === bind roots, directories, user
 
-=== spike files in /home/oday
-.bash_history
-.bash_logout
-.bashrc
-.cache
-.claude
-.claude.json
-.config
-.cua-driver
-.docker
-.gitconfig
-.local
-.npm
-.nvm
-.profile
-.ssh
-.sudo_as_admin_successful
-.tmux.conf
-.wget-hsts
+=== spike files in /home/admin
+(the home directory dot-file listing is left out of this record)
 
 === what is left: state check
 unit files: 0

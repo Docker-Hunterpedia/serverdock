@@ -30,6 +30,8 @@ web/.svelte-kit/
 *.pem
 # Public CA roots embedded by internal/domains (certificates only, never keys).
 !internal/domains/originroots/*.pem
+# Spike (plan 0009 step 1): a PUBLIC test key only.
+!spike/m7a/testdata/v10/pub.pem
 *.key
 
 # Local data

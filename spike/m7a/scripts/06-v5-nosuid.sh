@@ -11,7 +11,7 @@ UF=/etc/systemd/system/$U.service
 HARD='^(NoNewPrivileges|ProtectSystem|ReadWritePaths|ProtectHome|PrivateTmp|PrivateDevices|PrivateIPC|RemoveIPC|ProtectProc|ProtectKernel|ProtectControlGroups|ProtectHostname|ProtectClock|RestrictNamespaces|RestrictRealtime|RestrictSUIDSGID|LockPersonality|MemoryDenyWriteExecute|RestrictAddressFamilies|SystemCallArchitectures|SystemCallFilter|SystemCallErrorNumber|UMask|CapabilityBoundingSet|AmbientCapabilities|User|Group|SupplementaryGroups)='
 try() { # try LABEL EXCLUDE-REGEX [EXTRA LINE]
   { echo '[Service]'; echo 'Type=oneshot'
-    sed -n '/^\[Service\]/,/^\[Install\]/p' /home/oday/serverdock.service | grep -E "$HARD" | grep -Ev "^($2)=" 
+    sed -n '/^\[Service\]/,/^\[Install\]/p' /home/admin/serverdock.service | grep -E "$HARD" | grep -Ev "^($2)=" 
     [ -n "${3:-}" ] && echo "$3"
     echo "ExecStart=/usr/bin/findmnt -n -o OPTIONS --target $T"; } > $UF
   systemctl daemon-reload

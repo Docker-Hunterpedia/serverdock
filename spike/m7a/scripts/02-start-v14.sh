@@ -5,7 +5,7 @@
 # minus resolving interrupted jobs and the migration heartbeat. Run as root.
 set -u
 N=${N:-5}
-install -m 0644 /home/oday/serverdock.service /etc/systemd/system/serverdock.service
+install -m 0644 /home/admin/serverdock.service /etc/systemd/system/serverdock.service
 systemctl daemon-reload
 for i in $(seq 1 "$N"); do
   systemctl stop serverdock 2>/dev/null

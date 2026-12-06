@@ -3,7 +3,7 @@
 # directory, with an strace sample attached from the first milliseconds and the unit's
 # memory.peak read at the end. Run as root. Output goes to stdout (captured as evidence).
 set -u
-OUT=${OUT:-/home/oday/out}; mkdir -p "$OUT"
+OUT=${OUT:-/home/admin/out}; mkdir -p "$OUT"
 UNIT=serverdock.service
 CG=/sys/fs/cgroup/system.slice/$UNIT
 say() { printf '\n=== %s\n' "$*"; }
@@ -24,7 +24,7 @@ echo "pid $PID healthy; unit memory.peak at once: $(cat $CG/memory.peak)"
 
 say "V3 smoke: sign in, three services (volume, bind on /srv tmpfs root, bind on /home root), redeploys"
 TOK=$(mktemp); cat /var/lib/serverdock/setup-token > "$TOK"
-S="/home/oday/smoke-linux-amd64 -addr 127.0.0.1:443 -state /home/oday/smoke.state"
+S="/home/admin/smoke-linux-amd64 -addr 127.0.0.1:443 -state /home/admin/smoke.state"
 $S setup -token-file "$TOK"; rm -f "$TOK"
 $S create -image 127.0.0.1:5000/sd-testapp:1 -bind-t /srv/sd-bind-t/app -bind-h /home/sd-bind-h/app
 $S persist

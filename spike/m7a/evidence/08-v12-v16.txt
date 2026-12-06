@@ -15,7 +15,7 @@ MemTotal: MemTotal:        4009364 kB
 --- exec tests as root of the same 57 MB binary from each place
 /var/lib/.serverdock-install.qztZxB          rc=0 serverdock 0.0.0-spike ui=spa
 /var/lib/serverdock-cli                      rc=0 serverdock 0.0.0-spike ui=spa
-/run                                         rc=126 /home/oday/08-v12-v16.sh: line 20: /run/x.0xmMfM: Permission denied
+/run                                         rc=126 /home/admin/08-v12-v16.sh: line 20: /run/x.0xmMfM: Permission denied
 /tmp                                         rc=0 serverdock 0.0.0-spike ui=spa
 /dev/shm                                     rc=0 serverdock 0.0.0-spike ui=spa
 --- /var/lib/serverdock-cli as the serverdock user (the service must not write there)

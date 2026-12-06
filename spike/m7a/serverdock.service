@@ -1,4 +1,4 @@
-# The unit AS TESTED in plan 0009 step 1 on Ubuntu 24.04 (srv-dev). It is the plan's draft
+# The unit AS TESTED in plan 0009 step 1 on Ubuntu 24.04 (host). It is the plan's draft
 # unit with the deviations listed in README.md ("Deviations from the draft unit"):
 #   D-1  Type=simple instead of Type=notify, and no NotifyAccess=main, because the binary
 #        under test has no sd_notify yet (step 2). V6 runs the notify helper under the

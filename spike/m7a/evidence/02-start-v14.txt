@@ -1,4 +1,4 @@
-# scripts/02-start-v14.sh, N=5, run as root on srv-dev (2026-12-06 11:12 UTC), output as printed on the terminal.
+# scripts/02-start-v14.sh, N=5, run as root on host (2026-12-06 11:12 UTC), output as printed on the terminal.
 # start --no-block -> first 200 from GET https://127.0.0.1/healthz (50 ms polling)
 run 1: start -> first 200 healthz: .177131015 s  (ExecMainStartTimestampMonotonic=14935091278129 ActiveEnterTimestampMonotonic=14935091278359 )
 run 2: start -> first 200 healthz: .185891932 s  (ExecMainStartTimestampMonotonic=14935093538181 ActiveEnterTimestampMonotonic=14935093538499 )

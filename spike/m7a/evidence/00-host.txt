@@ -2,7 +2,7 @@
 Sun Dec  6 11:09:44 AM UTC 2026
 ## os-release
 Ubuntu 24.04.4 LTS
-Linux oday 6.8.0-124-generic #124-Ubuntu SMP PREEMPT_DYNAMIC Tue May 26 13:00:45 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+Linux host 6.8.0-124-generic #124-Ubuntu SMP PREEMPT_DYNAMIC Tue May 26 13:00:45 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
 ## mem
                total        used        free      shared  buff/cache   available
 Mem:            3915        1199         505           0        2506        2716

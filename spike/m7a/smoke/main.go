@@ -48,6 +48,7 @@ type client struct {
 type state struct {
 	Cookie string `json:"cookie"`
 	CSRF   string `json:"csrf"`
+	Secret string `json:"secret,omitempty"` // test server's TOTP seed, for the step-up
 }
 
 func main() {
@@ -164,18 +165,33 @@ func (c *client) post(path string, in, out any) error {
 	return json.Unmarshal(b, out)
 }
 
-func totp(secret string) (string, error) {
+func totpAt(secret string, t time.Time) (string, error) {
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(strings.TrimRight(secret, "=")))
 	if err != nil {
 		return "", err
 	}
 	var msg [8]byte
-	binary.BigEndian.PutUint64(msg[:], uint64(time.Now().Unix()/30))
+	binary.BigEndian.PutUint64(msg[:], uint64(t.Unix()/30))
 	h := hmac.New(sha1.New, key)
 	h.Write(msg[:])
 	sum := h.Sum(nil)
 	o := sum[len(sum)-1] & 15
 	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(sum[o:o+4])&0x7fffffff)%1000000), nil
+}
+
+func totp(secret string) (string, error) { return totpAt(secret, time.Now()) }
+
+// stepUp makes the session fresh for 5 minutes (POST /api/v1/auth/reauth). A code is never
+// used twice, so it sends the next 30-second code, like the e2e fixture nextCode.
+func (c *client) stepUp() error {
+	if c.st.Secret == "" {
+		return errors.New("step-up: no seed in the state file; run setup again")
+	}
+	code, err := totpAt(c.st.Secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		return err
+	}
+	return c.post("/api/v1/auth/reauth", map[string]string{"code": code}, nil)
 }
 
 func (c *client) setup(tokenFile, stateFile string) error {
@@ -206,6 +222,7 @@ func (c *client) setup(tokenFile, stateFile string) error {
 		return errors.New("setup/complete returned no session")
 	}
 	c.st.CSRF = done.CSRF
+	c.st.Secret = en.Secret
 	b, _ := json.Marshal(c.st)
 	if err := os.WriteFile(stateFile, b, 0o600); err != nil {
 		return err
@@ -376,6 +393,11 @@ func (c *client) domain(name string) error {
 // refuse inside the unit's mount namespace (V5). The directories and links are made by
 // scripts/05-probe-v5.sh.
 func (c *client) bindChecks() error {
+	// Bind sources need a fresh two-factor step-up; without it every case is a 403 mfa_required
+	// before any bind rule runs (the first run of V5 missed this).
+	if err := c.stepUp(); err != nil {
+		return err
+	}
 	err := c.post("/api/v1/actions/services.create", map[string]any{"project": project, "name": "chk", "image_ref": "127.0.0.1:5000/sd-testapp:1",
 		"container_port": 8080, "deploy": false}, nil)
 	if err != nil && !strings.Contains(err.Error(), "exists") && !strings.Contains(err.Error(), "taken") {
@@ -390,7 +412,7 @@ func (c *client) bindChecks() error {
 		{"the root itself", "/srv/sd-bind-t"},
 		{"/srv (above the root)", "/srv"},
 		{"/home (above the root)", "/home"},
-		{"/home/oday (a user's home, outside any root)", "/home/oday"},
+		{"/home/admin (a user's home, outside any root)", "/home/admin"},
 		{"dot-dot out of the root", "/srv/sd-bind-t/chk/../../../etc"},
 		{"directory with o+r under the /srv root", "/srv/sd-bind-t/open"},
 		{"directory owned by another user under the /home root", "/home/sd-bind-h/foreign"},

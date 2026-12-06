@@ -32,7 +32,7 @@ for round in 1 2; do
   systemctl stop serverdock; wipe
   setpriv --reuid=serverdock --regid=serverdock --groups="$G" --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
     env -i HOME=/var/lib/serverdock PATH=/usr/bin:/bin /var/lib/serverdock/bin/serverdock server --data /var/lib/serverdock \
-    --tls-issuer internal --allow-loopback-registry --bind-root /srv/sd-bind-t --bind-root /home/sd-bind-h > /home/oday/out/plain-run.log 2>&1 &
+    --tls-issuer internal --allow-loopback-registry --bind-root /srv/sd-bind-t --bind-root /home/sd-bind-h > /home/admin/out/plain-run.log 2>&1 &
   sleep $WARM
   PID=$(pgrep -u serverdock -f 'serverdock server' | head -1)
   sample "$PID" "plain run (no sandbox, no GODEBUG)"

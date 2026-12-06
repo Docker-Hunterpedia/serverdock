@@ -40,7 +40,7 @@ wrongkey       exit=1 verified_ok=no
 --- openssl present and its package: /usr/bin/openssl openssl: /usr/bin/openssl
 --- copy back: public key, manifest, good signature (no private key)
 total 12
--rw------- 1 oday oday  71 Dec  6 11:30 good.sig
--rw------- 1 oday oday 267 Dec  6 11:30 manifest.txt
--rw------- 1 oday oday 178 Dec  6 11:30 pub.pem
+-rw------- 1 admin admin  71 Dec  6 11:30 good.sig
+-rw------- 1 admin admin 267 Dec  6 11:30 manifest.txt
+-rw------- 1 admin admin 178 Dec  6 11:30 pub.pem
 private key files left in work dir: 0

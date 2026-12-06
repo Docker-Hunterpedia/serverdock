@@ -11,7 +11,7 @@ mk() { # mk MODE ARG [TimeoutStartSec]
   sed -e 's/^Type=simple/Type=notify\nNotifyAccess=main/' \
       -e '/^EnvironmentFile=/d' -e '/^Environment=GODEBUG/d' \
       -e "s|^ExecStart=.*|ExecStart=/var/lib/serverdock/bin/notify $1 $2|" \
-      -e "s|^TimeoutStartSec=.*|TimeoutStartSec=${3:-120s}|" /home/oday/serverdock.service > $UF
+      -e "s|^TimeoutStartSec=.*|TimeoutStartSec=${3:-120s}|" /home/admin/serverdock.service > $UF
   systemctl daemon-reload
 }
 poll() { # poll SECONDS: print state once a second while it changes

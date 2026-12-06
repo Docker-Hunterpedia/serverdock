@@ -12,7 +12,7 @@ openssl ec -in key.pem -pubout -out pub.pem 2>/dev/null
 openssl ecparam -name prime256v1 -genkey -noout -out other.pem
 openssl ec -in other.pem -pubout -out other-pub.pem 2>/dev/null
 printf 'serverdock-release-manifest 1\nversion 0.0.0-spike\nfloor 0.0.0\nfile serverdock-linux-amd64 linux amd64 56664224 %s\nfile install.sh any any 1 %s\n' \
-  "$(sha256sum /home/oday/serverdock-linux-amd64 | cut -d' ' -f1)" "$(printf x | sha256sum | cut -d' ' -f1)" > manifest.txt
+  "$(sha256sum /home/admin/serverdock-linux-amd64 | cut -d' ' -f1)" "$(printf x | sha256sum | cut -d' ' -f1)" > manifest.txt
 openssl dgst -sha256 -sign key.pem -out good.sig manifest.txt
 echo "signature: $(stat -c %s good.sig) bytes DER; key id (first 16 hex of sha256 of the SPKI DER): $(openssl ec -in key.pem -pubout -outform DER 2>/dev/null | sha256sum | cut -c1-16)"
 # derived inputs
