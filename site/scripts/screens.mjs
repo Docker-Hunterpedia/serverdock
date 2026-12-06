@@ -132,7 +132,9 @@ function addedBytes(repo, from, commit, dir) {
 }
 
 /**
- * The last growth entry must equal the bytes the last commit that touched the manifest added or changed. For a
+ * The last growth entry must equal the bytes the last commit that touched the manifest added or changed. A squash
+ * merge can carry several refreshes in one commit, so when the commit adds more than one entry compared with its
+ * parent, the sum of the new entries is compared instead. For a
  * merge commit the comparison is against the parent whose growth list is one entry shorter; if no parent fits (a
  * hand-resolved manifest, or a merge of several refreshes) the result is a warning, never a failure. When a parent fits,
  * the numbers must agree, as for an ordinary commit.
@@ -154,6 +156,14 @@ export function verifyGrowth(repo = '.', manifestPath = 'site/public/screens/man
 		if (from === undefined) return { ok: true, warning: true, message: `cannot verify the last growth entry: ${commit.slice(0, 8)} is a merge and no parent has one growth entry fewer` };
 	}
 	const added = addedBytes(repo, from, commit, dir);
+	// A squash merge of a branch that refreshed the screenshots several times adds several entries at once.
+	const before = parents.length === 1 ? (readAt(repo, from, manifestPath)?.growth?.length ?? 0) : m.growth.length - 1;
+	const fresh = m.growth.slice(before);
+	if (fresh.length > 1) {
+		const sum = fresh.reduce((t, g) => t + g.bytes_added, 0);
+		if (sum === added) return { ok: true, message: `the ${fresh.length} new growth entries match: ${added} bytes` };
+		return { ok: false, message: `the ${fresh.length} new growth entries add up to ${sum} bytes, commit ${commit.slice(0, 8)} added ${added}` };
+	}
 	if (last === added) return { ok: true, message: `last growth entry matches: ${added} bytes` };
 	const text = `the last growth entry says ${last} bytes, commit ${commit.slice(0, 8)} added ${added}`;
 	// a parent with one entry fewer was found, so the numbers must agree, as for an ordinary commit

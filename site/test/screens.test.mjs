@@ -172,6 +172,28 @@ test('verifyGrowth: a shallow clone fails with a clear message instead of counti
 const DIR = 'site/public/screens/';
 const growthOf = (...bytes) => JSON.stringify({ growth: bytes.map((b, i) => ({ captured_at: `2026-11-${10 + i}T00:00:00Z`, bytes_added: b })) });
 
+test('verifyGrowth: a squash merge that carries several refreshes is checked against the sum of its new entries', () => {
+	const d = repo();
+	try {
+		put(d, DIR + 'a-dark-800.webp', 'x'.repeat(10));
+		put(d, DIR + 'manifest.json', growthOf(10));
+		commit(d, 'first set');
+		// one squashed commit: a refresh that added 14 bytes, then two refreshes that added nothing
+		put(d, DIR + 'a-dark-800.webp', 'y'.repeat(14));
+		put(d, DIR + 'manifest.json', growthOf(10, 14, 0, 0));
+		commit(d, 'squash merge');
+		assert.equal(verifyGrowth(d).ok, true);
+		assert.match(verifyGrowth(d).message, /3 new growth entries match: 14/);
+		// the sum must still be right
+		put(d, DIR + 'a-dark-800.webp', 'z'.repeat(20));
+		put(d, DIR + 'manifest.json', growthOf(10, 14, 0, 0, 5, 0));
+		commit(d, 'wrong squash');
+		const r = verifyGrowth(d);
+		assert.equal(r.ok, false);
+		assert.match(r.message, /add up to 5 bytes.*added 20/);
+	} finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 test('verifyGrowth: a no-ff merge is checked against its first parent', () => {
 	const d = repo();
 	try {
