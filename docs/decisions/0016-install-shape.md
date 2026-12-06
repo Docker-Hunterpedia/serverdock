@@ -1,6 +1,6 @@
 # 0016 — Install shape: a hardened systemd service, a dedicated user, the binary in the data directory
 
-**Status:** Proposed (plan 0009, M7a; answers Q4 of plan 0002). The maintainer accepted this shape on 2026-12-06 (QM7a-1); the ADR becomes Accepted once the plan 0009 Revision 2 diff is confirmed. Revised for plan 0009 Revisions 1 and 2. · **Date:** 2026-12-06
+**Status:** Accepted (2026-12-06, plan 0009 approved). Was: Proposed (plan 0009, M7a; answers Q4 of plan 0002). The maintainer accepted this shape on 2026-12-06 (QM7a-1); the ADR becomes Accepted once the plan 0009 Revision 2 diff is confirmed. Revised for plan 0009 Revisions 1 and 2. · **Date:** 2026-12-06
 
 **Context.** M7a makes ServerDock installable with one command on a fresh VPS and gives it an update command until M7b adds self-update. Plan 0002 (Q4) recommended a systemd service run by a dedicated user with Docker access, `CAP_NET_BIND_SERVICE`, the binary in `/var/lib/serverdock/bin/` and a hardened unit. Facts that shape the choice:
 

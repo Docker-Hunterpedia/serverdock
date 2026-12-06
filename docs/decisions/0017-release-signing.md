@@ -1,6 +1,6 @@
 # 0017 — Release signing: an ECDSA P-256 signed manifest over the maintainer's own rebuild, a hardware key, attestations as an extra
 
-**Status:** Proposed (plan 0009, M7a; answers Q5 of plan 0002 and gap G14 of `docs/security.md`). The maintainer accepted P-256 on two hardware tokens, local signing and no CI signing on 2026-12-06 (QM7a-2); the ADR becomes Accepted once the plan 0009 Revision 2 diff is confirmed. Revised for plan 0009 Revisions 1 and 2. · **Date:** 2026-12-06
+**Status:** Accepted (2026-12-06, plan 0009 approved). Was: Proposed (plan 0009, M7a; answers Q5 of plan 0002 and gap G14 of `docs/security.md`). The maintainer accepted P-256 on two hardware tokens, local signing and no CI signing on 2026-12-06 (QM7a-2); the ADR becomes Accepted once the plan 0009 Revision 2 diff is confirmed. Revised for plan 0009 Revisions 1 and 2. · **Date:** 2026-12-06
 
 **Context.** A tampered release or update gives root on every install (`docs/security.md`, asset 10). Rule 10 says releases are signed with a manifest that binds version, OS/arch, file name and SHA-256, verified with an embedded key set. The roadmap said "cosign", plan 0002 said "stdlib `crypto/ecdsa`", and gap G14 asks this ADR to settle SBOM and provenance. The install script runs on a fresh VPS as root and must verify before it installs anything. Plan 0002 Q5 forbids a plain repository secret.
 
