@@ -1,0 +1,12 @@
+THP: always [madvise] never   defrag: always defer defer+madvise [madvise] never   shmem_enabled: always within_size advise [never] deny force
+binary: 2dc9e58454a21342  56664224 bytes; MemTotal 4009364 kB
+=== round 1
+under the unit (hardened)          VmRSS median  51100 kB (49.9 MB)  min 50872 max 51196 | RssAnon 10016 RssFile 41084 RssShmem 0 | threads 7 | cpu ticks over window 1 (0.007 % of one core)
+   unit memory.current: 11239424 B; THP AnonHugePages: 0 kB
+plain run (no sandbox, no GODEBUG) VmRSS median  51112 kB (49.9 MB)  min 50844 max 51268 | RssAnon 10032 RssFile 41080 RssShmem 0 | threads 8 | cpu ticks over window 1 (0.007 % of one core)
+   THP AnonHugePages: 0 kB; GODEBUG in env: '0' entries
+=== round 2
+under the unit (hardened)          VmRSS median  51644 kB (50.4 MB)  min 51276 max 51712 | RssAnon 10304 RssFile 41340 RssShmem 0 | threads 8 | cpu ticks over window 1 (0.007 % of one core)
+   unit memory.current: 11423744 B; THP AnonHugePages: 0 kB
+plain run (no sandbox, no GODEBUG) VmRSS median  51332 kB (50.1 MB)  min 51056 max 51460 | RssAnon 10192 RssFile 41140 RssShmem 0 | threads 7 | cpu ticks over window 1 (0.007 % of one core)
+   THP AnonHugePages: 0 kB; GODEBUG in env: '0' entries

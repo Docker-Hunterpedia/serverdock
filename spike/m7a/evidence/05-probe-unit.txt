@@ -1,0 +1,78 @@
+Starting serverdock-probe.service - ServerDock server manager...
+User                       uid/gid/groups                               999 987 [987 988]
+Process status             NoNewPrivs                                   1
+Process status             Seccomp                                      2
+Process status             CapInh                                       0000000000000400
+Process status             CapPrm                                       0000000000000400
+Process status             CapEff                                       0000000000000400
+Process status             CapBnd                                       0000000000000400
+Process status             CapAmb                                       0000000000000400
+SupplementaryGroups        GET /_ping on /var/run/docker.sock           HTTP/1.0 200 OK
+AmbientCapabilities        listen :80                                   ok
+AmbientCapabilities        listen :443                                  ok
+AmbientCapabilities        listen 127.0.0.1:81                          ok
+NoExecPaths=/              exec /bin/true                               permission denied
+ExecPaths=bin/             exec DATA/bin/serverdock version             ok
+MemoryDenyWriteExecute     mmap anonymous RWX                           permission denied
+MemoryDenyWriteExecute     mprotect RW -> RWX                           permission denied
+RestrictNamespaces         unshare CLONE_NEWUSER                        operation not permitted
+RestrictNamespaces         unshare CLONE_NEWNS                          operation not permitted
+RestrictNamespaces         unshare CLONE_NEWNET                         operation not permitted
+RestrictAddressFamilies    socket AF_UNIX                               ok
+RestrictAddressFamilies    socket AF_INET                               ok
+RestrictAddressFamilies    socket AF_INET6                              ok
+RestrictAddressFamilies    socket AF_NETLINK                            ok
+RestrictAddressFamilies    socket AF_PACKET                             address family not supported by protocol
+RestrictAddressFamilies    socket AF_VSOCK                              address family not supported by protocol
+RestrictAddressFamilies    socket AF_BLUETOOTH                          address family not supported by protocol
+SystemCallFilter           perf_event_open (@debug, not in @system-service) operation not permitted (allowed shows as bad address)
+SystemCallFilter           process_vm_readv (@debug)                    ok
+SystemCallFilter           personality(query) (@default)                operation not permitted
+LockPersonality            personality(PER_LINUX32)                     operation not permitted
+ProtectClock               adjtimex(modes=0) read                       operation not permitted
+RestrictRealtime           sched_setscheduler(SCHED_FIFO)               operation not permitted
+ProtectHostname            sethostname                                  operation not permitted
+RestrictSUIDSGID           chmod 04755 on own file in DATA              operation not permitted
+ProtectSystem=strict       create /etc/sd-probe                         read-only file system
+ProtectSystem=strict       create /usr/sd-probe                         read-only file system
+ProtectSystem=strict       create /var/lib/sd-probe                     read-only file system
+ProtectSystem=strict       create /var/lib/serverdock-cli/x             permission denied
+ReadWritePaths=DATA        create DATA/.sd-probe                        ok
+ProtectHome=read-only      create /home/sd-probe                        read-only file system
+PrivateTmp                 create /tmp/sd-probe                         ok
+PrivateTmp                 see /tmp/sd-host-marker made by the host     no such file or directory
+PrivateIPC                 see /dev/shm/sd-host-marker                  ok
+PrivateDevices             stat /dev/mem                                no such file or directory
+PrivateDevices             stat /dev/kmsg                               no such file or directory
+PrivateDevices             stat /dev/sda                                no such file or directory
+PrivateDevices             stat /dev/null                               ok
+PrivateDevices             stat /dev/urandom                            ok
+ProtectProc=invisible      read /proc/1/status                          no such file or directory
+ProtectProc=invisible      numeric entries in /proc                     1
+ProtectProc=invisible      read /proc/net/tcp                           ok
+ProtectProc=invisible      read /proc/self/mountinfo                    ok
+ProtectProc=invisible      read /proc/meminfo                           ok
+ProtectKernelTunables      write /proc/sys/vm/swappiness (open rw)      permission denied
+ProtectKernelTunables      read /proc/kallsyms                          permission denied
+ProtectKernelTunables      read thp setting in /sys                     ok
+ProtectKernelTunables      create /sys/kernel/sd-probe                  permission denied
+ProtectControlGroups       create /sys/fs/cgroup/sd-probe               read-only file system
+ProtectKernelLogs          syslog(READ_ALL)                             operation not permitted
+SystemCallFilter           mount (@mount, not allowed)                  operation not permitted
+AF_NETLINK                 net.Interfaces (14 found)                    ok
+AF_NETLINK                 route dump (1456 bytes)                      ok
+container detection        stat /.dockerenv (host: ENOENT expected)     no such file or directory
+container detection        stat /run/.containerenv (host: ENOENT expected) no such file or directory
+namespaces                 /proc/self/ns/ipc                            ipc:[4026532546] ok
+namespaces                 /proc/self/ns/mnt                            mnt:[4026532547] ok
+namespaces                 /proc/self/ns/pid                            pid:[4026531836] ok
+namespaces                 /proc/self/ns/net                            net:[4026531840] ok
+namespaces                 /proc/self/ns/user                           user:[4026531837] ok
+namespaces                 /proc/self/ns/uts                            uts:[4026532548] ok
+namespaces                 /proc/self/ns/cgroup                         cgroup:[4026531835] ok
+V15 statfs                 statfs /var/lib/docker                       ok
+V15 statfs                 statfs /var/lib/docker/overlay2              permission denied
+V15 statfs                 statfs /var/lib (parent)                     ok
+V15 statfs                 statfs /var/lib/docker/ (blocks)             9083 MiB avail
+serverdock-probe.service: Deactivated successfully.
+Finished serverdock-probe.service - ServerDock server manager.

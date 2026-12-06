@@ -1,0 +1,61 @@
+# The unit AS TESTED in plan 0009 step 1 on Ubuntu 24.04 (host). It is the plan's draft
+# unit with the deviations listed in README.md ("Deviations from the draft unit"):
+#   D-1  Type=simple instead of Type=notify, and no NotifyAccess=main, because the binary
+#        under test has no sd_notify yet (step 2). V6 runs the notify helper under the
+#        Type=notify shape instead (serverdock-notify.service).
+# Every other line is the draft's, byte for byte.
+[Unit]
+Description=ServerDock server manager
+Documentation=https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=serverdock
+Group=serverdock
+SupplementaryGroups=docker
+EnvironmentFile=-/etc/serverdock/server.env
+Environment=GODEBUG=disablethp=1
+ExecStart=/var/lib/serverdock/bin/serverdock server --data /var/lib/serverdock $SERVERDOCK_FLAGS
+Restart=always
+RestartSec=5s
+RestartPreventExitStatus=78
+TimeoutStartSec=120s
+TimeoutStopSec=60s
+MemoryMax=512M
+OOMScoreAdjust=-500
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/serverdock
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+RemoveIPC=yes
+ProtectProc=invisible
+NoExecPaths=/
+ExecPaths=/var/lib/serverdock/bin/
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

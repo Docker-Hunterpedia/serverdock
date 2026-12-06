@@ -1,0 +1,61 @@
+## date
+Sun Dec  6 11:09:44 AM UTC 2026
+## os-release
+Ubuntu 24.04.4 LTS
+Linux host 6.8.0-124-generic #124-Ubuntu SMP PREEMPT_DYNAMIC Tue May 26 13:00:45 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+## mem
+               total        used        free      shared  buff/cache   available
+Mem:            3915        1199         505           0        2506        2716
+Swap:           3914         130        3784
+## thp
+always [madvise] never
+## mounts /tmp /run /var/lib
+TARGET SOURCE                            FSTYPE OPTIONS
+/      /dev/mapper/ubuntu--vg-ubuntu--lv ext4   rw,relatime
+TARGET FSTYPE OPTIONS                                                         SIZE
+/run   tmpfs  rw,nosuid,nodev,noexec,relatime,size=400940k,mode=755,inode64 391.5M
+TARGET FSTYPE OPTIONS
+/      ext4   rw,relatime
+Filesystem                         Size  Used Avail Use% Mounted on
+/dev/mapper/ubuntu--vg-ubuntu--lv   23G   13G  9.0G  59% /
+tmpfs                              392M  1.2M  391M   1% /run
+/dev/mapper/ubuntu--vg-ubuntu--lv   23G   13G  9.0G  59% /
+/dev/mapper/ubuntu--vg-ubuntu--lv   23G   13G  9.0G  59% /
+## docker
+29.7.2 api 1.55
+root=/var/lib/docker driver=overlayfs cgroup=2
+srw-rw----  1 root docker    0 Sep  1 08:38 /run/docker.sock
+drwx--x--- 12 root root   4096 Sep  1 08:38 /var/lib/docker
+srw-rw----  1 root docker    0 Sep  1 08:38 /var/run/docker.sock
+lrwxrwxrwx 1 root root 4 Feb 16  2025 /var/run -> /run
+## listening
+State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess                                                    
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=1023855,fd=15))             
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*    users:(("sshd",pid=1023860,fd=3),("systemd",pid=1,fd=109))
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*    users:(("systemd-resolve",pid=1023855,fd=17))             
+LISTEN 0      4096            [::]:22           [::]:*    users:(("sshd",pid=1023860,fd=4),("systemd",pid=1,fd=110))
+## tools
+/usr/bin/strace
+/usr/bin/jq
+/usr/bin/openssl
+## swap
+NAME      TYPE SIZE   USED PRIO
+/swap.img file 3.8G 130.8M   -2
+## ntp
+               Local time: Sun 2026-12-06 11:09:44 UTC
+           Universal time: Sun 2026-12-06 11:09:44 UTC
+                 RTC time: Sun 2026-12-06 11:09:44
+                Time zone: Etc/UTC (UTC, +0000)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+## sudoers
+90-serverdock-step1
+README
+## images
+IMAGE   ID             DISK USAGE   CONTENT SIZE   EXTRA
+NETWORK ID     NAME      DRIVER    SCOPE
+16277314762d   bridge    bridge    local
+356545eeb5f5   host      host      local
+a4bfe6d804a0   none      null      local
+DRIVER    VOLUME NAME

@@ -1,0 +1,350 @@
+
+=== probe 1: baseline, same user and groups, NO sandbox (so ports 80 and 443 fail without the capability)
+User                       uid/gid/groups                               999 987 [988]
+Process status             NoNewPrivs                                   0
+Process status             Seccomp                                      0
+Process status             CapInh                                       0000000000000000
+Process status             CapPrm                                       0000000000000000
+Process status             CapEff                                       0000000000000000
+Process status             CapBnd                                       000001ffffffffff
+Process status             CapAmb                                       0000000000000000
+SupplementaryGroups        GET /_ping on /var/run/docker.sock           HTTP/1.0 200 OK
+AmbientCapabilities        listen :80                                   listen tcp :80: bind: permission denied
+AmbientCapabilities        listen :443                                  listen tcp :443: bind: permission denied
+AmbientCapabilities        listen 127.0.0.1:81                          listen tcp 127.0.0.1:81: bind: permission denied
+NoExecPaths=/              exec /bin/true                               ok
+ExecPaths=bin/             exec DATA/bin/serverdock version             ok
+MemoryDenyWriteExecute     mmap anonymous RWX                           ok
+MemoryDenyWriteExecute     mprotect RW -> RWX                           ok
+RestrictNamespaces         unshare CLONE_NEWUSER                        invalid argument
+RestrictNamespaces         unshare CLONE_NEWNS                          operation not permitted
+RestrictNamespaces         unshare CLONE_NEWNET                         operation not permitted
+RestrictAddressFamilies    socket AF_UNIX                               ok
+RestrictAddressFamilies    socket AF_INET                               ok
+RestrictAddressFamilies    socket AF_INET6                              ok
+RestrictAddressFamilies    socket AF_NETLINK                            ok
+RestrictAddressFamilies    socket AF_PACKET                             operation not permitted
+RestrictAddressFamilies    socket AF_VSOCK                              ok
+RestrictAddressFamilies    socket AF_BLUETOOTH                          ok
+SystemCallFilter           perf_event_open (@debug, not in @system-service) permission denied (allowed shows as bad address)
+SystemCallFilter           process_vm_readv (@debug)                    ok
+SystemCallFilter           personality(query) (@default)                ok
+LockPersonality            personality(PER_LINUX32)                     ok
+ProtectClock               adjtimex(modes=0) read                       ok
+RestrictRealtime           sched_setscheduler(SCHED_FIFO)               invalid argument
+ProtectHostname            sethostname                                  operation not permitted
+RestrictSUIDSGID           chmod 04755 on own file in DATA              ok
+ProtectSystem=strict       create /etc/sd-probe                         permission denied
+ProtectSystem=strict       create /usr/sd-probe                         permission denied
+ProtectSystem=strict       create /var/lib/sd-probe                     permission denied
+ProtectSystem=strict       create /var/lib/serverdock-cli/x             permission denied
+ReadWritePaths=DATA        create DATA/.sd-probe                        ok
+ProtectHome=read-only      create /home/sd-probe                        permission denied
+PrivateTmp                 create /tmp/sd-probe                         ok
+PrivateTmp                 see /tmp/sd-host-marker made by the host     ok
+PrivateIPC                 see /dev/shm/sd-host-marker                  ok
+PrivateDevices             stat /dev/mem                                ok
+PrivateDevices             stat /dev/kmsg                               ok
+PrivateDevices             stat /dev/sda                                ok
+PrivateDevices             stat /dev/null                               ok
+PrivateDevices             stat /dev/urandom                            ok
+ProtectProc=invisible      read /proc/1/status                          ok
+ProtectProc=invisible      numeric entries in /proc                     205
+ProtectProc=invisible      read /proc/net/tcp                           ok
+ProtectProc=invisible      read /proc/self/mountinfo                    ok
+ProtectProc=invisible      read /proc/meminfo                           ok
+ProtectKernelTunables      write /proc/sys/vm/swappiness (open rw)      permission denied
+ProtectKernelTunables      read /proc/kallsyms                          ok
+ProtectKernelTunables      read thp setting in /sys                     ok
+ProtectKernelTunables      create /sys/kernel/sd-probe                  permission denied
+ProtectControlGroups       create /sys/fs/cgroup/sd-probe               permission denied
+ProtectKernelLogs          syslog(READ_ALL)                             operation not permitted
+SystemCallFilter           mount (@mount, not allowed)                  bad address
+AF_NETLINK                 net.Interfaces (14 found)                    ok
+AF_NETLINK                 route dump (1456 bytes)                      ok
+container detection        stat /.dockerenv (host: ENOENT expected)     no such file or directory
+container detection        stat /run/.containerenv (host: ENOENT expected) no such file or directory
+namespaces                 /proc/self/ns/ipc                            ipc:[4026531839] ok
+namespaces                 /proc/self/ns/mnt                            mnt:[4026531841] ok
+namespaces                 /proc/self/ns/pid                            pid:[4026531836] ok
+namespaces                 /proc/self/ns/net                            net:[4026531840] ok
+namespaces                 /proc/self/ns/user                           user:[4026531837] ok
+namespaces                 /proc/self/ns/uts                            uts:[4026531838] ok
+namespaces                 /proc/self/ns/cgroup                         cgroup:[4026531835] ok
+V15 statfs                 statfs /var/lib/docker                       ok
+V15 statfs                 statfs /var/lib/docker/overlay2              permission denied
+V15 statfs                 statfs /var/lib (parent)                     ok
+V15 statfs                 statfs /var/lib/docker/ (blocks)             9084 MiB avail
+
+=== probe 2: under the unit's sandbox (the draft unit with ExecStart=probe, Type=oneshot; every hardening line unchanged)
+Starting serverdock-probe.service - ServerDock server manager...
+User                       uid/gid/groups                               999 987 [987 988]
+Process status             NoNewPrivs                                   1
+Process status             Seccomp                                      2
+Process status             CapInh                                       0000000000000400
+Process status             CapPrm                                       0000000000000400
+Process status             CapEff                                       0000000000000400
+Process status             CapBnd                                       0000000000000400
+Process status             CapAmb                                       0000000000000400
+SupplementaryGroups        GET /_ping on /var/run/docker.sock           HTTP/1.0 200 OK
+AmbientCapabilities        listen :80                                   ok
+AmbientCapabilities        listen :443                                  ok
+AmbientCapabilities        listen 127.0.0.1:81                          ok
+NoExecPaths=/              exec /bin/true                               permission denied
+ExecPaths=bin/             exec DATA/bin/serverdock version             ok
+MemoryDenyWriteExecute     mmap anonymous RWX                           permission denied
+MemoryDenyWriteExecute     mprotect RW -> RWX                           permission denied
+RestrictNamespaces         unshare CLONE_NEWUSER                        operation not permitted
+RestrictNamespaces         unshare CLONE_NEWNS                          operation not permitted
+RestrictNamespaces         unshare CLONE_NEWNET                         operation not permitted
+RestrictAddressFamilies    socket AF_UNIX                               ok
+RestrictAddressFamilies    socket AF_INET                               ok
+RestrictAddressFamilies    socket AF_INET6                              ok
+RestrictAddressFamilies    socket AF_NETLINK                            ok
+RestrictAddressFamilies    socket AF_PACKET                             address family not supported by protocol
+RestrictAddressFamilies    socket AF_VSOCK                              address family not supported by protocol
+RestrictAddressFamilies    socket AF_BLUETOOTH                          address family not supported by protocol
+SystemCallFilter           perf_event_open (@debug, not in @system-service) operation not permitted (allowed shows as bad address)
+SystemCallFilter           process_vm_readv (@debug)                    ok
+SystemCallFilter           personality(query) (@default)                operation not permitted
+LockPersonality            personality(PER_LINUX32)                     operation not permitted
+ProtectClock               adjtimex(modes=0) read                       operation not permitted
+RestrictRealtime           sched_setscheduler(SCHED_FIFO)               operation not permitted
+ProtectHostname            sethostname                                  operation not permitted
+RestrictSUIDSGID           chmod 04755 on own file in DATA              operation not permitted
+ProtectSystem=strict       create /etc/sd-probe                         read-only file system
+ProtectSystem=strict       create /usr/sd-probe                         read-only file system
+ProtectSystem=strict       create /var/lib/sd-probe                     read-only file system
+ProtectSystem=strict       create /var/lib/serverdock-cli/x             permission denied
+ReadWritePaths=DATA        create DATA/.sd-probe                        ok
+ProtectHome=read-only      create /home/sd-probe                        read-only file system
+PrivateTmp                 create /tmp/sd-probe                         ok
+PrivateTmp                 see /tmp/sd-host-marker made by the host     no such file or directory
+PrivateIPC                 see /dev/shm/sd-host-marker                  ok
+PrivateDevices             stat /dev/mem                                no such file or directory
+PrivateDevices             stat /dev/kmsg                               no such file or directory
+PrivateDevices             stat /dev/sda                                no such file or directory
+PrivateDevices             stat /dev/null                               ok
+PrivateDevices             stat /dev/urandom                            ok
+ProtectProc=invisible      read /proc/1/status                          no such file or directory
+ProtectProc=invisible      numeric entries in /proc                     1
+ProtectProc=invisible      read /proc/net/tcp                           ok
+ProtectProc=invisible      read /proc/self/mountinfo                    ok
+ProtectProc=invisible      read /proc/meminfo                           ok
+ProtectKernelTunables      write /proc/sys/vm/swappiness (open rw)      permission denied
+ProtectKernelTunables      read /proc/kallsyms                          permission denied
+ProtectKernelTunables      read thp setting in /sys                     ok
+ProtectKernelTunables      create /sys/kernel/sd-probe                  permission denied
+ProtectControlGroups       create /sys/fs/cgroup/sd-probe               read-only file system
+ProtectKernelLogs          syslog(READ_ALL)                             operation not permitted
+SystemCallFilter           mount (@mount, not allowed)                  operation not permitted
+AF_NETLINK                 net.Interfaces (14 found)                    ok
+AF_NETLINK                 route dump (1456 bytes)                      ok
+container detection        stat /.dockerenv (host: ENOENT expected)     no such file or directory
+container detection        stat /run/.containerenv (host: ENOENT expected) no such file or directory
+namespaces                 /proc/self/ns/ipc                            ipc:[4026532546] ok
+namespaces                 /proc/self/ns/mnt                            mnt:[4026532547] ok
+namespaces                 /proc/self/ns/pid                            pid:[4026531836] ok
+namespaces                 /proc/self/ns/net                            net:[4026531840] ok
+namespaces                 /proc/self/ns/user                           user:[4026531837] ok
+namespaces                 /proc/self/ns/uts                            uts:[4026532548] ok
+namespaces                 /proc/self/ns/cgroup                         cgroup:[4026531835] ok
+V15 statfs                 statfs /var/lib/docker                       ok
+V15 statfs                 statfs /var/lib/docker/overlay2              permission denied
+V15 statfs                 statfs /var/lib (parent)                     ok
+V15 statfs                 statfs /var/lib/docker/ (blocks)             9083 MiB avail
+serverdock-probe.service: Deactivated successfully.
+Finished serverdock-probe.service - ServerDock server manager.
+
+=== diff baseline -> unit (lines that differ: the sandbox's effect)
+< User                       uid/gid/groups                               999 987 [988]
+< Process status             NoNewPrivs                                   0
+< Process status             Seccomp                                      0
+< Process status             CapInh                                       0000000000000000
+< Process status             CapPrm                                       0000000000000000
+< Process status             CapEff                                       0000000000000000
+< Process status             CapBnd                                       000001ffffffffff
+< Process status             CapAmb                                       0000000000000000
+> Starting serverdock-probe.service - ServerDock server manager...
+> User                       uid/gid/groups                               999 987 [987 988]
+> Process status             NoNewPrivs                                   1
+> Process status             Seccomp                                      2
+> Process status             CapInh                                       0000000000000400
+> Process status             CapPrm                                       0000000000000400
+> Process status             CapEff                                       0000000000000400
+> Process status             CapBnd                                       0000000000000400
+> Process status             CapAmb                                       0000000000000400
+< AmbientCapabilities        listen :80                                   listen tcp :80: bind: permission denied
+< AmbientCapabilities        listen :443                                  listen tcp :443: bind: permission denied
+< AmbientCapabilities        listen 127.0.0.1:81                          listen tcp 127.0.0.1:81: bind: permission denied
+< NoExecPaths=/              exec /bin/true                               ok
+> AmbientCapabilities        listen :80                                   ok
+> AmbientCapabilities        listen :443                                  ok
+> AmbientCapabilities        listen 127.0.0.1:81                          ok
+> NoExecPaths=/              exec /bin/true                               permission denied
+< MemoryDenyWriteExecute     mmap anonymous RWX                           ok
+< MemoryDenyWriteExecute     mprotect RW -> RWX                           ok
+< RestrictNamespaces         unshare CLONE_NEWUSER                        invalid argument
+> MemoryDenyWriteExecute     mmap anonymous RWX                           permission denied
+> MemoryDenyWriteExecute     mprotect RW -> RWX                           permission denied
+> RestrictNamespaces         unshare CLONE_NEWUSER                        operation not permitted
+< RestrictAddressFamilies    socket AF_PACKET                             operation not permitted
+< RestrictAddressFamilies    socket AF_VSOCK                              ok
+< RestrictAddressFamilies    socket AF_BLUETOOTH                          ok
+< SystemCallFilter           perf_event_open (@debug, not in @system-service) permission denied (allowed shows as bad address)
+> RestrictAddressFamilies    socket AF_PACKET                             address family not supported by protocol
+> RestrictAddressFamilies    socket AF_VSOCK                              address family not supported by protocol
+> RestrictAddressFamilies    socket AF_BLUETOOTH                          address family not supported by protocol
+> SystemCallFilter           perf_event_open (@debug, not in @system-service) operation not permitted (allowed shows as bad address)
+< SystemCallFilter           personality(query) (@default)                ok
+< LockPersonality            personality(PER_LINUX32)                     ok
+< ProtectClock               adjtimex(modes=0) read                       ok
+< RestrictRealtime           sched_setscheduler(SCHED_FIFO)               invalid argument
+> SystemCallFilter           personality(query) (@default)                operation not permitted
+> LockPersonality            personality(PER_LINUX32)                     operation not permitted
+> ProtectClock               adjtimex(modes=0) read                       operation not permitted
+> RestrictRealtime           sched_setscheduler(SCHED_FIFO)               operation not permitted
+< RestrictSUIDSGID           chmod 04755 on own file in DATA              ok
+< ProtectSystem=strict       create /etc/sd-probe                         permission denied
+< ProtectSystem=strict       create /usr/sd-probe                         permission denied
+< ProtectSystem=strict       create /var/lib/sd-probe                     permission denied
+> RestrictSUIDSGID           chmod 04755 on own file in DATA              operation not permitted
+> ProtectSystem=strict       create /etc/sd-probe                         read-only file system
+> ProtectSystem=strict       create /usr/sd-probe                         read-only file system
+> ProtectSystem=strict       create /var/lib/sd-probe                     read-only file system
+< ProtectHome=read-only      create /home/sd-probe                        permission denied
+> ProtectHome=read-only      create /home/sd-probe                        read-only file system
+< PrivateTmp                 see /tmp/sd-host-marker made by the host     ok
+> PrivateTmp                 see /tmp/sd-host-marker made by the host     no such file or directory
+< PrivateDevices             stat /dev/mem                                ok
+< PrivateDevices             stat /dev/kmsg                               ok
+< PrivateDevices             stat /dev/sda                                ok
+> PrivateDevices             stat /dev/mem                                no such file or directory
+> PrivateDevices             stat /dev/kmsg                               no such file or directory
+> PrivateDevices             stat /dev/sda                                no such file or directory
+< ProtectProc=invisible      read /proc/1/status                          ok
+< ProtectProc=invisible      numeric entries in /proc                     205
+> ProtectProc=invisible      read /proc/1/status                          no such file or directory
+> ProtectProc=invisible      numeric entries in /proc                     1
+< ProtectKernelTunables      read /proc/kallsyms                          ok
+> ProtectKernelTunables      read /proc/kallsyms                          permission denied
+< ProtectControlGroups       create /sys/fs/cgroup/sd-probe               permission denied
+> ProtectControlGroups       create /sys/fs/cgroup/sd-probe               read-only file system
+< SystemCallFilter           mount (@mount, not allowed)                  bad address
+> SystemCallFilter           mount (@mount, not allowed)                  operation not permitted
+< namespaces                 /proc/self/ns/ipc                            ipc:[4026531839] ok
+< namespaces                 /proc/self/ns/mnt                            mnt:[4026531841] ok
+> namespaces                 /proc/self/ns/ipc                            ipc:[4026532546] ok
+> namespaces                 /proc/self/ns/mnt                            mnt:[4026532547] ok
+< namespaces                 /proc/self/ns/uts                            uts:[4026531838] ok
+> namespaces                 /proc/self/ns/uts                            uts:[4026532548] ok
+< V15 statfs                 statfs /var/lib/docker/ (blocks)             9084 MiB avail
+> V15 statfs                 statfs /var/lib/docker/ (blocks)             9083 MiB avail
+> serverdock-probe.service: Deactivated successfully.
+> Finished serverdock-probe.service - ServerDock server manager.
+
+=== V8: what the running unit has applied
+oom_score_adj: -500   oom_score: 338
+GODEBUG in the process environment: GODEBUG=disablethp=1
+THP: setting always [madvise] never; AnonHugePages of the process: AnonHugePages:         0 kB
+CapInh:	0000000000000400
+CapPrm:	0000000000000400
+CapEff:	0000000000000400
+CapBnd:	0000000000000400
+CapAmb:	0000000000000400
+NoNewPrivs:	1
+Seccomp:	2
+Seccomp_filters:	31
+--- the unit's effective properties (systemctl show)
+  Type=simple
+  MemoryMax=536870912
+  UMask=0077
+  OOMScoreAdjust=-500
+  CapabilityBoundingSet=cap_net_bind_service
+  AmbientCapabilities=cap_net_bind_service
+  User=serverdock
+  RemoveIPC=yes
+  ReadWritePaths=/var/lib/serverdock
+  ExecPaths=/var/lib/serverdock/bin
+  NoExecPaths=/
+  PrivateTmp=yes
+  PrivateDevices=yes
+  ProtectClock=yes
+  ProtectKernelTunables=yes
+  ProtectKernelModules=yes
+  ProtectKernelLogs=yes
+  ProtectControlGroups=yes
+  PrivateIPC=yes
+  ProtectHome=read-only
+  ProtectSystem=strict
+  NoNewPrivileges=yes
+  SystemCallArchitectures=native
+  SystemCallErrorNumber=1
+  LockPersonality=yes
+  RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+  MemoryDenyWriteExecute=yes
+  RestrictRealtime=yes
+  RestrictSUIDSGID=yes
+  RestrictNamespaces=yes
+  ProtectProc=invisible
+  ProtectHostname=yes
+  SystemCallFilter=_llseek _newselect accept accept4 access add_key alarm arch_prctl arm_fadvise64_64 bind brk cacheflush capget capset chdir chmod chown chown32 clock_getres clock_getres_time64 clock_g
+
+=== V5: the mount table as the service sees it (nsenter into the main PID) versus the host
+/                      host:      rw,relatime
+                       namespace: ro,nosuid,noexec,relatime
+/home                  host:      rw,relatime
+                       namespace: ro,nosuid,noexec,relatime
+/srv/sd-bind-t         host:      rw,nosuid,nodev,relatime,size=65536k,mode=750,gid=987,inode64
+                       namespace: ro,nosuid,nodev,noexec,relatime,size=65536k,mode=750,gid=987,inode64
+/run                   host:      rw,nosuid,nodev,noexec,relatime,size=400940k,mode=755,inode64
+                       namespace: rw,nosuid,nodev,noexec,relatime,size=400940k,mode=755,inode64
+/var/lib/serverdock    host:      rw,relatime
+                       namespace: rw,nosuid,relatime
+/tmp                   host:      rw,relatime
+                       namespace: rw,nosuid,relatime
+/etc                   host:      rw,relatime
+                       namespace: ro,nosuid,noexec,relatime
+--- raw mountinfo lines for those mount points, in the service's namespace (read from /proc/PID/mountinfo)
+/ ro,nosuid,noexec,relatime
+/run rw,nosuid,nodev,noexec,relatime
+/srv/sd-bind-t ro,nosuid,nodev,noexec,relatime
+/var/lib/serverdock rw,nosuid,relatime
+--- does nsenter -m into the service even work? (exec is denied there by NoExecPaths=/)
+nsenter: failed to execute true: Permission denied
+--- namespace ids on the host: ipc ipc:[4026531839]  mnt mnt:[4026531841]  (the probe's are in the rows above)
+--- the server's own bind-root warnings and checks at start
+time=2026-12-06T11:22:45.273Z level=INFO msg="bind mounts are on" roots="[/srv/sd-bind-t /home/sd-bind-h]"
+time=2026-12-06T11:22:45.275Z level=WARN msg="the bind root /home/sd-bind-h is on the filesystem mounted at / without nodev: a container with a writable bind mount can leave a setuid file or a device node there; put the bind root on a nosuid,nodev mount"
+time=2026-12-06T11:23:54.469Z level=INFO msg="bind mounts are on" roots="[/srv/sd-bind-t /home/sd-bind-h]"
+time=2026-12-06T11:23:54.470Z level=WARN msg="the bind root /home/sd-bind-h is on the filesystem mounted at / without nodev: a container with a writable bind mount can leave a setuid file or a device node there; put the bind root on a nosuid,nodev mount"
+
+=== V5: bind-source rules inside the sandbox (services.set_volumes on a throwaway service)
+bind under the /srv tmpfs root                                      /srv/sd-bind-t/chk                           refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind under the /home root                                           /home/sd-bind-h/chk                          refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind symlink inside the /srv root to a dir inside it                /srv/sd-bind-t/link-in                       refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind symlink inside the /srv root to /etc                           /srv/sd-bind-t/link-out                      refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind symlink inside the /home root to /srv/sd-bind-t/chk2 (other root) /home/sd-bind-h/link-cross                   refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind the root itself                                                /srv/sd-bind-t                               refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind /srv (above the root)                                          /srv                                         refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind /home (above the root)                                         /home                                        refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind /home/admin (a user's home, outside any root)                   /home/admin                                   refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind dot-dot out of the root                                        /srv/sd-bind-t/chk/../../../etc              refused: /api/v1/actions/services.set_volumes: 400 invalid_input: volumes[0].path: a bind source must be a clean path (no //, ., .. or trailing /)
+bind directory with o+r under the /srv root                         /srv/sd-bind-t/open                          refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+bind directory owned by another user under the /home root           /home/sd-bind-h/foreign                      refused: /api/v1/actions/services.set_volumes: 403 mfa_required: fresh two-factor confirmation required
+
+=== V15: can the service user statfs Docker's data root?
+as the unit (probe above): see the V15 rows
+V15 statfs                 statfs /var/lib/docker                       ok
+V15 statfs                 statfs /var/lib/docker/overlay2              permission denied
+V15 statfs                 statfs /var/lib (parent)                     ok
+V15 statfs                 statfs /var/lib/docker/ (blocks)             9083 MiB avail
+as serverdock, no sandbox:
+V15 statfs                 statfs /var/lib/docker                       ok
+V15 statfs                 statfs /var/lib/docker/overlay2              permission denied
+V15 statfs                 statfs /var/lib (parent)                     ok
+V15 statfs                 statfs /var/lib/docker/ (blocks)             9084 MiB avail
+perms: drwx--x--- root:root /var/lib/docker
+drwxr-xr-x root:root /var/lib
+Docker's /info says: /var/lib/docker
+stat: cannot statx '/var/lib/docker/overlay2': No such file or directory
