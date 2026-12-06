@@ -38,7 +38,7 @@ This plan is AI-written and not confirmed by the maintainer.
 | F3 + security | On a cache hit the wrapper never reads `DATA/bin/serverdock`; `doctor` and `status` hash it against the signed manifests | D14, D15, steps 4, 5 |
 | Wrapper + security | `PATH` fixed; copies are size-capped; `openssl` exit 0 and `Verified OK`; exact key-name match; floor enforced; no `SD_*` overrides | D4b, step 7 |
 | F5 | The installer creates the `serverdock` user with home `/var/lib/serverdock` (V4 depended on it) | D5a, step 6a |
-| footprint | Unit memory `MemoryHigh=256M` + `MemoryMax=384M` (was 512M): 512M is half of a 1 GB host; measured peak is 31 MiB anonymous; V13 confirms. The tested unit used 512M | unit, notes, SYS-L2 row |
+| footprint | Unit memory `MemoryHigh=256M` + `MemoryMax=384M` (was 512M): 512M is half of a 1 GB host; measured cgroup peak is 31 MiB (anonymous about 10 MiB); V13 confirms. The tested unit used 512M | unit, notes, SYS-L2 row |
 | V5 | Partly run: 11 of 12 refusals were `403 mfa_required` before any bind rule ran. The smoke client now does the step-up; the re-run is open | step 1 |
 | V13 and failure cases | The measurement and failure-case lists are added to step 1's open rows (the Docker 25 to 27 ones also to step 11a) | steps 1, 11a |
 
@@ -155,7 +155,7 @@ This plan is AI-written and not confirmed by the maintainer.
 7. **No `install.json`, no `.new` files**; `server.env` written once (SYS-M5).
 8. **Docker's apt key ships in the signed release** (SEC-M3).
 9. **One CI rebuild job (weekly)**; each release is cross-checked by the maintainer's rebuild, not by a second CI build (FP-6, SYS-L8).
-10. **`MemoryMax=512M`** in the unit (SYS-L2).
+10. **`MemoryMax=512M`** in the unit (SYS-L2); Revision 3 replaces it with `MemoryHigh=256M` + `MemoryMax=384M`.
 11. **The Y4 copy and the security-doc split as separate small PRs** (SYS-L8).
 12. **Docker's data-root free space out of the Overview until M8** (FP-3).
 
@@ -419,7 +419,7 @@ Notes:
 - **`$SERVERDOCK_FLAGS`** is split on white space; values cannot contain spaces.
 - **`AF_NETLINK`** is needed for the app-subnet check (interfaces and routes).
 - **`ProtectClock=yes`** denies `adjtimex`, so the clock check reads timesyncd's file.
-- **`OOMScoreAdjust=-500`** (confirmed by `systems`): killed after the apps, not exempt. **`MemoryHigh=256M`, `MemoryMax=384M`** (Revision 3; was `MemoryMax=512M`, which step 1 tested): 512M is half of a 1 GB host; the measured peak is 31 MiB anonymous (step 1, V3), about 90 MiB extrapolated at 200 names; a leak cannot take the host. V13 confirms.
+- **`OOMScoreAdjust=-500`** (confirmed by `systems`): killed after the apps, not exempt. **`MemoryHigh=256M`, `MemoryMax=384M`** (Revision 3; was `MemoryMax=512M`, which step 1 tested): 512M is half of a 1 GB host; the measured cgroup peak is 31 MiB, anonymous about 10 MiB (step 1, V3), about 90 MiB extrapolated at 200 names; a leak cannot take the host. V13 confirms.
 - **`StartLimitBurst=5` in 10 minutes;** M7b must keep it ≥ its attempts + 2 (SYS-L1). The window is fixed from the first start. Fast failures (a cycle under about 120 s) end in `failed` until `reset-failed`; a start-timeout cycle (about 121 s + 5 s `RestartSec`) never trips it, so a hang before `READY` restarts for ever (F4; the slow case is inferred, to confirm with a real loop past 10 minutes).
 - **`RestartPreventExitStatus=78`:** deterministic refusals are not retried (D7).
 - **`NoExecPaths=/` with `ExecPaths=/var/lib/serverdock/bin/`:** the server executes nothing else (it runs no external program); M7b's `serverdock.new --self-check` is in the same directory.
@@ -568,7 +568,7 @@ Have you copied DATA off this server, and do you want to upgrade now? [y/N]
      |---|---|---|
      | V1 | Docker socket access under `ProtectSystem=strict`, `PrivateDevices`, `SupplementaryGroups`: deploy, events, Docker restart | **no fallback** |
      | V2 | `:80`/`:443` with the ambient capability, `NoNewPrivileges`, the bounding set | **no fallback** |
-     | V3 | each of `SystemCallFilter`, `MemoryDenyWriteExecute`, `RestrictNamespaces`, `RestrictAddressFamilies`, `PrivateIPC`, `RemoveIPC`, `ProtectProc=invisible`, `NoExecPaths`/`ExecPaths`, `MemoryMax`: the full M3a/M3b/M4a smoke (deploy, volume, bind root, a domain on the internal issuer, the container detection); **the unit's `memory.peak` over the whole smoke is recorded** (children included; the `MemoryMax=512M` check, FP2-3) | named fallback: drop the failing line with its reason |
+     | V3 | each of `SystemCallFilter`, `MemoryDenyWriteExecute`, `RestrictNamespaces`, `RestrictAddressFamilies`, `PrivateIPC`, `RemoveIPC`, `ProtectProc=invisible`, `NoExecPaths`/`ExecPaths`, `MemoryMax`: the full M3a/M3b/M4a smoke (deploy, volume, bind root, a domain on the internal issuer, the container detection); **the unit's `memory.peak` over the whole smoke is recorded** (children included; the memory-limit check, FP2-3; step 1 ran it under `MemoryMax=512M`) | named fallback: drop the failing line with its reason |
      | V4 | no write outside `DATA` (journal: no EROFS; an `strace` sample) | named fallback: `HOME`/`XDG_*` set to `DATA` |
      | V5 | bind-root checks inside the service's namespace (mountinfo flags, `EvalSymlinks`, roots under `/home` and `/srv`). **Partly run (Revision 3): acceptance shown; the refusals must be re-run with a fresh two-factor step-up** | named fallback: roots under `/home` documented as unsupported |
      | V6 | `READY` and `--no-block` polling; `EXTEND_TIMEOUT_USEC` past `TimeoutStartSec`; a timeout once the messages stop; exit 78 not restarted | **no fallback** |
@@ -582,7 +582,7 @@ Have you copied DATA off this server, and do you want to upgrade now? [y/N]
      | V14 | time from `systemctl start` to `READY` on the smallest host (sizes the health deadline) | informational |
      | V15 | whether the service user can `statfs` Docker's data root | informational (FP-3) |
      | V16 | a scratch `serverdock upgrade` (today's binary twice, signed with test keys, through a draft wrapper) on the smallest host: **peak tmpfs use (`Shmem`, `/run` usage) and peak disk use** on `DATA`'s and `/var/lib`'s file systems | informational (sizes the Footprint "Disk" row and FP2-2's 2.5 × rule) |
-   - **Open after the Ubuntu 24.04 run (Revision 3):** the V5 refusal re-run; V11; V13 (above); the other distros and arm64; and these failure cases on other distros and Docker 25 to 27: `systemctl stop docker` with `docker.socket` listening; start with Docker stopped (`READY` must not wait for it); a Docker restart during a deploy; Docker accepting but never answering (the 10 s timeouts); a real start-timeout loop past 10 minutes (F4); `systemctl stop` during a migration; a reboot while the unit is `failed`.
+   - **Open after the Ubuntu 24.04 run (Revision 3):** the V5 refusal re-run; the V3 smoke re-run under the Revision 3 memory lines (`MemoryHigh=256M`, `MemoryMax=384M`), for example on the V13 VM; V11; V13 (above); the other distros and arm64; and these failure cases on other distros and Docker 25 to 27: `systemctl stop docker` with `docker.socket` listening; start with Docker stopped (`READY` must not wait for it); a Docker restart during a deploy; Docker accepting but never answering (the 10 s timeouts); a real start-timeout loop past 10 minutes (F4); `systemctl stop` during a migration; a reboot while the unit is `failed`.
    - Tests: scripts and outputs under `spike/m7a/` with the unit as tested.
    - Footprint: S2 RSS under the unit vs a plain run (THP recorded).
    - Reviewers: `reviewer`, `systems` (required), `security` (required).
