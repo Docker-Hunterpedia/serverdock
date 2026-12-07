@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -70,8 +71,12 @@ func KeyID(pub *ecdsa.PublicKey) (string, error) {
 }
 
 // ParsePublicKey reads one PEM "PUBLIC KEY" block holding a P-256 key, and nothing else
-// (no second block, no trailing bytes other than white space).
+// (no second block, nothing before or after it other than white space).
 func ParsePublicKey(b []byte) (*ecdsa.PublicKey, error) {
+	// pem.Decode skips whatever comes before the block; a key file has none.
+	if i := bytes.Index(b, []byte("-----BEGIN")); i > 0 && len(bytes.TrimSpace(b[:i])) != 0 {
+		return nil, errors.New("release: data before the PEM block")
+	}
 	blk, rest := pem.Decode(b)
 	if blk == nil || blk.Type != "PUBLIC KEY" {
 		return nil, errors.New("release: not a PEM PUBLIC KEY")

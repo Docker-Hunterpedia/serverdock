@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -206,3 +207,69 @@ func FuzzLifecycleEvent(f *testing.F) {
 }
 
 var _ = io.Discard
+
+// A file with more events than the limit (a newer format is never rewritten, so every
+// start re-reads it) must not make any event recorded twice: only the newest
+// lifecycleMaxEvents are used, and the remembered ids cover all of them.
+func TestLifecycleManyEventsNoneRecordedTwiceAcrossStarts(t *testing.T) {
+	if lifecycleRecentKeep < 2*lifecycleMaxEvents {
+		t.Fatalf("the remembered ids (%d) must cover twice the events read (%d)", lifecycleRecentKeep, lifecycleMaxEvents)
+	}
+	e := newLifeEnv(t)
+	var events []lifecycleEvent
+	for i := 1; i <= 20; i++ {
+		events = append(events, ev(byte(i), "upgrade", "0.1.0", "0.2.0"))
+	}
+	e.write(t, lifecycleDoc{Format: 2, Events: events})
+	for start := 0; start < 4; start++ {
+		recordLifecycle(context.Background(), e.dir, "0.2.0", e.st, e.inv, e.log)
+	}
+	if got := e.rows(t); got != lifecycleMaxEvents {
+		t.Fatalf("%d outcome rows after 4 starts, want %d (each of the newest events once)", got, lifecycleMaxEvents)
+	}
+	ids, err := recentLifecycleIDs(context.Background(), e.st.R)
+	if err != nil || len(ids) != lifecycleMaxEvents {
+		t.Fatalf("remembered ids %d (%v), want %d", len(ids), err, lifecycleMaxEvents)
+	}
+	doc, skipped, err := parseLifecycle(mustJSON(t, lifecycleDoc{Format: 1, Events: events}))
+	if err != nil || len(doc.Events) != lifecycleMaxEvents || skipped != 20-lifecycleMaxEvents || doc.Events[0].ID != events[12].ID {
+		t.Fatalf("parse: %d events, %d skipped, %v", len(doc.Events), skipped, err)
+	}
+}
+
+// system.lifecycle_recorded is system-only like the reconciler's actions: no console
+// admin, token, MCP or webhook caller can run it; only the system invoker can.
+func TestLifecycleActionIsSystemOnly(t *testing.T) {
+	e := newLifeEnv(t)
+	al, err := audit.New(e.st, e.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(al, e.log)
+	registerLifecycleAction(reg, e.st)
+	found := false
+	for _, a := range reg.List() {
+		if a.Name == lifecycleAction {
+			found = true
+			if !a.ConsoleOnly || a.System == "" || a.JobOnly {
+				t.Errorf("console-only=%v system=%q job-only=%v", a.ConsoleOnly, a.System, a.JobOnly)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("not registered")
+	}
+	raw := mustJSON(t, lifecycleIn{ID: strings.Repeat("a", 32), Kind: "upgrade", From: "0.1.0", To: "0.2.0", At: "2026-12-06T10:00:00Z"})
+	for name, a := range map[string]actions.Actor{
+		"admin user": actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		"token":      actions.TokenActor("1", actions.ScopeAdmin),
+		"mcp":        actions.MCPActor("1"),
+	} {
+		if _, err := reg.Invoke(context.Background(), a, lifecycleAction, raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := reg.SystemInvoker().Invoke(context.Background(), lifecycleAction, raw, actions.Options{}); err != nil {
+		t.Errorf("the system actor: %v", err)
+	}
+}

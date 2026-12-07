@@ -163,8 +163,7 @@ func waitHealthy(ctx context.Context, deadline time.Duration, pause time.Duratio
 		if err == nil {
 			return nil
 		}
-		// An attempt cut short by our own deadline says nothing about the panel: keep
-		// the reason the previous attempt failed for, when there was one.
+		// An attempt cut off by our own deadline says nothing new: keep what failed before.
 		if last == nil || ctx.Err() == nil {
 			last = err
 		}

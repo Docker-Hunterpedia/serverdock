@@ -24,6 +24,11 @@ import (
 // downgrade did, written by the installer before it places the binary. The server
 // records the events that are about its own version as audit rows at its next
 // start, then removes them. Nothing here is read after start.
+//
+// The file is read, changed and written back without a lock. That is safe only
+// because the installers (install.sh, `serverdock upgrade`) stop the service first
+// and write the file before they start it again (D16, D5a): the server is the only
+// other writer, it runs at start, and the two never run at once.
 
 const (
 	lifecycleFileName   = "lifecycle.json"
@@ -31,8 +36,11 @@ const (
 	lifecycleMaxEvents  = 8
 	lifecycleFormat     = 1
 	lifecycleAction     = "system.lifecycle_recorded"
-	lifecycleMetaRecent = "lifecycle_recorded_ids" // the last few recorded event ids, so a re-run records nothing twice
-	lifecycleRecentKeep = 16
+	lifecycleMetaRecent = "lifecycle_recorded_ids" // the last recorded event ids, so a re-read of the same events adds no second outcome
+	// lifecycleRecentKeep must stay at least twice lifecycleMaxEvents: a file that is
+	// never rewritten (a newer format) is re-read at every start, and every event it can
+	// still yield must be in the remembered ids.
+	lifecycleRecentKeep = 2 * lifecycleMaxEvents
 )
 
 var (
@@ -119,6 +127,13 @@ func parseLifecycle(b []byte) (doc lifecycleDoc, skipped int, err error) {
 		}
 		doc.Events = append(doc.Events, ev)
 	}
+	// At most lifecycleMaxEvents are used, the newest (the installer drops the oldest
+	// the same way): a file with more, a hostile one or a newer format, cannot make the
+	// server record more than the remembered ids can tell apart.
+	if over := len(doc.Events) - lifecycleMaxEvents; over > 0 {
+		doc.Events = doc.Events[over:]
+		skipped += over
+	}
 	return doc, skipped, nil
 }
 
@@ -182,9 +197,13 @@ type lifecycleOut struct {
 	Recorded bool `json:"recorded"`
 }
 
-// registerLifecycleAction adds system.lifecycle_recorded: console only, run only by the system
-// invoker at start. It marks the event id as recorded in the same transaction
-// as its effect, so a second start after a crash records nothing twice.
+// registerLifecycleAction adds system.lifecycle_recorded. ConsoleOnly with a System
+// reason makes it system-only: every actor except the SystemInvoker is denied (a
+// console admin, a token, MCP, a webhook), and REST and OpenAPI do not show it.
+// Its effect marks the event id as recorded. The audit log writes an intent row
+// before the action and an outcome row after it, and the id is committed with the
+// effect: a crash between the intent row and the commit can leave a second intent
+// row at the next start, but the outcome is recorded once.
 func registerLifecycleAction(reg *actions.Registry, st *store.Store) {
 	actions.Register(reg, actions.Def[lifecycleIn, lifecycleOut]{
 		Name: lifecycleAction, Summary: "Record an install, upgrade, repair or downgrade that the installer noted in lifecycle.json.",
@@ -228,7 +247,7 @@ func recentLifecycleIDs(ctx context.Context, q rowQuerier) ([]string, error) {
 // recordLifecycle writes one audit row for each event whose `to` is this binary's version, then
 // removes those events from the file. Events for other versions stay (a failed
 // upgrade's event is kept until a matching binary starts). An event already recorded
-// (its id is in the database) writes no second row. A failure leaves the event in the
+// (its id is in the database) writes no second row; at most lifecycleMaxEvents are read. A failure leaves the event in the
 // file for the next start and never stops this one.
 func recordLifecycle(ctx context.Context, dir, ver string, st *store.Store, inv *actions.SystemInvoker, log *slog.Logger) {
 	doc, ok := readLifecycle(dir, log)

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 //go:embed migrations/*.sql
@@ -61,6 +63,58 @@ func IsRefusal(err error) bool {
 }
 
 func refuse(err error) error { return &RefusalError{Err: err} }
+
+// MigrationCanceled is returned by Open when its context ended while the database
+// was being brought up to date: the cap on migration time, or a stop request. Each
+// migration commits in its own transaction, so the one that was running is rolled
+// back and the ones before it in this start stay. The fields say exactly what the
+// database looks like now, for an honest message.
+type MigrationCanceled struct {
+	// Version and Name are the migration that was running; Version is 0 when the
+	// context ended before the first one started (reading, backing up).
+	Version int
+	Name    string
+	// Applied is how many migrations this start committed before the cancel, and
+	// Total how many it had to apply.
+	Applied, Total int
+	// Schema is the schema version the database is at now.
+	Schema int
+	// Backup is the pre-migrate backup made by this start, or "" if there is none.
+	Backup string
+	// Err is the context's error (context.DeadlineExceeded at the cap).
+	Err error
+}
+
+func (e *MigrationCanceled) Error() string {
+	if e.Version == 0 {
+		return fmt.Sprintf("store: migrating was interrupted before the first migration (database at schema %d): %v", e.Schema, e.Err)
+	}
+	return fmt.Sprintf("store: migration %d (%s) was interrupted and rolled back (%d of %d applied, database at schema %d): %v", e.Version, e.Name, e.Applied, e.Total, e.Schema, e.Err)
+}
+func (e *MigrationCanceled) Unwrap() error { return e.Err }
+
+// transientSQLite lists the primary result codes that a retry can fix: busy,
+// locked, out of memory, read-only (a remounted file system), interrupted, I/O
+// error, disk full, cannot open, protocol.
+var transientSQLite = map[int]bool{5: true, 6: true, 7: true, 8: true, 9: true, 10: true, 13: true, 14: true, 15: true}
+
+// classifyMigrationErr marks a failed migration statement as a refusal when it is
+// deterministic: the same SQL on the same database fails the same way (a
+// constraint, bad SQL), so a restart only repeats it, and each start would take
+// another backup. Cancellation and transient SQLite codes stay ordinary errors.
+// Only the migration's own SQL is classified: a failure in the bookkeeping around
+// it (the schema_migrations insert, the foreign-key check) is taken as transient
+// and exits 1, since those statements do not depend on the data.
+func classifyMigrationErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	var se *sqlite.Error
+	if errors.As(err, &se) && !transientSQLite[se.Code()&0xff] {
+		return refuse(err)
+	}
+	return err
+}
 
 func (o *Options) status(s string) {
 	if o.Status != nil {
@@ -207,8 +261,22 @@ func max2(a, b int) int {
 // migrate brings the database to the newest version. It pins one writer
 // connection, because foreign keys must be switched off on that very
 // connection and PRAGMA foreign_keys cannot change inside a transaction.
-func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) error {
+func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) (err error) {
 	ms := opts.Migrations
+	// Where we are, for the error when the context ends.
+	var cur, applied0, schemaNow int
+	var backup string
+	var running *Migration
+	defer func() {
+		if err == nil || ctx.Err() == nil || IsRefusal(err) {
+			return
+		}
+		mc := &MigrationCanceled{Applied: applied0, Total: len(ms) - cur, Schema: schemaNow, Backup: backup, Err: ctx.Err()}
+		if running != nil {
+			mc.Version, mc.Name = running.Version, running.Name
+		}
+		err = mc
+	}()
 	if err := checkList(ms); err != nil {
 		return err
 	}
@@ -222,7 +290,6 @@ func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	cur := 0
 	switch {
 	case fresh:
 	case phase0:
@@ -232,12 +299,14 @@ func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) error {
 			return err
 		}
 	}
+	schemaNow = cur
 	// A database that has data is backed up before anything (adoption
 	// included) touches it, but only when a migration is actually pending; a
 	// new one has nothing to lose.
 	if !fresh && cur < len(ms) {
 		opts.status("backing up the database before migrating")
-		if err := backupBeforeMigrating(ctx, conn, dir, cur, len(ms), opts); err != nil {
+		if backup, err = backupBeforeMigrating(ctx, conn, dir, cur, len(ms), opts); err != nil {
+			backup = ""
 			return err
 		}
 	}
@@ -248,9 +317,13 @@ func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) error {
 	}
 	for i, m := range ms[cur:] {
 		opts.status(fmt.Sprintf("migrating %d of %d", i+1, len(ms)-cur))
+		running = &ms[cur+i]
 		if err := applyOne(ctx, conn, m, opts.Now()); err != nil {
 			return err
 		}
+		running = nil
+		applied0++
+		schemaNow = m.Version
 	}
 	return nil
 }
@@ -307,7 +380,7 @@ func applyOne(ctx context.Context, conn *sql.Conn, m Migration, now time.Time) (
 		return rollback(err)
 	}
 	if _, err := conn.ExecContext(ctx, m.SQL); err != nil {
-		return rollback(err)
+		return rollback(classifyMigrationErr(ctx, err))
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, sha256, applied_at) VALUES (?, ?, ?, ?)`,
 		m.Version, m.Name, sum(m), now.UTC().Format(time.RFC3339)); err != nil {
@@ -331,22 +404,23 @@ func applyOne(ctx context.Context, conn *sql.Conn, m Migration, now time.Time) (
 // backupMargin is added to 2.2x the database size when checking free space.
 const backupMargin = 64 << 20
 
-func backupBeforeMigrating(ctx context.Context, conn *sql.Conn, dir string, from, to int, opts Options) error {
+// backupBeforeMigrating returns the path of the finished backup.
+func backupBeforeMigrating(ctx context.Context, conn *sql.Conn, dir string, from, to int, opts Options) (string, error) {
 	size := fileSize(filepath.Join(dir, fileName)) + fileSize(filepath.Join(dir, fileName+"-wal"))
 	need := uint64(float64(size)*2.2) + backupMargin
 	free, err := opts.FreeSpace(dir)
 	if err != nil {
-		return fmt.Errorf("store: checking free space: %w", err)
+		return "", fmt.Errorf("store: checking free space: %w", err)
 	}
 	if free < need {
-		return refuse(fmt.Errorf("store: not enough free disk space to back up the database before migrating (%d MiB free, need %d MiB); free some space, then run: sudo serverdock start. The database was not touched", free>>20, need>>20))
+		return "", refuse(fmt.Errorf("store: not enough free disk space to back up the database before migrating (%d MiB free, need %d MiB); free some space, then run: sudo serverdock start. The database was not touched", free>>20, need>>20))
 	}
 	bdir := filepath.Join(dir, backupDir)
 	if err := os.MkdirAll(bdir, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Chmod(bdir, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	// The timestamp comes first and the versions are zero-padded, so names sort
 	// by time: pruning keeps the newest even after a restore sends `from`
@@ -357,28 +431,28 @@ func backupBeforeMigrating(ctx context.Context, conn *sql.Conn, dir string, from
 	_ = os.Remove(tmp)
 	if _, err := conn.ExecContext(ctx, "VACUUM INTO '"+strings.ReplaceAll(tmp, "'", "''")+"'"); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("store: pre-migrate backup: %w", err)
+		return "", fmt.Errorf("store: pre-migrate backup: %w", err)
 	}
 	if err := os.Chmod(tmp, 0o600); err != nil {
-		return err
+		return "", err
 	}
 	if err := syncFile(tmp); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Rename(tmp, final); err != nil {
-		return err
+		return "", err
 	}
 	if err := syncDir(bdir); err != nil {
-		return err
+		return "", err
 	}
 	if opts.afterBackup != nil {
 		opts.afterBackup(final)
 	}
 	if err := quickCheck(ctx, final); err != nil {
 		_ = os.Remove(final)
-		return fmt.Errorf("store: the pre-migrate backup failed its integrity check, so the migration was not started: %w", err)
+		return "", fmt.Errorf("store: the pre-migrate backup failed its integrity check, so the migration was not started: %w", err)
 	}
-	return pruneBackups(bdir, 3)
+	return final, pruneBackups(bdir, 3)
 }
 
 func quickCheck(ctx context.Context, path string) error {

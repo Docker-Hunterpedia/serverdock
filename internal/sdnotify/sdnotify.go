@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // EnvSocket is the variable systemd sets to the notification socket.
@@ -94,7 +95,12 @@ func (n *Notifier) Status(text string) error {
 		return r
 	}, text)
 	if len(text) > 512 {
-		text = text[:512]
+		// Cut on a character boundary: half of a multi-byte character is not valid UTF-8.
+		cut := 512
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut]
 	}
 	return n.Send("STATUS=" + text)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,12 @@ CREATE TABLE step2_c (pid INTEGER NOT NULL REFERENCES step2_p(id)) STRICT; INSER
 			cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), bad)
 			return run(t, cfg)
 		}},
+		{"a migration whose SQL fails for good (bad SQL)", func(t *testing.T) error {
+			d := existing(t)
+			cfg := serverConfig{Data: d}
+			cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), store.Migration{Version: next.Version, Name: "9999_bad", SQL: `CREATE TABLE step2_bad (a INTEGER NOT NULL) STRICT; INSERT INTO step2_bad VALUES (NULL);`})
+			return run(t, cfg)
+		}},
 		{"no space for the pre-migrate backup", func(t *testing.T) error {
 			d := existing(t)
 			cfg := serverConfig{Data: d}
@@ -126,6 +133,43 @@ CREATE TABLE step2_c (pid INTEGER NOT NULL REFERENCES step2_p(id)) STRICT; INSER
 			}
 		})
 	}
+
+	// A missing DATA at boot (its mount may not be up yet) is transient, not a refusal.
+	t.Run("a data directory that cannot be created yet is retryable", func(t *testing.T) {
+		blocker := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The parent is a regular file: ENOTDIR is deterministic and stays a refusal ...
+		if err := run(t, serverConfig{Data: filepath.Join(blocker, "data")}); serverExitCode(err) != exitConfig {
+			t.Fatalf("a path under a regular file: exit %d (%v), want 78", serverExitCode(err), err)
+		}
+		// ... but a plain I/O error (EIO) is passed on as exit 1.
+		if got := serverExitCode(refuseUnlessIO(&os.PathError{Op: "mkdir", Path: "/data", Err: syscall.EIO})); got != 1 {
+			t.Fatalf("EIO: exit %d, want 1", got)
+		}
+		if got := serverExitCode(refuseUnlessIO(&os.PathError{Op: "mkdir", Path: "/data", Err: syscall.ENOSPC})); got != 1 {
+			t.Fatalf("ENOSPC: exit %d, want 1", got)
+		}
+		if got := serverExitCode(refuseUnlessIO(errors.New("data directory x must not be accessible to group or others"))); got != exitConfig {
+			t.Fatalf("a validation error: exit %d, want 78", got)
+		}
+	})
+
+	// A migration that fails for a transient reason (the disk is full: here SQLite's page
+	// limit stands in for it) is retried, not refused.
+	t.Run("a migration that hits SQLITE_FULL is retryable", func(t *testing.T) {
+		d := existing(t)
+		cfg := serverConfig{Data: d}
+		cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), store.Migration{Version: next.Version, Name: "9999_full", SQL: `PRAGMA max_page_count = 1; CREATE TABLE step2_full (a INTEGER) STRICT;`})
+		err := run(t, cfg)
+		if err == nil || serverExitCode(err) != 1 {
+			t.Fatalf("want exit 1, got %v (%d)", err, serverExitCode(err))
+		}
+		if !strings.Contains(err.Error(), "full") {
+			t.Fatalf("not the disk-full error the test wants: %v", err)
+		}
+	})
 
 	// A failure a restart may fix stays an ordinary exit 1: another server holds DATA.
 	t.Run("a locked data directory is retryable", func(t *testing.T) {

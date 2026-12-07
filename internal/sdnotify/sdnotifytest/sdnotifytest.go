@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,8 @@ type Socket struct {
 	mu   sync.Mutex
 	msgs []Message
 	cond chan struct{}
+	seq  int
+	sync map[string]chan struct{}
 }
 
 // New listens on a fresh socket under a short temporary directory and closes it
@@ -43,7 +46,7 @@ func New(t testing.TB) *Socket {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Socket{Path: path, conn: conn, done: make(chan struct{}), cond: make(chan struct{}, 1)}
+	s := &Socket{Path: path, conn: conn, done: make(chan struct{}), cond: make(chan struct{}, 1), sync: map[string]chan struct{}{}}
 	go s.loop()
 	t.Cleanup(func() {
 		conn.Close()
@@ -62,12 +65,47 @@ func (s *Socket) loop() {
 			return
 		}
 		s.mu.Lock()
+		if w, ok := s.sync[string(buf[:n])]; ok {
+			delete(s.sync, string(buf[:n]))
+			s.mu.Unlock()
+			close(w)
+			continue
+		}
 		s.msgs = append(s.msgs, Message{At: time.Now(), Text: string(buf[:n])})
 		s.mu.Unlock()
 		select {
 		case s.cond <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// Sync waits until every datagram sent before the call has been read into the
+// recorded list. It sends a marker datagram (never recorded) and waits for the
+// reader to reach it; datagrams to one socket are read in the order they were
+// queued, so everything queued earlier is in Messages when it returns. Call it
+// before a count, a sleep and a recount: without it a datagram still in the kernel
+// queue is counted late and looks like a message that arrived after the sleep.
+func (s *Socket) Sync(t testing.TB) {
+	t.Helper()
+	s.mu.Lock()
+	s.seq++
+	marker := "\x00sdnotifytest-sync-" + strconv.Itoa(s.seq)
+	w := make(chan struct{})
+	s.sync[marker] = w
+	s.mu.Unlock()
+	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: s.Path, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte(marker)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w:
+	case <-time.After(10 * time.Second):
+		t.Fatal("sdnotifytest: the socket reader did not reach the sync marker")
 	}
 }
 

@@ -208,3 +208,42 @@ func TestCancelDuringMigrationInterruptsSQLiteAndRollsBack(t *testing.T) {
 func openRaw(dir string) (*sql.DB, error) {
 	return sql.Open("sqlite", dsn(filepath.Join(dir, fileName), true))
 }
+
+// After a crash the -wal holds writes the database file lacks: reading it without a
+// server would show the wrong history, so CheckCompatible says "unknown", which is
+// neither a refusal nor "compatible".
+func TestCheckCompatibleUnmergedWALIsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openWith(ctx, dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.W.Exec(`CREATE TABLE crash_t (a INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	// Copy the files while the server still has the database open: a crash image.
+	cp := t.TempDir()
+	copyDir(t, dir, cp)
+	if st, err := os.Stat(filepath.Join(cp, fileName+"-wal")); err != nil || st.Size() == 0 {
+		t.Skipf("no unmerged -wal in the copy (%v): cannot build the case", err)
+	}
+	err = CheckCompatible(cp)
+	if err == nil {
+		t.Fatal("an unmerged -wal was reported as compatible")
+	}
+	if !IsUnknown(err) || IsRefusal(err) {
+		t.Fatalf("want unknown and not a refusal, got %v", err)
+	}
+	// A real refusal stays a refusal.
+	bad := t.TempDir()
+	cases := compatCases()
+	for _, c := range cases {
+		if c.name == "newer schema" {
+			c.build(t, bad)
+		}
+	}
+	if err := CheckCompatible(bad); !IsRefusal(err) || IsUnknown(err) {
+		t.Fatalf("a newer schema must be a refusal, not unknown: %v", err)
+	}
+}

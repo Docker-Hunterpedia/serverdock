@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify/sdnotifytest"
@@ -122,6 +123,7 @@ func TestHeartbeatWhileMigratingStopsAfter(t *testing.T) {
 	hb.RunnerReturned()
 	time.Sleep(60 * time.Millisecond)
 	hb.Stop()
+	sock.Sync(t)
 	count := len(sock.Extends())
 	if count < 5 {
 		t.Fatalf("expected at least 5 extensions while the runner ran, got %d", count)
@@ -132,6 +134,7 @@ func TestHeartbeatWhileMigratingStopsAfter(t *testing.T) {
 		}
 	}
 	time.Sleep(100 * time.Millisecond)
+	sock.Sync(t)
 	if after := len(sock.Extends()); after != count {
 		t.Fatalf("the heartbeat kept sending after Stop: %d then %d", count, after)
 	}
@@ -149,6 +152,7 @@ func TestHeartbeatStopsAtCapEvenIfRunnerIgnoresCancel(t *testing.T) {
 	defer hb.Stop()
 	// The "runner" never returns and never looks at a context: nothing calls Stop.
 	time.Sleep(capD + tail + 150*time.Millisecond)
+	sock.Sync(t)
 	ext := sock.Extends()
 	if len(ext) == 0 {
 		t.Fatal("no extensions at all")
@@ -158,6 +162,7 @@ func TestHeartbeatStopsAtCapEvenIfRunnerIgnoresCancel(t *testing.T) {
 		t.Fatalf("an extension was sent %v after cap + tail", over)
 	}
 	time.Sleep(100 * time.Millisecond)
+	sock.Sync(t)
 	if len(sock.Extends()) != len(ext) {
 		t.Fatal("the heartbeat is still sending after cap + tail")
 	}
@@ -165,5 +170,50 @@ func TestHeartbeatStopsAtCapEvenIfRunnerIgnoresCancel(t *testing.T) {
 	dl := sdnotifytest.Deadline(started, 50*time.Millisecond, sock.Extends())
 	if dl.Sub(last) > window {
 		t.Fatalf("systemd's deadline is %v after the last extension, more than the window", dl.Sub(last))
+	}
+}
+
+// After the runner returns, the heartbeat's end moves to now + AfterRunner, so a start
+// that hangs later (the panel never comes up) stops being extended near TimeoutStartSec
+// and not at the cap + tail, which are far away here.
+func TestHeartbeatEndsAfterRunnerReturnedEvenWithFarCap(t *testing.T) {
+	sock := sdnotifytest.New(t)
+	n, _ := sdnotify.New(sock.Path)
+	const window, after = 100 * time.Millisecond, 300 * time.Millisecond
+	hb := sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: n, Interval: 10 * time.Millisecond, Window: window, Cap: time.Hour, Tail: time.Hour, AfterRunner: after})
+	defer hb.Stop()
+	time.Sleep(50 * time.Millisecond)
+	returned := time.Now()
+	hb.RunnerReturned()
+	time.Sleep(after + 400*time.Millisecond) // nothing ever says READY or calls Stop
+	sock.Sync(t)
+	ext := sock.Extends()
+	last := ext[len(ext)-1].At
+	if over := last.Sub(returned) - after; over > 150*time.Millisecond {
+		t.Fatalf("the last extension came %v after the runner returned; AfterRunner is %v", last.Sub(returned), after)
+	}
+	time.Sleep(100 * time.Millisecond)
+	sock.Sync(t)
+	if len(sock.Extends()) != len(ext) {
+		t.Fatal("the heartbeat is still sending after AfterRunner")
+	}
+}
+
+func TestStatusCutsOnACharacterBoundary(t *testing.T) {
+	sock := sdnotifytest.New(t)
+	n, _ := sdnotify.New(sock.Path)
+	// 511 ASCII bytes, then a 3-byte character that straddles the 512-byte limit.
+	if err := n.Status(strings.Repeat("a", 511) + "€€"); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := sock.WaitFor("STATUS=*", 5*time.Second)
+	if !ok {
+		t.Fatal("no STATUS")
+	}
+	if !utf8.ValidString(m.Text) {
+		t.Fatalf("STATUS is not valid UTF-8: %q", m.Text[len(m.Text)-6:])
+	}
+	if got := len(m.Text) - len("STATUS="); got != 511 {
+		t.Fatalf("cut to %d bytes, want 511 (the whole character is dropped)", got)
 	}
 }
