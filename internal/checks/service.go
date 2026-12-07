@@ -73,81 +73,7 @@ func serviceStart(ctx context.Context, env Env, out io.Writer, limit time.Durati
 		return ExitServiceFailed
 	}
 	fmt.Fprintln(out, "Start requested. Waiting for ServerDock to say that it is ready.")
-
-	deadline := env.now().Add(limit)
-	var lastState, lastText string
-	errs := 0
-	// "inactive" and "failed" tell this start's outcome only once systemd has begun a new
-	// invocation: a unit that was failed before the request reads "failed" until systemd
-	// runs the job, and a start queued behind docker.service reads "inactive" meanwhile.
-	// InvocationID changes at every start.
-	// Result changes too when systemd refuses the job at run time (exit-code becomes
-	// start-limit-hit) without beginning an invocation; that is this start's outcome as well.
-	before, beforeResult := v.InvocationID, v.Result
-	var idleSince time.Time
-	for {
-		show, err := showService(ctx, env, pollProps...)
-		if err != nil {
-			if errs++; errs >= maxShowErrors {
-				fmt.Fprintln(out, "Unknown: systemd could not be asked about the service, so it is not known whether ServerDock started. Check: sudo serverdock status")
-				return ExitServiceUnknown
-			}
-		} else {
-			errs = 0
-			v := interpretService(show)
-			began := v.InvocationID != "" && v.InvocationID != before
-			outcome := began || (v.Result != beforeResult && (v.State == SvcFailed || v.State == SvcStopped))
-			if (v.State == SvcFailed || v.State == SvcStopped) && !outcome {
-				if idleSince.IsZero() {
-					idleSince = env.now()
-				}
-			} else {
-				idleSince = time.Time{}
-			}
-			switch {
-			case v.State == SvcRunning:
-				fmt.Fprintln(out, "ServerDock is running.")
-				return ExitServiceOK
-			case v.State == SvcNotInstalled, v.State == SvcMasked, v.State == SvcBadSetting, v.State == SvcLoadError:
-				fmt.Fprintln(out, v.Meaning)
-				if v.Fix != "" {
-					fmt.Fprintln(out, "What to do: "+v.Fix)
-				}
-				return ExitServiceFailed
-			case v.State == SvcFailed && outcome:
-				fmt.Fprintln(out, "ServerDock did not start.")
-				printFailure(out, v)
-				return ExitServiceFailed
-			case v.State == SvcStopped && outcome:
-				fmt.Fprintln(out, "ServerDock is stopped: it ended again before it was ready. See why: sudo journalctl -u serverdock -n 50 --no-pager")
-				return ExitServiceFailed
-			case v.State == SvcFailed, v.State == SvcStopped:
-				// Not this start's outcome yet: the request is still queued. If nothing
-				// changes for idleLimit, systemd is not going to run it.
-				if env.now().Sub(idleSince) >= idleLimit {
-					fmt.Fprintf(out, "Unknown: systemd has not run the start request (the service is still %s, and nothing changed for %s). It is not known whether ServerDock will start. Check: systemctl list-jobs, then sudo serverdock status\n", v.ActiveState, idleLimit.Round(time.Second))
-					return ExitServiceUnknown
-				}
-			default:
-				if desc := stateLine(v); desc != lastState {
-					fmt.Fprintln(out, desc)
-					lastState = desc
-				}
-				if v.StatusText != "" && v.StatusText != lastText {
-					fmt.Fprintln(out, "  status: "+v.StatusText)
-					lastText = v.StatusText
-				}
-			}
-		}
-		if !env.now().Before(deadline) {
-			fmt.Fprintf(out, "Unknown: ServerDock is not ready after %s and has not failed. It may still be starting. Check: sudo serverdock status\n", limit.Round(time.Second))
-			return ExitServiceUnknown
-		}
-		if err := env.sleep(ctx, time.Second); err != nil {
-			fmt.Fprintln(out, "Stopped waiting. The start continues in the background; check: sudo serverdock status")
-			return ExitServiceUnknown
-		}
-	}
+	return waitStarted(ctx, env, out, limit, v, false)
 }
 
 // ServiceStop asks systemd to stop the service and waits until it is stopped.
@@ -251,4 +177,100 @@ func actionErr(err error) string {
 		return "systemctl was not found; this needs a host with systemd"
 	}
 	return clean(err.Error(), 100)
+}
+
+// waitStarted polls the unit once a second after a start or restart request was accepted,
+// and says what it sees, until this start has an outcome or limit has passed. prev is the
+// unit as it was just before the request.
+//
+// "inactive" and "failed" tell this start's outcome only once systemd has begun a new
+// invocation: a unit that was failed before the request reads "failed" until systemd runs
+// the job, and a start queued behind docker.service reads "inactive" meanwhile.
+// InvocationID changes at every start. Result changes too when systemd refuses the job at
+// run time (exit-code becomes start-limit-hit) without beginning an invocation; that is
+// this start's outcome as well (for a restart only start-limit-hit, see below). For a
+// restart, "active" with the old invocation is the old run, not success. A systemd that reports no InvocationID at all is judged by state alone.
+func waitStarted(ctx context.Context, env Env, out io.Writer, limit time.Duration, prev ServiceView, restart bool) int {
+	deadline := env.now().Add(limit)
+	var lastState, lastText string
+	errs := 0
+	before, beforeResult := prev.InvocationID, prev.Result
+	var idleSince time.Time
+	queuedSaid := false
+	for {
+		show, err := showService(ctx, env, pollProps...)
+		if err != nil {
+			if errs++; errs >= maxShowErrors {
+				fmt.Fprintln(out, "Unknown: systemd could not be asked about the service, so it is not known whether ServerDock started. Check: sudo serverdock status")
+				return ExitServiceUnknown
+			}
+		} else {
+			errs = 0
+			v := interpretService(show)
+			noID := before == "" && v.InvocationID == ""
+			began := noID || (v.InvocationID != "" && v.InvocationID != before)
+			oldState := v.State == SvcFailed || v.State == SvcStopped || (restart && v.State == SvcRunning)
+			// For a restart, the old run's own stop can change Result (a stop that times out
+			// reads failed/timeout with the old id) before systemd starts the new run, so only
+			// a start-limit refusal counts there.
+			resultMoved := v.Result != beforeResult && (!restart || v.Result == "start-limit-hit")
+			outcome := began || (resultMoved && (v.State == SvcFailed || v.State == SvcStopped))
+			if oldState && !outcome {
+				if idleSince.IsZero() {
+					idleSince = env.now()
+				}
+			} else {
+				idleSince = time.Time{}
+			}
+			switch {
+			case v.State == SvcNotInstalled, v.State == SvcMasked, v.State == SvcBadSetting, v.State == SvcLoadError:
+				fmt.Fprintln(out, v.Meaning)
+				if v.Fix != "" {
+					fmt.Fprintln(out, "What to do: "+v.Fix)
+				}
+				return ExitServiceFailed
+			case oldState && !outcome:
+				// Not this start's outcome yet: the request is still queued. If nothing
+				// changes for idleLimit, systemd is not going to run it.
+				if !queuedSaid {
+					fmt.Fprintln(out, "  waiting: systemd has not begun this start yet (it may be waiting for docker.service or for the old run to stop).")
+					queuedSaid = true
+				}
+				if env.now().Sub(idleSince) >= idleLimit {
+					fmt.Fprintf(out, "Unknown: systemd has not run the start request (the service is still %s, and nothing changed for %s). It is not known whether ServerDock will start. Check: systemctl list-jobs, then sudo serverdock status\n", v.ActiveState, idleLimit.Round(time.Second))
+					return ExitServiceUnknown
+				}
+			case v.State == SvcRunning:
+				fmt.Fprintln(out, "ServerDock is running.")
+				return ExitServiceOK
+			case v.State == SvcFailed:
+				fmt.Fprintln(out, "ServerDock did not start.")
+				printFailure(out, v)
+				if v.StatusText != "" {
+					fmt.Fprintln(out, "  last status it reported: "+v.StatusText)
+				}
+				return ExitServiceFailed
+			case v.State == SvcStopped:
+				fmt.Fprintln(out, "ServerDock is stopped: it ended again before it was ready. See why: sudo journalctl -u serverdock -n 50 --no-pager")
+				return ExitServiceFailed
+			default:
+				if desc := stateLine(v); desc != lastState {
+					fmt.Fprintln(out, desc)
+					lastState = desc
+				}
+				if v.StatusText != "" && v.StatusText != lastText {
+					fmt.Fprintln(out, "  status: "+v.StatusText)
+					lastText = v.StatusText
+				}
+			}
+		}
+		if !env.now().Before(deadline) {
+			fmt.Fprintf(out, "Unknown: ServerDock is not ready after %s and has not failed. It may still be starting. Check: sudo serverdock status\n", limit.Round(time.Second))
+			return ExitServiceUnknown
+		}
+		if err := env.sleep(ctx, time.Second); err != nil {
+			fmt.Fprintln(out, "Stopped waiting. The start continues in the background; check: sudo serverdock status")
+			return ExitServiceUnknown
+		}
+	}
 }

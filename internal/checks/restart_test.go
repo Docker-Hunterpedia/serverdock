@@ -73,11 +73,23 @@ func TestRestartIgnoresTheOldInvocationUntilItChanges(t *testing.T) {
 			t.Fatalf("exit %d\n%s", code, out.String())
 		}
 	})
-	t.Run("a failed state with the old id is reported as old, after a few polls", func(t *testing.T) {
-		env, _ := restartEnv(old, rshow("failed", "failed", "exit-code", "AAA", "ExecMainStatus", "1"))
+	t.Run("a failed state with the old id is not this start's outcome; nothing changing ends as unknown", func(t *testing.T) {
+		// The old run's stop can leave it failed (for instance a stop timeout) before the new
+		// run begins; a poll count is not evidence, so only the idle limit ends the wait.
+		env, _ := restartEnv(old, rshow("failed", "failed", "timeout", "AAA", "ExecMainStatus", "1"))
 		var out strings.Builder
-		code, _ := serviceRestart(context.Background(), env, &out, time.Minute)
-		if code != ExitServiceFailed || !strings.Contains(out.String(), "still marked failed from before") {
+		code, _ := serviceRestart(context.Background(), env, &out, 13*time.Minute)
+		s := out.String()
+		if code != ExitServiceUnknown || strings.Contains(s, "did not start") || !strings.Contains(s, "systemctl list-jobs") {
+			t.Fatalf("exit %d\n%s", code, s)
+		}
+	})
+	t.Run("the start limit refusing the restart at run time is reported", func(t *testing.T) {
+		before := rshow("failed", "failed", "exit-code", "AAA", "NRestarts", "5")
+		env, _ := restartEnv(before, before, rshow("failed", "failed", "start-limit-hit", "AAA", "NRestarts", "5"))
+		var out strings.Builder
+		code, _ := serviceRestart(context.Background(), env, &out, 13*time.Minute)
+		if code != ExitServiceFailed || !strings.Contains(out.String(), "systemctl reset-failed serverdock") {
 			t.Fatalf("exit %d\n%s", code, out.String())
 		}
 	})
