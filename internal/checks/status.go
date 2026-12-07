@@ -372,9 +372,12 @@ func Status(ctx context.Context, env Env) *StatusReport {
 			rep.Jobs.Stale = true
 			rep.Jobs.Meaning = fmt.Sprintf("%d job(s) are still marked running in the database, but ServerDock is not running. They were cut off by a crash or a stop; the next start marks them as interrupted. Nothing is running them now.", db.Running)
 		case db.Running > 0 && rep.Service.State != SvcRunning:
-			why := "ServerDock is stopping"
-			if rep.Service.State != SvcStopping {
-				why = "the state of ServerDock is not known"
+			why := "the state of ServerDock is not known"
+			switch rep.Service.State {
+			case SvcStopping:
+				why = "ServerDock is stopping"
+			case SvcStarting, SvcRestarting:
+				why = "ServerDock is starting"
 			}
 			rep.Jobs.Meaning = fmt.Sprintf("%d job(s) are marked running in the database, and %s, so it is not known whether they are still running (%d queued).", db.Running, why, db.Queued)
 		case db.Running > 0 || db.Queued > 0:
