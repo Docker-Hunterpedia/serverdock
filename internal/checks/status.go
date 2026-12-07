@@ -44,6 +44,7 @@ type JobInfo struct {
 type StatusDB struct {
 	Schema       string
 	Refused      string // why a start would refuse this database ("" when it would not)
+	Unclean      bool   // the last run did not close the database (an unmerged -wal, no server): nothing else was read
 	AdminSetUp   bool
 	SetupPending bool
 	Running      int
@@ -111,7 +112,7 @@ func showService(ctx context.Context, env Env, props ...string) (map[string]stri
 	return show, nil
 }
 
-var statusProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "ActiveEnterTimestamp"}
+var statusProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "ActiveEnterTimestamp", "InvocationID"}
 
 func atoi(s string) int {
 	n, err := strconv.Atoi(strings.TrimSpace(s))
@@ -130,6 +131,9 @@ const (
 	SvcStopped      = "stopped"
 	SvcFailed       = "failed"
 	SvcNotInstalled = "not-installed"
+	SvcMasked       = "masked"      // LoadState=masked: systemd will not start it
+	SvcBadSetting   = "bad-setting" // LoadState=bad-setting: a drop-in or the unit holds a setting systemd refuses
+	SvcLoadError    = "load-error"  // LoadState=error: systemd could not load the unit
 	SvcUnknown      = "unknown"
 )
 
@@ -142,6 +146,7 @@ type ServiceView struct {
 	ExecMainStatus int    `json:"exec_main_status"`
 	MainPID        int    `json:"main_pid"`
 	NRestarts      int    `json:"restarts"`
+	InvocationID   string `json:"-"` // changes at every start; `start` tells its own outcome by it
 	Since          string `json:"since,omitempty"`
 	StatusText     string `json:"status_text,omitempty"`
 	Meaning        string `json:"meaning"`
@@ -158,6 +163,7 @@ func interpretService(show map[string]string) ServiceView {
 		MainPID:        atoi(show["MainPID"]),
 		NRestarts:      atoi(show["NRestarts"]),
 		StatusText:     clean(show["StatusText"], 120),
+		InvocationID:   clean(show["InvocationID"], 64),
 	}
 	if v.ActiveState == "active" {
 		v.Since = clean(show["ActiveEnterTimestamp"], 60)
@@ -167,19 +173,42 @@ func interpretService(show map[string]string) ServiceView {
 	case show["LoadState"] == "not-found":
 		v.State = SvcNotInstalled
 		v.Meaning = "ServerDock is not installed as a service on this host: systemd has no serverdock.service."
-	case v.ActiveState == "active":
+	case show["LoadState"] == "masked":
+		v.State = SvcMasked
+		v.Meaning = "The serverdock service is masked, so systemd will not start it."
+		v.Fix = "Unmask it: sudo systemctl unmask serverdock. Then: sudo serverdock start"
+	case show["LoadState"] == "bad-setting":
+		v.State = SvcBadSetting
+		v.Meaning = "systemd refuses a setting in the serverdock service or in one of its drop-in files, so it cannot start it."
+		v.Fix = "Check the settings, drop-ins included: systemctl cat serverdock. " + journal
+	case show["LoadState"] == "error":
+		v.State = SvcLoadError
+		v.Meaning = "systemd could not load the serverdock service, so it cannot start it."
+		v.Fix = "Check the unit and its drop-ins: systemctl cat serverdock. " + journal
+	case v.ActiveState == "active" || v.ActiveState == "reloading":
 		v.State = SvcRunning
 		v.Meaning = "ServerDock is running (" + v.SubState + ")."
-	case v.ActiveState == "activating" && (v.SubState == "auto-restart" || v.NRestarts > 0):
+	case v.ActiveState == "activating" && strings.HasPrefix(v.SubState, "auto-restart"):
+		// systemd shows Result=timeout only while it waits to restart after a start timeout
+		// (spike 04b): once the next start begins, Result reads "success" again.
 		if v.Result == "timeout" {
 			v.State = SvcStarting
-			v.Meaning = fmt.Sprintf("The start is timing out and systemd keeps retrying (restart number %d). ServerDock never reports that it is ready, and systemd does not give up on this kind of failure by itself, so it stays in this loop until you stop it.", v.NRestarts)
+			again := ""
+			if v.NRestarts > 0 {
+				again = fmt.Sprintf(" (restart number %d)", v.NRestarts)
+			}
+			v.Meaning = "The start timed out and systemd keeps retrying" + again + ". ServerDock never reports that it is ready, and systemd does not give up on this kind of failure by itself, so it stays in this loop until you stop it."
 			v.Fix = journal + ". To stop the retries: sudo serverdock stop"
 		} else {
 			v.State = SvcRestarting
 			v.Meaning = fmt.Sprintf("ServerDock ended (result: %s) and systemd is starting it again (restart number %d).", orWord(v.Result), v.NRestarts)
 			v.Fix = journal
 		}
+	case v.ActiveState == "activating" && v.NRestarts > 0:
+		// The result of the earlier run is gone by now, so nothing here can say why it ended.
+		v.State = SvcRestarting
+		v.Meaning = fmt.Sprintf("ServerDock is starting again after %d restarts; if this keeps going, the start is hanging or crashing.", v.NRestarts)
+		v.Fix = journal + ". To stop the retries: sudo serverdock stop"
 	case v.ActiveState == "activating":
 		v.State = SvcStarting
 		v.Meaning = "ServerDock is starting and has not said that it is ready yet. Do not treat it as running."
@@ -194,6 +223,11 @@ func interpretService(show map[string]string) ServiceView {
 		v.State = SvcFailed
 		v.Meaning = "ServerDock refused to start (exit status 78) and systemd will not retry, because a retry would refuse again."
 		v.Fix = journal + ". Fix the cause it names, then: sudo serverdock start"
+	case v.ActiveState == "failed" && v.NRestarts > 0:
+		// Five fast failures end as failed with the last result (exit-code), not start-limit-hit (spike 04).
+		v.State = SvcFailed
+		v.Meaning = fmt.Sprintf("systemd gave up restarting it: ServerDock failed again after %d automatic restarts (result: %s, exit status %d), and systemd will not start it again by itself.", v.NRestarts, orWord(v.Result), v.ExecMainStatus)
+		v.Fix = journal + ". When the cause is fixed: sudo systemctl reset-failed serverdock, then sudo serverdock start"
 	case v.ActiveState == "failed":
 		v.State = SvcFailed
 		v.Meaning = fmt.Sprintf("ServerDock failed (result: %s, exit status %d).", orWord(v.Result), v.ExecMainStatus)
@@ -310,6 +344,8 @@ func Status(ctx context.Context, env Env) *StatusReport {
 		var derr error
 		if db, derr = env.Status(data, time.Time{}); derr != nil {
 			rep.DB.Detail = "The database could not be read without writing to it: " + clean(derr.Error(), 160)
+		} else if db.Unclean {
+			rep.DB.Detail = "The database was not read: " + uncleanText
 		} else if db.Refused != "" {
 			rep.DB.State = Refuse
 			rep.DB.Detail = "A start would refuse this database: " + clean(db.Refused, 160)
@@ -322,17 +358,28 @@ func Status(ctx context.Context, env Env) *StatusReport {
 	}
 
 	rep.Jobs = JobsView{List: []JobInfo{}}
-	if dbOK {
+	if db.Unclean {
+		rep.Jobs.Meaning = "Not known: " + uncleanText
+	} else if dbOK {
 		rep.Jobs.Known, rep.Jobs.Running, rep.Jobs.Queued = true, db.Running, db.Queued
 		for _, j := range db.RunningJobs {
 			rep.Jobs.List = append(rep.Jobs.List, JobInfo{ID: j.ID, Kind: clean(j.Kind, 30), StartedAt: clean(j.StartedAt, 40)})
 		}
 		switch {
-		case db.Running > 0 && rep.Service.State != SvcRunning:
+		case db.Running > 0 && jobsAreStale(rep.Service):
 			// ResolveInterrupted settles these at the next start (plan 0004); until then
 			// the database still says "running".
 			rep.Jobs.Stale = true
 			rep.Jobs.Meaning = fmt.Sprintf("%d job(s) are still marked running in the database, but ServerDock is not running. They were cut off by a crash or a stop; the next start marks them as interrupted. Nothing is running them now.", db.Running)
+		case db.Running > 0 && rep.Service.State != SvcRunning:
+			why := "the state of ServerDock is not known"
+			switch rep.Service.State {
+			case SvcStopping:
+				why = "ServerDock is stopping"
+			case SvcStarting, SvcRestarting:
+				why = "ServerDock is starting"
+			}
+			rep.Jobs.Meaning = fmt.Sprintf("%d job(s) are marked running in the database, and %s, so it is not known whether they are still running (%d queued).", db.Running, why, db.Queued)
 		case db.Running > 0 || db.Queued > 0:
 			rep.Jobs.Meaning = fmt.Sprintf("%d running, %d queued.", db.Running, db.Queued)
 		default:
@@ -363,6 +410,24 @@ func Status(ctx context.Context, env Env) *StatusReport {
 	return rep
 }
 
+const uncleanText = "the last run did not close the database (crash or kill); jobs it was running will be marked interrupted at the next start. The database cannot be read without writing to it until then."
+
+// jobsAreStale says whether a job that the database still shows as running cannot be
+// running: no process of the service exists. That holds when the service is stopped,
+// failed or not installed, and while systemd waits to restart it (activating, auto-restart).
+// A normal start (activating, start) is not stale: the new server settles interrupted jobs
+// and then runs the Booter before it says READY, so until then it is not known whether a
+// job is still running. The same goes for stopping and for a state that is not known.
+func jobsAreStale(s ServiceView) bool {
+	switch s.State {
+	case SvcStopped, SvcFailed, SvcNotInstalled:
+		return true
+	case SvcStarting, SvcRestarting:
+		return s.ActiveState == "activating" && strings.HasPrefix(s.SubState, "auto-restart")
+	}
+	return false
+}
+
 // runningProgram says whether the main process runs the installed program: its
 // /proc/<pid>/exe must be DATA/bin/serverdock and not a deleted file. After an upgrade
 // replaced the file, the old process still shows "(deleted)".
@@ -370,7 +435,7 @@ func (r *runner) runningProgram(s ServiceView) (state, detail string) {
 	if s.State == SvcNotInstalled {
 		return "not-running", "ServerDock is not installed as a service here."
 	}
-	if s.ActiveState != "active" || s.MainPID <= 0 {
+	if s.State != SvcRunning || s.MainPID <= 0 {
 		return "not-running", "The service has no running main process to compare."
 	}
 	fsys := r.env.fs()

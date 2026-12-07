@@ -38,14 +38,34 @@ func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 }
 
+// readOnlyOptions are the options for reading DATA's database as this user. As root the
+// database is in a directory the service user writes: its files must be plain files owned
+// by the owner of DATA (a link or a file of another user is refused).
+func readOnlyOptions(dir string) store.ReadOnlyOptions {
+	if os.Geteuid() != 0 {
+		return store.ReadOnlyOptions{}
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return store.ReadOnlyOptions{}
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+		return store.ReadOnlyOptions{RequireOwner: true, OwnerUID: sys.Uid}
+	}
+	return store.ReadOnlyOptions{}
+}
+
 // statusDatabase looks at the database with store.OpenReadOnly: it never writes, takes
 // no lock and creates no file. since (when not zero) asks for the number of jobs queued,
 // started or finished at or after that time.
 func statusDatabase(dir string, since time.Time) (checks.StatusDB, error) {
-	ro, err := store.OpenReadOnly(dir, store.ReadOnlyOptions{})
+	ro, err := store.OpenReadOnly(dir, readOnlyOptions(dir))
 	if err != nil {
 		if store.IsRefusal(err) {
 			return checks.StatusDB{Refused: err.Error()}, nil
+		}
+		if store.IsUnmergedWAL(err) {
+			return checks.StatusDB{Unclean: true}, nil
 		}
 		return checks.StatusDB{}, err
 	}

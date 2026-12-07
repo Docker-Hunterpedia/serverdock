@@ -95,6 +95,7 @@ type Docker interface {
 type DBState struct {
 	Schema  string // "v6"
 	Refused string // why a start would refuse this database ("" when it would not)
+	Unclean bool   // the last run did not close the database (an unmerged -wal and no server): it cannot be read until the next start
 }
 
 // Env is everything a run reads. A zero field means "not available", and the checks

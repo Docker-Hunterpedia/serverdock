@@ -311,7 +311,7 @@ func (b *BenchResult) WriteText(w io.Writer) {
 	}
 	switch b.Idle {
 	case "yes":
-		fmt.Fprintln(w, "Idle:      yes (no job ran during the window)")
+		fmt.Fprintln(w, "Idle:      no job ran during the window; HTTP traffic was not measured")
 	case "no":
 		fmt.Fprintln(w, "Idle:      NOT IDLE: "+b.IdleWhy+". Do not use this as an idle figure.")
 	default:

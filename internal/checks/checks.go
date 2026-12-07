@@ -109,6 +109,7 @@ const (
 	IDService      = "service"
 	IDWrapper      = "wrapper"
 	IDBinaryHash   = "binary-hash"
+	IDRunning      = "running-program"
 	IDDataModes    = "data-modes"
 	IDBindRoot     = "bind-root"
 	IDBindGroup    = "bind-group"
@@ -327,10 +328,20 @@ func Run(ctx context.Context, env Env) *Report {
 	}
 	r := &runner{ctx: ctx, env: env}
 	rep := &Report{Format: ReportFormat, Mode: env.Mode, Skipped: []string{}}
+	// Only the names SkippableNames lists can be skipped, whoever calls: the Docker socket
+	// checks (D1) and the doctor's own checks are never skipped, so a caller that did not
+	// go through ValidateSkip cannot switch them off.
+	canSkip := map[string]bool{}
+	for _, n := range SkippableNames() {
+		canSkip[n] = true
+	}
 	skip := map[string]bool{}
 	for _, n := range env.Skip {
-		skip[n] = true
+		if canSkip[n] {
+			skip[n] = true
+		}
 	}
+	r.skip = skip
 	for n := range skip {
 		rep.Skipped = append(rep.Skipped, n)
 	}
@@ -358,6 +369,7 @@ func Run(ctx context.Context, env Env) *Report {
 			step{[]string{IDUnit}, r.checkUnitOverrides},
 			step{[]string{IDWrapper}, r.checkWrapper},
 			step{[]string{IDBinaryHash}, r.checkBinaryHash},
+			step{[]string{IDRunning}, r.checkRunningProgram},
 			step{[]string{IDDataModes}, r.checkDataModes},
 			step{[]string{IDBindRoot, IDBindGroup}, r.checkBindRoots},
 			step{[]string{IDDatabase}, r.checkDatabase},
@@ -446,6 +458,7 @@ type runner struct {
 	env Env
 
 	dockerGroup string
+	skip        map[string]bool // the names that may be and were skipped
 
 	meminfo    *Meminfo
 	meminfoErr error

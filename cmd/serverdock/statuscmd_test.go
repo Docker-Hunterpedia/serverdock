@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -116,5 +117,63 @@ func TestStatusAndFriendsAreInTheCommandTable(t *testing.T) {
 	errb.Reset()
 	if code := run([]string{"bench", "extra"}, &out, &errb); code != 2 {
 		t.Errorf("bench extra: %d", code)
+	}
+}
+
+func TestStatusAfterACrashSaysTheDatabaseWasNotClosed(t *testing.T) {
+	ctx := context.Background()
+	live := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(live, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.W.Exec(`CREATE TABLE crash_t (a INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	// A crash image: the files copied while the server still has the database open.
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"serverdock.db", "serverdock.db-wal"} {
+		b, err := os.ReadFile(filepath.Join(live, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err := os.Stat(filepath.Join(dir, "serverdock.db-wal")); err != nil || st.Size() == 0 {
+		t.Skip("no unmerged -wal in the copy")
+	}
+	db, err := statusDatabase(dir, time.Time{})
+	if err != nil || !db.Unclean {
+		t.Fatalf("%+v %v", db, err)
+	}
+	env := checks.Env{Mode: checks.ModeDoctor, FS: checks.OSFS{}, Run: fixedShow{out: "LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainStatus=1\n"},
+		Status: statusDatabase, Data: dir, GOOS: "linux", GOARCH: "amd64", Getenv: func(string) string { return "" }}
+	var out bytes.Buffer
+	if code := printStatus(env, false, &out, &out); code != 3 {
+		t.Errorf("exit %d", code)
+	}
+	if !strings.Contains(out.String(), "the last run did not close the database (crash or kill); jobs it was running will be marked interrupted at the next start") || strings.Contains(out.String(), "could not be read") {
+		t.Errorf("%s", out.String())
+	}
+}
+
+func TestReadOnlyOptionsNameTheOwnerOfDataForRoot(t *testing.T) {
+	dir := t.TempDir()
+	o := readOnlyOptions(dir)
+	if os.Geteuid() == 0 {
+		if !o.RequireOwner || o.OwnerUID != 0 {
+			t.Errorf("%+v", o)
+		}
+	} else if o.RequireOwner {
+		t.Errorf("a non-root caller needs no owner rule: %+v", o)
 	}
 }

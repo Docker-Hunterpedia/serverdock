@@ -1,0 +1,55 @@
+# TODO needs-maintainer: UNVERIFIED. This is NOT a dump from a real host.
+# It was written from systemd's documented format of systemctl show, for the properties
+# that internal/checks/unitprops.go and doctor.go (unitWanted) compare. A real dump from
+# the next spike host (systemctl show serverdock, with the unit step 6a installs) must
+# replace this file, and the parsers in unitprops.go must be checked against it.
+# Lines without an equals sign are ignored by ParseShow, as these comment lines are.
+LoadState=loaded
+ActiveState=active
+SubState=running
+Result=success
+MainPID=0
+SupplementaryGroups=docker
+SystemCallFilter= @system-service
+TimeoutStartUSec=2min
+TimeoutStopUSec=1min
+RestartUSec=5s
+StartLimitIntervalUSec=10min
+StartLimitBurst=5
+Type=notify
+NotifyAccess=main
+User=serverdock
+Group=serverdock
+Restart=always
+RestartPreventExitStatus=78
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+RemoveIPC=yes
+ProtectProc=invisible
+NoExecPaths=/
+ExecPaths=/var/lib/serverdock/bin
+ReadWritePaths=/var/lib/serverdock
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=1
+UMask=0077
+MemoryHigh=268435456
+MemoryMax=402653184
+OOMScoreAdjust=-500
+AmbientCapabilities=cap_net_bind_service
+CapabilityBoundingSet=cap_net_bind_service
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
