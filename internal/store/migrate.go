@@ -102,6 +102,9 @@ var transientSQLite = map[int]bool{5: true, 6: true, 7: true, 8: true, 9: true, 
 // deterministic: the same SQL on the same database fails the same way (a
 // constraint, bad SQL), so a restart only repeats it, and each start would take
 // another backup. Cancellation and transient SQLite codes stay ordinary errors.
+// Only the migration's own SQL is classified: a failure in the bookkeeping around
+// it (the schema_migrations insert, the foreign-key check) is taken as transient
+// and exits 1, since those statements do not depend on the data.
 func classifyMigrationErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return err

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -803,9 +804,14 @@ func TestCanceledMigrationSaysWhatIsKept(t *testing.T) {
 	quick := Migration{Version: 3, Name: "0003_quick", SQL: `CREATE TABLE quick_t (a INTEGER) STRICT;`}
 	slow := Migration{Version: 4, Name: "0004_slow", SQL: `CREATE TABLE slow_t (a INTEGER) STRICT;
 WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 4000000000) INSERT INTO slow_t SELECT max(x) FROM c;`}
-	cctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	_, err = openWith(cctx, dir, Options{Migrations: list(mParentChild, quick, slow)})
+	// The deadline fires once the slow migration has started, not by wall-clock time,
+	// so a slow runner cannot cut the quick one short.
+	cctx := newManualDeadline()
+	_, err = openWith(cctx, dir, Options{Migrations: list(mParentChild, quick, slow), Status: func(s string) {
+		if s == "migrating 2 of 2" {
+			time.AfterFunc(200*time.Millisecond, cctx.expire)
+		}
+	}})
 	var mc *MigrationCanceled
 	if !errors.As(err, &mc) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want a MigrationCanceled with the deadline: %v", err)
@@ -821,5 +827,28 @@ WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 4000000
 	}
 	if IsRefusal(err) {
 		t.Fatal("a cancel is not a store refusal; the caller decides")
+	}
+}
+
+// manualDeadline is a context whose deadline the test fires: Err reports
+// context.DeadlineExceeded once expire is called, as a real deadline would.
+type manualDeadline struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newManualDeadline() *manualDeadline {
+	return &manualDeadline{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (m *manualDeadline) expire()               { m.once.Do(func() { close(m.done) }) }
+func (m *manualDeadline) Done() <-chan struct{} { return m.done }
+func (m *manualDeadline) Err() error {
+	select {
+	case <-m.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }
