@@ -1,8 +1,12 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# The stamp has no leading "v" (v0.1.0 -> 0.1.0), as manifests and lifecycle events spell versions (plan 0009 D18).
+# A build that is not SemVer (a commit hash, "dev") is stamped as it is and simply records no lifecycle events;
+# the release build's SemVer check is step 10a.
+VERSION_STAMP := $(patsubst v%,%,$(VERSION))
 # The security floor (plan 0009 D3): one file, read by the build (-X main.floor) and by the
 # manifest generator, so the constant in the binary and the manifest's floor line cannot differ.
 FLOOR := $(shell tr -d ' \t\r\n' < build/FLOOR)
-LDFLAGS := -s -w -X main.version=$(VERSION) -X main.floor=$(FLOOR)
+LDFLAGS := -s -w -X main.version=$(VERSION_STAMP) -X main.floor=$(FLOOR)
 DIST ?= dist
 GOVULNCHECK_VERSION := v1.10.0
 
@@ -64,4 +68,4 @@ screens: web build
 # Sign the result with the hardware key, then check it with `serverdock verify-manifest`
 # (RELEASING.md, step 10b). Stamping install.sh and the wrapper is added with step 7.
 release-manifest:
-	go run ./internal/release/mkmanifest --version "$(VERSION)" --floor "$(FLOOR)" --dir "$(DIST)"
+	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)"

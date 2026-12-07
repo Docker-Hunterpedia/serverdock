@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -770,5 +771,55 @@ func TestV2FixtureReadOnlyReportsItsSchema(t *testing.T) {
 	defer ro.Close()
 	if ro.Schema != "v2" {
 		t.Errorf("schema %q", ro.Schema)
+	}
+}
+
+func TestFailingMigrationSQLIsARefusalButBusyAndFullAreNot(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openWithT(t, dir, Options{Migrations: list(mParentChild)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	bad := Migration{Version: 3, Name: "0003_bad", SQL: `CREATE TABLE bad_t (a INTEGER NOT NULL) STRICT; INSERT INTO bad_t VALUES (NULL);`}
+	_, err = openWith(ctx, dir, Options{Migrations: list(mParentChild, bad)})
+	if err == nil || !IsRefusal(err) {
+		t.Fatalf("a constraint failure should be a refusal: %v", err)
+	}
+	full := Migration{Version: 3, Name: "0003_full", SQL: `PRAGMA max_page_count = 1; CREATE TABLE full_t (a INTEGER) STRICT;`}
+	_, err = openWith(ctx, dir, Options{Migrations: list(mParentChild, full)})
+	if err == nil || IsRefusal(err) {
+		t.Fatalf("SQLITE_FULL is transient, not a refusal: %v", err)
+	}
+}
+
+func TestCanceledMigrationSaysWhatIsKept(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openWithT(t, dir, Options{Migrations: list(mParentChild)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	quick := Migration{Version: 3, Name: "0003_quick", SQL: `CREATE TABLE quick_t (a INTEGER) STRICT;`}
+	slow := Migration{Version: 4, Name: "0004_slow", SQL: `CREATE TABLE slow_t (a INTEGER) STRICT;
+WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 4000000000) INSERT INTO slow_t SELECT max(x) FROM c;`}
+	cctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	_, err = openWith(cctx, dir, Options{Migrations: list(mParentChild, quick, slow)})
+	var mc *MigrationCanceled
+	if !errors.As(err, &mc) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want a MigrationCanceled with the deadline: %v", err)
+	}
+	if mc.Version != 4 || mc.Name != "0004_slow" || mc.Applied != 1 || mc.Total != 2 || mc.Schema != 3 {
+		t.Fatalf("wrong report: %+v", mc)
+	}
+	if mc.Backup == "" {
+		t.Fatalf("a backup was made and should be named: %+v", mc)
+	}
+	if _, err := os.Stat(mc.Backup); err != nil {
+		t.Fatalf("the named backup does not exist: %v", err)
+	}
+	if IsRefusal(err) {
+		t.Fatal("a cancel is not a store refusal; the caller decides")
 	}
 }

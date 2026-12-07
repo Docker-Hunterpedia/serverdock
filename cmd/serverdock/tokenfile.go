@@ -16,8 +16,9 @@ const maxTokenFile = 1024
 
 // readAgentTokenFile reads the agent token from path (plan 0009 D20, gap G11): the
 // file must be a regular file (a symlink is not followed), owned by the user the
-// process runs as, with no group or other permission. The token and its length
-// are never put in an error. The caller exits 78 on any error.
+// process runs as, with no group or other permission. The token's text is never put in
+// an error. Its length is: hub.ValidateToken says how many characters a too-short
+// token has. The caller exits 78 on any error.
 func readAgentTokenFile(path string, euid int) (string, error) {
 	if path == "" {
 		return "", errors.New("--agent-token-file is empty")

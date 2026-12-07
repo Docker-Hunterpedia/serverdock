@@ -342,3 +342,21 @@ func TestOpenSSLSignatureVerifiesInGoAndBack(t *testing.T) {
 		}
 	})
 }
+
+// A key file is one PEM block: text before it is refused as well as text after it
+// (pem.Decode would skip the former).
+func TestParsePublicKeyRefusesDataAroundTheBlock(t *testing.T) {
+	good := releasetest.NewKey(t).PublicPEM
+	if _, err := ParsePublicKey(good); err != nil {
+		t.Fatalf("the plain block: %v", err)
+	}
+	if _, err := ParsePublicKey(append([]byte("\n  \n"), good...)); err != nil {
+		t.Fatalf("white space before the block is fine: %v", err)
+	}
+	if _, err := ParsePublicKey(append([]byte("note: swapped by hand\n"), good...)); err == nil || !strings.Contains(err.Error(), "before") {
+		t.Fatalf("text before the block: %v", err)
+	}
+	if _, err := ParsePublicKey(append(append([]byte{}, good...), []byte("trailing\n")...)); err == nil {
+		t.Fatal("text after the block was accepted")
+	}
+}

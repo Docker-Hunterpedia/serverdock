@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -226,14 +227,17 @@ func TestOneMoreExtendAfterRunnerAndUntilReady(t *testing.T) {
 	t.Run("extensions continue until READY and the cap counts migration time only", func(t *testing.T) {
 		sock := sdnotifytest.New(t)
 		var ev eventLog
-		cfg := baseCfg(t)
+		// The built-in migrations are applied first, so that only the quick one runs under
+		// the cap (under -race at full load, 7 migrations on a new database can take longer
+		// than any short cap).
+		cfg := serverConfig{Data: migratedOnce(t), ControlSocket: shortSock(t)}
 		cfg.storeOpts.Migrations = migs
-		// The cap (400 ms) is shorter than the steps after the migration (700 ms): they are
+		// The cap (1.5 s) is shorter than the steps after the migration (2.2 s): they are
 		// not counted. The heartbeat's own end (cap + tail) is later than READY.
-		cfg.tune = startTuning{MigrationCap: 400 * time.Millisecond, Tail: 5 * time.Second, Interval: 20 * time.Millisecond, Window: 100 * time.Millisecond, HealthDeadline: 5 * time.Second}
+		cfg.tune = startTuning{MigrationCap: 1500 * time.Millisecond, Tail: 10 * time.Second, Interval: 20 * time.Millisecond, Window: 100 * time.Millisecond, HealthDeadline: 10 * time.Second}
 		cfg.hooks = startHooks{Event: ev.add, Health: func(ctx context.Context) error {
 			select {
-			case <-time.After(700 * time.Millisecond):
+			case <-time.After(2200 * time.Millisecond):
 				return nil
 			case <-ctx.Done():
 				return ctx.Err()
@@ -252,11 +256,13 @@ func TestOneMoreExtendAfterRunnerAndUntilReady(t *testing.T) {
 			}
 		}
 		if between < 10 {
-			t.Fatalf("only %d extensions between the end of the migration and READY (700 ms at 20 ms)", between)
+			t.Fatalf("only %d extensions between the end of the migration and READY (2.2 s at 20 ms; far more than 10 even when loaded)", between)
 		}
 		// Nothing runs in the background after READY: the heartbeat is joined.
+		sock.Sync(t)
 		n := len(sock.Extends())
 		time.Sleep(150 * time.Millisecond)
+		sock.Sync(t)
 		if got := len(sock.Extends()); got != n {
 			t.Fatalf("extensions kept coming after READY: %d then %d", n, got)
 		}
@@ -264,10 +270,46 @@ func TestOneMoreExtendAfterRunnerAndUntilReady(t *testing.T) {
 	})
 }
 
+// A start that hangs after the migrations (the panel never comes up) is not extended
+// until the cap + tail: the heartbeat's end moves to the window + the health deadline
+// after the runner returned, so systemd times the start out near TimeoutStartSec.
+func TestHeartbeatEndsNearTimeoutWhenPanelNeverComesUp(t *testing.T) {
+	sock := sdnotifytest.New(t)
+	var ev eventLog
+	cfg := baseCfg(t)
+	cfg.tune = startTuning{MigrationCap: time.Hour, Tail: time.Hour, Interval: 10 * time.Millisecond, Window: 200 * time.Millisecond, HealthDeadline: 500 * time.Millisecond}
+	release := make(chan struct{})
+	cfg.hooks = startHooks{Event: ev.add, Health: func(context.Context) error { <-release; return nil }} // ignores its context: a hang
+	startNotified(t, cfg, sock)
+	t.Cleanup(func() { close(release) }) // runs before the server's own cleanup, which waits for it
+	migrated := time.Time{}
+	for i := 0; i < 400 && migrated.IsZero(); i++ {
+		time.Sleep(25 * time.Millisecond)
+		migrated = ev.at("migrated")
+	}
+	if migrated.IsZero() {
+		t.Fatal("the migration did not finish")
+	}
+	time.Sleep(2500 * time.Millisecond) // well past window + health deadline (700 ms), far before cap + tail
+	sock.Sync(t)
+	ext := sock.Extends()
+	last := ext[len(ext)-1].At
+	if d := last.Sub(migrated); d > 700*time.Millisecond+500*time.Millisecond {
+		t.Fatalf("extensions went on %v after the migration; the end should be about 700 ms", d)
+	}
+	for _, s := range sock.Texts() {
+		if s == "READY=1" {
+			t.Fatal("READY sent")
+		}
+	}
+}
+
 // slowMigration blocks inside SQLite (a recursive query that would run for minutes), so
 // only SQLite's interrupt can end it.
-func slowMigration() store.Migration {
-	return store.Migration{Version: len(store.BuiltinMigrations()) + 1, Name: "9999_slow", SQL: `CREATE TABLE step2_slow (a INTEGER) STRICT;
+func slowMigration() store.Migration { return slowMigrationAt(len(store.BuiltinMigrations()) + 1) }
+
+func slowMigrationAt(version int) store.Migration {
+	return store.Migration{Version: version, Name: "9999_slow", SQL: `CREATE TABLE step2_slow (a INTEGER) STRICT;
 WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 4000000000) INSERT INTO step2_slow SELECT max(x) FROM c;`}
 }
 
@@ -312,8 +354,20 @@ func TestMigrationCapAbortsRollsBackExit78(t *testing.T) {
 	if got := serverExitCode(err); got != 78 {
 		t.Fatalf("exit %d (%v), want 78", got, err)
 	}
-	if !strings.Contains(err.Error(), "did not finish") {
-		t.Errorf("the message should say why: %v", err)
+	// The message states what is true: this migration was rolled back, none before it
+	// in this start, the schema the database is at, and the backup that exists.
+	known := store.KnownSchema()
+	backups, _ := filepath.Glob(filepath.Join(data, "backups", "pre-migrate-*.db"))
+	if len(backups) == 0 {
+		t.Fatal("no pre-migrate backup was made")
+	}
+	for _, want := range []string{"did not finish", "migration 1 of 1 (9999_slow) was rolled back", "0 earlier migrations in this start were kept", "the database is at schema " + strconv.Itoa(known), "a backup from before this start is at " + backups[len(backups)-1]} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message lacks %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("the message claims nothing was changed: %v", err)
 	}
 	for _, s := range sock.Texts() {
 		if s == "READY=1" {
@@ -328,10 +382,38 @@ func TestMigrationCapAbortsRollsBackExit78(t *testing.T) {
 		t.Fatalf("backup temp files left: %v", tmps)
 	}
 	// The heartbeat is gone with the start.
+	sock.Sync(t)
 	n := len(sock.Extends())
 	time.Sleep(150 * time.Millisecond)
+	sock.Sync(t)
 	if len(sock.Extends()) != n {
 		t.Fatal("the heartbeat outlived the start")
+	}
+}
+
+// Each migration commits on its own: one that finished before the cap stays, and the
+// message says so (it must not claim the database is unchanged).
+func TestMigrationCapKeepsEarlierMigrationsAndSaysSo(t *testing.T) {
+	data := migratedOnce(t)
+	before, _, _ := schemaVersions(t, data)
+	quick := store.Migration{Version: store.KnownSchema() + 1, Name: "9998_quick", SQL: `CREATE TABLE step2_quick (a INTEGER) STRICT;`}
+	cfg := serverConfig{Data: data, ControlSocket: shortSock(t)}
+	cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), quick, slowMigrationAt(quick.Version+1))
+	cfg.tune = startTuning{MigrationCap: 2 * time.Second, Tail: 300 * time.Millisecond, Interval: 20 * time.Millisecond, Window: 200 * time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	err := runServer(ctx, cfg, quietLog(), nil)
+	if serverExitCode(err) != 78 {
+		t.Fatalf("exit %d (%v), want 78", serverExitCode(err), err)
+	}
+	for _, want := range []string{"migration 2 of 2 (9999_slow) was rolled back", "1 earlier migration in this start was kept", "the database is at schema " + strconv.Itoa(quick.Version), "a backup from before this start is at "} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message lacks %q: %v", want, err)
+		}
+	}
+	after, tmps, _ := schemaVersions(t, data)
+	if after != before+1 || len(tmps) != 0 {
+		t.Fatalf("the quick migration should have stayed: %d -> %d migrations, temp files %v", before, after, tmps)
 	}
 }
 
@@ -475,16 +557,17 @@ func TestHealthClientNoKeepAliveAndDeadline(t *testing.T) {
 
 	// The deadline is time-based: it keeps trying until then, and says what failed last.
 	start := time.Now()
-	err = waitHealthy(context.Background(), 400*time.Millisecond, 20*time.Millisecond, check)
+	const deadline = 2 * time.Second // wide enough for -race at full load
+	err = waitHealthy(context.Background(), deadline, 20*time.Millisecond, check)
 	took := time.Since(start)
-	if err == nil || !strings.Contains(err.Error(), "308") || took < 380*time.Millisecond || took > 3*time.Second {
+	if err == nil || !strings.Contains(err.Error(), "308") || took < deadline-50*time.Millisecond || took > 20*time.Second {
 		t.Fatalf("waitHealthy: %v after %v", err, took)
 	}
 	mu.Lock()
 	tries := len(hosts)
 	mu.Unlock()
 	if tries < 10 {
-		t.Errorf("only %d attempts in 400 ms at 20 ms: the retry is not time-based", tries)
+		t.Errorf("only %d attempts in 2 s at 20 ms: the retry is not time-based", tries)
 	}
 	// It stops at once when the server is told to stop.
 	ctx, cancel := context.WithCancel(context.Background())

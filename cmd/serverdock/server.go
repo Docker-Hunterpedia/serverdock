@@ -353,6 +353,34 @@ func (c serverConfig) validate() error {
 	return nil
 }
 
+// capMessage says exactly what the migration cap left behind. Each migration
+// commits on its own, so the ones before the interrupted one stay; it names a
+// backup only when the file exists.
+func capMessage(limit time.Duration, mc *store.MigrationCanceled) string {
+	var b strings.Builder
+	if mc.Version == 0 {
+		fmt.Fprintf(&b, "the migration did not finish within %s: it was still preparing (reading or backing up) and nothing was changed", limit)
+	} else {
+		kept := mc.Applied
+		fmt.Fprintf(&b, "the migration did not finish within %s: migration %d of %d (%s) was rolled back; %d earlier %s in this start %s kept", limit, mc.Applied+1, mc.Total, mc.Name, kept, plural(kept, "migration", "migrations"), plural(kept, "was", "were"))
+	}
+	fmt.Fprintf(&b, "; the database is at schema %d", mc.Schema)
+	if mc.Backup != "" {
+		if _, err := os.Stat(mc.Backup); err == nil {
+			fmt.Fprintf(&b, "; a backup from before this start is at %s", mc.Backup)
+		}
+	}
+	b.WriteString("; see docs/install.md")
+	return b.String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
 // runServer runs the control plane until ctx is cancelled. Shutdown order:
 // the local agent (and with it Caddy) stops first, then the control plane.
 func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready func(serverAddrs)) (retErr error) {
@@ -368,14 +396,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// the server answers a health request. Without NOTIFY_SOCKET none of it sends.
 	notify := cfg.notify
 	_ = notify.Status("starting")
-	hb := sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: notify, Interval: tune.Interval, Window: tune.Window, Cap: tune.MigrationCap, Tail: tune.Tail})
+	hb := sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: notify, Interval: tune.Interval, Window: tune.Window, Cap: tune.MigrationCap, Tail: tune.Tail, AfterRunner: tune.Window + tune.HealthDeadline})
 	defer hb.Stop()
 	// Startup order (plan 0003): Prepare, then the data-directory lock inside
 	// store.Open, then keys, certificates and the agent token, then every
 	// listener. Nothing writes under DATA before the lock, so a second server on
 	// the same DATA fails here without touching the first one's files.
 	if err := datadir.Prepare(cfg.Data); err != nil {
-		return refuse(err)
+		return refuseUnlessIO(err)
 	}
 	// The migration runs under its own deadline, the cap: at the cap SQLite is
 	// interrupted, the transaction rolls back, the backup's temporary file goes, and
@@ -385,17 +413,18 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	storeOpts.Status = func(s string) { _ = notify.Status(s) }
 	migCtx, migCancel := context.WithTimeout(ctx, tune.MigrationCap)
 	st, err := store.OpenWith(migCtx, cfg.Data, storeOpts)
-	capHit := migCtx.Err() != nil && ctx.Err() == nil
 	migCancel()
 	hb.RunnerReturned()
 	if err != nil {
+		var mc *store.MigrationCanceled
 		switch {
 		case ctx.Err() != nil:
 			log.Info("stopped while the database was starting; a migration in progress was rolled back", "err", err.Error())
 			return nil
-		case capHit:
-			log.Error("the migration did not finish within the cap; nothing was changed; see docs/install.md", "cap", tune.MigrationCap.String())
-			return refuse(fmt.Errorf("the migration did not finish within %s; it was rolled back and nothing was changed; see docs/install.md", tune.MigrationCap))
+		case errors.As(err, &mc) && errors.Is(err, context.DeadlineExceeded):
+			msg := capMessage(tune.MigrationCap, mc)
+			log.Error(msg)
+			return refuse(errors.New(msg))
 		}
 		return err
 	}
@@ -437,7 +466,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			var path string
 			var err error
 			if token, path, err = hub.LoadOrCreateToken(cfg.Data); err != nil {
-				return refuse(err)
+				return refuseUnlessIO(err)
 			}
 			log.Info("agent token is in a file (the token is not logged)", "path", path)
 		}

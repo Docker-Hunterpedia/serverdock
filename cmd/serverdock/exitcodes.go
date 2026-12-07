@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"io/fs"
+	"syscall"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -25,6 +27,26 @@ func refuse(err error) error {
 		return nil
 	}
 	return &startRefusal{err: err}
+}
+
+// refuseUnlessIO is refuse for a check that reads or writes files: an answer about
+// the content (wrong owner or mode, not a directory, a bad token) is a refusal,
+// but an I/O error (EIO, ENOSPC, a missing DATA at boot because its mount is not up
+// yet) may pass on its own, so it stays an ordinary failure (exit 1, systemd may
+// retry). Permission and type errors do not pass by themselves and stay refusals.
+func refuseUnlessIO(err error) error {
+	var errno syscall.Errno
+	var pe *fs.PathError
+	if err == nil || !(errors.As(err, &pe) || errors.As(err, &errno)) {
+		return refuse(err)
+	}
+	if errors.As(err, &errno) {
+		switch errno {
+		case syscall.EACCES, syscall.EPERM, syscall.ENOTDIR, syscall.EISDIR, syscall.ELOOP, syscall.ENAMETOOLONG:
+			return refuse(err)
+		}
+	}
+	return err
 }
 
 // serverExitCode is the exit status for an error returned by runServer: 78 for a

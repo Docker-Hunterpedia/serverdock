@@ -159,8 +159,13 @@ func waitHealthy(ctx context.Context, deadline time.Duration, pause time.Duratio
 	defer cancel()
 	var last error
 	for {
-		if last = check(ctx); last == nil {
+		err := check(ctx)
+		if err == nil {
 			return nil
+		}
+		// An attempt cut off by our own deadline says nothing new: keep what failed before.
+		if last == nil || ctx.Err() == nil {
+			last = err
 		}
 		t := time.NewTimer(pause)
 		select {

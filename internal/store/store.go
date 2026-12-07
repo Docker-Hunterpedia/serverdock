@@ -117,7 +117,12 @@ func openWith(ctx context.Context, dir string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("store: open reader: %w", err)
 	}
 	r.SetMaxOpenConns(readerConns)
-	if err := r.PingContext(ctx); err != nil {
+	// The ping is not part of the migration: if ctx (the cap) ended just as the last
+	// migration committed, the database is migrated and must not be reported as cut
+	// short. It keeps the caller's stop request but not its deadline.
+	pingCtx, cancelPing := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelPing()
+	if err := r.PingContext(pingCtx); err != nil {
 		w.Close()
 		r.Close()
 		return nil, fmt.Errorf("store: ping reader: %w", err)

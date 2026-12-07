@@ -142,10 +142,19 @@ var errEmptySchema = errors.New("store: the database is empty (no schema)")
 // read-only, with no migration, no lock and no file created. No database, or an
 // empty one, is compatible. A newer schema, an edited migration or a gap is a
 // RefusalError. It cannot read a database with an unmerged write-ahead log while
-// no server runs; that error is returned as it is (not a verdict).
+// no server runs (after a crash): that, and any other failure to read it, is
+// returned wrapping ErrCompatibilityUnknown. It is not a verdict: callers say
+// "unknown: start the server once to recover" and never treat it as a refusal or
+// as compatible.
 func CheckCompatible(dir string) error {
 	return checkCompatible(dir, builtin)
 }
+
+// ErrCompatibilityUnknown wraps a CheckCompatible failure that is not a verdict.
+var ErrCompatibilityUnknown = errors.New("store: cannot tell whether the database is compatible")
+
+// IsUnknown reports whether err says the compatibility could not be determined.
+func IsUnknown(err error) bool { return errors.Is(err, ErrCompatibilityUnknown) }
 
 func checkCompatible(dir string, ms []Migration) error {
 	if _, err := os.Stat(filepath.Join(dir, fileName)); errors.Is(err, os.ErrNotExist) {
@@ -155,8 +164,11 @@ func checkCompatible(dir string, ms []Migration) error {
 	if errors.Is(err, errEmptySchema) {
 		return nil
 	}
-	if err != nil {
+	if IsRefusal(err) {
 		return err
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrCompatibilityUnknown, err)
 	}
 	return ro.Close()
 }
