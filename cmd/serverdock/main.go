@@ -1,4 +1,4 @@
-// Command serverdock is the single ServerDock binary: server | agent | audit | admin | verify-manifest | version.
+// Command serverdock is the single ServerDock binary: server | agent | audit | admin | install | doctor | verify-manifest | version.
 package main
 
 import (
@@ -32,6 +32,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return auditMain(args[1:], stdout, stderr)
 	case "admin":
 		return adminResetMain(args[1:], os.Stdin, stdout, stderr)
+	case "install":
+		return installMain(args[1:], stdout, stderr)
+	case "doctor":
+		return doctorMain(args[1:], stdout, stderr)
 	case "verify-manifest":
 		return verifyManifestMain(args[1:], stdout, stderr, release.ProductionKeys)
 	case "-h", "--help", "help":
@@ -45,5 +49,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|install|doctor|verify-manifest|version> [flags]")
 }

@@ -159,8 +159,14 @@ func waitHealthy(ctx context.Context, deadline time.Duration, pause time.Duratio
 	defer cancel()
 	var last error
 	for {
-		if last = check(ctx); last == nil {
+		err := check(ctx)
+		if err == nil {
 			return nil
+		}
+		// An attempt cut short by our own deadline says nothing about the panel: keep
+		// the reason the previous attempt failed for, when there was one.
+		if last == nil || ctx.Err() == nil {
+			last = err
 		}
 		t := time.NewTimer(pause)
 		select {

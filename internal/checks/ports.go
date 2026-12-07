@@ -1,0 +1,197 @@
+package checks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+const modeSocket = fs.ModeSocket
+
+func isNotExist(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOENT)
+}
+
+// holder is the process that owns a listening socket.
+type holder struct {
+	pid  int
+	comm string
+	exe  string
+}
+
+// isServerDock says whether a process is ServerDock: its command name is serverdock and,
+// when its executable can be read, that is called serverdock too.
+func (h holder) isServerDock() bool {
+	if h.comm != "serverdock" {
+		return false
+	}
+	if h.exe == "" {
+		return true
+	}
+	return path.Base(strings.TrimSuffix(h.exe, " (deleted)")) == "serverdock"
+}
+
+// portOwners finds who listens on the given ports: the listening sockets come from
+// /proc/net/tcp and tcp6, their owners from the sockets in /proc/<pid>/fd. A port whose
+// owner could not be found is in unseen.
+func (r *runner) portOwners(ports ...int) (owners map[int][]holder, unseen map[int]bool, err error) {
+	fsys := r.env.fs()
+	want := map[int]bool{}
+	for _, p := range ports {
+		want[p] = true
+	}
+	inodePort := map[uint64]int{}
+	read := 0
+	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		b, rerr := fsys.ReadFile(f, maxProcNet)
+		if rerr != nil {
+			continue
+		}
+		read++
+		for _, l := range ParseProcNetTCP(b) {
+			if want[l.Port] {
+				inodePort[l.Inode] = l.Port
+			}
+		}
+	}
+	if read == 0 {
+		return nil, nil, errors.New("could not read /proc/net/tcp")
+	}
+	owners = map[int][]holder{}
+	unseen = map[int]bool{}
+	found := map[uint64]bool{}
+	if len(inodePort) > 0 {
+		pids, _ := fsys.ReadDir("/proc")
+		fds := 0
+	scan:
+		for _, p := range pids {
+			pid, perr := strconv.Atoi(p)
+			if perr != nil || pid <= 0 || strconv.Itoa(pid) != p {
+				continue
+			}
+			names, derr := fsys.ReadDir("/proc/" + p + "/fd")
+			if derr != nil {
+				continue
+			}
+			for _, n := range names {
+				if fds++; fds > maxFD {
+					break scan
+				}
+				target, lerr := fsys.Readlink("/proc/" + p + "/fd/" + n)
+				if lerr != nil || !strings.HasPrefix(target, "socket:[") || !strings.HasSuffix(target, "]") {
+					continue
+				}
+				ino, perr := strconv.ParseUint(target[len("socket:["):len(target)-1], 10, 64)
+				if perr != nil {
+					continue
+				}
+				port, ok := inodePort[ino]
+				if !ok || found[ino] {
+					continue
+				}
+				found[ino] = true
+				h := holder{pid: pid}
+				if b, cerr := fsys.ReadFile("/proc/"+p+"/comm", 256); cerr == nil {
+					h.comm = strings.TrimSpace(string(b))
+				}
+				if e, eerr := fsys.Readlink("/proc/" + p + "/exe"); eerr == nil {
+					h.exe = e
+				}
+				owners[port] = append(owners[port], h)
+			}
+		}
+	}
+	for ino, port := range inodePort {
+		if !found[ino] {
+			unseen[port] = true
+		}
+	}
+	return owners, unseen, nil
+}
+
+// checkPorts is D11's "Ports 80, 443" row: a listener that is not ServerDock, or a
+// container that publishes either port, is refused. In `doctor` it also says when
+// nothing listens.
+func (r *runner) checkPorts() []Result {
+	res := Result{ID: IDPorts, Title: titleOf(IDPorts)}
+	owners, unseen, err := r.portOwners(80, 443)
+	if err != nil {
+		res.State, res.Detail = Unknown, "Could not read which programs listen on ports 80 and 443 (/proc/net/tcp)."
+		return []Result{res}
+	}
+	var bad, own, nothing []string
+	for _, port := range []int{80, 443} {
+		hs := owners[port]
+		sort.Slice(hs, func(i, j int) bool { return hs[i].pid < hs[j].pid })
+		listening := len(hs) > 0 || unseen[port]
+		if !listening {
+			nothing = append(nothing, strconv.Itoa(port))
+		}
+		for _, h := range hs {
+			if h.isServerDock() {
+				own = append(own, fmt.Sprintf("port %d is held by ServerDock (process %d)", port, h.pid))
+			} else {
+				name := clean(h.comm, 40)
+				if name == "" {
+					name = "a program"
+				}
+				bad = append(bad, fmt.Sprintf("port %d is held by %s (process %d)", port, name, h.pid))
+			}
+		}
+	}
+	var hidden []string
+	for _, port := range []int{80, 443} {
+		if unseen[port] {
+			hidden = append(hidden, strconv.Itoa(port))
+		}
+	}
+
+	// Containers that publish either port. A failed look is "unknown", not "none".
+	published := ""
+	if r.env.Docker != nil && !r.dockerNonDefault() {
+		ctx, cancel := context.WithTimeout(r.ctx, dockerCallTimeout)
+		ps, perr := r.env.Docker.PublishedPorts(ctx)
+		cancel()
+		switch {
+		case perr != nil:
+			published = "unknown"
+		default:
+			for _, p := range ps {
+				if (p.HostPort == 80 || p.HostPort == 443) && (p.Proto == "" || p.Proto == "tcp") {
+					bad = append(bad, fmt.Sprintf("the container %s publishes port %d", clean(p.Container, 60), p.HostPort))
+				}
+			}
+		}
+	} else {
+		published = "unknown"
+	}
+
+	switch {
+	case len(bad) > 0:
+		res.State = Refuse
+		res.Detail = strings.Join(bad, "; ") + "."
+		res.Fix = "Stop that program or container, or move it to other ports. ServerDock needs ports 80 and 443 for its panel and for HTTPS certificates."
+	case len(hidden) > 0:
+		res.State = Unknown
+		res.Detail = "Something listens on port " + strings.Join(hidden, " and ") + ", but this user cannot see which program. Run as root."
+	case published == "unknown":
+		res.State = Unknown
+		res.Detail = "No program was found on ports 80 and 443, but Docker could not be asked whether a container publishes them."
+	case r.env.Mode == ModeDoctor && len(nothing) > 0:
+		res.State = Warn
+		res.Detail = "Nothing listens on port " + strings.Join(nothing, " or ") + ". If the service is running, ServerDock's proxy is not serving."
+		res.Fix = "Check: sudo serverdock status"
+	case len(own) > 0:
+		res.State = Ok
+		res.Detail = strings.Join(own, "; ") + "."
+	default:
+		res.State, res.Detail = Ok, "Ports 80 and 443 are free."
+	}
+	return []Result{res}
+}
