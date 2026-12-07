@@ -366,7 +366,7 @@ func Status(ctx context.Context, env Env) *StatusReport {
 			rep.Jobs.List = append(rep.Jobs.List, JobInfo{ID: j.ID, Kind: clean(j.Kind, 30), StartedAt: clean(j.StartedAt, 40)})
 		}
 		switch {
-		case db.Running > 0 && jobsAreStale(rep.Service.State):
+		case db.Running > 0 && jobsAreStale(rep.Service):
 			// ResolveInterrupted settles these at the next start (plan 0004); until then
 			// the database still says "running".
 			rep.Jobs.Stale = true
@@ -410,12 +410,17 @@ func Status(ctx context.Context, env Env) *StatusReport {
 const uncleanText = "the last run did not close the database (crash or kill); jobs it was running will be marked interrupted at the next start. The database cannot be read without writing to it until then."
 
 // jobsAreStale says whether a job that the database still shows as running cannot be
-// running: no process of the service exists (or a new one is starting and will settle
-// them). While the service stops, or its state is not known, it may still be running them.
-func jobsAreStale(state string) bool {
-	switch state {
-	case SvcStopped, SvcFailed, SvcNotInstalled, SvcStarting, SvcRestarting:
+// running: no process of the service exists. That holds when the service is stopped,
+// failed or not installed, and while systemd waits to restart it (activating, auto-restart).
+// A normal start (activating, start) is not stale: the new server settles interrupted jobs
+// and then runs the Booter before it says READY, so until then it is not known whether a
+// job is still running. The same goes for stopping and for a state that is not known.
+func jobsAreStale(s ServiceView) bool {
+	switch s.State {
+	case SvcStopped, SvcFailed, SvcNotInstalled:
 		return true
+	case SvcStarting, SvcRestarting:
+		return s.ActiveState == "activating" && strings.HasPrefix(s.SubState, "auto-restart")
 	}
 	return false
 }

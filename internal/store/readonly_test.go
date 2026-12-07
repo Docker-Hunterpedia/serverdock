@@ -383,6 +383,30 @@ func TestReadOnlyRefusesLinksAndSpecialFilesWithoutHanging(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a FIFO or a symlink at -shm is refused without hanging", func(t *testing.T) {
+		for _, kind := range []string{"fifo", "symlink"} {
+			dir := build(t)
+			shm := filepath.Join(dir, fileName+"-shm")
+			os.Remove(shm)
+			if kind == "fifo" {
+				if err := syscall.Mkfifo(shm, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink("/etc/hostname", shm); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- open(dir) }()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "not a plain file") {
+					t.Fatalf("%s: %v", kind, err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: OpenReadOnly hung", kind)
+			}
+		}
+	})
 	t.Run("a symlinked lock", func(t *testing.T) {
 		dir := build(t)
 		os.Remove(filepath.Join(dir, lockName))

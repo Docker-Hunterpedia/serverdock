@@ -315,7 +315,10 @@ func TestStatusStaleRunningJobsAfterACrash(t *testing.T) {
 	}{
 		{"failed", svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1"), true, ""},
 		{"stopped", svcShow("inactive", "dead", "success"), true, ""},
-		{"starting", svcShow("activating", "start", "success"), true, ""},
+		{"starting: a normal start has not settled them yet", svcShow("activating", "start", "success"), false, "not known whether they are still running"},
+		{"starting again after restarts (sub-state start)", svcShow("activating", "start", "success", "NRestarts", "2"), false, "not known whether they are still running"},
+		{"waiting to restart (auto-restart)", svcShow("activating", "auto-restart", "exit-code", "NRestarts", "1"), true, ""},
+		{"waiting to restart after a start timeout", svcShow("activating", "auto-restart", "timeout", "NRestarts", "4"), true, ""},
 		{"not installed", svcShow("inactive", "dead", "success", "LoadState", "not-found"), true, ""},
 		{"running: they are live", svcShow("active", "running", "success", "MainPID", "7"), false, ""},
 		{"stopping: they may still run", svcShow("deactivating", "stop-sigterm", "success"), false, "not known whether they are still running"},

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // ReadOnlyOptions tunes OpenReadOnly.
@@ -152,6 +153,11 @@ func openReadOnly(dir string, opts ReadOnlyOptions, ms []Migration) (*ReadOnly, 
 		if _, lerr := plainFile(filepath.Join(dir, lockName), opts); lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
 			return nil, lerr
 		}
+		// The -shm is looked at the same way (missing is fine): SQLite would open it, and a
+		// FIFO or a link there must not be followed by root.
+		if _, serr := plainFile(path+"-shm", opts); serr != nil && !errors.Is(serr, os.ErrNotExist) {
+			return nil, serr
+		}
 		wal, werr := plainFile(path+"-wal", opts)
 		switch {
 		case errors.Is(werr, os.ErrNotExist):
@@ -184,13 +190,19 @@ func openReadOnly(dir string, opts ReadOnlyOptions, ms []Migration) (*ReadOnly, 
 		return nil, fmt.Errorf("store: open read-only: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	schema, err := roSchema(context.Background(), db, ms)
+	// Bounded: a hostile or damaged file must not hang a root command for ever.
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	schema, err := roSchema(ctx, db, ms)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &ReadOnly{DB: db, Schema: schema, AutoImmutable: auto}, nil
 }
+
+// readTimeout bounds the schema read of OpenReadOnly.
+const readTimeout = 10 * time.Second
 
 var errEmptySchema = errors.New("store: the database is empty (no schema)")
 
