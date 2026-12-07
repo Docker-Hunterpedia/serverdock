@@ -1,0 +1,749 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+)
+
+// The write order (plan 0009 D5a, steps 2 to 6) and the files it writes.
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic("serverdock: no randomness: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
+
+// dataRoot opens DATA as an os.Root: every path below it is resolved without leaving it.
+func (e *installEnv) dataRoot() (*os.Root, error) {
+	return os.OpenRoot(e.p(instData))
+}
+
+// writeInData writes DATA/rel atomically (a temp file in the same directory, fsync,
+// rename, directory fsync), mode and owner set on the open descriptor. Nothing is
+// followed out of DATA.
+func (e *installEnv) writeInData(r *os.Root, rel string, data []byte, mode fs.FileMode) error {
+	u, _, err := e.LookupUser(serviceUser)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(rel)
+	tmp := filepath.Join(dir, instTempPrefix+randHex(6))
+	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			r.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(mode); err != nil {
+		return err
+	}
+	if err := f.Chown(u.UID, u.GID); err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := r.Rename(tmp, rel); err != nil {
+		return err
+	}
+	ok = true
+	return syncDir(r, dir)
+}
+
+func syncDir(r *os.Root, dir string) error {
+	d, err := r.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// writeSystemFile writes a file outside DATA (the unit, the wrapper, keys, floor): the
+// directories are root's, so a temp file, rename and directory fsync are enough.
+func (e *installEnv) writeSystemFile(abs string, data []byte, mode fs.FileMode) error {
+	path := e.p(abs)
+	dir := filepath.Dir(path)
+	tmp := filepath.Join(dir, instTempPrefix+randHex(6))
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(mode); err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	ok = true
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// ---- the lock ----
+
+// acquireLock takes /run/serverdock-install.lock (flock). Another installer holding it is refused.
+func (e *installEnv) acquireLock() (release func(), r *refusal) {
+	path := e.p(instLock)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, refuseWith(guardConcurrency, "Could not prepare the install lock: %v", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, refuseWith(guardConcurrency, "Could not open the install lock %s: %v", instLock, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, refuseWith(guardConcurrency, "Another ServerDock install, upgrade or uninstall is running (it holds %s). Wait for it to finish, then run this again. Nothing was changed.", instLock)
+		}
+		return nil, refuseWith(guardConcurrency, "Could not take the install lock: %v", err)
+	}
+	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+}
+
+// ---- the Docker group (security conditions C1 and C2) ----
+
+var dockerGroupRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+// validDockerGroup is the group name the unit may carry: a plain name, and not a group
+// that grants more than Docker access.
+func validDockerGroup(g string) bool {
+	switch g {
+	case "root", "sudo", "wheel", "adm":
+		return false
+	}
+	return dockerGroupRe.MatchString(g)
+}
+
+// groupFromChecks runs the install checks (again, each call) and returns the group the
+// D1 check accepted. It never falls back to "docker": an empty or invalid group is an error.
+func (e *installEnv) groupFromChecks(ctx context.Context) (string, *checks.Report, error) {
+	rep := e.Checks(ctx)
+	if rep == nil {
+		return "", nil, errors.New("the checks gave no answer")
+	}
+	if rep.Exit != 0 {
+		return "", rep, fmt.Errorf("the pre-flight checks do not pass (exit status %d)", rep.Exit)
+	}
+	if rep.DockerGroup == "" {
+		return "", rep, errors.New("the Docker socket check did not name a group, so the unit cannot be written")
+	}
+	if !validDockerGroup(rep.DockerGroup) {
+		return "", rep, errors.New("the Docker socket's group is not a name the unit may carry")
+	}
+	return rep.DockerGroup, rep, nil
+}
+
+// ---- the whole run ----
+
+// runInstall is `serverdock install` without --check, up to the end of D5a step 6.
+// Prompts, the start and the printout belong to step 6b. It returns the exit status.
+func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
+	if e.EUID != e.RootUID {
+		e.say("serverdock install: it must run as root (sudo). Nothing was changed.")
+		return 1
+	}
+	if o.Data != "" && o.Data != instData {
+		e.say("serverdock install: the service always uses %s; --data cannot name another directory. Nothing was changed.", instData)
+		return 2
+	}
+	unlock, ref := e.acquireLock()
+	if ref != nil {
+		e.say("%s", ref.Msg)
+		return ref.Exit
+	}
+	defer unlock()
+
+	tgt := e.verifyTarget(o)
+	st, err := e.gather(ctx, o)
+	if err != nil {
+		e.say("serverdock install: could not look at this host: %v. Nothing was changed.", err)
+		return 1
+	}
+	pl, ref := decide(st, o, tgt)
+	if ref != nil {
+		e.say("%s", ref.Msg)
+		return ref.Exit
+	}
+	if st.complete() && pl.Case == caseRepair && !o.Reinstall {
+		e.say("ServerDock %s is installed and complete (our unit, enabled and active, a verified binary). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", tgt.Version)
+		return 0
+	}
+	e.say("ServerDock %s. This run is: %s.", tgt.Version, strings.ToUpper(pl.Case))
+	if !st.isFresh() && !st.HasDB && st.Installed == nil {
+		e.say("Some parts of an earlier install were found; it is finished as a fresh install, reusing what exists.")
+	}
+
+	// The pre-flight checks. Exit 10 (Docker missing or too old) and any refusal stop here.
+	if _, rep, err := e.groupFromChecks(ctx); err != nil {
+		if rep != nil {
+			rep.WriteText(e.Out)
+			e.say("Nothing was changed.")
+			if rep.Exit != 0 {
+				return rep.Exit
+			}
+		} else {
+			e.say("serverdock install: %v. Nothing was changed.", err)
+		}
+		return 1
+	}
+	// TODO(step 6b): the jobs prompt (D9), the operating rules and the DATA-copy question (D10).
+
+	if code, done := e.place(ctx, st, pl, o, tgt); done {
+		return code
+	}
+	// TODO(step 6b): D5a step 7: daemon-reload, enable, reset-failed, restart --no-block, wait for READY, the printout.
+	e.say("")
+	e.say("The files are in place, but ServerDock was NOT started: this build of `install` does not start the service yet (that comes in a later step).")
+	e.say("The service is stopped. To start it by hand: sudo systemctl daemon-reload && sudo systemctl enable serverdock && sudo serverdock start")
+	return 1
+}
+
+// verifyTarget checks this release: the signature with this binary's keys (the second
+// check, after the outer verifier's), the strict manifest, the version, and the bytes
+// of the binary that is about to be placed.
+func (e *installEnv) verifyTarget(o installOpts) target {
+	t := target{Version: e.Version}
+	fail := func(format string, a ...any) target {
+		t.VerifyErr = fmt.Errorf(format, a...)
+		return t
+	}
+	if o.Manifest == "" || o.Sig == "" {
+		return fail("--manifest and --sig are required")
+	}
+	mb, err := readCapped(o.Manifest, release.MaxManifestSize)
+	if err != nil {
+		return fail("%v", err)
+	}
+	sb, err := readCapped(o.Sig, release.MaxSignatureSize)
+	if err != nil {
+		return fail("%v", err)
+	}
+	m, _, err := release.Check(mb, sb, e.Keys)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if m.Version != e.Version {
+		return fail("the manifest is for version %s but this program is version %s", m.Version, e.Version)
+	}
+	bf, ok := m.FindBinary(e.GOOS, e.GOARCH)
+	if !ok {
+		return fail("the manifest has no binary for %s %s", e.GOOS, e.GOARCH)
+	}
+	sum, size, err := hashFileCapped(e.SelfPath, bf.Size)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if sum != bf.SHA256 || size != bf.Size {
+		return fail("this program's file does not match the manifest's hash and size")
+	}
+	t.ManifestFlr = m.Floor
+	return t
+}
+
+func hashFileCapped(path string, limit int64) (string, int64, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, limit+1))
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// place runs D5a steps 2 to 6. It returns (exit status, true) when the run ends here.
+func (e *installEnv) place(ctx context.Context, st hostState, pl plan, o installOpts, t target) (int, bool) {
+	mb, _ := readCapped(o.Manifest, release.MaxManifestSize)
+	sb, _ := readCapped(o.Sig, release.MaxSignatureSize)
+	m, _ := release.ParseManifest(mb)
+	bf, _ := m.FindBinary(e.GOOS, e.GOARCH)
+
+	stopped := false
+	fail := func(step string, err error) (int, bool) {
+		var k killedError
+		if errors.As(err, &k) {
+			e.say("%v.", err)
+			return 1, true
+		}
+		e.say("serverdock install: %s failed: %v", step, err)
+		if stopped {
+			e.say("The service is stopped. Re-run the same command to finish.")
+		} else {
+			e.say("The service was not stopped.")
+		}
+		return 1, true
+	}
+	var u userInfo
+	steps := []struct {
+		name string
+		fn   func() error
+	}{
+		{"user", func() error { var err error; u, err = e.ensureUser(ctx); return err }},
+		{"data-dirs", func() error { return e.ensureDataDirs(u) }},
+		{"etc-dirs", func() error { return e.ensureEtcDirs() }},
+		{"keys", func() error { return e.ensureKeys() }},
+		{"cli-cache", func() error { return e.ensureCLICache() }},
+		{"server-env", func() error { return e.ensureServerEnv() }},
+		{"sweep", func() error { return e.sweep() }},
+		{"lifecycle", func() error {
+			return e.appendLifecycleEvent(pl, o, t.Version, e.Schema(e.p(instData)))
+		}},
+	}
+	for _, s := range steps {
+		if err := s.fn(); err != nil {
+			return fail(s.name, err)
+		}
+		if err := e.done(s.name); err != nil {
+			return fail(s.name, err)
+		}
+	}
+
+	// From the stop to the end of the unit, wrapper and floor writes, SIGINT, SIGTERM and
+	// SIGHUP are held. A run that dies after the stop says so.
+	e.logf("hold signals")
+	e.Signals.Hold()
+	defer func() {
+		e.logf("release signals")
+		if sig := e.Signals.Release(); sig != nil {
+			e.say("Note: %v arrived while the files were being placed; it was held until placement ended.", sig)
+		}
+	}()
+
+	rest := []struct {
+		name string
+		fn   func() error
+	}{
+		{"stop", func() error {
+			if st.UnitOurs {
+				e.logf("systemctl stop serverdock")
+				if out, err := e.Run.Run(ctx, "systemctl", "stop", "serverdock"); err != nil {
+					return fmt.Errorf("systemctl stop serverdock failed (%v %s)", err, strings.TrimSpace(string(out)))
+				}
+			}
+			stopped = true
+			return nil
+		}},
+		{"manifest-pair", func() error { return e.placeManifestPair(t.Version, mb, sb) }},
+		{"binary", func() error { return e.placeBinary(bf) }},
+		{"old-pair-removed", func() error { return e.removeOldPairs(t.Version) }},
+		{"unit", func() error {
+			group, _, err := e.groupFromChecks(ctx) // C2: the D1 checks run again before the unit is written
+			if err != nil {
+				return err
+			}
+			return e.writeSystemFile(instUnit, []byte(unitText(group)), 0o644)
+		}},
+		{"wrapper", func() error { return e.writeSystemFile(instWrapper, []byte(wrapperScript), 0o755) }},
+		{"floor", func() error { return e.writeFloor(st, o, m) }},
+	}
+	for _, s := range rest {
+		if err := s.fn(); err != nil {
+			return fail(s.name, err)
+		}
+		if err := e.done(s.name); err != nil {
+			return fail(s.name, err)
+		}
+	}
+	return 0, false
+}
+
+// ensureUser creates the service user with DATA as its home (F5), when it is missing.
+func (e *installEnv) ensureUser(ctx context.Context) (userInfo, error) {
+	u, ok, err := e.LookupUser(serviceUser)
+	if err != nil {
+		return u, err
+	}
+	if !ok {
+		e.logf("useradd")
+		out, err := e.Run.Run(ctx, "useradd", "--system", "--user-group", "--home-dir", instData,
+			"--no-create-home", "--shell", "/usr/sbin/nologin", serviceUser)
+		if err != nil {
+			return u, fmt.Errorf("useradd failed: %v %s", err, strings.TrimSpace(string(out)))
+		}
+		if u, ok, err = e.LookupUser(serviceUser); err != nil || !ok {
+			return u, errors.New("the user was created but could not be looked up")
+		}
+	}
+	// DATA that was there before the user (an incomplete fresh install): its owner must be the user.
+	if st, err := os.Lstat(e.p(instData)); err == nil {
+		if statUID(st) != u.UID || st.Mode().Perm() != 0o700 {
+			return u, fmt.Errorf("%s does not belong to %s with mode 0700 (fix it, then run the same command again: sudo chown -R %s:%s %s && sudo chmod 0700 %s)",
+				instData, serviceUser, serviceUser, serviceUser, instData, instData)
+		}
+	}
+	return u, nil
+}
+
+// ensureDataDirs creates DATA (0700) and DATA/bin, owned by the user. An existing
+// directory is never chowned.
+func (e *installEnv) ensureDataDirs(u userInfo) error {
+	data := e.p(instData)
+	if _, err := os.Lstat(data); errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(data, 0o700); err != nil {
+			return err
+		}
+		if err := os.Chmod(data, 0o700); err != nil {
+			return err
+		}
+		if err := os.Chown(data, u.UID, u.GID); err != nil {
+			return err
+		}
+	}
+	r, err := e.dataRoot()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if _, err := r.Lstat("bin"); errors.Is(err, os.ErrNotExist) {
+		if err := r.Mkdir("bin", 0o755); err != nil {
+			return err
+		}
+		if err := r.Chmod("bin", 0o755); err != nil {
+			return err
+		}
+		return r.Chown("bin", u.UID, u.GID)
+	}
+	return nil
+}
+
+func (e *installEnv) mkdirRoot(abs string, mode fs.FileMode) error {
+	p := e.p(abs)
+	if k, _, _ := lstatKind(p); k == "link" || k == "file" || k == "other" {
+		return fmt.Errorf("%s is not a directory", abs)
+	}
+	if err := os.MkdirAll(p, mode); err != nil {
+		return err
+	}
+	return os.Chmod(p, mode)
+}
+
+func (e *installEnv) ensureEtcDirs() error {
+	if err := e.mkdirRoot(instEtc, 0o755); err != nil {
+		return err
+	}
+	return e.mkdirRoot(instKeys, 0o755)
+}
+
+// ensureKeys writes this binary's keys to /etc/serverdock/keys/<id>.pem. A key id on
+// keys/retired is never added, and a file of a retired key is removed: a downgrade to a
+// binary that still embeds a retired key does not bring it back.
+func (e *installEnv) ensureKeys() error {
+	retired := map[string]bool{}
+	if f, err := os.Open(e.p(instRetired)); err == nil {
+		sc := bufio.NewScanner(io.LimitReader(f, 16<<10))
+		for sc.Scan() {
+			if l := strings.TrimSpace(sc.Text()); l != "" {
+				retired[l] = true
+			}
+		}
+		f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for id := range retired {
+		if !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(id) {
+			continue
+		}
+		if err := os.Remove(e.p(filepath.Join(instKeys, id+".pem"))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	for _, k := range e.Keys.Keys {
+		if retired[k.ID] {
+			e.say("Note: release key %s is retired and is not added.", k.ID)
+			continue
+		}
+		b, err := keyPEM(k.Pub)
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(instKeys, k.ID+".pem")
+		if old, rerr := os.ReadFile(e.p(path)); rerr == nil && string(old) == string(b) {
+			continue
+		}
+		if err := e.writeSystemFile(path, b, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureCLICache makes /var/lib/serverdock-cli: root only, 0700, outside DATA, not a link.
+func (e *installEnv) ensureCLICache() error {
+	p := e.p(instCLI)
+	k, st, err := lstatKind(p)
+	if err != nil {
+		return err
+	}
+	switch k {
+	case "":
+		if err := os.Mkdir(p, 0o700); err != nil {
+			return err
+		}
+		return os.Chmod(p, 0o700)
+	case "dir":
+		if statUID(st) != e.RootUID {
+			return fmt.Errorf("%s is not owned by root", instCLI)
+		}
+		if st.Mode().Perm() != 0o700 {
+			return os.Chmod(p, 0o700)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s is not a directory (a link or a file stands there); nothing is followed through it", instCLI)
+}
+
+// ensureServerEnv writes server.env once, when it is missing, and never touches it again.
+func (e *installEnv) ensureServerEnv() error {
+	if _, err := os.Lstat(e.p(instServerEnv)); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return e.writeSystemFile(instServerEnv, []byte(serverEnvTemplate), 0o600)
+}
+
+// sweep removes the leftovers of an interrupted M7a run, and only those: DATA/bin/.serverdock.new.*,
+// staging directories /var/lib/.serverdock-install.* older than an hour (never this run's own),
+// and stale wrapper temp entries. M7b's names (serverdock.new, serverdock.prev) are reserved
+// and never touched.
+func (e *installEnv) sweep() error {
+	rm := func(dir, prefix string, minAge time.Duration, keep string) error {
+		ents, err := os.ReadDir(e.p(dir))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, en := range ents {
+			if !strings.HasPrefix(en.Name(), prefix) {
+				continue
+			}
+			full := filepath.Join(e.p(dir), en.Name())
+			if keep != "" && full == filepath.Clean(keep) {
+				continue
+			}
+			if minAge > 0 {
+				info, ierr := en.Info()
+				if ierr != nil || e.now().Sub(info.ModTime()) < minAge {
+					continue
+				}
+			}
+			e.logf("sweep %s", filepath.Join(dir, en.Name()))
+			if err := os.RemoveAll(full); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	bin := filepath.Join(instData, "bin")
+	for _, j := range []struct {
+		dir, prefix string
+		age         time.Duration
+		keep        string
+	}{
+		{bin, instTempPrefix, 0, ""},
+		{instVarLib, instStagePrefix, time.Hour, e.stageDir()},
+		{instCLI, "tmp.", time.Hour, ""},
+		{instEtc, instTempPrefix, 0, ""},
+		{filepath.Dir(instUnit), instTempPrefix, 0, ""},
+		{filepath.Dir(instWrapper), instTempPrefix, 0, ""},
+		{instKeys, instTempPrefix, 0, ""},
+	} {
+		if err := rm(j.dir, j.prefix, j.age, j.keep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stageDir is this run's staging directory (the directory of the staged binary), never swept.
+func (e *installEnv) stageDir() string { return filepath.Dir(e.SelfPath) }
+
+// placeManifestPair writes serverdock-release-<V>.txt and .sig into DATA/bin before the binary.
+func (e *installEnv) placeManifestPair(ver string, mb, sb []byte) error {
+	r, err := e.dataRoot()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	base := filepath.Join("bin", "serverdock-release-"+ver+".txt")
+	if err := e.writeInData(r, base, mb, 0o644); err != nil {
+		return err
+	}
+	e.logf("write %s", base)
+	if err := e.writeInData(r, base+".sig", sb, 0o644); err != nil {
+		return err
+	}
+	e.logf("write %s.sig", base)
+	return nil
+}
+
+// placeBinary copies the verified program into a temp file in DATA/bin, sets mode and
+// owner on the open descriptor, hashes the bytes through that descriptor against the
+// manifest, fsyncs, renames it to bin/serverdock (the commit point) and syncs the directory.
+func (e *installEnv) placeBinary(bf release.File) error {
+	r, err := e.dataRoot()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	u, _, err := e.LookupUser(serviceUser)
+	if err != nil {
+		return err
+	}
+	src, err := os.OpenFile(e.SelfPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp := filepath.Join("bin", instTempPrefix+randHex(6))
+	f, err := r.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			r.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o755); err != nil {
+		return err
+	}
+	if err := f.Chown(u.UID, u.GID); err != nil {
+		return err
+	}
+	if n, err := io.Copy(f, io.LimitReader(src, bf.Size+1)); err != nil {
+		return err
+	} else if n != bf.Size {
+		return fmt.Errorf("the program is %d bytes, the manifest says %d", n, bf.Size)
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if e.AfterCopy != nil {
+		e.AfterCopy(filepath.Join(e.p(instData), tmp))
+	}
+	h := sha256.New()
+	if n, err := io.Copy(h, io.NewSectionReader(f, 0, bf.Size+1)); err != nil {
+		return err
+	} else if n != bf.Size {
+		return errors.New("the copied program does not match the manifest (its size changed after it was copied); it was not placed")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != bf.SHA256 {
+		return errors.New("the copied program does not match the manifest (hash); it was not placed")
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := r.Rename(tmp, filepath.Join("bin", "serverdock")); err != nil {
+		return err
+	}
+	ok = true
+	e.logf("rename bin/serverdock")
+	return syncDir(r, "bin")
+}
+
+var pairRe = regexp.MustCompile(`^serverdock-release-(.+)\.txt(\.sig)?$`)
+
+// removeOldPairs removes every manifest pair but the new one, after the binary's rename.
+func (e *installEnv) removeOldPairs(keep string) error {
+	r, err := e.dataRoot()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	d, err := r.Open("bin")
+	if err != nil {
+		return err
+	}
+	names, err := d.Readdirnames(-1)
+	d.Close()
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if m := pairRe.FindStringSubmatch(n); m != nil && m[1] != keep {
+			e.logf("remove bin/%s", n)
+			if err := r.Remove(filepath.Join("bin", n)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// writeFloor sets /etc/serverdock/floor to max(its value, the manifest's floor). Only an
+// explicit --allow-below-floor for a target below it lowers it, to the manifest's floor.
+func (e *installEnv) writeFloor(st hostState, o installOpts, m *release.Manifest) error {
+	next := m.Floor
+	if st.FloorFile != "" {
+		switch {
+		case versionNewer(st.FloorFile, m.Floor) && !(o.AllowBelowFloor && versionOlder(m.Version, st.FloorFile)):
+			next = st.FloorFile
+		}
+	}
+	if st.FloorFile == next {
+		if b, err := os.ReadFile(e.p(instFloor)); err == nil && strings.TrimSpace(string(b)) == next {
+			return nil
+		}
+	}
+	return e.writeSystemFile(instFloor, []byte(next+"\n"), 0o644)
+}

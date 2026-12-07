@@ -1,0 +1,149 @@
+package main
+
+import "strings"
+
+// The files the installer writes: the unit, server.env and the root wrapper.
+
+// unitHeader is the first line of our unit. A unit without it is not ours and is never replaced.
+const unitHeader = "# Written by `serverdock install`; replaced on every install."
+
+// unitTemplate is the unit of plan 0009 (as step 1 tested it, with Type=notify and the
+// Revision 3 memory lines). GROUP is replaced by the checked Docker group; nothing else varies.
+// internal/checks' unitWanted must stay true for it (TestUnitMatchesDoctorsExpectations).
+const unitTemplate = unitHeader + `
+# Put your changes in a drop-in (systemctl edit serverdock) or in /etc/serverdock/server.env.
+[Unit]
+Description=ServerDock server manager
+Documentation=https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=serverdock
+Group=serverdock
+SupplementaryGroups=GROUP
+EnvironmentFile=-/etc/serverdock/server.env
+Environment=GODEBUG=disablethp=1
+ExecStart=/var/lib/serverdock/bin/serverdock server --data /var/lib/serverdock $SERVERDOCK_FLAGS
+Restart=always
+RestartSec=5s
+RestartPreventExitStatus=78
+TimeoutStartSec=120s
+TimeoutStopSec=60s
+MemoryHigh=256M
+MemoryMax=384M
+OOMScoreAdjust=-500
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/serverdock
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+RemoveIPC=yes
+ProtectProc=invisible
+NoExecPaths=/
+ExecPaths=/var/lib/serverdock/bin/
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+`
+
+// unitText is the unit for a Docker group that already passed validDockerGroup.
+func unitText(group string) string {
+	return strings.Replace(unitTemplate, "SupplementaryGroups=GROUP", "SupplementaryGroups="+group, 1)
+}
+
+// serverEnvTemplate is written once, when /etc/serverdock/server.env is missing, and never touched again.
+const serverEnvTemplate = `# ServerDock server flags. Edit, then: sudo systemctl restart serverdock
+# One line, flags separated by spaces; values cannot contain spaces.
+# Examples: --panel-host panel.example.com   --bind-root /srv/serverdock
+# Never put secrets here (use --agent-token-file for the agent token).
+SERVERDOCK_FLAGS=
+`
+
+// wrapperScript is /usr/local/bin/serverdock (plan 0009 D4b): POSIX sh, at most 80 lines.
+// It is the only way root runs the installed binary (SEC C4). For root it copies every
+// signed manifest and signature once into a root-only temp directory under the cache,
+// verifies the copies against /etc/serverdock/keys (minus keys/retired) and takes the
+// version and this arch's hash from the same copies, ignores manifests below the floor,
+// then runs cache/<sha256> when exactly one manifest verifies and the cache has it, and
+// otherwise copies the binary, hashes the copy and caches it. Step 7 tests its behaviour.
+const wrapperScript = `#!/bin/sh
+# Written by ` + "`serverdock install`" + `; replaced on every install. Root runs the installed program only through this file.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+set -eu
+DATA=/var/lib/serverdock
+CLI=/var/lib/serverdock-cli
+KEYS=/etc/serverdock/keys
+BIN=$DATA/bin/serverdock
+die() { echo "serverdock: $*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || exec "$BIN" "$@"
+case $(uname -m) in x86_64) A=amd64 ;; aarch64) A=arm64 ;; *) die "unsupported architecture" ;; esac
+umask 077
+# vlt A B: true when version A is lower than version B (a pre-release is lower than its release).
+vlt() { awk -v a="$1" -v b="$2" 'function c(s, r) { sub(/-.*/, "", s); split(s, r, "."); return 0 } BEGIN { c(a, x); c(b, y); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } if (a ~ /-/ && b !~ /-/) exit 0; exit 1 }'; }
+bad() { die "the installed binary does not match a signed manifest; repair with install.sh --reinstall (verify it first: docs/install.md)"; }
+[ -d "$CLI" ] && [ ! -L "$CLI" ] && [ "$(stat -c %u:%a "$CLI")" = 0:700 ] || die "$CLI is not a root-only directory"
+find "$CLI" -maxdepth 1 -name 'tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+T=$(mktemp -d "$CLI/tmp.XXXXXX"); trap 'rm -rf "$T"' EXIT INT TERM
+floor=0.0.0; [ ! -f /etc/serverdock/floor ] || floor=$(head -c 64 /etc/serverdock/floor | tr -d ' \n')
+hashes=; sizes=; cnt=0; n=0
+for m in "$DATA"/bin/serverdock-release-*.txt; do
+  [ -f "$m" ] && [ ! -L "$m" ] && [ -f "$m.sig" ] && [ ! -L "$m.sig" ] || continue
+  n=$((n + 1))
+  head -c 16385 <"$m" >"$T/$n.txt"; head -c 81 <"$m.sig" >"$T/$n.sig"
+  [ "$(wc -c <"$T/$n.txt")" -le 16384 ] && [ "$(wc -c <"$T/$n.sig")" -le 80 ] || continue
+  for k in "$KEYS"/*.pem; do
+    [ -f "$k" ] && [ ! -L "$k" ] || continue
+    id=${k##*/}; id=${id%.pem}
+    printf %s "$id" | grep -qx '[0-9a-f]\{16\}' || continue
+    ! grep -qxF "$id" "$KEYS/retired" 2>/dev/null || continue
+    out=$(openssl dgst -sha256 -verify "$k" -signature "$T/$n.sig" "$T/$n.txt" 2>&1) && [ "$out" = "Verified OK" ] || continue
+    v=$(sed -n 's/^version \(.*\)$/\1/p' "$T/$n.txt" | head -n 1)
+    ! vlt "$v" "$floor" || break
+    line=$(sed -n "s/^file serverdock-linux-$A linux $A \([0-9]*\) \([0-9a-f]\{64\}\)\$/\1 \2/p" "$T/$n.txt")
+    [ -n "$line" ] && { sizes="$sizes ${line%% *}"; hashes="$hashes ${line##* }"; cnt=$((cnt + 1)); }
+    break
+  done
+done
+[ "$cnt" -ge 1 ] || bad
+first=${hashes# }; first=${first%% *}
+if [ "$cnt" -eq 1 ] && [ -f "$CLI/cache/$first" ] && [ ! -L "$CLI/cache/$first" ]; then
+  rm -rf "$T"; trap - EXIT INT TERM; exec "$CLI/cache/$first" "$@"
+fi
+[ -f "$BIN" ] && [ ! -L "$BIN" ] || die "no installed binary"
+cap=0; for s in $sizes; do [ "$s" -le "$cap" ] || cap=$s; done
+head -c $((2 * cap + 1)) <"$BIN" >"$T/bin"
+[ "$(wc -c <"$T/bin")" -le $((2 * cap)) ] || bad
+chmod 0700 "$T/bin"
+g=$(sha256sum "$T/bin" | cut -d' ' -f1)
+case "$hashes " in *" $g "*) ;; *) bad ;; esac
+mkdir -p -m 0700 "$CLI/cache"
+mv "$T/bin" "$CLI/cache/$g"
+find "$CLI/cache" -type f ! -name "$g" -delete
+rm -rf "$T"; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"
+`

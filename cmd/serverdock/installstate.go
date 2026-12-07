@@ -1,0 +1,471 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// What the installer finds on the host and the guards it applies (plan 0009 D5).
+
+// Printed names of a run. They are only words for the output; there is one install path.
+const (
+	caseFresh    = "fresh"
+	caseRepair   = "repair"
+	caseUpgrade  = "upgrade"
+	caseDowngr   = "downgrade"
+	caseOverData = "install over existing DATA"
+)
+
+// Guard names (the rows of D5's table, plus "uncovered").
+const (
+	guardOwnership     = "ownership"
+	guardVerification  = "verification"
+	guardFloor         = "floor"
+	guardCompatibility = "compatibility"
+	guardConsent       = "consent"
+	guardM7b           = "m7b"
+	guardConcurrency   = "concurrency"
+	guardUncovered     = "uncovered"
+	guardChecks        = "checks"
+)
+
+// refusal is a guard that stopped the run before anything was changed.
+type refusal struct {
+	Guard string
+	Msg   string
+	Exit  int
+}
+
+func (r *refusal) Error() string { return r.Msg }
+
+func refuseWith(guard, format string, a ...any) *refusal {
+	return &refusal{Guard: guard, Msg: fmt.Sprintf(format, a...), Exit: 1}
+}
+
+// hostState is what the installer found before it changes anything.
+type hostState struct {
+	UnitExists  bool
+	UnitKind    string // "", "file", "other" (a link, a directory ...)
+	UnitOurs    bool
+	UnitCurrent bool // our header and exactly the text this binary would write for its group
+	UserExists  bool
+	User        userInfo
+	DataExists  bool
+	DataKind    string // "", "dir", "link", "other"
+	DataUID     int
+	DataMode    fs.FileMode
+	HasDB       bool
+	BinKind     string // DATA/bin: "", "dir", "link", "other"
+	BinFileKind string // DATA/bin/serverdock: "", "file", "other"
+	Enabled     bool
+	Active      bool
+
+	Installed    *versionInfo // nil: no usable binary
+	NoUsableWhy  string
+	Pending      bool // lifecycle.json holds an event for the installed version
+	FloorFile    string
+	FloorBad     bool
+	UpdatePhase  string
+	UpdateBad    bool
+	Compat       error // store.CheckCompatible on DATA (nil: compatible)
+	HomeMismatch bool
+}
+
+// target is what is being installed.
+type target struct {
+	Version     string
+	VerifyErr   error
+	ManifestFlr string
+}
+
+// plan is what decide settled.
+type plan struct {
+	Case string
+	Kind string // the lifecycle event's kind
+	From string // a version or "unknown"
+}
+
+// isFresh is the one conservative fresh rule shared with install.sh (RV-L2): no unit
+// file, no /var/lib/serverdock, no serverdock user.
+func (s hostState) isFresh() bool { return !s.UnitExists && !s.DataExists && !s.UserExists }
+
+// complete is the complete-install rule (D5): our current unit, enabled and active, a
+// usable binary and no pending lifecycle event for its version.
+func (s hostState) complete() bool {
+	return s.UnitOurs && s.UnitCurrent && s.Enabled && s.Active && s.Installed != nil && !s.Pending
+}
+
+// versionNewer reports a > b; a non-SemVer reads as "not newer".
+func versionNewer(a, b string) bool {
+	c, err := release.CompareVersions(a, b)
+	return err == nil && c > 0
+}
+
+func versionOlder(a, b string) bool { return versionNewer(b, a) }
+
+// effectiveFloor is the highest of /etc/serverdock/floor and the installed binary's own floor.
+func (s hostState) effectiveFloor() string {
+	f := "0.0.0"
+	for _, c := range []string{s.FloorFile, installedFloor(s.Installed)} {
+		if c != "" && versionNewer(c, f) {
+			f = c
+		}
+	}
+	return f
+}
+
+func installedFloor(v *versionInfo) string {
+	if v == nil {
+		return ""
+	}
+	if _, err := release.ParseSemVer(v.Floor); err != nil {
+		return ""
+	}
+	return v.Floor
+}
+
+// decide applies the guards in D5's order and names the case. A refusal changes nothing.
+func decide(s hostState, o installOpts, t target) (plan, *refusal) {
+	// Things the guards below cannot reason about.
+	switch {
+	case s.UnitExists && s.UnitKind != "file":
+		return plan{}, refuseWith(guardOwnership, "%s is not a plain file (a link or another kind of entry stands there). Move it away, then run the same command again.", instUnit)
+	case s.UnitExists && !s.UnitOurs:
+		return plan{}, refuseWith(guardOwnership, "%s exists and was not written by ServerDock (it does not start with our header line), so it is not replaced. If it is yours, move it away; put your changes in a drop-in or /etc/serverdock/server.env instead.", instUnit)
+	case s.DataExists && s.DataKind != "dir":
+		return plan{}, refuseWith(guardUncovered, "%s is %s, not a directory that ServerDock owns. Nothing is followed through a link. Make it a real directory, then run the same command again.", instData, kindWord(s.DataKind))
+	case s.BinKind == "link" || s.BinKind == "other":
+		return plan{}, refuseWith(guardUncovered, "%s/bin is %s. Nothing is followed through a link: move it away, then run the same command again.", instData, kindWord(s.BinKind))
+	case s.BinFileKind == "other":
+		return plan{}, refuseWith(guardUncovered, "%s/bin/serverdock is not a plain file (a link or another kind of entry). Nothing is followed through a link: move it away, then run the same command again.", instData)
+	case s.UserExists && s.HomeMismatch:
+		return plan{}, refuseWith(guardUncovered, "The user %s exists but its home directory is not %s. ServerDock needs that home, because systemd then sets HOME to the data directory. Fix with: sudo usermod --home %s %s (this was not run), then run the same command again.", serviceUser, instData, instData, serviceUser)
+	case s.DataExists && !s.UserExists && s.HasDB:
+		return plan{}, refuseWith(guardUncovered, "%s holds a ServerDock database but the user %s does not exist, so who owns the data cannot be told. Create the user with the data directory as its home (sudo useradd --system --user-group --home-dir %s --no-create-home --shell /usr/sbin/nologin %s), give it the data (sudo chown -R %s:%s %s), then run the same command again. Nothing was changed.", instData, serviceUser, instData, serviceUser, serviceUser, serviceUser, instData)
+	case s.FloorBad:
+		return plan{}, refuseWith(guardUncovered, "%s does not hold a version, so the security floor cannot be applied. Look at it (it should hold one version such as 0.1.0); this installer does not guess. Nothing was changed.", instFloor)
+	case s.UpdateBad:
+		return plan{}, refuseWith(guardUncovered, "%s/update.json exists but could not be read, so it is not known whether an update is under way. Look at it, then run the same command again. Nothing was changed.", instData)
+	}
+
+	// ownership: DATA's owner and mode (the command is printed, never run).
+	if s.DataExists && s.UserExists {
+		if s.DataUID != s.User.UID || s.DataMode.Perm() != 0o700 {
+			return plan{}, refuseWith(guardOwnership, "%s must belong to the user %s and have mode 0700, and it does not (owner id %d, mode %04o). Fix it yourself, then run the same command again:\n  sudo chown -R %s:%s %s && sudo chmod 0700 %s\nNothing was changed.", instData, serviceUser, s.DataUID, uint32(s.DataMode.Perm()), serviceUser, serviceUser, instData, instData)
+		}
+	}
+	// verification
+	if t.VerifyErr != nil {
+		return plan{}, refuseWith(guardVerification, "This release could not be verified, so nothing was installed: %v. Nothing was changed.", t.VerifyErr)
+	}
+	// floor
+	if !o.AllowBelowFloor {
+		if fl := s.effectiveFloor(); versionOlder(t.Version, fl) {
+			return plan{}, refuseWith(guardFloor, "Version %s is below the security floor %s (a floor protects against going back to a release with a known flaw). --allow-below-floor accepts it and is recorded. Nothing was changed.", t.Version, fl)
+		}
+	}
+	// compatibility: the server's own check, read-only. "Unknown" is never a refusal.
+	if s.HasDB && s.Compat != nil && !store.IsUnknown(s.Compat) {
+		return plan{}, refuseWith(guardCompatibility, "The database in %s cannot be used by version %s: %v. Nothing was changed.", instData, t.Version, s.Compat)
+	}
+	// consent: only a usable installed binary that is newer counts.
+	if s.Installed != nil && versionNewer(s.Installed.Version, t.Version) && o.DowngradeTo != t.Version {
+		return plan{}, refuseWith(guardConsent, "ServerDock %s is installed and this is %s, an older release. If you mean to go back, say so: --downgrade-to %s. (After restoring a copy of the data, the older database makes the reconciler remove containers of apps it does not know.) Nothing was changed.", s.Installed.Version, t.Version, t.Version)
+	}
+	// M7b
+	if s.UpdatePhase == "trial" || s.UpdatePhase == "rolling_back" {
+		return plan{}, refuseWith(guardM7b, "An update is under way (%s/update.json says %q). Look at it with: sudo serverdock status. Nothing was changed.", instData, s.UpdatePhase)
+	}
+	if s.Installed != nil && hasCapability(s.Installed.Capabilities, "self-update") && versionNewer(t.Version, s.Installed.Version) {
+		return plan{}, refuseWith(guardM7b, "The installed ServerDock can update itself. Use: sudo serverdock update. Nothing was changed.")
+	}
+
+	// The printed name.
+	switch {
+	case s.Installed != nil:
+		switch c, _ := release.CompareVersions(t.Version, s.Installed.Version); {
+		case c == 0:
+			return plan{Case: caseRepair, Kind: "repair", From: s.Installed.Version}, nil
+		case c > 0:
+			return plan{Case: caseUpgrade, Kind: "upgrade", From: s.Installed.Version}, nil
+		default:
+			return plan{Case: caseDowngr, Kind: "downgrade", From: s.Installed.Version}, nil
+		}
+	case s.HasDB:
+		return plan{Case: caseOverData, Kind: "install-over-data", From: "unknown"}, nil
+	}
+	return plan{Case: caseFresh, Kind: "install", From: "unknown"}, nil
+}
+
+func kindWord(k string) string {
+	switch k {
+	case "link":
+		return "a link"
+	case "dir":
+		return "a directory"
+	}
+	return "not a plain directory"
+}
+
+func hasCapability(c []string, want string) bool {
+	for _, x := range c {
+		if x == want {
+			return true
+		}
+	}
+	return false
+}
+
+func lstatKind(path string) (kind string, st os.FileInfo, err error) {
+	st, err = os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "other", nil, err
+	}
+	switch {
+	case st.Mode()&os.ModeSymlink != 0:
+		return "link", st, nil
+	case st.IsDir():
+		return "dir", st, nil
+	case st.Mode().IsRegular():
+		return "file", st, nil
+	}
+	return "other", st, nil
+}
+
+func statUID(st os.FileInfo) int {
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+		return int(sys.Uid)
+	}
+	return -1
+}
+
+var unitGroupRe = regexp.MustCompile(`(?m)^SupplementaryGroups=([a-z_][a-z0-9_-]{0,31})$`)
+
+// gather looks at the host. It changes nothing and runs no installed program except
+// through probeInstalled.
+func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, error) {
+	var s hostState
+	var err error
+	s.UnitKind, _, err = lstatKind(e.p(instUnit))
+	if err != nil {
+		return s, err
+	}
+	s.UnitExists = s.UnitKind != ""
+	if s.UnitKind == "file" {
+		b, rerr := readCapped(e.p(instUnit), 64<<10)
+		if rerr != nil {
+			return s, rerr
+		}
+		s.UnitOurs = strings.HasPrefix(string(b), unitHeader+"\n")
+		if m := unitGroupRe.FindSubmatch(b); m != nil && s.UnitOurs {
+			s.UnitCurrent = string(b) == unitText(string(m[1]))
+		}
+	}
+	u, ok, err := e.LookupUser(serviceUser)
+	if err != nil {
+		return s, err
+	}
+	s.UserExists, s.User = ok, u
+	s.HomeMismatch = ok && filepath.Clean(u.Home) != instData
+
+	var dst os.FileInfo
+	s.DataKind, dst, err = lstatKind(e.p(instData))
+	if err != nil {
+		return s, err
+	}
+	s.DataExists = s.DataKind != ""
+	if dst != nil {
+		s.DataUID, s.DataMode = statUID(dst), dst.Mode()
+	}
+	if s.DataKind == "dir" {
+		data := e.p(instData)
+		if k, _, _ := lstatKind(filepath.Join(data, "serverdock.db")); k != "" {
+			s.HasDB = true
+		}
+		s.BinKind, _, _ = lstatKind(filepath.Join(data, "bin"))
+		if s.BinKind == "dir" {
+			k, _, _ := lstatKind(filepath.Join(data, "bin", "serverdock"))
+			if k == "file" {
+				s.BinFileKind = "file"
+			} else if k != "" {
+				s.BinFileKind = "other"
+			}
+		}
+		if s.HasDB && e.Compat != nil {
+			s.Compat = e.Compat(data)
+		}
+		s.UpdatePhase, s.UpdateBad = readUpdatePhase(filepath.Join(data, "update.json"))
+	}
+	if b, rerr := readCapped(e.p(instFloor), 64); rerr == nil {
+		f := strings.TrimSpace(string(b))
+		if _, perr := release.ParseSemVer(f); perr != nil {
+			s.FloorBad = true
+		} else {
+			s.FloorFile = f
+		}
+	} else if !errors.Is(rerr, os.ErrNotExist) {
+		s.FloorBad = true
+	}
+
+	if s.UnitOurs {
+		s.Enabled = strings.TrimSpace(e.systemctlOut(ctx, "is-enabled", "serverdock")) == "enabled"
+		s.Active = strings.TrimSpace(e.systemctlOut(ctx, "is-active", "serverdock")) == "active"
+	}
+	s.Installed, s.NoUsableWhy = e.probeInstalled(ctx, s)
+	if s.Installed != nil && s.DataKind == "dir" {
+		s.Pending = pendingEventFor(filepath.Join(e.p(instData), lifecycleFileName), s.Installed.Version)
+	}
+	return s, nil
+}
+
+// systemctlOut runs systemctl and returns what it printed, whatever the exit status
+// (is-active exits 3 for "inactive").
+func (e *installEnv) systemctlOut(ctx context.Context, args ...string) string {
+	e.logf("systemctl %s", strings.Join(args, " "))
+	out, _ := e.Run.Run(ctx, "systemctl", args...)
+	return string(out)
+}
+
+func readUpdatePhase(path string) (phase string, bad bool) {
+	b, err := readCapped(path, 16<<10)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false
+	}
+	if err != nil {
+		return "", true
+	}
+	var d struct {
+		Phase string `json:"phase"`
+	}
+	if json.Unmarshal(b, &d) != nil {
+		return "", true
+	}
+	return d.Phase, false
+}
+
+func pendingEventFor(path, ver string) bool {
+	b, err := readCapped(path, lifecycleMaxBytes)
+	if err != nil {
+		return false
+	}
+	doc, _, err := parseLifecycle(b)
+	if err != nil {
+		return false
+	}
+	for _, ev := range doc.Events {
+		if ev.To == ver {
+			return true
+		}
+	}
+	return false
+}
+
+// probeInstalled asks the installed binary for `version --json`. For root this goes
+// through the verified wrapper only (SEC C4). When there is no wrapper yet, a version
+// probe runs as the service user with no capabilities and its answer is untrusted: it
+// is used only to pick the printed name and the consent rule. A failure, a timeout, a
+// refusal by the wrapper or no binary all mean "no usable binary".
+func (e *installEnv) probeInstalled(ctx context.Context, s hostState) (*versionInfo, string) {
+	if s.BinFileKind != "file" {
+		return nil, "there is no installed binary"
+	}
+	limit := e.ProbeTimeout
+	if limit <= 0 {
+		limit = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var out []byte
+	var err error
+	wk, _, _ := lstatKind(e.p(instWrapper))
+	switch {
+	case wk == "file":
+		e.logf("exec %s version --json", instWrapper)
+		out, err = e.Exec(ctx, e.p(instWrapper), "version", "--json")
+	case s.UserExists:
+		e.logf("setpriv probe")
+		out, err = e.Run.Run(ctx, "setpriv", "--reuid="+serviceUser, "--regid="+serviceUser, "--clear-groups",
+			"--inh-caps=-all", "--bounding-set=-all", "--no-new-privs",
+			filepath.Join(e.p(instData), "bin", "serverdock"), "version", "--json")
+	default:
+		return nil, "the wrapper is missing and there is no service user to probe as"
+	}
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, "the installed binary did not answer `version --json` in time (limit 10 seconds)"
+		}
+		return nil, "the installed binary's `version --json` failed or was refused by the wrapper"
+	}
+	var v versionInfo
+	if json.Unmarshal(out, &v) != nil || v.Format < 1 {
+		return nil, "the installed binary's `version --json` was not understood"
+	}
+	if _, perr := release.ParseSemVer(v.Version); perr != nil {
+		return nil, "the installed binary's version is not a release version"
+	}
+	return &v, ""
+}
+
+// ---- the lifecycle event, written before placement (D5a step 4) ----
+
+// appendLifecycleEvent adds the event of this run to DATA/lifecycle.json. An unfinished
+// event for the same target version is reused, so a re-run adds none. A file of a newer
+// format is never rewritten.
+func (e *installEnv) appendLifecycleEvent(pl plan, o installOpts, to string, schema int) error {
+	dataRoot, err := e.dataRoot()
+	if err != nil {
+		return err
+	}
+	var doc lifecycleDoc
+	b, rerr := readCapped(filepath.Join(e.p(instData), lifecycleFileName), lifecycleMaxBytes)
+	switch {
+	case rerr == nil:
+		d, _, perr := parseLifecycle(b)
+		if perr == nil {
+			doc = d
+		} else {
+			e.say("Note: lifecycle.json could not be read (%v); it is replaced.", perr)
+		}
+	case !errors.Is(rerr, os.ErrNotExist):
+		e.say("Note: lifecycle.json could not be read (%v); it is replaced.", rerr)
+	}
+	if doc.Format > lifecycleFormat {
+		e.say("Note: lifecycle.json has a newer format than this installer knows; it is left as it is and this run is not recorded in it.")
+		return nil
+	}
+	for _, ev := range doc.Events {
+		if ev.To == to {
+			return nil
+		}
+	}
+	ev := lifecycleEvent{ID: randHex(16), Kind: pl.Kind, From: pl.From, To: to, Schema: schema,
+		Time: e.now().UTC().Format(time.RFC3339), SkipChecks: o.Skip, AllowBelowFloor: o.AllowBelowFloor}
+	if err := ev.validate(); err != nil {
+		return fmt.Errorf("the lifecycle event is not valid: %w", err)
+	}
+	doc.Format = lifecycleFormat
+	doc.Events = append(doc.Events, ev)
+	if over := len(doc.Events) - lifecycleMaxEvents; over > 0 {
+		doc.Events, doc.Dropped = doc.Events[over:], doc.Dropped+over
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return e.writeInData(dataRoot, lifecycleFileName, append(out, '\n'), 0o600)
+}

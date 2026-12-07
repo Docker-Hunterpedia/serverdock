@@ -148,12 +148,12 @@ func TestMapDockerErrPermission(t *testing.T) {
 }
 
 func TestInstallAndDoctorCommands(t *testing.T) {
-	t.Run("install without --check says it is not built and changes nothing", func(t *testing.T) {
+	t.Run("install without --manifest and --sig is a usage error and changes nothing", func(t *testing.T) {
 		var out, errb bytes.Buffer
 		if code := run([]string{"install"}, &out, &errb); code != 2 {
 			t.Errorf("exit %d", code)
 		}
-		if !strings.Contains(errb.String(), "only `install --check`") || out.Len() != 0 {
+		if !strings.Contains(errb.String(), "--manifest and --sig are required") || out.Len() != 0 {
 			t.Errorf("stdout %q stderr %q", out.String(), errb.String())
 		}
 	})
