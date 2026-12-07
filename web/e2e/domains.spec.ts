@@ -163,6 +163,8 @@ test.describe('Service > Domains', () => {
 		await page.goto(`${server.baseURL}/services/shop/api/domains`);
 		const row = page.locator('[data-row="fresh.example.com"]:visible');
 		await expect(row).toContainText('Paused');
+		// The symbol is decoration: a screen reader hears the word only.
+		await expect(row.locator('[aria-hidden="true"]', { hasText: '⏸' }).first()).toBeAttached();
 		await expect(row.getByRole('button', { name: 'Try again now for fresh.example.com' })).toBeVisible();
 		await expectNoAxeViolations(page, 'Domains, paused before a check');
 		await page.goto(`${server.baseURL}/services/shop/api/domains/fresh.example.com`);
