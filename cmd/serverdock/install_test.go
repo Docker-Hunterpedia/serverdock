@@ -162,8 +162,9 @@ func TestCompleteInstallRule(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Nothing was changed") || h.snapshot() != before {
 		t.Fatalf("complete: %d %s", code, out)
 	}
+	o = h.release("0.1.0", "0.1.0")
 	o.Reinstall = true
-	if code, out = h.run(o); code != 1 || !strings.Contains(out, "REPAIR") {
+	if code, out = h.run(o); code != 0 || !strings.Contains(out, "REPAIR") {
 		t.Fatalf("reinstall: %d %s", code, out)
 	}
 }
@@ -316,7 +317,8 @@ func TestFloorFileHoldsTheSecurityFloorAndOnlyAllowBelowFloorLowersIt(t *testing
 		t.Fatalf("below floor: %d %s %s", code, out, floor())
 	}
 	// Only --allow-below-floor lowers it, and the event records it.
-	o.AllowBelowFloor = true
+	o = h.release("0.1.5", "0.1.0")
+	o.DowngradeTo, o.AllowBelowFloor = "0.1.5", true
 	h.run(o)
 	if floor() != "0.1.0" {
 		t.Fatalf("allowed: floor %q", floor())
@@ -430,7 +432,7 @@ func TestIncompleteFreshFinishedAsFresh(t *testing.T) {
 	}
 	os.WriteFile(h.p(instUnit), []byte(unitText("docker")), 0o644)
 	code, out := h.run(h.release("0.1.0", "0.1.0"))
-	if code != 1 || !strings.Contains(out, "FRESH") || !strings.Contains(out, "finished as a fresh install") {
+	if code != 0 || !strings.Contains(out, "FRESH") || !strings.Contains(out, "finished as a fresh install") {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	for _, c := range h.calls {
@@ -470,15 +472,16 @@ func TestDowngradeConsentOnlyWithUsableNewerBinary(t *testing.T) {
 	if code, out := h.run(o); code == 0 || !strings.Contains(out, "--downgrade-to 0.2.0") {
 		t.Fatalf("no consent: %d %s", code, out)
 	}
+	o = h.release("0.2.0", "0.1.0")
 	o.DowngradeTo = "0.2.0"
-	if code, out := h.run(o); code != 1 || !strings.Contains(out, "DOWNGRADE") {
+	if code, out := h.run(o); code != 0 || !strings.Contains(out, "DOWNGRADE") {
 		t.Fatalf("with consent: %d %s", code, out)
 	}
 	// An installed binary that is not usable gives no newer version, so no consent is asked.
 	h2 := newHost(t)
 	h2.installed("0.3.0", "0.1.0")
 	h2.wrapperFail = true
-	if code, out := h2.run(h2.release("0.2.0", "0.1.0")); code != 1 || !strings.Contains(out, "OVER EXISTING DATA") && !strings.Contains(out, "FRESH") {
+	if code, out := h2.run(h2.release("0.2.0", "0.1.0")); code != 0 || !strings.Contains(out, "OVER EXISTING DATA") && !strings.Contains(out, "FRESH") {
 		t.Fatalf("unusable binary: %d %s", code, out)
 	}
 }
@@ -511,7 +514,7 @@ func TestInstallOverDataWithoutBinaryNeedsNoConsent(t *testing.T) {
 	os.Chmod(h.p(instData), 0o700)
 	h.env.Compat = store.CheckCompatible
 	code, out := h.run(h.release("0.1.0", "0.1.0"))
-	if code != 1 || !strings.Contains(out, "INSTALL OVER EXISTING DATA") {
+	if code != 0 || !strings.Contains(out, "INSTALL OVER EXISTING DATA") {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	doc := h.read(instData + "/" + lifecycleFileName)
@@ -541,7 +544,7 @@ func TestCompatibilityGuardUsesCheckCompatible(t *testing.T) {
 	h2.users[serviceUser] = userInfo{UID: os.Getuid(), GID: os.Getgid(), Home: instData}
 	makeDB(t, h2, false)
 	h2.env.Compat = func(string) error { return fmt.Errorf("%w: unmerged wal", store.ErrCompatibilityUnknown) }
-	if code, out = h2.run(h2.release("0.1.0", "0.1.0")); code != 1 || strings.Contains(out, "cannot be used") {
+	if code, out = h2.run(h2.release("0.1.0", "0.1.0")); code != 0 || strings.Contains(out, "cannot be used") {
 		t.Fatalf("unknown: %d %s", code, out)
 	}
 }
@@ -554,8 +557,9 @@ func TestBelowFloorRefusedUnlessAllowed(t *testing.T) {
 	if code, out := h.run(o); code == 0 || !strings.Contains(out, "below the security floor 0.3.0") {
 		t.Fatalf("%d %s", code, out)
 	}
-	o.AllowBelowFloor = true
-	if code, out := h.run(o); code != 1 || !strings.Contains(out, "DOWNGRADE") {
+	o = h.release("0.2.0", "0.1.0")
+	o.DowngradeTo, o.AllowBelowFloor = "0.2.0", true
+	if code, out := h.run(o); code != 0 || !strings.Contains(out, "DOWNGRADE") {
 		t.Fatalf("%d %s", code, out)
 	}
 }
@@ -573,7 +577,7 @@ func TestNoUsableBinaryOnVersionTimeout(t *testing.T) {
 		t.Fatalf("a timeout must mean no usable binary: %+v", st)
 	}
 	// So an older release needs no consent (nothing usable reports a newer one).
-	if code, out := h.run(h.release("0.2.0", "0.1.0")); code != 1 || strings.Contains(out, "--downgrade-to") {
+	if code, out := h.run(h.release("0.2.0", "0.1.0")); code != 0 || strings.Contains(out, "--downgrade-to") {
 		t.Fatalf("%d %s", code, out)
 	}
 }
@@ -606,13 +610,16 @@ func TestServiceStoppedBeforePlacement(t *testing.T) {
 	h := newHost(t)
 	h.installed("0.1.0", "0.1.0")
 	h.active = true
+	h.env.Hook = func(step string) error {
+		if step == "stop" && h.active {
+			t.Error("the service was still running after the stop step")
+		}
+		return nil
+	}
 	h.run(h.release("0.2.0", "0.1.0"))
 	stop, pair, bin := h.logIndex("systemctl stop serverdock"), h.logIndex("write bin/serverdock-release-0.2.0.txt"), h.logIndex("rename bin/serverdock")
 	if !(stop >= 0 && stop < pair && pair < bin) {
 		t.Fatalf("stop %d, manifest %d, binary %d\n%v", stop, pair, bin, h.log)
-	}
-	if h.active {
-		t.Fatal("the service is running")
 	}
 }
 
@@ -678,9 +685,9 @@ func TestSymlinkedBinOrTargetRefused(t *testing.T) {
 func TestManifestAndSigPlacedBesideBinary(t *testing.T) {
 	h := newHost(t)
 	o := h.release("0.1.0", "0.1.0")
-	h.run(o)
 	mb, _ := os.ReadFile(o.Manifest)
 	sb, _ := os.ReadFile(o.Sig)
+	h.run(o)
 	if h.read(instData+"/bin/serverdock-release-0.1.0.txt") != string(mb) || h.read(instData+"/bin/serverdock-release-0.1.0.txt.sig") != string(sb) {
 		t.Fatal("the pair is not the verified one")
 	}
@@ -752,13 +759,22 @@ func TestSweepRemovesOnlyM7aLeftovers(t *testing.T) {
 	os.MkdirAll(h.p(instCLI+"/tmp.stale"), 0o700)
 	os.Chtimes(h.p(instCLI+"/tmp.stale"), old, old)
 	os.MkdirAll(h.p(instCLI+"/cache"), 0o700)
-	h.run(h.release("0.2.0", "0.1.0"))
+	o := h.release("0.2.0", "0.1.0")
+	h.env.Hook = func(step string) error {
+		if step == "sweep" { // this run's own staging directory is never swept (Go removes it at the end)
+			if _, err := os.Lstat(o.Stage); err != nil {
+				t.Errorf("the sweep removed this run's own staging directory: %v", err)
+			}
+		}
+		return nil
+	}
+	h.run(o)
 	for _, gone := range []string{bin + "/.serverdock.new.aaaa", oldStage, h.p(instCLI + "/tmp.stale")} {
 		if _, err := os.Lstat(gone); err == nil {
 			t.Fatalf("%s should have been swept", gone)
 		}
 	}
-	for _, kept := range []string{bin + "/serverdock.new", bin + "/serverdock.prev", bin + "/other", newStage, h.p(instVarLib + "/unrelated"), h.p(instCLI + "/cache"), h.p(instVarLib + "/" + instStagePrefix + "cur")} {
+	for _, kept := range []string{bin + "/serverdock.new", bin + "/serverdock.prev", bin + "/other", newStage, h.p(instVarLib + "/unrelated"), h.p(instCLI + "/cache")} {
 		if _, err := os.Lstat(kept); err != nil {
 			t.Fatalf("%s must be kept: %v", kept, err)
 		}
@@ -771,7 +787,7 @@ func TestKilledAfterEachStepThenRerunConverges(t *testing.T) {
 		if upgrade {
 			clean.installed("0.1.0", "0.1.0")
 		}
-		if code, out := clean.run(clean.release("0.2.0", "0.1.0")); code != 1 || !strings.Contains(out, "NOT started") {
+		if code, out := clean.run(clean.release("0.2.0", "0.1.0")); code != 0 || !strings.Contains(out, "is running") {
 			t.Fatalf("clean run: %d %s", code, out)
 		}
 		want := normalizeRoot(clean.snapshot(), clean.root)
@@ -792,7 +808,8 @@ func TestKilledAfterEachStepThenRerunConverges(t *testing.T) {
 					t.Fatalf("the kill did not stop the run: %d %s", code, out)
 				}
 				h.env.Hook = nil
-				if code, out := h.run(o); code != 1 || !strings.Contains(out, "NOT started") {
+				o = h.release("0.2.0", "0.1.0") // the re-run command stages the release again
+				if code, out := h.run(o); code != 0 || !strings.Contains(out, "is running") {
 					t.Fatalf("the re-run did not finish: %d %s", code, out)
 				}
 				if got := normalizeRoot(h.snapshot(), h.root); got != want {
@@ -820,7 +837,7 @@ func TestSecondInstallerRefusedByLock(t *testing.T) {
 		t.Fatalf("%d %s", code, out)
 	}
 	unlock()
-	if code, _ = h.run(h.release("0.1.0", "0.1.0")); code != 1 {
+	if code, _ = h.run(h.release("0.1.0", "0.1.0")); code != 0 {
 		t.Fatalf("after release: %d", code)
 	}
 }
@@ -859,7 +876,7 @@ func TestUpdateJSONTrialOrRollingBackRefusesEveryMode(t *testing.T) {
 	}
 	// A fresh install has no update.json and is not affected.
 	h := newHost(t)
-	if code, _ := h.run(h.release("0.1.0", "0.1.0")); code != 1 {
+	if code, _ := h.run(h.release("0.1.0", "0.1.0")); code != 0 {
 		t.Fatal(code)
 	}
 }
@@ -954,7 +971,7 @@ func TestChecksRunAgainBeforeTheUnitIsWritten(t *testing.T) {
 		t.Fatalf("exit 10 must stop before anything is written: %d\n%s", code, out)
 	}
 	h.reports, h.checkCalls = []*checks.Report{okReport("docker")}, 0
-	if code, _ = h.run(h.release("0.1.0", "0.1.0")); code != 1 || !h.exists(instUnit) {
+	if code, _ = h.run(h.release("0.1.0", "0.1.0")); code != 0 || !h.exists(instUnit) {
 		t.Fatalf("after Docker: %d", code)
 	}
 	if h.checkCalls != 2 {

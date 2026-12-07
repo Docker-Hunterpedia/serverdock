@@ -1,0 +1,108 @@
+package checks
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+// restartRunner answers `systemctl show` from a list (the last answer repeats) and
+// records every call. It is separate from the other tests' helpers on purpose.
+type restartRunner struct {
+	shows []string
+	n     int
+	calls []string
+}
+
+func (r *restartRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+	if len(args) > 0 && args[0] == "show" {
+		i := r.n
+		if i >= len(r.shows) {
+			i = len(r.shows) - 1
+		}
+		r.n++
+		return []byte(r.shows[i]), nil
+	}
+	return nil, nil
+}
+
+func rshow(active, sub, result, inv string, kv ...string) string {
+	s := "LoadState=loaded\nActiveState=" + active + "\nSubState=" + sub + "\nResult=" + result + "\nInvocationID=" + inv + "\n"
+	for i := 0; i+1 < len(kv); i += 2 {
+		s += kv[i] + "=" + kv[i+1] + "\n"
+	}
+	return s
+}
+
+type tick struct{ t time.Time }
+
+func (c *tick) now() time.Time { return c.t }
+func (c *tick) sleep(ctx context.Context, d time.Duration) error {
+	c.t = c.t.Add(d)
+	return ctx.Err()
+}
+
+func restartEnv(shows ...string) (Env, *restartRunner) {
+	rn := &restartRunner{shows: shows}
+	c := &tick{t: time.Unix(1_800_000_000, 0)}
+	return Env{Run: rn, Now: c.now, Sleep: c.sleep}, rn
+}
+
+// The first show is the baseline read before the request; the rest are polls.
+func TestRestartIgnoresTheOldInvocationUntilItChanges(t *testing.T) {
+	const ok = "ServerDock is running."
+	old := rshow("inactive", "dead", "success", "AAA")
+	t.Run("a start queued behind docker reads inactive; the old active state is not an outcome", func(t *testing.T) {
+		env, _ := restartEnv(old, old, rshow("active", "running", "success", "AAA"), rshow("activating", "start", "success", "BBB"), rshow("active", "running", "success", "BBB"))
+		var out strings.Builder
+		code, issued := serviceRestart(context.Background(), env, &out, time.Minute)
+		if code != 0 || !issued || strings.Count(out.String(), ok) != 1 {
+			t.Fatalf("exit %d issued %v\n%s", code, issued, out.String())
+		}
+		if !strings.Contains(out.String(), "has not begun this start yet") {
+			t.Errorf("the wait for the queued start is not said:\n%s", out.String())
+		}
+	})
+	t.Run("active with the old id forever is unknown, never success", func(t *testing.T) {
+		env, _ := restartEnv(old, rshow("active", "running", "success", "AAA"))
+		var out strings.Builder
+		code, issued := serviceRestart(context.Background(), env, &out, 30*time.Second)
+		if code != ExitServiceUnknown || !issued || strings.Contains(out.String(), ok) {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a failed state with the old id is reported as old, after a few polls", func(t *testing.T) {
+		env, _ := restartEnv(old, rshow("failed", "failed", "exit-code", "AAA", "ExecMainStatus", "1"))
+		var out strings.Builder
+		code, _ := serviceRestart(context.Background(), env, &out, time.Minute)
+		if code != ExitServiceFailed || !strings.Contains(out.String(), "still marked failed from before") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a failed state with a new id is this start's failure", func(t *testing.T) {
+		env, _ := restartEnv(old, rshow("failed", "failed", "exit-code", "BBB", "ExecMainStatus", "78"))
+		var out strings.Builder
+		code, _ := serviceRestart(context.Background(), env, &out, time.Minute)
+		if code != ExitServiceFailed || !strings.Contains(out.String(), "will not retry") || strings.Contains(out.String(), ok) {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a systemd with no invocation id is judged by state", func(t *testing.T) {
+		noID := "LoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\n"
+		env, _ := restartEnv(noID, "LoadState=loaded\nActiveState=active\nSubState=running\nResult=success\n")
+		var out strings.Builder
+		if code, _ := serviceRestart(context.Background(), env, &out, time.Minute); code != 0 {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("the request is issued once, after the baseline read", func(t *testing.T) {
+		env, rn := restartEnv(old, rshow("active", "running", "success", "BBB"))
+		var out strings.Builder
+		serviceRestart(context.Background(), env, &out, time.Minute)
+		if len(rn.calls) < 3 || !strings.HasPrefix(rn.calls[0], "systemctl show") || rn.calls[1] != "systemctl restart --no-block serverdock" {
+			t.Fatalf("calls: %v", rn.calls)
+		}
+	})
+}

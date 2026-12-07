@@ -337,7 +337,7 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 // (is-active exits 3 for "inactive").
 func (e *installEnv) systemctlOut(ctx context.Context, args ...string) string {
 	e.logf("systemctl %s", strings.Join(args, " "))
-	out, _ := e.Run.Run(ctx, "systemctl", args...)
+	out, _ := e.run(ctx, limitShow, "systemctl", args...)
 	return string(out)
 }
 
@@ -399,7 +399,7 @@ func (e *installEnv) probeInstalled(ctx context.Context, s hostState) (*versionI
 		out, err = e.Exec(ctx, e.p(instWrapper), "version", "--json")
 	case s.UserExists:
 		e.logf("setpriv probe")
-		out, err = e.Run.Run(ctx, "setpriv", "--reuid="+serviceUser, "--regid="+serviceUser, "--clear-groups",
+		out, err = e.run(ctx, limitBinary, "setpriv", "--reuid="+serviceUser, "--regid="+serviceUser, "--clear-groups",
 			"--inh-caps=-all", "--bounding-set=-all", "--no-new-privs",
 			filepath.Join(e.p(instData), "bin", "serverdock"), "version", "--json")
 	default:

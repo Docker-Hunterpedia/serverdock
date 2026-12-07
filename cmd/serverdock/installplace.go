@@ -193,6 +193,8 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		e.say("serverdock install: it must run as root (sudo). Nothing was changed.")
 		return 1
 	}
+	// The Go side removes the staging directory when it finishes, on every way out (SEC L7).
+	defer e.removeStage(o.Stage)
 	if o.Data != "" && o.Data != instData {
 		e.say("serverdock install: the service always uses %s; --data cannot name another directory. Nothing was changed.", instData)
 		return 2
@@ -237,16 +239,23 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		}
 		return 1
 	}
-	// TODO(step 6b): the jobs prompt (D9), the operating rules and the DATA-copy question (D10).
+	// The jobs, the operating rules and the DATA copy (D9, D10): before anything is changed.
+	// A fresh install has no jobs and no data to lose.
+	if pl.Case != caseFresh {
+		if code, done := e.confirmUpdate(ctx, st, pl, o, tgt); done {
+			return code
+		}
+	}
 
+	// A signal that arrives from here on ends the run at the next safe point: held during
+	// placement, then before the restart ("stopped; re-run"), or after it ("the start continues").
+	sig, stop := e.notify(ctx)
+	defer stop()
 	if code, done := e.place(ctx, st, pl, o, tgt); done {
 		return code
 	}
-	// TODO(step 6b): D5a step 7: daemon-reload, enable, reset-failed, restart --no-block, wait for READY, the printout.
-	e.say("")
-	e.say("The files are in place, but ServerDock was NOT started: this build of `install` does not start the service yet (that comes in a later step).")
-	e.say("The service is stopped. To start it by hand: sudo systemctl daemon-reload && sudo systemctl enable serverdock && sudo serverdock start")
-	return 1
+	e.removeStage(o.Stage) // the staged copy is not needed any more; the wait can take minutes
+	return e.start(ctx, sig, pl, tgt)
 }
 
 // verifyTarget checks this release: the signature with this binary's keys (the second
@@ -370,7 +379,7 @@ func (e *installEnv) place(ctx context.Context, st hostState, pl plan, o install
 		{"stop", func() error {
 			if st.UnitOurs {
 				e.logf("systemctl stop serverdock")
-				if out, err := e.Run.Run(ctx, "systemctl", "stop", "serverdock"); err != nil {
+				if out, err := e.run(ctx, limitProgram, "systemctl", "stop", "serverdock"); err != nil {
 					return fmt.Errorf("systemctl stop serverdock failed (%v %s)", err, strings.TrimSpace(string(out)))
 				}
 			}
@@ -409,7 +418,7 @@ func (e *installEnv) ensureUser(ctx context.Context) (userInfo, error) {
 	}
 	if !ok {
 		e.logf("useradd")
-		out, err := e.Run.Run(ctx, "useradd", "--system", "--user-group", "--home-dir", instData,
+		out, err := e.run(ctx, limitProgram, "useradd", "--system", "--user-group", "--home-dir", instData,
 			"--no-create-home", "--shell", "/usr/sbin/nologin", serviceUser)
 		if err != nil {
 			return u, fmt.Errorf("useradd failed: %v %s", err, strings.TrimSpace(string(out)))

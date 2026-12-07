@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -9,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -16,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -123,6 +127,16 @@ type installEnv struct {
 	ProbeTimeout time.Duration
 	Signals      sigGate
 	Out          io.Writer
+
+	// Step 6b. Ask puts one question to the person at the terminal (/dev/tty) and returns
+	// the answer; ok is false when there is no terminal. Sleep and Now drive the wait for
+	// the start (nil: the real clock). NotifyCtx returns a context that ends when SIGINT,
+	// SIGTERM or SIGHUP arrives (nil: signal.NotifyContext). LocalAddrs lists this
+	// server's own interface addresses: no outside service is ever asked for an address.
+	Ask        func(question string) (answer string, ok bool)
+	Sleep      func(ctx context.Context, d time.Duration) error
+	NotifyCtx  func(parent context.Context) (context.Context, context.CancelFunc)
+	LocalAddrs func() ([]netip.Addr, error)
 
 	// Test hooks. Hook runs after each step; an error stops the run there ("killed").
 	// AfterCopy runs between the copy of the binary and its hash. Log records effects in order.
@@ -257,4 +271,52 @@ func keyPEM(pub *ecdsa.PublicKey) ([]byte, error) {
 		return nil, err
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
+}
+
+// Time limits of the installer's external calls (plan 0009 D7a): the installed binary and
+// the version probe 10 s, `systemctl show` 5 s, every other program 30 s.
+const (
+	limitBinary  = 10 * time.Second
+	limitShow    = 5 * time.Second
+	limitProgram = 30 * time.Second
+)
+
+// run starts one program through the runner within d. It is the only way the installer
+// calls Run, so no call can wait for ever (TestEveryExternalCallHasATimeout).
+func (e *installEnv) run(ctx context.Context, d time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	return e.Run.Run(ctx, name, args...)
+}
+
+// askTTY asks on the controlling terminal, never on stdin (install.sh may pipe it).
+func askTTY(question string) (string, bool) {
+	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	fmt.Fprint(f, question+" ")
+	line, err := bufio.NewReader(io.LimitReader(f, 4096)).ReadString('\n')
+	if err != nil && line == "" {
+		return "", false
+	}
+	return strings.TrimSpace(line), true
+}
+
+// interfaceAddrs is the address of every interface of this server, read from the kernel.
+func interfaceAddrs() ([]netip.Addr, error) {
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, a := range as {
+		if ipn, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(ipn.IP); ok {
+				out = append(out, ip.Unmap())
+			}
+		}
+	}
+	return out, nil
 }

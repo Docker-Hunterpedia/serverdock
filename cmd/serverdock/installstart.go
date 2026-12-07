@@ -1,0 +1,392 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
+)
+
+// `serverdock install`, part 2 (plan 0009 step 6b): the prompts before anything is
+// changed (D9, D10), the start (D5a step 7, D7a) and the printouts (D10, D13).
+
+// ---- the jobs (D9) ----
+
+// jobsView is what `status --json` said about jobs, or why it is not known.
+type jobsView struct {
+	Known   bool
+	Why     string // when not known
+	Running int
+	Queued  int
+	Stale   bool // running jobs left over from before the service stopped
+	List    []checks.JobInfo
+}
+
+// readJobs asks the installed program for `status --json`, through the verified wrapper
+// and within 10 seconds. Anything but a clear answer is "unknown" and is asked about the same way.
+func (e *installEnv) readJobs(ctx context.Context, st hostState) jobsView {
+	switch {
+	case st.Installed == nil && !st.Active:
+		return jobsView{Known: true}
+	case st.Installed == nil:
+		return jobsView{Why: "the service is running but no usable installed program could be asked: " + st.NoUsableWhy}
+	}
+	if k, _, _ := lstatKind(e.p(instWrapper)); k != "file" {
+		return jobsView{Why: "the root wrapper is missing, so the installed program was not asked"}
+	}
+	limit := e.ProbeTimeout
+	if limit <= 0 {
+		limit = limitBinary
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	e.logf("exec %s status --json", instWrapper)
+	out, err := e.Exec(ctx, e.p(instWrapper), "status", "--json")
+	// `status` exits 3 or 4 when the service is not running; the JSON is still on stdout.
+	var rep checks.StatusReport
+	if len(out) == 0 || json.Unmarshal(out, &rep) != nil || rep.Format < 1 {
+		why := "`status --json` gave no answer"
+		if ctx.Err() != nil {
+			why = "`status --json` did not answer in time (the limit is 10 seconds)"
+		} else if err != nil {
+			why = "`status --json` failed or was refused by the wrapper"
+		}
+		return jobsView{Why: why}
+	}
+	if !rep.Jobs.Known {
+		return jobsView{Why: "the database could not be read for the job list"}
+	}
+	v := jobsView{Known: true, Running: rep.Jobs.Running, Queued: rep.Jobs.Queued, Stale: rep.Jobs.Stale, List: rep.Jobs.List}
+	if len(v.List) > 10 {
+		v.List = v.List[:10]
+	}
+	return v
+}
+
+func (j jobsView) needsAnswer() bool {
+	if !j.Known {
+		return true
+	}
+	return !j.Stale && j.Running+j.Queued > 0
+}
+
+func (j jobsView) text() string {
+	if !j.Known {
+		return "Jobs right now: not known (" + j.Why + "). Wait for running jobs to finish if you can."
+	}
+	if j.Running+j.Queued == 0 {
+		return "Jobs right now: none."
+	}
+	var items []string
+	for _, x := range j.List {
+		items = append(items, fmt.Sprintf("%s, job %d", x.Kind, x.ID))
+	}
+	s := fmt.Sprintf("Jobs right now: %d running, %d queued", j.Running, j.Queued)
+	if len(items) > 0 {
+		s += " (" + strings.Join(items, "; ") + ")"
+	}
+	if j.Stale {
+		return s + ". The service is not running, so these are left over from before it stopped; the next start settles them."
+	}
+	return s + ". Wait for them to finish if you can."
+}
+
+// ---- the printout and the prompts (D9, D10) ----
+
+const copyCommand = `  umask 077
+  ssh root@SERVER 'systemctl stop serverdock && tar -C /var/lib/serverdock --exclude=./bin -cf - .' \
+    | age -r AGE_PUBLIC_KEY > "serverdock-data-$(date +%Y%m%d).tar.age"`
+
+const copyCommandSudo = `  ssh you@SERVER 'sudo systemctl stop serverdock && sudo tar -C /var/lib/serverdock --exclude=./bin -cf - .' \
+    | age -p > "serverdock-data-$(date +%Y%m%d).tar.age"`
+
+func caseVerb(pl plan) string {
+	switch pl.Case {
+	case caseRepair:
+		return "repair"
+	case caseDowngr:
+		return "downgrade"
+	case caseOverData:
+		return "install"
+	}
+	return "upgrade"
+}
+
+func (e *installEnv) intro(pl plan, tgt target) string {
+	switch pl.Case {
+	case caseRepair:
+		return fmt.Sprintf("ServerDock %s is installed. This is the same release: a REPAIR (the files are put in place again).", tgt.Version)
+	case caseDowngr:
+		return fmt.Sprintf("ServerDock %s is installed. This release is %s, an older one: a DOWNGRADE.", pl.From, tgt.Version)
+	case caseOverData:
+		return fmt.Sprintf("No usable ServerDock program was found, but %s holds data. This installs %s over that data.", instData, tgt.Version)
+	}
+	return fmt.Sprintf("ServerDock %s is installed. This release is %s: an UPGRADE.", pl.From, tgt.Version)
+}
+
+func (e *installEnv) wayBack(pl plan) string {
+	if pl.From != "" && pl.From != "unknown" {
+		return fmt.Sprintf("There is no automatic way back. To go back, restore your copy of DATA and run\n      sudo serverdock upgrade --version %s --downgrade-to %s", pl.From, pl.From)
+	}
+	return "There is no automatic way back. To go back, restore your copy of DATA and install the older release with --downgrade-to."
+}
+
+// printUpdate writes the update printout: the jobs first, then the rules, then the copy
+// instruction (RV-M5).
+func (e *installEnv) printUpdate(pl plan, tgt target, jobs jobsView) {
+	e.say("")
+	e.say("%s", e.intro(pl, tgt))
+	e.say("")
+	e.say("%s", jobs.text())
+	e.say("")
+	e.say("  - DATA (%s) and %s are kept.", instData, instServerEnv)
+	e.say("  - The service stops while it updates: apps' public ports and domains do not answer meanwhile")
+	e.say("    (seconds, or up to 10 minutes if the database is migrated).")
+	e.say("  - Before updating: check free space (df -h), and prune old images by hand (docker image prune) if the disk")
+	e.say("    is filling, keeping the images of deploys you may roll back to.")
+	e.say("  - Until the panel has a domain with a trusted certificate, reach it over an SSH tunnel (ssh -L 8443:127.0.0.1:443 you@SERVER)")
+	e.say("    or allow port 443 only from your own addresses.")
+	e.say("  - %s", e.wayBack(pl))
+	e.say("  - If you restore an older copy, ServerDock removes the containers of apps deployed after that copy was made;")
+	e.say("    deploy them again.")
+	e.say("")
+	e.say("Copy DATA off this server first (run it on your own machine). This command stops the service, so apps go offline")
+	e.say("until ServerDock starts again. If you stop here and do not update, start it again with:")
+	e.say("  ssh root@SERVER systemctl start serverdock")
+	e.say("")
+	e.say("%s", copyCommand)
+	e.say("or, with sudo and a passphrase instead of a key:")
+	e.say("%s", copyCommandSudo)
+	e.say("")
+	e.say("The copy holds the database, keys/master.key, pki/, caddy/ (certificate keys, unsealed), agent.token, pre-migrate")
+	e.say("backups and deploy logs. Keep it like a password. Old copies stay live secrets. bin/ is left out on purpose:")
+	e.say("an old program must never come back with a restore.")
+	e.say("")
+}
+
+func isYes(a string) bool {
+	switch strings.ToLower(strings.TrimSpace(a)) {
+	case "y", "yes":
+		return true
+	}
+	return false
+}
+
+// confirmUpdate shows the printout and asks (D9, D10). It runs before anything is
+// changed. Both questions default to no; without a terminal it refuses unless --yes.
+// done is true when the run ends here.
+func (e *installEnv) confirmUpdate(ctx context.Context, st hostState, pl plan, o installOpts, tgt target) (code int, done bool) {
+	jobs := e.readJobs(ctx, st)
+	e.printUpdate(pl, tgt, jobs)
+	if o.Yes {
+		e.say("--yes was given: the questions are not asked. You are taking it that the jobs above are fine to interrupt and that DATA is copied.")
+		return 0, false
+	}
+	ask := func(q string) bool {
+		if e.Ask == nil {
+			return false
+		}
+		a, ok := e.Ask(q)
+		if !ok {
+			e.say("No terminal to ask on. Nothing was changed. Run this from a terminal, or add --yes once you have checked the jobs and copied DATA.")
+			return false
+		}
+		if !isYes(a) {
+			e.say("Not confirmed. Nothing was changed.")
+			return false
+		}
+		return true
+	}
+	if jobs.needsAnswer() {
+		if !ask("Stop the service now anyway, interrupting these jobs? [y/N]") {
+			return 1, true
+		}
+	}
+	if !ask(fmt.Sprintf("Have you copied DATA off this server, and do you want to %s now? [y/N]", caseVerb(pl))) {
+		return 1, true
+	}
+	return 0, false
+}
+
+// ---- the start (D5a step 7, D7a) ----
+
+func (e *installEnv) notify(parent context.Context) (context.Context, context.CancelFunc) {
+	if e.NotifyCtx != nil {
+		return e.NotifyCtx(parent)
+	}
+	return signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+const rerunNote = "The service is stopped and was not started again. Re-run the same command to finish (it is safe to repeat)."
+
+// start is D5a step 7: daemon-reload, enable, reset-failed, restart --no-block, then wait
+// for this start's outcome. sig ends when SIGINT, SIGTERM or SIGHUP arrives.
+func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
+	if sig.Err() != nil {
+		e.say("%s", rerunNote)
+		return 1
+	}
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "serverdock"}} {
+		e.logf("systemctl %s", strings.Join(a, " "))
+		if out, err := e.run(ctx, limitProgram, "systemctl", a...); err != nil {
+			e.say("serverdock install: systemctl %s failed (%v %s)", a[0], err, strings.TrimSpace(string(out)))
+			e.say("%s", rerunNote)
+			return 1
+		}
+		if sig.Err() != nil {
+			e.say("%s", rerunNote)
+			return 1
+		}
+	}
+	// A failed unit would refuse the restart; reset-failed also clears the start-limit counter.
+	e.logf("systemctl reset-failed serverdock")
+	if out, err := e.run(ctx, limitProgram, "systemctl", "reset-failed", "serverdock"); err != nil {
+		e.say("Note: systemctl reset-failed did not succeed (%v %s); going on.", err, strings.TrimSpace(string(out)))
+	}
+	if sig.Err() != nil {
+		e.say("%s", rerunNote)
+		return 1
+	}
+	env := checks.Env{Run: e.Run, Now: e.Now, Sleep: e.Sleep}
+	e.logf("restart")
+	code, issued := checks.ServiceRestart(sig, env, e.Out)
+	if !issued {
+		e.say("The new files are in place, but the restart was not confirmed. If the service is stopped, re-run the same command to finish; check first with: sudo serverdock status")
+		return max(code, 1)
+	}
+	if code != checks.ExitServiceOK {
+		e.say("The files of version %s are in place, but ServerDock is not confirmed running. Check: sudo serverdock status", tgt.Version)
+		return code
+	}
+	e.printSuccess(ctx, pl, tgt)
+	return 0
+}
+
+func (e *installEnv) printSuccess(ctx context.Context, pl plan, tgt target) {
+	e.say("")
+	switch pl.Case {
+	case caseFresh:
+		e.say("ServerDock %s is installed and running.", tgt.Version)
+		e.firstRun()
+	case caseRepair:
+		e.say("ServerDock %s is repaired and running.", tgt.Version)
+	case caseDowngr:
+		e.say("ServerDock is downgraded from %s to %s and running.", pl.From, tgt.Version)
+	case caseOverData:
+		e.say("ServerDock %s is installed over the existing data and running.", tgt.Version)
+	default:
+		e.say("ServerDock is upgraded from %s to %s and running.", pl.From, tgt.Version)
+	}
+	if pl.Case != caseFresh {
+		e.say("Check it any time with: sudo serverdock status")
+	}
+}
+
+// ---- the first-run hand-off (D13) ----
+
+// panelURLs are the panel's URLs on this server's own public addresses, read from the
+// interfaces. No outside service is asked what this server's address is.
+func (e *installEnv) panelURLs() []string {
+	if e.LocalAddrs == nil {
+		return nil
+	}
+	as, err := e.LocalAddrs()
+	if err != nil {
+		return nil
+	}
+	var urls []string
+	seen := map[netip.Addr]bool{}
+	for _, a := range as {
+		if seen[a] || !a.IsGlobalUnicast() || a.IsPrivate() {
+			continue
+		}
+		seen[a] = true
+		host := a.String()
+		if a.Is6() {
+			host = "[" + host + "]"
+		}
+		urls = append(urls, "https://"+host+"/setup")
+		if len(urls) == 4 {
+			break
+		}
+	}
+	return urls
+}
+
+// panelFingerprint reads the public fingerprint file the server keeps beside the panel certificate.
+func (e *installEnv) panelFingerprint() string {
+	b, err := readCapped(filepath.Join(e.p(instData), "pki", pki.PanelFingerprintFile), 256)
+	if err != nil {
+		return ""
+	}
+	fp := strings.TrimSpace(string(b))
+	if len(fp) < 20 || strings.ContainsAny(fp, " \t\r\n") {
+		return ""
+	}
+	return fp
+}
+
+// firstRun is what a person needs after a fresh install. It never contains the setup
+// token; it says where the file is.
+func (e *installEnv) firstRun() {
+	e.say("")
+	e.say("First run")
+	e.say("  Safest: an SSH tunnel from your own computer:")
+	e.say("    ssh -L 8443:127.0.0.1:443 you@this-server")
+	e.say("  then open https://localhost:8443/setup")
+	if urls := e.panelURLs(); len(urls) > 0 {
+		e.say("  Or on this server's own public address:")
+		for _, u := range urls {
+			e.say("    %s", u)
+		}
+		e.say("  Behind NAT or a provider firewall? Use the server's public address instead, and allow port 443.")
+	} else {
+		e.say("  This server shows no public address on its network interfaces (it may be behind NAT). Use the public address your provider gave it, with https://ADDRESS/setup, and allow port 443.")
+	}
+	e.say("  Until the panel has a domain with a trusted certificate, prefer the tunnel or allow port 443 only from your own addresses.")
+	e.say("  The panel's own certificate is not trusted by browsers yet, so they will warn. Compare the SHA-256 fingerprint they show with:")
+	if fp := e.panelFingerprint(); fp != "" {
+		e.say("    %s", fp)
+	} else {
+		e.say("    (not available yet; it is in the log: sudo journalctl -u serverdock | grep 'panel certificate')")
+	}
+	e.say("  The setup token is in a file, and is not printed here:")
+	e.say("    sudo cat %s/setup-token", instData)
+	e.say("  It lasts one hour; a restart writes a new one while no administrator exists.")
+	e.say("")
+	e.say("To give the panel a domain: point an A or AAAA record at this server, keep ports 80 and 443 open, then use Settings > Panel address after you sign in.")
+	e.say("")
+	e.say("Early use: keep apps whose data is disposable or backed up elsewhere, because ServerDock has no backups of its own state yet.")
+	e.say("Copy DATA off the server before each update, check free space with df -h, and prune old images by hand with care for rollback images.")
+	e.say("More: docs/install.md")
+}
+
+// ---- the staging directory (SEC L7) ----
+
+// removeStage removes the staging directory this run was started from: only a directory
+// under /var/lib named .serverdock-install.*, owned by root and not a link.
+func (e *installEnv) removeStage(stage string) {
+	if stage == "" {
+		return
+	}
+	clean := filepath.Clean(stage)
+	if filepath.Dir(clean) != e.p(instVarLib) || !strings.HasPrefix(filepath.Base(clean), instStagePrefix) {
+		return
+	}
+	k, st, err := lstatKind(clean)
+	if err != nil || k != "dir" || statUID(st) != e.RootUID {
+		return
+	}
+	e.logf("remove stage")
+	if err := os.RemoveAll(clean); err != nil {
+		e.say("Note: the staging directory %s could not be removed (%v); remove it by hand.", stage, err)
+	}
+}
