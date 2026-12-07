@@ -19,12 +19,13 @@ const versionFormat = 1
 // capabilities are what this binary can do for the installer, which asks before
 // it relies on one (plan 0009 D18). A capability is listed only when its code is in
 // this binary.
-var capabilities = []string{"lifecycle-v1"}
+var capabilities = []string{"lifecycle-v1", "verify-manifest"}
 
 // versionInfo is the output of `serverdock version --json`.
 type versionInfo struct {
 	Format       int      `json:"format"`
 	Version      string   `json:"version"`
+	Floor        string   `json:"floor"`
 	Commit       string   `json:"commit,omitempty"`
 	CommitTime   string   `json:"commit_time,omitempty"`
 	Go           string   `json:"go"`
@@ -37,7 +38,7 @@ type versionInfo struct {
 
 func currentVersionInfo() versionInfo {
 	v := versionInfo{
-		Format: versionFormat, Version: version, Go: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
+		Format: versionFormat, Version: version, Floor: floor, Go: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
 		UI: web.UI, Schema: store.KnownSchema(), Capabilities: append([]string(nil), capabilities...),
 	}
 	if bi, ok := debug.ReadBuildInfo(); ok {

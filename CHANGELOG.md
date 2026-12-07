@@ -4,6 +4,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Upgrade notes (M7a step 3, plan 0009)
+- **`serverdock verify-manifest`** checks a release manifest and its signature with the keys built into the binary (ECDSA P-256, the same check `openssl dgst -sha256 -verify` makes), then the version, the security floor, the OS and architecture, and optionally one file's SHA-256. It prints the id of the key that verified. The committed release keys are **placeholders** until the maintainer adds the real public keys, so every check fails closed and `make release-manifest` refuses to run.
+- **`build/FLOOR`** is the one source of the security floor: the build stamps it into the binary and the manifest generator writes it as the manifest's `floor` line. `version --json` now shows `floor`.
+
 ### Upgrade notes (M7a step 2, plan 0009)
 - **Start-up under systemd.** `serverdock server` now speaks `sd_notify`: `READY=1` only after interrupted jobs are settled, migrations are done, the panel is loaded, the database answers and one health request through the real path succeeded (Docker being down does not hold it back); `STATUS=` lines during the start; `STOPPING=1` at shutdown. With no `NOTIFY_SOCKET` nothing changes. While migrations run it asks systemd for more time every 20 s, **for at most 10 minutes**; past that the migration is rolled back (the backup's temporary file is removed) and the server exits.
 - **Exit code 78** for every start refusal that no restart can fix: a database newer than the binary, a changed migration or a gap in the history, a migration that breaks a foreign key, no room for the pre-migrate backup, a bad flag (this used to be 2), a bad token file, a refused data directory, the migration cap. Every other start failure stays 1.

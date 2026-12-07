@@ -1,8 +1,12 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X main.version=$(VERSION)
+# The security floor (plan 0009 D3): one file, read by the build (-X main.floor) and by the
+# manifest generator, so the constant in the binary and the manifest's floor line cannot differ.
+FLOOR := $(shell tr -d ' \t\r\n' < build/FLOOR)
+LDFLAGS := -s -w -X main.version=$(VERSION) -X main.floor=$(FLOOR)
+DIST ?= dist
 GOVULNCHECK_VERSION := v1.10.0
 
-.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens
+.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-manifest
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
 build:
@@ -53,3 +57,11 @@ SCREENS_OUT ?= /tmp/serverdock-screens
 screens: web build
 	cd web && npx playwright install chromium && SCREENS_OUT=$(SCREENS_OUT) npm run screens
 	@echo "preview written to $(SCREENS_OUT); commit only the CI artifact (see CONTRIBUTING.md, Refresh screenshots)"
+
+# Write the release manifest for the four artifacts in $(DIST) (serverdock-linux-amd64,
+# serverdock-linux-arm64, install.sh, docker.asc) at this VERSION (X.Y.Z, no leading v) and the
+# floor from build/FLOOR. It refuses while the committed release keys are placeholders.
+# Sign the result with the hardware key, then check it with `serverdock verify-manifest`
+# (RELEASING.md, step 10b). Stamping install.sh and the wrapper is added with step 7.
+release-manifest:
+	go run ./internal/release/mkmanifest --version "$(VERSION)" --floor "$(FLOOR)" --dir "$(DIST)"

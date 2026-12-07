@@ -1,10 +1,12 @@
-// Command serverdock is the single ServerDock binary: server | agent | audit | admin | version.
+// Command serverdock is the single ServerDock binary: server | agent | audit | admin | verify-manifest | version.
 package main
 
 import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -30,6 +32,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return auditMain(args[1:], stdout, stderr)
 	case "admin":
 		return adminResetMain(args[1:], os.Stdin, stdout, stderr)
+	case "verify-manifest":
+		return verifyManifestMain(args[1:], stdout, stderr, release.ProductionKeys)
 	case "-h", "--help", "help":
 		usage(stdout)
 		return 0
@@ -41,5 +45,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|verify-manifest|version> [flags]")
 }
