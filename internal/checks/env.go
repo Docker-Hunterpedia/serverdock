@@ -111,6 +111,13 @@ type Env struct {
 	Data        string   // DATA, "/var/lib/serverdock"
 	DockerGroup string   // --docker-group
 	Skip        []string // --skip-check
+
+	// The fields below are used by status, start, stop and bench only.
+	Status    func(dir string, since time.Time) (StatusDB, error) // a read-only look at the database
+	Lifecycle func(dir string) (LifecycleState, error)            // DATA/lifecycle.json, read-only
+	Now       func() time.Time                                    // nil: the clock
+	Sleep     func(ctx context.Context, d time.Duration) error    // nil: a timer that stops with ctx
+	Version   string                                              // this program's version
 }
 
 const (

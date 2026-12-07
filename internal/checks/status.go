@@ -1,0 +1,490 @@
+package checks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// `serverdock status` (plan 0009 D14): what systemd says about the service, the
+// installed program checked against its signed manifests (F3), a read-only look at the
+// database and the lifecycle events that wait for a start. It changes nothing, never
+// contacts the control socket and runs only what the Runner is given.
+
+// StatusFormat is the "format" of `status --json`.
+const StatusFormat = 1
+
+// Exit codes of `status` (D14).
+const (
+	ExitRunning = 0
+	ExitStopped = 3
+	ExitUnknown = 4
+)
+
+// Time limits (D7a): `systemctl show` 5 s; any other systemctl action 30 s.
+const (
+	showTimeout   = 5 * time.Second
+	actionTimeout = 30 * time.Second
+)
+
+// JobInfo is a job as `status` lists it.
+type JobInfo struct {
+	ID        int64  `json:"id"`
+	Kind      string `json:"kind"`
+	StartedAt string `json:"started_at,omitempty"`
+}
+
+// StatusDB is what a read-only look at the database found.
+type StatusDB struct {
+	Schema       string
+	Refused      string // why a start would refuse this database ("" when it would not)
+	AdminSetUp   bool
+	SetupPending bool
+	Running      int
+	Queued       int
+	RunningJobs  []JobInfo // at most 20
+	Services     int
+	Domains      int
+	PanelDomain  string
+	JobsSince    int // jobs queued, started or finished at or after the `since` time asked for
+}
+
+// PendingEvent is an event in DATA/lifecycle.json that no start has recorded yet.
+type PendingEvent struct {
+	Kind string `json:"kind"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	Time string `json:"time"`
+}
+
+// LifecycleState is DATA/lifecycle.json as `status` sees it (read-only: a bad file is
+// reported, never renamed).
+type LifecycleState struct {
+	Events  []PendingEvent
+	Skipped int  // entries that did not validate
+	Dropped int  // events the installer dropped to stay within its cap
+	Newer   bool // a format above the one this program knows
+}
+
+func (e Env) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func (e Env) sleep(ctx context.Context, d time.Duration) error {
+	if e.Sleep != nil {
+		return e.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// showService runs `systemctl show serverdock` for some properties, within 5 s.
+func showService(ctx context.Context, env Env, props ...string) (map[string]string, error) {
+	if env.Run == nil {
+		return nil, errors.New("no program runner")
+	}
+	ctx, cancel := context.WithTimeout(ctx, showTimeout)
+	defer cancel()
+	out, err := env.Run.Run(ctx, "systemctl", "show", "serverdock", "--property="+strings.Join(props, ","))
+	if err != nil && len(out) == 0 {
+		return nil, err
+	}
+	show := ParseShow(out)
+	if len(show) == 0 {
+		return nil, errors.New("systemctl show printed nothing")
+	}
+	return show, nil
+}
+
+var statusProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "ActiveEnterTimestamp"}
+
+func atoi(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 0 || n > 1<<30 {
+		return 0
+	}
+	return n
+}
+
+// Service states, as `status` names them.
+const (
+	SvcRunning      = "running"
+	SvcStarting     = "starting"
+	SvcRestarting   = "restarting"
+	SvcStopping     = "stopping"
+	SvcStopped      = "stopped"
+	SvcFailed       = "failed"
+	SvcNotInstalled = "not-installed"
+	SvcUnknown      = "unknown"
+)
+
+// ServiceView is the service as systemd reports it, in words.
+type ServiceView struct {
+	State          string `json:"state"`
+	ActiveState    string `json:"active_state,omitempty"`
+	SubState       string `json:"sub_state,omitempty"`
+	Result         string `json:"result,omitempty"`
+	ExecMainStatus int    `json:"exec_main_status"`
+	MainPID        int    `json:"main_pid"`
+	NRestarts      int    `json:"restarts"`
+	Since          string `json:"since,omitempty"`
+	StatusText     string `json:"status_text,omitempty"`
+	Meaning        string `json:"meaning"`
+	Fix            string `json:"fix,omitempty"`
+}
+
+// interpretService turns systemctl's properties into a state and what it means.
+func interpretService(show map[string]string) ServiceView {
+	v := ServiceView{
+		ActiveState:    clean(show["ActiveState"], 20),
+		SubState:       clean(show["SubState"], 20),
+		Result:         clean(show["Result"], 30),
+		ExecMainStatus: atoi(show["ExecMainStatus"]),
+		MainPID:        atoi(show["MainPID"]),
+		NRestarts:      atoi(show["NRestarts"]),
+		StatusText:     clean(show["StatusText"], 120),
+	}
+	if v.ActiveState == "active" {
+		v.Since = clean(show["ActiveEnterTimestamp"], 60)
+	}
+	const journal = "See why: sudo journalctl -u serverdock -n 50 --no-pager"
+	switch {
+	case show["LoadState"] == "not-found":
+		v.State = SvcNotInstalled
+		v.Meaning = "ServerDock is not installed as a service on this host: systemd has no serverdock.service."
+	case v.ActiveState == "active":
+		v.State = SvcRunning
+		v.Meaning = "ServerDock is running (" + v.SubState + ")."
+	case v.ActiveState == "activating" && (v.SubState == "auto-restart" || v.NRestarts > 0):
+		if v.Result == "timeout" {
+			v.State = SvcStarting
+			v.Meaning = fmt.Sprintf("The start is timing out and systemd keeps retrying (restart number %d). ServerDock never reports that it is ready, and systemd does not give up on this kind of failure by itself, so it stays in this loop until you stop it.", v.NRestarts)
+			v.Fix = journal + ". To stop the retries: sudo serverdock stop"
+		} else {
+			v.State = SvcRestarting
+			v.Meaning = fmt.Sprintf("ServerDock ended (result: %s) and systemd is starting it again (restart number %d).", orWord(v.Result), v.NRestarts)
+			v.Fix = journal
+		}
+	case v.ActiveState == "activating":
+		v.State = SvcStarting
+		v.Meaning = "ServerDock is starting and has not said that it is ready yet. Do not treat it as running."
+	case v.ActiveState == "deactivating":
+		v.State = SvcStopping
+		v.Meaning = "ServerDock is stopping."
+	case v.ActiveState == "failed" && v.Result == "start-limit-hit":
+		v.State = SvcFailed
+		v.Meaning = "systemd gave up: ServerDock was started too many times in a short while and failed each time, so systemd will not start it again by itself."
+		v.Fix = journal + ". When the cause is fixed: sudo systemctl reset-failed serverdock, then sudo serverdock start"
+	case v.ActiveState == "failed" && v.ExecMainStatus == 78:
+		v.State = SvcFailed
+		v.Meaning = "ServerDock refused to start (exit status 78) and systemd will not retry, because a retry would refuse again."
+		v.Fix = journal + ". Fix the cause it names, then: sudo serverdock start"
+	case v.ActiveState == "failed":
+		v.State = SvcFailed
+		v.Meaning = fmt.Sprintf("ServerDock failed (result: %s, exit status %d).", orWord(v.Result), v.ExecMainStatus)
+		v.Fix = journal + ". Then: sudo serverdock start (if systemd refuses, run sudo systemctl reset-failed serverdock first)"
+	case v.ActiveState == "inactive":
+		v.State = SvcStopped
+		v.Meaning = "ServerDock is stopped. Your apps' containers keep running, but nothing serves them until ServerDock starts."
+		v.Fix = "Start it: sudo serverdock start"
+	default:
+		v.State = SvcUnknown
+		v.Meaning = "systemd did not say what state ServerDock is in."
+	}
+	return v
+}
+
+func orWord(s string) string {
+	if s == "" {
+		return "not reported"
+	}
+	return s
+}
+
+func exitFor(state string) int {
+	switch state {
+	case SvcRunning:
+		return ExitRunning
+	case SvcStarting, SvcRestarting, SvcStopping, SvcStopped, SvcFailed:
+		return ExitStopped
+	}
+	return ExitUnknown
+}
+
+// ProgramView is the installed program.
+type ProgramView struct {
+	Version       string `json:"version,omitempty"`      // from the signed manifest the program matches; "" when none does
+	Binary        State  `json:"binary"`                 // ok, refuse, unknown, skipped
+	BinaryDetail  string `json:"binary_detail"`          // what the hash check found
+	RunningIs     string `json:"running_is_installed"`   // yes, no, unknown, not-running
+	RunningDetail string `json:"running_detail"`         //
+	ThisProgram   string `json:"this_program,omitempty"` // the version of the program that printed this
+}
+
+// DatabaseView is the read-only look at the database.
+type DatabaseView struct {
+	State        State  `json:"state"` // ok, refuse, unknown, skipped
+	Detail       string `json:"detail"`
+	Schema       string `json:"schema,omitempty"`
+	AdminSetUp   bool   `json:"admin_set_up"`
+	SetupPending bool   `json:"setup_pending"`
+	Services     int    `json:"services"`
+	Domains      int    `json:"domains"`
+	PanelDomain  string `json:"panel_domain,omitempty"`
+}
+
+// JobsView lists the jobs that are running or queued.
+type JobsView struct {
+	Known   bool      `json:"known"` // false when the database could not be read
+	Running int       `json:"running"`
+	Queued  int       `json:"queued"`
+	Stale   bool      `json:"stale"` // running jobs while the service is not running: left over from before it stopped
+	List    []JobInfo `json:"list"`
+	Meaning string    `json:"meaning"`
+}
+
+// StatusReport is `serverdock status --json`.
+type StatusReport struct {
+	Format  int            `json:"format"`
+	Exit    int            `json:"exit"`
+	Service ServiceView    `json:"service"`
+	Program ProgramView    `json:"program"`
+	DB      DatabaseView   `json:"database"`
+	Jobs    JobsView       `json:"jobs"`
+	Events  []PendingEvent `json:"pending_events"`
+	Notes   []string       `json:"notes"`
+}
+
+// Status builds the report. It never changes anything.
+func Status(ctx context.Context, env Env) *StatusReport {
+	rep := &StatusReport{Format: StatusFormat, Events: []PendingEvent{}, Notes: []string{}}
+	rep.Program.ThisProgram = clean(env.Version, 40)
+	show, err := showService(ctx, env, statusProps...)
+	if err != nil {
+		rep.Service = ServiceView{State: SvcUnknown, Meaning: "Could not ask systemd about the service (systemctl show failed), so its state is not known."}
+	} else {
+		rep.Service = interpretService(show)
+	}
+	rep.Exit = exitFor(rep.Service.State)
+	r := &runner{ctx: ctx, env: env}
+	data := r.dataDir()
+
+	// The installed program against its signed manifests (F3).
+	if rep.Service.State != SvcNotInstalled {
+		bh := r.checkBinaryHash()[0]
+		rep.Program.Binary, rep.Program.BinaryDetail, rep.Program.Version = bh.State, bh.Detail, r.installedVersion
+		if bh.State == Refuse && bh.Fix != "" {
+			rep.Program.BinaryDetail += " " + bh.Fix
+		}
+	} else {
+		rep.Program.Binary, rep.Program.BinaryDetail = Skipped, "Not looked at: ServerDock is not installed as a service here."
+	}
+	rep.Program.RunningIs, rep.Program.RunningDetail = r.runningProgram(rep.Service)
+
+	// The database, read-only.
+	rep.DB = DatabaseView{State: Unknown, Detail: "The database was not opened."}
+	var db StatusDB
+	dbOK := false
+	switch _, serr := env.fs().Lstat(path.Join(data, "serverdock.db")); {
+	case serr != nil && isNotExist(serr):
+		rep.DB.State, rep.DB.Detail = Skipped, "There is no database in "+clean(data, 120)+" yet."
+	case serr != nil:
+		rep.DB.Detail = "Could not look for the database."
+	case env.Status == nil:
+	default:
+		var derr error
+		if db, derr = env.Status(data, time.Time{}); derr != nil {
+			rep.DB.Detail = "The database could not be read without writing to it: " + clean(derr.Error(), 160)
+		} else if db.Refused != "" {
+			rep.DB.State = Refuse
+			rep.DB.Detail = "A start would refuse this database: " + clean(db.Refused, 160)
+		} else {
+			dbOK = true
+			rep.DB = DatabaseView{State: Ok, Schema: clean(db.Schema, 40), AdminSetUp: db.AdminSetUp, SetupPending: db.SetupPending,
+				Services: db.Services, Domains: db.Domains, PanelDomain: clean(db.PanelDomain, 120),
+				Detail: "Database schema " + clean(db.Schema, 40) + " (read-only look)."}
+		}
+	}
+
+	rep.Jobs = JobsView{List: []JobInfo{}}
+	if dbOK {
+		rep.Jobs.Known, rep.Jobs.Running, rep.Jobs.Queued = true, db.Running, db.Queued
+		for _, j := range db.RunningJobs {
+			rep.Jobs.List = append(rep.Jobs.List, JobInfo{ID: j.ID, Kind: clean(j.Kind, 30), StartedAt: clean(j.StartedAt, 40)})
+		}
+		switch {
+		case db.Running > 0 && rep.Service.State != SvcRunning:
+			// ResolveInterrupted settles these at the next start (plan 0004); until then
+			// the database still says "running".
+			rep.Jobs.Stale = true
+			rep.Jobs.Meaning = fmt.Sprintf("%d job(s) are still marked running in the database, but ServerDock is not running. They were cut off by a crash or a stop; the next start marks them as interrupted. Nothing is running them now.", db.Running)
+		case db.Running > 0 || db.Queued > 0:
+			rep.Jobs.Meaning = fmt.Sprintf("%d running, %d queued.", db.Running, db.Queued)
+		default:
+			rep.Jobs.Meaning = "No job is running or queued."
+		}
+	} else {
+		rep.Jobs.Meaning = "Not known: the database could not be read."
+	}
+
+	// Lifecycle events that no start has recorded yet.
+	if env.Lifecycle != nil {
+		ls, lerr := env.Lifecycle(data)
+		switch {
+		case lerr != nil:
+			rep.Notes = append(rep.Notes, "lifecycle.json could not be read: "+clean(lerr.Error(), 120)+". It was not changed.")
+		default:
+			for _, e := range ls.Events {
+				rep.Events = append(rep.Events, PendingEvent{Kind: clean(e.Kind, 20), From: clean(e.From, 64), To: clean(e.To, 64), Time: clean(e.Time, 40)})
+			}
+			if ls.Skipped > 0 {
+				rep.Notes = append(rep.Notes, fmt.Sprintf("lifecycle.json holds %d entries that were not understood and are ignored.", ls.Skipped))
+			}
+			if ls.Newer {
+				rep.Notes = append(rep.Notes, "lifecycle.json has a newer format than this program knows; it was read as far as understood and is never rewritten.")
+			}
+		}
+	}
+	return rep
+}
+
+// runningProgram says whether the main process runs the installed program: its
+// /proc/<pid>/exe must be DATA/bin/serverdock and not a deleted file. After an upgrade
+// replaced the file, the old process still shows "(deleted)".
+func (r *runner) runningProgram(s ServiceView) (state, detail string) {
+	if s.State == SvcNotInstalled {
+		return "not-running", "ServerDock is not installed as a service here."
+	}
+	if s.ActiveState != "active" || s.MainPID <= 0 {
+		return "not-running", "The service has no running main process to compare."
+	}
+	fsys := r.env.fs()
+	target, err := fsys.Readlink(fmt.Sprintf("/proc/%d/exe", s.MainPID))
+	if err != nil {
+		return "unknown", "Could not read which program process " + strconv.Itoa(s.MainPID) + " runs (this needs root)."
+	}
+	want := path.Join(r.dataDir(), "bin", "serverdock")
+	if base, deleted := strings.CutSuffix(target, " (deleted)"); deleted {
+		return "no", "The running program is not the installed one: its file (" + clean(base, 120) + ") was replaced or removed after the service started. Stop and start the service to run the installed one: sudo serverdock stop, then sudo serverdock start."
+	}
+	if target == want {
+		return "yes", "The running process is the installed program."
+	}
+	if real, eerr := fsys.EvalSymlinks(want); eerr == nil && real == target {
+		return "yes", "The running process is the installed program."
+	}
+	return "no", "The running program is not the installed one: process " + strconv.Itoa(s.MainPID) + " runs " + clean(target, 120) + ", not " + want + ". Stop and start the service: sudo serverdock stop, then sudo serverdock start."
+}
+
+// WriteJSON writes the report as one indented JSON document.
+func (s *StatusReport) WriteJSON(w io.Writer) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(s)
+}
+
+// WriteText writes the report as plain text: no colour, no cursor movement.
+func (s *StatusReport) WriteText(w io.Writer) {
+	fmt.Fprintln(w, "ServerDock status")
+	fmt.Fprintln(w)
+	svc := s.Service
+	line := svc.State
+	if svc.ActiveState != "" {
+		line += " (" + svc.ActiveState
+		if svc.SubState != "" {
+			line += ", " + svc.SubState
+		}
+		line += ")"
+	}
+	fmt.Fprintf(w, "Service:   %s\n", line)
+	fmt.Fprintf(w, "           %s\n", svc.Meaning)
+	if svc.MainPID > 0 {
+		fmt.Fprintf(w, "           Main process %d.", svc.MainPID)
+		if svc.Since != "" {
+			fmt.Fprintf(w, " Running since %s.", svc.Since)
+		}
+		fmt.Fprintln(w)
+	}
+	if svc.StatusText != "" {
+		fmt.Fprintf(w, "           Its own status line: %s\n", svc.StatusText)
+	}
+	if svc.Fix != "" {
+		fmt.Fprintf(w, "           What to do: %s\n", svc.Fix)
+	}
+
+	p := s.Program
+	ver := "not known"
+	if p.Version != "" {
+		ver = p.Version
+	}
+	fmt.Fprintf(w, "Program:   installed version %s\n", ver)
+	fmt.Fprintf(w, "           Check of DATA/bin/serverdock against the signed manifests: %s. %s\n", binaryWord(p.Binary), p.BinaryDetail)
+	fmt.Fprintf(w, "           %s\n", p.RunningDetail)
+
+	d := s.DB
+	fmt.Fprintf(w, "Database:  %s\n", d.Detail)
+	if d.State == Ok {
+		admin := "no administrator is set up yet"
+		if d.AdminSetUp {
+			admin = "an administrator is set up"
+		}
+		fmt.Fprintf(w, "           %s; %d services, %d domains.\n", admin, d.Services, d.Domains)
+		if d.SetupPending {
+			fmt.Fprintln(w, "           Setup is pending: the first sign-in has not been completed.")
+		}
+		if d.PanelDomain != "" {
+			fmt.Fprintf(w, "           Panel domain: %s\n", d.PanelDomain)
+		}
+	}
+
+	fmt.Fprintf(w, "Jobs:      %s\n", s.Jobs.Meaning)
+	for _, j := range s.Jobs.List {
+		fmt.Fprintf(w, "           job %d (%s), started %s\n", j.ID, j.Kind, orWord(j.StartedAt))
+	}
+
+	if len(s.Events) == 0 {
+		fmt.Fprintln(w, "Events:    none waiting to be recorded.")
+	} else {
+		fmt.Fprintln(w, "Events:    waiting to be recorded when the version they name starts:")
+		for _, e := range s.Events {
+			fmt.Fprintf(w, "           %s from %s to %s (%s)\n", e.Kind, e.From, e.To, e.Time)
+		}
+	}
+	for _, n := range s.Notes {
+		fmt.Fprintf(w, "Note:      %s\n", n)
+	}
+	switch s.Exit {
+	case ExitRunning:
+	case ExitStopped:
+		fmt.Fprintf(w, "\nExit status %d: ServerDock is not running.\n", s.Exit)
+	default:
+		fmt.Fprintf(w, "\nExit status %d: the state could not be determined.\n", s.Exit)
+	}
+}
+
+func binaryWord(s State) string {
+	switch s {
+	case Ok:
+		return "matches"
+	case Refuse:
+		return "PROBLEM"
+	case Skipped:
+		return "not checked"
+	}
+	return "unknown"
+}

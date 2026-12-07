@@ -1,0 +1,232 @@
+package checks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+)
+
+// `serverdock start` and `serverdock stop` (plan 0009 D14, D7a). Both ask systemd to do
+// the work without waiting (--no-block), then poll the service's state once a second and
+// say what it is. Neither prints success before the unit is in the state that was asked
+// for; when the state cannot be told, they say "unknown".
+
+// Exit codes of start and stop.
+const (
+	ExitServiceOK      = 0
+	ExitServiceFailed  = 1
+	ExitServiceUnknown = 4
+)
+
+const (
+	// TimeoutStartSec (120 s) + the migration cap (10 min) + 60 s (D7a).
+	startLimit = 13 * time.Minute
+	// systemd's default stop timeout is 90 s; this adds a margin.
+	stopLimit = 150 * time.Second
+	// A state that cannot be read this many polls in a row is "unknown".
+	maxShowErrors = 3
+	// "inactive" this many polls in a row after a start request: it did not start.
+	maxInactive = 3
+)
+
+var pollProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText"}
+
+// ServiceStart asks systemd to start the service and waits until it is active, failed,
+// or the time is up.
+func ServiceStart(ctx context.Context, env Env, out io.Writer) int {
+	return serviceStart(ctx, env, out, startLimit)
+}
+
+func serviceStart(ctx context.Context, env Env, out io.Writer, limit time.Duration) int {
+	show, err := showService(ctx, env, pollProps...)
+	if err != nil {
+		fmt.Fprintln(out, "Could not ask systemd about the service (systemctl show failed), so nothing was started. Check: sudo serverdock status")
+		return ExitServiceUnknown
+	}
+	v := interpretService(show)
+	switch v.State {
+	case SvcNotInstalled:
+		fmt.Fprintln(out, v.Meaning+" Nothing was started.")
+		return ExitServiceFailed
+	case SvcRunning:
+		fmt.Fprintln(out, "ServerDock is already running. Nothing was changed.")
+		return ExitServiceOK
+	}
+	if err := systemctlAction(ctx, env, "start", "--no-block", "serverdock"); err != nil {
+		// systemctl refuses a start that the start limit blocks; say why.
+		if after, serr := showService(ctx, env, pollProps...); serr == nil {
+			if av := interpretService(after); av.State == SvcFailed {
+				fmt.Fprintln(out, "systemd did not start ServerDock.")
+				printFailure(out, av)
+				return ExitServiceFailed
+			}
+		}
+		fmt.Fprintf(out, "systemd did not accept the start request (%s). ServerDock was not started. Check: sudo serverdock status\n", actionErr(err))
+		return ExitServiceFailed
+	}
+	fmt.Fprintln(out, "Start requested. Waiting for ServerDock to say that it is ready.")
+
+	deadline := env.now().Add(limit)
+	var lastState, lastText string
+	errs, inactive, failedSeen := 0, 0, 0
+	// A unit that was failed before the request may still read "failed" for a moment
+	// after it, until systemd runs the job: that is not this start's outcome.
+	failedGrace := 1
+	if v.State == SvcFailed {
+		failedGrace = maxInactive
+	}
+	for {
+		show, err := showService(ctx, env, pollProps...)
+		if err != nil {
+			if errs++; errs >= maxShowErrors {
+				fmt.Fprintln(out, "Unknown: systemd could not be asked about the service, so it is not known whether ServerDock started. Check: sudo serverdock status")
+				return ExitServiceUnknown
+			}
+		} else {
+			errs = 0
+			v := interpretService(show)
+			switch v.State {
+			case SvcRunning:
+				fmt.Fprintln(out, "ServerDock is running.")
+				return ExitServiceOK
+			case SvcFailed:
+				if failedSeen++; failedSeen >= failedGrace {
+					fmt.Fprintln(out, "ServerDock did not start.")
+					printFailure(out, v)
+					return ExitServiceFailed
+				}
+			case SvcNotInstalled:
+				fmt.Fprintln(out, v.Meaning)
+				return ExitServiceFailed
+			case SvcStopped:
+				if inactive++; inactive >= maxInactive {
+					fmt.Fprintln(out, "ServerDock is stopped: it ended again before it was ready. See why: sudo journalctl -u serverdock -n 50 --no-pager")
+					return ExitServiceFailed
+				}
+			default:
+				inactive, failedSeen = 0, 0
+				if desc := stateLine(v); desc != lastState {
+					fmt.Fprintln(out, desc)
+					lastState = desc
+				}
+				if v.StatusText != "" && v.StatusText != lastText {
+					fmt.Fprintln(out, "  status: "+v.StatusText)
+					lastText = v.StatusText
+				}
+			}
+		}
+		if !env.now().Before(deadline) {
+			fmt.Fprintf(out, "Unknown: ServerDock is not ready after %s and has not failed. It may still be starting. Check: sudo serverdock status\n", limit.Round(time.Second))
+			return ExitServiceUnknown
+		}
+		if err := env.sleep(ctx, time.Second); err != nil {
+			fmt.Fprintln(out, "Stopped waiting. The start continues in the background; check: sudo serverdock status")
+			return ExitServiceUnknown
+		}
+	}
+}
+
+// ServiceStop asks systemd to stop the service and waits until it is stopped.
+func ServiceStop(ctx context.Context, env Env, out io.Writer) int {
+	return serviceStop(ctx, env, out, stopLimit)
+}
+
+const appsNote = "Your apps' containers are not stopped; they keep running, but nothing serves them until ServerDock starts again (the proxy is part of ServerDock)."
+
+func serviceStop(ctx context.Context, env Env, out io.Writer, limit time.Duration) int {
+	show, err := showService(ctx, env, pollProps...)
+	if err != nil {
+		fmt.Fprintln(out, "Could not ask systemd about the service (systemctl show failed), so nothing was stopped. Check: sudo serverdock status")
+		return ExitServiceUnknown
+	}
+	v := interpretService(show)
+	switch v.State {
+	case SvcNotInstalled:
+		fmt.Fprintln(out, v.Meaning+" Nothing was stopped.")
+		return ExitServiceFailed
+	case SvcStopped, SvcFailed:
+		fmt.Fprintf(out, "ServerDock is not running (%s). Nothing was changed.\n", v.State)
+		return ExitServiceOK
+	}
+	if err := systemctlAction(ctx, env, "stop", "--no-block", "serverdock"); err != nil {
+		fmt.Fprintf(out, "systemd did not accept the stop request (%s). ServerDock may still be running. Check: sudo serverdock status\n", actionErr(err))
+		return ExitServiceFailed
+	}
+	fmt.Fprintln(out, "Stop requested. Waiting for ServerDock to finish.")
+
+	deadline := env.now().Add(limit)
+	var lastState string
+	errs := 0
+	for {
+		show, err := showService(ctx, env, pollProps...)
+		if err != nil {
+			if errs++; errs >= maxShowErrors {
+				fmt.Fprintln(out, "Unknown: systemd could not be asked about the service, so it is not known whether ServerDock stopped. Check: sudo serverdock status")
+				return ExitServiceUnknown
+			}
+		} else {
+			errs = 0
+			v := interpretService(show)
+			switch v.State {
+			case SvcStopped:
+				fmt.Fprintln(out, "ServerDock is stopped.")
+				fmt.Fprintln(out, appsNote)
+				return ExitServiceOK
+			case SvcFailed:
+				fmt.Fprintf(out, "ServerDock is stopped, and systemd marked the unit failed (result: %s). %s\n", orWord(v.Result), appsNote)
+				return ExitServiceOK
+			default:
+				if desc := stateLine(v); desc != lastState {
+					fmt.Fprintln(out, desc)
+					lastState = desc
+				}
+			}
+		}
+		if !env.now().Before(deadline) {
+			fmt.Fprintf(out, "Unknown: ServerDock has not stopped after %s. It may still be shutting down. Check: sudo serverdock status\n", limit.Round(time.Second))
+			return ExitServiceUnknown
+		}
+		if err := env.sleep(ctx, time.Second); err != nil {
+			fmt.Fprintln(out, "Stopped waiting. The stop continues in the background; check: sudo serverdock status")
+			return ExitServiceUnknown
+		}
+	}
+}
+
+func stateLine(v ServiceView) string {
+	s := "  now: " + v.ActiveState
+	if v.SubState != "" {
+		s += " (" + v.SubState + ")"
+	}
+	if v.NRestarts > 0 {
+		s += fmt.Sprintf(", restart number %d", v.NRestarts)
+	}
+	return s
+}
+
+func printFailure(out io.Writer, v ServiceView) {
+	fmt.Fprintln(out, v.Meaning)
+	if v.Fix != "" {
+		fmt.Fprintln(out, "What to do: "+v.Fix)
+	}
+}
+
+// systemctlAction runs one systemctl action within 30 s.
+func systemctlAction(ctx context.Context, env Env, args ...string) error {
+	if env.Run == nil {
+		return errors.New("no program runner")
+	}
+	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
+	_, err := env.Run.Run(ctx, "systemctl", args...)
+	return err
+}
+
+func actionErr(err error) string {
+	if errors.Is(err, ErrNotFound) {
+		return "systemctl was not found; this needs a host with systemd"
+	}
+	return clean(err.Error(), 100)
+}

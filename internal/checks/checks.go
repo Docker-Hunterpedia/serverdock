@@ -458,6 +458,8 @@ type runner struct {
 	showDone bool
 	show     map[string]string
 	showErr  error
+
+	installedVersion string // set by checkBinaryHash when the program matches a signed manifest
 }
 
 func (e Env) fs() FS {

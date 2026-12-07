@@ -392,6 +392,7 @@ func (r *runner) checkBinaryHash() []Result {
 	}
 	for _, m := range ok {
 		if m.sha == sum {
+			r.installedVersion = m.version
 			res.State = Ok
 			res.Detail = "The program's SHA-256 matches the manifest of version " + m.version + ", signed with key " + m.keyID + "."
 			return []Result{res}
