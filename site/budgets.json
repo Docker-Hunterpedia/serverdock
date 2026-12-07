@@ -2,8 +2,8 @@
   "exceptions": [
     {
       "page": "/docs/security/",
-      "html_kb": 85,
-      "reason": "M4a adds the domains and HTTPS surface and close-out. Measured 78,939 B gzip on 2026-12-02. This is the last raise: the split is the first step of whichever plan next grows docs/security.md (M4b or M5, whichever comes first). Past 85 KB the gate fails and the split happens before any text is added."
+      "html_kb": 70,
+      "reason": "M4a added the domains and HTTPS surface and close-out. The M7a step 14 split moved the as-built surface tables and close-out statuses to /docs/security-evidence/, which has no exception (17.5 KB gzip, under the 60 KB default). Measured 66.1 KB gzip for the model page on 2026-12-07; the cap is lowered from 85 KB to 70 KB so the page cannot regrow unnoticed. Past 70 KB the gate fails and the page is split further before any text is added."
     }
   ]
 }

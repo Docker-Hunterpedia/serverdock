@@ -161,4 +161,4 @@ Fill one row per item per combination. Allowed values: PENDING (maintainer), PAS
 | Tester | PENDING (maintainer) |
 | Screen reader and browser versions | PENDING (maintainer) |
 
-Findings go in the pull request and, when they need work, in `docs/plans/` as a follow-up. The step is not closed on this checklist until the maintainer replaces PENDING with dated results; then close the item in [plan 0006](../plans/0006-m4a-domains-https.md) and [security.md](../security.md#m4a-close-out-status).
+Findings go in the pull request and, when they need work, in `docs/plans/` as a follow-up. The step is not closed on this checklist until the maintainer replaces PENDING with dated results; then close the item in [plan 0006](../plans/0006-m4a-domains-https.md) and [security.md](../security-evidence.md#m4a-close-out-status).
