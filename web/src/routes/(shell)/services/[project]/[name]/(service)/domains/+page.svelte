@@ -137,7 +137,7 @@
 					{#if stateSub(d)}<span class="sub">{stateSub(d)}</span>{/if}
 					{#if retryAvailable(d)}
 						<span class="rowacts"><button type="button" onclick={() => retry(d)} aria-disabled={ctx.busy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button></span>
-					{:else if d.retry_available_at && (d.code === 'acme_paused' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused')}
+					{:else if d.retry_available_at && (d.code === 'acme_paused' || d.code === 'acme_paused_untried' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused')}
 						<span class="sub">Try again now is available from {absoluteUTC(d.retry_available_at)}.</span>
 					{/if}
 					{#if needsUpload(d)}
