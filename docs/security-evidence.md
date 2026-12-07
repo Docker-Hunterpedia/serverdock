@@ -1,6 +1,6 @@
 # ServerDock — Security evidence
 
-*This page holds the as-built evidence for the controls in the [threat model](security.md): the per-milestone surface tables, with the tests, measurements and review notes that pin each control, and the close-out status of each milestone. It was split out of the threat model so the model stays short enough to read. The text was moved as it was; nothing was reworded. The threat model keeps a short stub under each old heading, so an old link to `/docs/security/` still lands in the right place. AI-written; not confirmed by the maintainer.*
+*This page holds the as-built evidence for the controls in the [threat model](security.md): the per-milestone surface tables, with the tests, measurements and review notes that pin each control, and the close-out status of each milestone. It was split out of the threat model so the model stays short enough to read. The text was moved as it was; nothing was reworded, except one in-page link that now points back to the threat model. The threat model keeps a short stub under each old heading, so an old link to `/docs/security/` still lands in the right place. AI-written; not confirmed by the maintainer.*
 
 Read the [threat model](security.md) first for what we protect, the trust boundaries, the attackers, the rules, the gaps and the accepted risks. Come here to see how a control was checked.
 
