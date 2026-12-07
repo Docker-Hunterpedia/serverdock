@@ -189,6 +189,52 @@ func TestStartPrintsSuccessOnlyWhenActive(t *testing.T) {
 			t.Fatalf("exit %d\n%s", code, out.String())
 		}
 	})
+	t.Run("a start the start limit refuses at run time is reported, not waited out", func(t *testing.T) {
+		// systemctl accepts the job (exit 0); systemd then refuses it without a new
+		// invocation, and only Result changes.
+		clk := newClock()
+		t0 := clk.Now()
+		before := svcShow("failed", "failed", "exit-code", "NRestarts", "5", "InvocationID", "inv-1")
+		after := svcShow("failed", "failed", "start-limit-hit", "NRestarts", "5", "InvocationID", "inv-1")
+		env, _ := svcEnv(clk, before, before, after)
+		var out strings.Builder
+		code := serviceStart(context.Background(), env, &out, 13*time.Minute)
+		s := out.String()
+		if code != 1 || strings.Contains(s, ok) || strings.Contains(s, "has not failed") || !strings.Contains(s, "systemctl reset-failed serverdock") {
+			t.Fatalf("exit %d\n%s", code, s)
+		}
+		if e := clk.Now().Sub(t0); e >= time.Minute {
+			t.Errorf("it waited %s for an outcome systemd had already given", e)
+		}
+	})
+	t.Run("a request systemd never runs ends as unknown after the idle limit", func(t *testing.T) {
+		clk := newClock()
+		t0 := clk.Now()
+		env, _ := svcEnv(clk, svcShow("failed", "failed", "exit-code", "InvocationID", "inv-1"))
+		var out strings.Builder
+		code := serviceStart(context.Background(), env, &out, 13*time.Minute)
+		s := out.String()
+		if code != 4 || strings.Contains(s, ok) || !strings.Contains(s, "systemctl list-jobs") || strings.Contains(s, "did not start") {
+			t.Fatalf("exit %d\n%s", code, s)
+		}
+		if e := clk.Now().Sub(t0); e < idleLimit || e >= 3*time.Minute {
+			t.Errorf("waited %s; want about %s", e, idleLimit)
+		}
+	})
+	t.Run("a start queued behind docker for less than the idle limit still succeeds", func(t *testing.T) {
+		clk := newClock()
+		inactive := svcShow("inactive", "dead", "success")
+		shows := []string{inactive}
+		for i := 0; i < 100; i++ { // about 100 s of "inactive" while the job waits
+			shows = append(shows, inactive)
+		}
+		shows = append(shows, svcShow("activating", "start", "success", "InvocationID", "inv-2"), active)
+		env, _ := svcEnv(clk, shows...)
+		var out strings.Builder
+		if code := serviceStart(context.Background(), env, &out, 13*time.Minute); code != 0 || !strings.Contains(out.String(), ok) {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
 	t.Run("already active: nothing is requested", func(t *testing.T) {
 		clk := newClock()
 		env, rn := svcEnv(clk, active)
