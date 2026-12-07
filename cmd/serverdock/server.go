@@ -359,7 +359,7 @@ func (c serverConfig) validate() error {
 func capMessage(limit time.Duration, mc *store.MigrationCanceled) string {
 	var b strings.Builder
 	if mc.Version == 0 {
-		fmt.Fprintf(&b, "the migration did not finish within %s: it was still preparing (reading or backing up) and nothing was changed", limit)
+		fmt.Fprintf(&b, "the migration did not finish within %s: it was still preparing (reading or backing up) and no migration had started; the schema is unchanged", limit)
 	} else {
 		kept := mc.Applied
 		fmt.Fprintf(&b, "the migration did not finish within %s: migration %d of %d (%s) was rolled back; %d earlier %s in this start %s kept", limit, mc.Applied+1, mc.Total, mc.Name, kept, plural(kept, "migration", "migrations"), plural(kept, "was", "were"))
