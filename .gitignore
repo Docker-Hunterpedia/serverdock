@@ -49,3 +49,6 @@ __pycache__/
 # Quick (local smoke) bench results are not committed
 bench/results/*-quick.*
 !internal/store/testdata/*.db
+# Release public keys (placeholders until the maintainer commits real ones; public, never private)
+!internal/release/keys/*.pem
+!internal/release/testdata/**/*.pem
