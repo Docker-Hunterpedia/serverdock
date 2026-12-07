@@ -170,6 +170,9 @@ func TestDiskThresholdsSharedWithOverview(t *testing.T) {
 	if DataRefuseBytes != policy.MinFreeBytes {
 		t.Errorf("the refusal level %d is not policy.MinFreeBytes %d", DataRefuseBytes, policy.MinFreeBytes)
 	}
+	if DataRefuseBytes != 1<<30 {
+		t.Errorf("the refusal level is %d, plan 0009 D11 says 1 GiB", DataRefuseBytes)
+	}
 	if DataWarnBytes != 3<<30 || DockerRootWarnBytes != 5<<30 {
 		t.Errorf("the table changed: %d %d", DataWarnBytes, DockerRootWarnBytes)
 	}
@@ -528,6 +531,32 @@ func TestPortOwnerFromProcNetAndFd(t *testing.T) {
 		withListener(m, 443, 99, 55, "serverdock", "/tmp/evil")
 		expectState(t, runOK(t, env), IDPorts, Refuse)
 	})
+	t.Run("a program called serverdock in /tmp is another program", func(t *testing.T) {
+		env, m, _, _ := goodHost()
+		withListener(m, 443, 99, 55, "serverdock", "/tmp/serverdock")
+		x := expectState(t, runOK(t, env), IDPorts, Refuse)
+		if strings.Contains(x.Detail, "held by ServerDock") {
+			t.Errorf("%q", x.Detail)
+		}
+	})
+	t.Run("a serverdock whose file was replaced since it started is still ServerDock", func(t *testing.T) {
+		env, m, _, _ := goodHost()
+		withListener(m, 443, 99, 55, "serverdock", "/var/lib/serverdock/bin/serverdock (deleted)")
+		expectState(t, runOK(t, env), IDPorts, Ok)
+	})
+	t.Run("the unit's main process is ServerDock even when its exe cannot be read", func(t *testing.T) {
+		env, m, _, rn := goodHost()
+		env.Mode = ModeDoctor
+		withListener(m, 443, 99, 55, "x", "")
+		withListener2 := tcpHeader + tcpLine(443, 99) + tcpLine(80, 98)
+		m.file("/proc/net/tcp", withListener2, 0o444, 0, 0)
+		m.link("/proc/55/fd/8", "socket:[98]")
+		rn.out = map[string]string{"systemctl show": "LoadState=loaded\nMainPID=55\n"}
+		expectState(t, runOK(t, env), IDPorts, Ok)
+		// Another pid is not, whatever it calls itself.
+		rn.out = map[string]string{"systemctl show": "LoadState=loaded\nMainPID=56\n"}
+		expectState(t, runOK(t, env), IDPorts, Refuse)
+	})
 	t.Run("a listener on an IPv6 socket is found", func(t *testing.T) {
 		env, m, _, _ := goodHost()
 		m.file("/proc/net/tcp6", tcpHeader+"   0: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 777 1 0000000000000000 100 0 0 10 0\n", 0o444, 0, 0)
@@ -567,7 +596,7 @@ func TestPortOwnerFromProcNetAndFd(t *testing.T) {
 	t.Run("in doctor, nothing on 443 is a warning", func(t *testing.T) {
 		env, m, _, _ := goodHost()
 		env.Mode = ModeDoctor
-		withListener(m, 80, 1, 55, "serverdock", "")
+		withListener(m, 80, 1, 55, "serverdock", "/var/lib/serverdock/bin/serverdock")
 		x := expectState(t, runOK(t, env), IDPorts, Warn)
 		if !strings.Contains(x.Detail, "443") {
 			t.Errorf("%q", x.Detail)
@@ -648,7 +677,8 @@ func TestDockerBelow25ExitCode10(t *testing.T) {
 		{"20.10.24 (Debian 12's docker.io)", func(e *Env, m *memFS, d *fakeDocker) { d.facts.Version = "20.10.24+dfsg1" }, Refuse, 10},
 		{"25.0.0", func(e *Env, m *memFS, d *fakeDocker) { d.facts.Version = "25.0.0" }, Warn, 0},
 		{"not installed (no socket)", func(e *Env, m *memFS, d *fakeDocker) { delete(m.nodes, dockerSocket) }, Refuse, 10},
-		{"installed but not answering", func(e *Env, m *memFS, d *fakeDocker) { d.factsErr = errors.New("dockerapi: connection refused") }, Refuse, 10},
+		{"installed but not answering: installing Docker would not help", func(e *Env, m *memFS, d *fakeDocker) { d.factsErr = errors.New("dockerapi: connection refused") }, Refuse, 1},
+		{"installed but timing out", func(e *Env, m *memFS, d *fakeDocker) { d.factsErr = context.DeadlineExceeded }, Refuse, 1},
 		{"a version nobody can read is unknown", func(e *Env, m *memFS, d *fakeDocker) { d.facts.Version = "banana" }, Unknown, 0},
 		{"this user may not open the socket", func(e *Env, m *memFS, d *fakeDocker) { d.factsErr = ErrPermission }, Unknown, 0},
 		{"no Docker client", func(e *Env, m *memFS, d *fakeDocker) { e.Docker = nil }, Unknown, 0},

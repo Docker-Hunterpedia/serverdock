@@ -25,16 +25,35 @@ type holder struct {
 	exe  string
 }
 
-// isServerDock says whether a process is ServerDock: its command name is serverdock and,
-// when its executable can be read, that is called serverdock too.
-func (h holder) isServerDock() bool {
-	if h.comm != "serverdock" {
-		return false
-	}
-	if h.exe == "" {
+// isServerDock says whether a process is ServerDock: its executable is the installed
+// DATA/bin/serverdock (also when that file was replaced since: "(deleted)"), or it is the
+// service's main process. Its name proves nothing: any program can call itself serverdock.
+func (r *runner) isServerDock(h holder, mainPID int) bool {
+	if mainPID > 0 && h.pid == mainPID {
 		return true
 	}
-	return path.Base(strings.TrimSuffix(h.exe, " (deleted)")) == "serverdock"
+	exe := strings.TrimSuffix(h.exe, " (deleted)")
+	if exe == "" {
+		return false
+	}
+	want := path.Join(r.dataDir(), "bin", "serverdock")
+	if exe == want {
+		return true
+	}
+	real, err := r.env.fs().EvalSymlinks(want)
+	return err == nil && real == exe
+}
+
+// serviceMainPID is the unit's main process, 0 when it cannot be told.
+func (r *runner) serviceMainPID() int {
+	if r.env.Run == nil {
+		return 0
+	}
+	show, err := r.loadShow()
+	if err != nil {
+		return 0
+	}
+	return atoi(show["MainPID"])
 }
 
 // portOwners finds who listens on the given ports: the listening sockets come from
@@ -125,6 +144,13 @@ func (r *runner) checkPorts() []Result {
 		res.State, res.Detail = Unknown, "Could not read which programs listen on ports 80 and 443 (/proc/net/tcp)."
 		return []Result{res}
 	}
+	mainPID := 0
+	for _, port := range []int{80, 443} {
+		if len(owners[port]) > 0 {
+			mainPID = r.serviceMainPID()
+			break
+		}
+	}
 	var bad, own, nothing []string
 	for _, port := range []int{80, 443} {
 		hs := owners[port]
@@ -134,7 +160,7 @@ func (r *runner) checkPorts() []Result {
 			nothing = append(nothing, strconv.Itoa(port))
 		}
 		for _, h := range hs {
-			if h.isServerDock() {
+			if r.isServerDock(h, mainPID) {
 				own = append(own, fmt.Sprintf("port %d is held by ServerDock (process %d)", port, h.pid))
 			} else {
 				name := clean(h.comm, 40)

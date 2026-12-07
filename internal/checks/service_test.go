@@ -63,7 +63,7 @@ func TestStartPrintsSuccessOnlyWhenActive(t *testing.T) {
 	})
 	t.Run("exit 78 is a failure that says it will not retry", func(t *testing.T) {
 		clk := newClock()
-		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"), activating, svcShow("failed", "failed", "exit-code", "ExecMainStatus", "78"))
+		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"), activating, svcShow("failed", "failed", "exit-code", "ExecMainStatus", "78", "InvocationID", "inv-1"))
 		var out strings.Builder
 		code := serviceStart(context.Background(), env, &out, time.Minute)
 		if code != 1 || strings.Contains(out.String(), ok) || !strings.Contains(out.String(), "will not retry") || !strings.Contains(out.String(), "did not start") {
@@ -82,7 +82,7 @@ func TestStartPrintsSuccessOnlyWhenActive(t *testing.T) {
 	t.Run("a unit that stays failed after the request fails", func(t *testing.T) {
 		clk := newClock()
 		failed := svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1")
-		env, _ := svcEnv(clk, failed)
+		env, _ := svcEnv(clk, failed, svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1", "InvocationID", "inv-1"))
 		var out strings.Builder
 		if code := serviceStart(context.Background(), env, &out, time.Minute); code != 1 || strings.Contains(out.String(), ok) {
 			t.Fatalf("exit %d\n%s", code, out.String())
@@ -90,10 +90,70 @@ func TestStartPrintsSuccessOnlyWhenActive(t *testing.T) {
 	})
 	t.Run("a unit that goes back to inactive did not start", func(t *testing.T) {
 		clk := newClock()
-		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"), activating, svcShow("inactive", "dead", "success"))
+		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"), activating, svcShow("inactive", "dead", "success", "InvocationID", "inv-1"))
 		var out strings.Builder
 		if code := serviceStart(context.Background(), env, &out, time.Minute); code != 1 || strings.Contains(out.String(), ok) {
 			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a start queued behind docker.service: inactive for ten polls with the same invocation is not a failure", func(t *testing.T) {
+		clk := newClock()
+		queued := svcShow("inactive", "dead", "success")
+		shows := []string{queued} // the read before the request
+		for i := 0; i < 10; i++ {
+			shows = append(shows, queued)
+		}
+		shows = append(shows, svcShow("activating", "start", "success", "InvocationID", "inv-1"), svcShow("active", "running", "success", "MainPID", "7", "InvocationID", "inv-1"))
+		env, _ := svcEnv(clk, shows...)
+		var out strings.Builder
+		if code := serviceStart(context.Background(), env, &out, time.Minute); code != 0 || !strings.Contains(out.String(), ok) || strings.Contains(out.String(), "did not start") || strings.Contains(out.String(), "ended again") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+		if clk.sleeps < 10 {
+			t.Errorf("it gave up after %d polls", clk.sleeps)
+		}
+	})
+	t.Run("a queued start that never begins is unknown at the deadline, not a failure", func(t *testing.T) {
+		clk := newClock()
+		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"))
+		var out strings.Builder
+		if code := serviceStart(context.Background(), env, &out, 5*time.Second); code != 4 || strings.Contains(out.String(), "did not start") || !strings.Contains(out.String(), "Unknown") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a new invocation that then fails is this start's failure", func(t *testing.T) {
+		clk := newClock()
+		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"), svcShow("inactive", "dead", "success"), svcShow("activating", "start", "success", "InvocationID", "inv-1"),
+			svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := serviceStart(context.Background(), env, &out, time.Minute); code != 1 || !strings.Contains(out.String(), "did not start") || strings.Contains(out.String(), ok) {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("start never runs reset-failed", func(t *testing.T) {
+		clk := newClock()
+		failed := svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1")
+		env, rn := svcEnv(clk, failed, svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1", "InvocationID", "inv-1"))
+		var out strings.Builder
+		serviceStart(context.Background(), env, &out, time.Minute)
+		if rn.did("systemctl reset-failed") {
+			t.Errorf("calls: %v", rn.calls)
+		}
+	})
+	t.Run("starting again after restarts is shown, never as success", func(t *testing.T) {
+		clk := newClock()
+		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"), svcShow("activating", "start", "success", "NRestarts", "3", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := serviceStart(context.Background(), env, &out, 3*time.Second); code != 4 || !strings.Contains(out.String(), "restart number 3") || strings.Contains(out.String(), ok) {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a masked unit is not started", func(t *testing.T) {
+		clk := newClock()
+		env, rn := svcEnv(clk, svcShow("inactive", "dead", "success", "LoadState", "masked"))
+		var out strings.Builder
+		if code := serviceStart(context.Background(), env, &out, time.Minute); code != 1 || rn.did("systemctl start") || !strings.Contains(out.String(), "sudo systemctl unmask serverdock") {
+			t.Fatalf("%v\n%s", rn.calls, out.String())
 		}
 	})
 	t.Run("systemctl cannot be asked while waiting is unknown", func(t *testing.T) {

@@ -59,10 +59,13 @@ func mapDockerErr(err error) error {
 // writes, takes no lock and creates no file, and applies the very check a start makes
 // (the schema is one this program knows, no migration was edited, no gap).
 func readDatabaseReadOnly(dir string) (checks.DBState, error) {
-	ro, err := store.OpenReadOnly(dir, store.ReadOnlyOptions{})
+	ro, err := store.OpenReadOnly(dir, readOnlyOptions(dir))
 	if err != nil {
 		if store.IsRefusal(err) {
 			return checks.DBState{Refused: err.Error()}, nil
+		}
+		if store.IsUnmergedWAL(err) {
+			return checks.DBState{Unclean: true}, nil
 		}
 		return checks.DBState{}, err
 	}

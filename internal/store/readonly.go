@@ -16,6 +16,41 @@ type ReadOnlyOptions struct {
 	// Immutable opens with immutable=1 even if a -wal file exists. Use it only
 	// on a private copy nothing else is writing (rehearse restore).
 	Immutable bool
+	// RequireOwner makes OpenReadOnly refuse a database, -wal or lock file that is not
+	// owned by OwnerUID. Root passes the owner of DATA: the service user can write
+	// DATA, so what is in it is not trusted just because root reads it.
+	RequireOwner bool
+	OwnerUID     uint32
+}
+
+// ErrUnmergedWAL is returned (wrapped) by OpenReadOnly when the database has a
+// non-empty write-ahead log and no server holds the lock: the last run did not close
+// the database (a crash or a kill). Reading it would need a writable -shm.
+var ErrUnmergedWAL = errors.New("store: the database has an unmerged write-ahead log and no server is running")
+
+// IsUnmergedWAL reports whether err is that case.
+func IsUnmergedWAL(err error) bool { return errors.Is(err, ErrUnmergedWAL) }
+
+// plainFile Lstat-s a file of the database and requires a regular file (no link, no FIFO,
+// no device), owned by opts.OwnerUID when that is required. It returns its size.
+func plainFile(path string, opts ReadOnlyOptions) (os.FileInfo, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	return st, checkPlain(st, path, opts)
+}
+
+func checkPlain(st os.FileInfo, path string, opts ReadOnlyOptions) error {
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("store: %s is not a plain file (a link or another kind of file stands there)", filepath.Base(path))
+	}
+	if opts.RequireOwner {
+		if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != opts.OwnerUID {
+			return fmt.Errorf("store: %s is not owned by the owner of the data directory", filepath.Base(path))
+		}
+	}
+	return nil
 }
 
 // ReadOnly is a database opened for reading only.
@@ -50,7 +85,14 @@ func roDSN(path string, immutable bool) string {
 // left is the write-ahead log: a non-empty -wal means a server may be running,
 // and the caller reads with mode=ro&readonly_shm=1, which cannot write.
 func serverRunning(dir string, walSize int64) (bool, error) {
-	f, err := os.Open(filepath.Join(dir, lockName))
+	return serverRunningWith(dir, walSize, ReadOnlyOptions{})
+}
+
+// serverRunningWith opens the lock without following a link and without blocking (a FIFO
+// planted there would otherwise hang the open), and requires a plain file.
+func serverRunningWith(dir string, walSize int64, opts ReadOnlyOptions) (bool, error) {
+	lockPath := filepath.Join(dir, lockName)
+	f, err := os.OpenFile(lockPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -61,6 +103,11 @@ func serverRunning(dir string, walSize int64) (bool, error) {
 		return false, err
 	}
 	defer f.Close()
+	if st, serr := f.Stat(); serr != nil {
+		return false, serr
+	} else if cerr := checkPlain(st, lockPath, opts); cerr != nil {
+		return false, cerr
+	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return true, nil
@@ -91,20 +138,28 @@ func openReadOnly(dir string, opts ReadOnlyOptions, ms []Migration) (*ReadOnly, 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+	if _, err := plainFile(path, opts); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("store: %w", err)
+		}
+		return nil, err
 	}
 	immutable := opts.Immutable
 	auto := false
 	if !immutable {
-		wal, werr := os.Stat(path + "-wal")
+		// The lock is looked at even when it would not be needed: a link or a FIFO there is
+		// refused the same way as one at the database.
+		if _, lerr := plainFile(filepath.Join(dir, lockName), opts); lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
+			return nil, lerr
+		}
+		wal, werr := plainFile(path+"-wal", opts)
 		switch {
 		case errors.Is(werr, os.ErrNotExist):
 			immutable, auto = true, true
 		case werr != nil:
-			return nil, fmt.Errorf("store: %w", werr)
+			return nil, werr
 		default:
-			running, err := serverRunning(dir, wal.Size())
+			running, err := serverRunningWith(dir, wal.Size(), opts)
 			if err != nil {
 				return nil, fmt.Errorf("store: cannot tell whether a server is running: %w", err)
 			}
@@ -113,11 +168,13 @@ func openReadOnly(dir string, opts ReadOnlyOptions, ms []Migration) (*ReadOnly, 
 			case wal.Size() == 0:
 				immutable, auto = true, true
 			default:
-				return nil, errors.New("store: the database has an unmerged write-ahead log and no server is running; start the server once, or copy the database to a scratch directory and open that")
+				return nil, fmt.Errorf("%w; start the server once, or copy the database to a scratch directory and open that", ErrUnmergedWAL)
 			}
 		}
 	}
-	dsnRO := roDSN(path, immutable) + "&_pragma=query_only(1)"
+	// trusted_schema(0): a database that a less trusted user wrote cannot make SQLite run its
+	// views, triggers or generated columns' functions while root reads it.
+	dsnRO := roDSN(path, immutable) + "&_pragma=query_only(1)&_pragma=trusted_schema(0)"
 	if !immutable {
 		// A live server owns the -shm; never try to initialise or write it.
 		dsnRO += "&readonly_shm=1"

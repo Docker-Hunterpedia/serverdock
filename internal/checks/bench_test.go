@@ -167,6 +167,11 @@ func TestBenchNotIdleWhenAJobRuns(t *testing.T) {
 		if res.Idle != "yes" {
 			t.Fatalf("%q %q", res.Idle, res.IdleWhy)
 		}
+		var sb strings.Builder
+		res.WriteText(&sb)
+		if !strings.Contains(sb.String(), "no job ran during the window; HTTP traffic was not measured") || strings.Contains(sb.String(), "Idle:      yes") {
+			t.Errorf("%s", sb.String())
+		}
 	})
 	t.Run("a job table that cannot be read is not claimed idle", func(t *testing.T) {
 		res := run(t, func(string, time.Time) (StatusDB, error) { return StatusDB{}, fmt.Errorf("locked") })

@@ -22,11 +22,20 @@ func doctorEnv() (Env, *memFS, *fakeRunner) {
 	return env, m, rn
 }
 
+// unitExtraDefaults are the settings that are not in unitWanted, as systemctl is documented
+// to print them for ServerDock's unit (unverified on a real host: see unitprops.go).
+var unitExtraDefaults = [][2]string{
+	{"SupplementaryGroups", "docker"}, {"SystemCallFilter", "@system-service"},
+	{"TimeoutStartUSec", "2min"}, {"TimeoutStopUSec", "1min"}, {"RestartUSec", "5s"}, {"StartLimitIntervalUSec", "10min"},
+	{"MainPID", "0"},
+}
+
 // showOutput is what systemctl prints for the properties we ask about: ours, with changes.
 func showOutput(changes map[string]string, drop ...string) string {
 	var sb strings.Builder
-	sb.WriteString("LoadState=loaded\nActiveState=active\nSubState=running\nResult=success\nSupplementaryGroups=docker\n")
-	for _, kv := range unitWanted() {
+	sb.WriteString("LoadState=loaded\nActiveState=active\nSubState=running\nResult=success\n")
+	all := append(append([][2]string{}, unitExtraDefaults...), unitWanted()...)
+	for _, kv := range all {
 		v := kv[1]
 		if c, ok := changes[kv[0]]; ok {
 			if c == "\x00" {
@@ -541,12 +550,22 @@ func TestWrapperCheck(t *testing.T) {
 		{"cache directory owned by the service user", func(m *memFS) { m.dir(cliCachePath, 0o700, 990, 990) }, Refuse},
 		{"cache is a link", func(m *memFS) { m.link(cliCachePath, "/tmp") }, Refuse},
 		{"no wrapper", func(m *memFS) { delete(m.nodes, wrapperPath) }, Skipped},
+		{"no floor file: a warning, the wrapper enforces no minimum", func(m *memFS) { delete(m.nodes, floorPath) }, Warn},
+		{"floor file writable by the group", func(m *memFS) { m.file(floorPath, "0.1.0\n", 0o664, 0, 0) }, Refuse},
+		{"floor file owned by the service user", func(m *memFS) { m.file(floorPath, "0.1.0\n", 0o644, 990, 990) }, Refuse},
+		{"keys directory owned by the service user", func(m *memFS) { m.dir(keysDir, 0o755, 990, 990) }, Refuse},
+		{"keys directory writable by the group", func(m *memFS) { m.dir(keysDir, 0o775, 0, 0) }, Refuse},
+		{"keys directory writable by anyone", func(m *memFS) { m.dir(keysDir, 0o777, 0, 0) }, Refuse},
+		{"keys directory is a link", func(m *memFS) { m.link(keysDir, "/tmp") }, Refuse},
+		{"keys directory missing", func(m *memFS) { delete(m.nodes, keysDir) }, Refuse},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			env, m, _ := doctorEnv()
 			m.file(wrapperPath, "#!/bin/sh\n", 0o755, 0, 0)
 			m.dir(cliCachePath, 0o700, 0, 0)
+			m.dir(keysDir, 0o755, 0, 0)
+			m.file(floorPath, "0.1.0\n", 0o644, 0, 0)
 			c.mutate(m)
 			expectState(t, runOK(t, env), IDWrapper, c.want)
 		})

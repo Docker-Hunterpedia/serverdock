@@ -23,15 +23,14 @@ const (
 const (
 	// TimeoutStartSec (120 s) + the migration cap (10 min) + 60 s (D7a).
 	startLimit = 13 * time.Minute
-	// systemd's default stop timeout is 90 s; this adds a margin.
+	// The unit sets TimeoutStopSec=60s (not systemd's 90 s default); this allows that, the
+	// kill that follows, and a margin.
 	stopLimit = 150 * time.Second
 	// A state that cannot be read this many polls in a row is "unknown".
 	maxShowErrors = 3
-	// "inactive" this many polls in a row after a start request: it did not start.
-	maxInactive = 3
 )
 
-var pollProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText"}
+var pollProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "InvocationID"}
 
 // ServiceStart asks systemd to start the service and waits until it is active, failed,
 // or the time is up.
@@ -47,8 +46,11 @@ func serviceStart(ctx context.Context, env Env, out io.Writer, limit time.Durati
 	}
 	v := interpretService(show)
 	switch v.State {
-	case SvcNotInstalled:
+	case SvcNotInstalled, SvcMasked, SvcBadSetting, SvcLoadError:
 		fmt.Fprintln(out, v.Meaning+" Nothing was started.")
+		if v.Fix != "" {
+			fmt.Fprintln(out, "What to do: "+v.Fix)
+		}
 		return ExitServiceFailed
 	case SvcRunning:
 		fmt.Fprintln(out, "ServerDock is already running. Nothing was changed.")
@@ -70,13 +72,12 @@ func serviceStart(ctx context.Context, env Env, out io.Writer, limit time.Durati
 
 	deadline := env.now().Add(limit)
 	var lastState, lastText string
-	errs, inactive, failedSeen := 0, 0, 0
-	// A unit that was failed before the request may still read "failed" for a moment
-	// after it, until systemd runs the job: that is not this start's outcome.
-	failedGrace := 1
-	if v.State == SvcFailed {
-		failedGrace = maxInactive
-	}
+	errs := 0
+	// "inactive" and "failed" tell this start's outcome only once systemd has begun a new
+	// invocation: a unit that was failed before the request reads "failed" until systemd
+	// runs the job, and a start queued behind docker.service reads "inactive" meanwhile.
+	// InvocationID changes at every start.
+	before := v.InvocationID
 	for {
 		show, err := showService(ctx, env, pollProps...)
 		if err != nil {
@@ -87,26 +88,27 @@ func serviceStart(ctx context.Context, env Env, out io.Writer, limit time.Durati
 		} else {
 			errs = 0
 			v := interpretService(show)
-			switch v.State {
-			case SvcRunning:
+			began := v.InvocationID != "" && v.InvocationID != before
+			switch {
+			case v.State == SvcRunning:
 				fmt.Fprintln(out, "ServerDock is running.")
 				return ExitServiceOK
-			case SvcFailed:
-				if failedSeen++; failedSeen >= failedGrace {
-					fmt.Fprintln(out, "ServerDock did not start.")
-					printFailure(out, v)
-					return ExitServiceFailed
-				}
-			case SvcNotInstalled:
+			case v.State == SvcNotInstalled, v.State == SvcMasked, v.State == SvcBadSetting, v.State == SvcLoadError:
 				fmt.Fprintln(out, v.Meaning)
-				return ExitServiceFailed
-			case SvcStopped:
-				if inactive++; inactive >= maxInactive {
-					fmt.Fprintln(out, "ServerDock is stopped: it ended again before it was ready. See why: sudo journalctl -u serverdock -n 50 --no-pager")
-					return ExitServiceFailed
+				if v.Fix != "" {
+					fmt.Fprintln(out, "What to do: "+v.Fix)
 				}
+				return ExitServiceFailed
+			case v.State == SvcFailed && began:
+				fmt.Fprintln(out, "ServerDock did not start.")
+				printFailure(out, v)
+				return ExitServiceFailed
+			case v.State == SvcStopped && began:
+				fmt.Fprintln(out, "ServerDock is stopped: it ended again before it was ready. See why: sudo journalctl -u serverdock -n 50 --no-pager")
+				return ExitServiceFailed
+			case v.State == SvcFailed, v.State == SvcStopped:
+				// Not this start's outcome yet: the request is still queued.
 			default:
-				inactive, failedSeen = 0, 0
 				if desc := stateLine(v); desc != lastState {
 					fmt.Fprintln(out, desc)
 					lastState = desc
