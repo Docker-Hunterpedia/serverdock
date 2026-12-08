@@ -38,7 +38,7 @@ const (
 	Slow      = "0.2.1" // + that migration + one that waits 150 s (past TimeoutStartSec=120s, under the 10 minute cap)
 	Cap       = "0.2.2" // + that migration + one that never ends (the cap is reached: exit 78)
 	Bad       = "0.2.3" // + that migration + one that fails at once (a refusal: exit 78)
-	HighFloor = "0.2.5" // the same as New, with its security floor at 0.2.0
+	HighFloor = "0.2.5" // the same as New, with its security floor at its own version (0.2.5): going back to New is below it
 )
 
 // Release is one version of the set.
@@ -85,7 +85,7 @@ func Releases(base int) []Release {
 		{Version: Slow, Floor: "0.1.0", Migrations: []Migration{marker, slow}, Schema: base + 2},
 		{Version: Cap, Floor: "0.1.0", Migrations: []Migration{marker, endless}, Schema: base + 2},
 		{Version: Bad, Floor: "0.1.0", Migrations: []Migration{marker, bad}, Schema: base + 2},
-		{Version: HighFloor, Floor: "0.2.0", Migrations: []Migration{marker}, Schema: base + 1},
+		{Version: HighFloor, Floor: "0.2.5", Migrations: []Migration{marker}, Schema: base + 1},
 	}
 }
 
@@ -347,4 +347,14 @@ func copyTree(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// ArtifactSHA is the SHA-256 (hex) of this architecture's binary of a version, as its manifest lists it.
+func (s *Set) ArtifactSHA(version string) string {
+	b, err := os.ReadFile(filepath.Join(s.ArtifactDir(version), "serverdock-linux-"+s.Arch))
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return fmt.Sprintf("%x", sum)
 }

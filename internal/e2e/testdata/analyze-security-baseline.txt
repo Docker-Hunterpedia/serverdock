@@ -1,0 +1,10 @@
+# `systemd-analyze security serverdock.service`: the overall exposure level step 1 recorded (lower is better).
+# One line per runner label: "label score". A scenario fails when the score is worse than the line for its
+# runner by more than 0.05. A runner with no line only records its value in the job summary: add the value
+# it printed (plan 0009 step 11a, "not worse than step 1").
+#
+# Step 1 (spike/m7a/evidence/09b-v9-analyze-security.txt): Ubuntu 24.04, systemd 255, "1.8 OK".
+# The arm64 runner image has the same systemd, so it takes the same line.
+ubuntu-24.04 1.8
+ubuntu-24.04-arm 1.8
+# ubuntu-22.04 (systemd 249): not recorded in step 1. Run once, then add the printed value here.

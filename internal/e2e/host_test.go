@@ -98,6 +98,12 @@ func loadSet(t *testing.T) *relset.Set {
 		if setErr != nil {
 			return
 		}
+		// An artifact download does not keep the execute bit.
+		if m, err := filepath.Glob(filepath.Join(dir, relset.SiteDir, "download", "*", "serverdock-linux-*")); err == nil {
+			for _, f := range m {
+				_ = os.Chmod(f, 0o755)
+			}
+		}
 		// The test build trusts this file (internal/release/keys_testkeys.go). It is a public key.
 		for _, a := range [][]string{{"mkdir", "-p", filepath.Dir(testKeys)}, {"install", "-m", "0644", filepath.Join(dir, relset.TestKeys), testKeys}} {
 			if b, err := exec.Command("sudo", append([]string{"-n"}, a...)...).CombinedOutput(); err != nil {
@@ -256,6 +262,9 @@ func (h *host) logf(format string, a ...any) {
 func (h *host) addSecret(name, v string) {
 	if len(v) >= 12 {
 		h.mu.Lock()
+		if _, taken := h.secrets[name]; taken && h.secrets[name] != v {
+			name = fmt.Sprintf("%s (%d)", name, len(h.secrets)+1) // a second token after a reset is another secret
+		}
 		h.secrets[name] = v
 		h.mu.Unlock()
 	}

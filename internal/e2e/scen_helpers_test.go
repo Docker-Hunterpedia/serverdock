@@ -99,7 +99,7 @@ func tarGzContents(path string) (map[string][]byte, error) {
 func (h *host) prepareApp() {
 	h.t.Helper()
 	if h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "docker", "inspect", "sd-registry").Code != 0 {
-		h.must(h.run(opts{Timeout: 10 * time.Minute}, "sudo", "-n", "docker", "run", "-d", "--name", "sd-registry", "-p", "127.0.0.1:5000:5000", regImage), "starting the local registry")
+		h.must(h.run(opts{Timeout: 10 * time.Minute}, "sudo", "-n", "docker", "run", "-d", "--name", "sd-registry", "--restart=always", "-p", "127.0.0.1:5000:5000", regImage), "starting the local registry")
 	}
 	h.waitFor("the local registry", time.Minute, time.Second, func() bool {
 		return h.run(opts{Silent: true, Timeout: 10 * time.Second}, "curl", "-fsS", "http://127.0.0.1:5000/v2/").Code == 0
