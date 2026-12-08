@@ -185,3 +185,105 @@ func TestCreateIsNewNoFollow0600(t *testing.T) {
 	}
 	_ = syscall.O_NOFOLLOW
 }
+
+func buildFiles(t *testing.T, s Source) map[string]string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := Build(&buf, s); err != nil {
+		t.Fatal(err)
+	}
+	return unpack(t, buf.Bytes())
+}
+
+func TestBundleReadmeStatesWhatIsAndIsNotCovered(t *testing.T) {
+	files := buildFiles(t, Source{Time: time.Now()})
+	r := files["README.txt"]
+	for _, want := range []string{
+		"decrypted", "in memory only", "never written to the bundle",
+		"shorter than 8 bytes", "not marked secret", "TOTP seeds", "JSON-escaped",
+	} {
+		if !strings.Contains(r, want) {
+			t.Errorf("the README does not say %q:\n%s", want, r)
+		}
+	}
+	if strings.Contains(r, "are not decrypted by doctor") {
+		t.Error("the README still says the old, false thing")
+	}
+}
+
+func TestBundleRedactsKnownSecretBeforeTheLineCut(t *testing.T) {
+	const secret = "STRADDLE-secret-value-0123456789abcdef"
+	// The secret starts 8 bytes before the 2048-byte cut, so the cut would keep a piece of it.
+	line := "2026-12-08T10:00:00 h serverdock[1]: " + strings.Repeat("a", maxLineBytes-8-len("2026-12-08T10:00:00 h serverdock[1]: ")) + secret + strings.Repeat("b", 100)
+	if i := strings.Index(line, secret); i != maxLineBytes-8 {
+		t.Fatalf("the test line is not built right: %d", i)
+	}
+	files := buildFiles(t, Source{
+		Time:         time.Now(),
+		KnownSecrets: []string{secret},
+		Journal:      func() (string, error) { return line + "\nnext line\n", nil },
+	})
+	j, ok := files["journal.txt"]
+	if !ok {
+		t.Fatal("no journal")
+	}
+	for i := 0; i+minSecret <= len(secret); i++ {
+		if piece := secret[i : i+minSecret]; strings.Contains(j, piece) {
+			t.Fatalf("a piece of the secret (%q) is in the journal", piece)
+		}
+	}
+	// The placeholder stands where the secret was (the cut may then shorten the placeholder).
+	if !strings.Contains(j, "[redacte") {
+		t.Fatalf("expected a placeholder:\n%s", j[len(j)-300:])
+	}
+}
+
+func TestBundleLeavesJournalOutAboveTheKnownSecretCap(t *testing.T) {
+	var secrets []string
+	for i := 0; i < MaxKnownSecrets+1; i++ {
+		secrets = append(secrets, "known-secret-number-"+strings.Repeat("x", 3)+"-"+itoa(i))
+	}
+	called := false
+	files := buildFiles(t, Source{
+		Time: time.Now(), KnownSecrets: secrets,
+		Journal: func() (string, error) { called = true; return "line\n", nil },
+	})
+	if _, ok := files["journal.txt"]; ok || called {
+		t.Fatal("the journal must be left out above the cap")
+	}
+	if r := files["README.txt"]; !strings.Contains(r, "journal is left out") || !strings.Contains(r, "more than 5000 known secrets") {
+		t.Fatalf("it must say why:\n%s", r)
+	}
+	// At the cap it is still checked.
+	files = buildFiles(t, Source{
+		Time: time.Now(), KnownSecrets: secrets[:MaxKnownSecrets],
+		Journal: func() (string, error) { return "line\n", nil },
+	})
+	if _, ok := files["journal.txt"]; !ok {
+		t.Fatal("at the cap the journal is included")
+	}
+}
+
+func itoa(i int) string {
+	if i == 0 {
+		return "0"
+	}
+	var b []byte
+	for ; i > 0; i /= 10 {
+		b = append([]byte{byte('0' + i%10)}, b...)
+	}
+	return string(b)
+}
+
+func TestBundleUnitVerbatimOnlyWhenStock(t *testing.T) {
+	const unit = "[Unit]\nDescription=x\n[Service]\nEnvironment=SMTP_PASS=SENTINEL-unit-secret\nExecStart=/bin/x\n"
+	files := buildFiles(t, Source{Time: time.Now(), Unit: unit})
+	u := files["unit.txt"]
+	if strings.Contains(u, "SENTINEL-unit-secret") || !strings.Contains(u, "Environment=") || !strings.Contains(u, "ExecStart=") {
+		t.Fatalf("a unit that is not ours is reduced to names:\n%s", u)
+	}
+	files = buildFiles(t, Source{Time: time.Now(), Unit: "[Unit]\nDescription=stock\n", UnitStock: true})
+	if !strings.Contains(files["unit.txt"], "Description=stock") {
+		t.Fatalf("a stock unit is included as it is:\n%s", files["unit.txt"])
+	}
+}

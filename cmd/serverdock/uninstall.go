@@ -52,9 +52,11 @@ func uninstallMain(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	env.Life = realLifeHooks()
-	ctx, stop := signalContext()
-	defer stop()
-	return runUninstall(ctx, env, o)
+	defer holdSIGPIPE()() // a closed `| tee` must not end the steps half way
+	// No signal handler yet: Ctrl-C at a prompt (or while the host is read) aborts, and
+	// nothing has changed by then. The handler comes after the questions (uninstallSteps).
+	// The steps run on a context a signal cannot cancel, as an install does.
+	return runUninstall(context.Background(), env, o)
 }
 
 // readInstallID is meta.install_id, the id the app containers, networks and volumes carry
@@ -313,9 +315,15 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 	}
 
 	// The jobs first (D9), then the plan, then the questions.
-	jobs := e.readJobs(ctx, st)
+	// A dry run does not ask the installed program (that runs the wrapper, which writes its cache).
+	var jobs jobsView
 	e.say("")
-	e.say("%s", jobs.text())
+	if o.DryRun {
+		e.say("Jobs right now: not checked in a dry run. The running jobs are checked on the real run, before anything is stopped.")
+	} else {
+		jobs = e.readJobs(ctx, st)
+		e.say("%s", jobs.text())
+	}
 	if !o.DryRun && !o.Yes && jobs.needsAnswer() {
 		if !e.askYes("Stop the service now anyway, interrupting these jobs? [y/N]") {
 			return 1
@@ -337,8 +345,12 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 			return 1
 		}
 		if pl.Data {
-			if code, bad := e.purgeSafe(); bad {
+			mnt, code, bad := e.purgeSafe(false)
+			if bad {
 				return code
+			}
+			if mnt {
+				e.say("Note: %s is a mount point. Its contents are removed, and %s stays as an empty mount point.", instData, instData)
 			}
 		}
 		// --yes never answers this one: it is the guard on deleting DATA for good.
@@ -385,37 +397,87 @@ func (e *installEnv) askYes(q string) bool {
 	return true
 }
 
-// purgeSafe refuses a purge when something inside DATA is on another file system (a mount
-// point: removal would reach into it). Links are never followed (os.Root).
-func (e *installEnv) purgeSafe() (int, bool) {
+// purgeSafe refuses a purge when DATA could reach into another file system. It reads
+// /proc/self/mountinfo: a mount point inside DATA (a bind mount on the same file system
+// too) refuses. The st_dev walk stays as a backstop. Any entry that cannot be looked at
+// refuses as well: what was not checked is not assumed safe. DATA itself being a mount
+// point is allowed (dataIsMount): its entries are removed and the directory stays.
+// final is true for the second run, right before the deleting.
+func (e *installEnv) purgeSafe(final bool) (dataIsMount bool, code int, bad bool) {
+	tail := "Nothing was changed."
+	if final {
+		tail = "Nothing in DATA was removed."
+	}
 	r, err := e.dataRoot()
 	if err != nil {
-		e.say("DATA could not be opened (%v). Nothing was changed.", err)
-		return 1, true
+		e.say("DATA could not be opened (%v). %s", err, tail)
+		return false, 1, true
 	}
 	defer r.Close()
 	top, err := r.Lstat(".")
 	if err != nil {
-		e.say("DATA could not be looked at (%v). Nothing was changed.", err)
-		return 1, true
+		e.say("DATA could not be looked at (%v). %s", err, tail)
+		return false, 1, true
 	}
 	topDev := statDev(top)
-	var bad string
-	_ = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || bad != "" {
-			return nil
+
+	mounts := e.Mounts
+	if mounts == nil {
+		mounts = mountPoints
+	}
+	mps, err := mounts()
+	if err != nil {
+		e.say("The mount points of this host could not be read (%v), so DATA could not be checked for them. %s", err, tail)
+		return false, 1, true
+	}
+	dataReal, err := filepath.EvalSymlinks(e.p(instData))
+	if err != nil {
+		e.say("DATA could not be resolved (%v). %s", err, tail)
+		return false, 1, true
+	}
+	for _, mp := range mps {
+		mp = filepath.Clean(mp)
+		switch {
+		case mp == dataReal:
+			dataIsMount = true
+		case strings.HasPrefix(mp, dataReal+"/"):
+			e.say("%s/%s is a mount point. A purge would reach into it. Unmount it first. %s", instData, safeWord(strings.TrimPrefix(mp, dataReal+"/")), tail)
+			return false, 1, true
 		}
-		if info, ierr := d.Info(); ierr == nil && statDev(info) != topDev && d.IsDir() {
-			bad = p
+	}
+
+	other, unchecked := checkTree(r.FS(), topDev)
+	if unchecked != "" {
+		e.say("%s/%s could not be checked for mount points, so a purge would not be safe. %s", instData, safeWord(unchecked), tail)
+		return false, 1, true
+	}
+	if other != "" {
+		e.say("%s/%s is on another file system (a mount point). A purge would reach into it. Unmount it first. %s", instData, safeWord(other), tail)
+		return false, 1, true
+	}
+	return dataIsMount, 0, false
+}
+
+// checkTree walks DATA (never through a link) and returns the first directory on another
+// device (other) or the first entry that could not be looked at (unchecked).
+func checkTree(fsys fs.FS, topDev uint64) (other, unchecked string) {
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			unchecked = p
+			return fs.SkipAll
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			unchecked = p
+			return fs.SkipAll
+		}
+		if d.IsDir() && statDev(info) != topDev {
+			other = p
 			return fs.SkipAll
 		}
 		return nil
 	})
-	if bad != "" {
-		e.say("%s/%s is on another file system (a mount point). A purge would reach into it. Unmount it first. Nothing was changed.", instData, safeWord(bad))
-		return 1, true
-	}
-	return 0, false
+	return other, unchecked
 }
 
 func statDev(fi os.FileInfo) uint64 {
@@ -425,85 +487,128 @@ func statDev(fi os.FileInfo) uint64 {
 	return 0
 }
 
-// uninstallSteps does the work. A signal before the stop ends the run with nothing done;
-// from the stop on the steps finish (a re-run is safe in any case).
+// errStopSignal is a signal that arrived while the stop was under way.
+var errStopSignal = errors.New("a signal arrived during the stop")
+
+// uninstallSteps does the work. The signal handler is installed here, after the questions
+// (so Ctrl-C at a prompt still aborts). A signal before the stop ends the run with nothing
+// done; it is looked at only there. From the stop on the steps run to the end on a context
+// a signal cannot cancel (a re-run is safe in any case).
+//
+// The order keeps a cut-off purge re-runnable: the root wrapper (the only way root runs
+// the installed program) needs DATA/bin, /etc/serverdock/keys, the cache and itself, so
+// those go last, together (the "late" steps); everything else goes before them. A run cut
+// off inside the late group cannot be re-run through the wrapper on a real host, so a
+// failure there prints what is left and the commands that remove it.
 func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninstallPlan, o uninstallOpts) int {
 	sig, stopSig := e.notify(ctx)
 	defer stopSig()
+	// The steps run on a context a signal cannot cancel, whatever the caller passed.
+	ctx = context.WithoutCancel(ctx)
 	stopped := false
 	type step struct {
 		name string
 		fn   func() error
+		late bool   // part of the group the wrapper needs, or after it
+		hand string // the command that does this step by hand (late steps)
 	}
 	var steps []step
+	if p.Unit || o.Purge {
+		// A purge always stops the service first, even when the unit file is gone (it may
+		// still be loaded and running).
+		steps = append(steps, step{name: "stop", fn: func() error {
+			if sig.Err() != nil {
+				return errPreStopSignal
+			}
+			e.say("Stopping ServerDock (this can take up to about 2 minutes).")
+			e.logf("systemctl stop serverdock")
+			out, err := e.run(ctx, e.stopLimit(), "systemctl", "stop", "serverdock")
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					return errStopUnknown
+				}
+				if sig.Err() != nil {
+					return errStopSignal
+				}
+				if !p.Unit && !e.serviceActive(ctx) {
+					return nil // no unit of ours, and nothing is running: nothing to stop
+				}
+				return fmt.Errorf("systemctl stop serverdock failed (%v %s)", err, strings.TrimSpace(string(out)))
+			}
+			stopped = true
+			return nil
+		}})
+	}
 	if p.Unit {
 		steps = append(steps,
-			step{"stop", func() error {
-				if sig.Err() != nil {
-					return errPreStopSignal
-				}
-				e.say("Stopping ServerDock (this can take up to about 2 minutes).")
-				e.logf("systemctl stop serverdock")
-				out, err := e.run(ctx, e.stopLimit(), "systemctl", "stop", "serverdock")
-				if err != nil {
-					if errors.Is(err, context.DeadlineExceeded) {
-						return errStopUnknown
-					}
-					return fmt.Errorf("systemctl stop serverdock failed (%v %s)", err, strings.TrimSpace(string(out)))
-				}
-				stopped = true
-				return nil
-			}},
-			step{"disable", func() error {
+			step{name: "disable", fn: func() error {
 				e.logf("systemctl disable serverdock")
 				if out, err := e.run(ctx, limitProgram, "systemctl", "disable", "serverdock"); err != nil {
 					return fmt.Errorf("systemctl disable serverdock failed (%v %s)", err, strings.TrimSpace(string(out)))
 				}
 				return nil
 			}},
-			step{"unit", func() error { return removeIfExists(e.p(instUnit)) }},
+			step{name: "unit", fn: func() error { return removeIfExists(e.p(instUnit)) }},
 		)
 	}
-	steps = append(steps, step{"daemon-reload", func() error {
+	steps = append(steps, step{name: "daemon-reload", fn: func() error {
 		e.logf("systemctl daemon-reload")
 		if out, err := e.run(ctx, limitProgram, "systemctl", "daemon-reload"); err != nil {
 			return fmt.Errorf("systemctl daemon-reload failed (%v %s)", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}})
-	// The files the root wrapper needs go last, together (program, keys, cache, wrapper): a
-	// re-run goes through the wrapper, so they stay in place as long as possible.
 	if o.Purge {
 		if p.Data {
-			steps = append(steps, step{"purge-data", e.purgeData})
+			steps = append(steps, step{name: "purge-data", fn: e.purgeDataEntries})
 		}
 		if p.Etc {
-			steps = append(steps, step{"purge-etc", func() error { return e.removeTree(instEtc) }})
+			steps = append(steps, step{name: "purge-etc", fn: func() error { return e.removeEntriesExcept(instEtc, "keys") }})
 		}
-	} else {
-		if len(p.Bin) > 0 {
-			steps = append(steps, step{"bin", e.removeBinFiles})
+		if p.User {
+			steps = append(steps, step{name: "user", fn: func() error {
+				e.logf("userdel")
+				if out, err := e.run(ctx, limitProgram, "userdel", serviceUser); err != nil {
+					return fmt.Errorf("userdel failed (%v %s)", err, strings.TrimSpace(string(out)))
+				}
+				return nil
+			}})
 		}
-		if len(p.KeyFiles) > 0 {
-			steps = append(steps, step{"keys", e.removeKeyFiles})
+	}
+	// The wrapper group: program and manifests, keys, cache, wrapper.
+	switch {
+	case o.Purge && p.Data:
+		steps = append(steps, step{name: "bin", fn: e.removeDataBin, late: true, hand: "sudo rm -rf -- " + shQuote(instData+"/bin")})
+	case !o.Purge && len(p.Bin) > 0:
+		var words []string
+		for _, n := range p.Bin {
+			words = append(words, shQuote(instData+"/bin/"+safeWord(n)))
 		}
+		steps = append(steps, step{name: "bin", fn: e.removeBinFiles, late: true, hand: "sudo rm -f -- " + strings.Join(words, " ")})
+	}
+	switch {
+	case o.Purge && p.Etc:
+		steps = append(steps, step{name: "keys", fn: func() error { return e.removeTree(instKeys) }, late: true, hand: "sudo rm -rf -- " + shQuote(instKeys)})
+	case !o.Purge && len(p.KeyFiles) > 0:
+		var words []string
+		for _, n := range p.KeyFiles {
+			words = append(words, shQuote(instKeys+"/"+safeWord(n)))
+		}
+		steps = append(steps, step{name: "keys", fn: e.removeKeyFiles, late: true, hand: "sudo rm -f -- " + strings.Join(words, " ")})
 	}
 	if p.Cache {
-		steps = append(steps, step{"cache", func() error { return e.removeTree(instCLI) }})
+		steps = append(steps, step{name: "cache", fn: func() error { return e.removeTree(instCLI) }, late: true, hand: "sudo rm -rf -- " + shQuote(instCLI)})
 	}
 	if p.Wrapper {
-		steps = append(steps, step{"wrapper", func() error { return removeIfExists(e.p(instWrapper)) }})
+		steps = append(steps, step{name: "wrapper", fn: func() error { return removeIfExists(e.p(instWrapper)) }, late: true, hand: "sudo rm -f -- " + shQuote(instWrapper)})
 	}
-	if o.Purge && p.User {
-		steps = append(steps, step{"user", func() error {
-			e.logf("userdel")
-			if out, err := e.run(ctx, limitProgram, "userdel", serviceUser); err != nil {
-				return fmt.Errorf("userdel failed (%v %s)", err, strings.TrimSpace(string(out)))
-			}
-			return nil
-		}})
+	if o.Purge && p.Data {
+		steps = append(steps, step{name: "rmdir-data", fn: e.rmdirData, late: true, hand: "sudo rmdir -- " + shQuote(instData)})
 	}
-	for _, s := range steps {
+	if o.Purge && p.Etc {
+		steps = append(steps, step{name: "rmdir-etc", fn: func() error { return removeDirIfExists(e.p(instEtc)) }, late: true, hand: "sudo rmdir -- " + shQuote(instEtc)})
+	}
+	for i, s := range steps {
 		err := s.fn()
 		if err == nil {
 			err = e.done(s.name)
@@ -519,12 +624,23 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			e.say("%v.", err)
 		case errors.Is(err, errStopUnknown):
 			e.say("serverdock uninstall: the stop did not finish within %s. It is not known whether the service stopped. Check: sudo serverdock status, then re-run the same command.", e.stopLimit().Round(time.Second))
+		case errors.Is(err, errStopSignal):
+			e.say("serverdock uninstall: a signal arrived during the stop, so it is not known whether the service stopped. Check: sudo serverdock status, then re-run the same command.")
 		default:
 			e.say("serverdock uninstall: step %s failed: %v", s.name, err)
 			if stopped {
 				e.say("The service is stopped.")
 			}
-			e.say("Re-run the same command to finish; every step can be repeated. If the serverdock command no longer works because its files are gone, remove what the plan above listed by hand.")
+			if !s.late {
+				e.say("Re-run the same command to finish; every step can be repeated.")
+				break
+			}
+			e.say("The files the serverdock command needs are being removed, so a re-run may not work. These are what is left; remove them by hand if it does not:")
+			for _, r := range steps[i:] {
+				if r.late {
+					e.say("  %s", r.hand)
+				}
+			}
 		}
 		return 1
 	}
@@ -536,6 +652,12 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 	}
 	e.say("The apps' containers, networks and volumes are still in Docker (see the commands above).")
 	return 0
+}
+
+// serviceActive says whether systemd reports the service as active.
+func (e *installEnv) serviceActive(ctx context.Context) bool {
+	out, err := e.run(ctx, limitShow, "systemctl", "is-active", "serverdock")
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "active")
 }
 
 func removeIfExists(path string) error {
@@ -608,9 +730,13 @@ func (e *installEnv) removeKeyFiles() error {
 	return nil
 }
 
-// purgeData removes everything inside DATA through os.Root (nothing outside DATA can be
-// reached, links are removed and never followed), then DATA itself.
-func (e *installEnv) purgeData() error {
+// errPurgeUnsafe is a second safety check that refused (it has said why).
+var errPurgeUnsafe = errors.New("DATA did not pass the safety check, so nothing in it was removed")
+
+// purgeDataEntries removes everything inside DATA except bin/ (the wrapper needs it until
+// the end) through os.Root: nothing outside DATA can be reached, links are removed and
+// never followed. It runs the purge safety check again right before deleting.
+func (e *installEnv) purgeDataEntries() error {
 	k, _, err := lstatKind(e.p(instData))
 	if err != nil {
 		return err
@@ -621,28 +747,112 @@ func (e *installEnv) purgeData() error {
 	if k != "dir" {
 		return fmt.Errorf("%s is not a directory; nothing is followed through a link", instData)
 	}
+	if _, _, bad := e.purgeSafe(true); bad {
+		return errPurgeUnsafe
+	}
 	r, err := e.dataRoot()
 	if err != nil {
 		return err
 	}
+	defer r.Close()
 	d, err := openDirIn(r, ".")
 	if err != nil {
-		r.Close()
 		return err
 	}
 	names, err := d.Readdirnames(-1)
 	d.Close()
 	if err != nil {
-		r.Close()
 		return err
 	}
 	for _, n := range names {
+		if n == "bin" {
+			continue
+		}
 		e.logf("purge %s", n)
 		if err := r.RemoveAll(n); err != nil {
-			r.Close()
 			return err
 		}
 	}
-	r.Close()
-	return os.Remove(e.p(instData))
+	return nil
+}
+
+// removeDataBin removes DATA/bin (the program and its signed manifests) in one go.
+func (e *installEnv) removeDataBin() error {
+	r, err := e.dataRoot()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	e.logf("purge bin")
+	return r.RemoveAll("bin")
+}
+
+// rmdirData removes the empty DATA. When DATA is a mount point it cannot go: it stays,
+// empty, and the output says so.
+func (e *installEnv) rmdirData() error {
+	if mps, merr := e.mountList(); merr == nil {
+		if real, rerr := filepath.EvalSymlinks(e.p(instData)); rerr == nil {
+			for _, mp := range mps {
+				if filepath.Clean(mp) == real {
+					e.say("%s is a mount point, so its contents are removed and %s stays as an empty mount point. Unmount it if you do not want it.", instData, instData)
+					return nil
+				}
+			}
+		}
+	}
+	err := os.Remove(e.p(instData))
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (e *installEnv) mountList() ([]string, error) {
+	if e.Mounts != nil {
+		return e.Mounts()
+	}
+	return mountPoints()
+}
+
+func removeDirIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// removeEntriesExcept removes what is inside a directory this installer owns (root's, not a
+// link) except one name, which stays.
+func (e *installEnv) removeEntriesExcept(abs, keep string) error {
+	k, st, err := lstatKind(e.p(abs))
+	if err != nil {
+		return err
+	}
+	switch k {
+	case "":
+		return nil
+	case "dir":
+		if statUID(st) != e.RootUID {
+			return fmt.Errorf("%s is not owned by root, so it is not removed", abs)
+		}
+	default:
+		return fmt.Errorf("%s is not a directory (a link or a file stands there); nothing is followed through it", abs)
+	}
+	ents, err := os.ReadDir(e.p(abs))
+	if err != nil {
+		return err
+	}
+	for _, en := range ents {
+		if en.Name() == keep {
+			continue
+		}
+		e.logf("purge %s/%s", abs, en.Name())
+		if err := os.RemoveAll(e.p(filepath.Join(abs, en.Name()))); err != nil {
+			return err
+		}
+	}
+	return nil
 }

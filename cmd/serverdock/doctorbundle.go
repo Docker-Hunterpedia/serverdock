@@ -55,8 +55,14 @@ func (h bundleHost) source(ctx context.Context, rep *checks.Report) bundle.Sourc
 	if h.StatusJSON != nil {
 		s.StatusJSON = h.StatusJSON(ctx)
 	}
+	unitExists := false
 	if b, err := readCapped(h.p(instUnit), 64<<10); err == nil {
 		s.Unit = string(b)
+		unitExists = true
+		// Verbatim only when it is exactly the unit ServerDock writes.
+		if m := unitGroupRe.FindStringSubmatch(s.Unit); m != nil {
+			s.UnitStock = s.Unit == unitText(m[1])
+		}
 	}
 	for _, n := range listConf(h.p(instDropIns)) {
 		if b, err := readCapped(filepath.Join(h.p(instDropIns), n), 64<<10); err == nil {
@@ -75,7 +81,10 @@ func (h bundleHost) source(ctx context.Context, rep *checks.Report) bundle.Sourc
 	if h.DataDir != "" {
 		data = h.DataDir
 	}
-	s.KnownSecrets, s.SecretsErr = knownSecrets(data)
+	s.SecretsErr = dataWasRead(data, unitExists)
+	if s.SecretsErr == nil {
+		s.KnownSecrets, s.SecretsErr = knownSecrets(data)
+	}
 	if s.SecretsErr == nil {
 		app, err := h.appSecrets(data)
 		s.KnownSecrets = append(s.KnownSecrets, app...)
@@ -102,6 +111,31 @@ func (h bundleHost) source(ctx context.Context, rep *checks.Report) bundle.Sourc
 		s.DatabaseFacts = "The database was not looked at.\n"
 	}
 	return s
+}
+
+// dataWasRead says whether DATA was found and looked at well enough for "no secret files
+// here" to mean "no secrets". Only then may the journal in. A wrong --data would otherwise
+// look like an install without secrets. A missing DATA, or a DATA without the database
+// while the service unit exists, leaves the journal out.
+func dataWasRead(data string, unitExists bool) error {
+	r, err := os.OpenRoot(data)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("DATA was not found at %s, so the journal is left out", data)
+	}
+	if err != nil {
+		return fmt.Errorf("DATA at %s could not be opened, so the journal is left out", data)
+	}
+	defer r.Close()
+	if _, err := r.Lstat("serverdock.db"); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if unitExists {
+				return fmt.Errorf("DATA at %s has no serverdock.db although the service is installed (is --data right?), so the journal is left out", data)
+			}
+			return nil // nothing installed and never run: no database and no secrets yet
+		}
+		return fmt.Errorf("the database file in DATA could not be looked at, so the journal is left out")
+	}
+	return nil
 }
 
 func listConf(dir string) []string {
@@ -210,14 +244,18 @@ func readSecretFile(r *os.Root, name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 64<<10))
 }
 
-// writeBundleFile builds the bundle in memory, then creates the file (new, mode 0600, no
-// link followed) and writes it. A failure leaves no file behind.
+// writeBundleFile builds the bundle in memory, writes it to a new temporary file next to
+// the target (O_EXCL, mode 0600, no link followed), then link(2)s it to the final name,
+// which fails when that name exists (also when it is a link), and removes the temporary
+// name. A failure leaves no file behind, and the name never holds a half-written bundle.
 func writeBundleFile(path string, s bundle.Source) error {
 	var buf bytes.Buffer
 	if err := bundle.Build(&buf, s); err != nil {
 		return err
 	}
-	f, err := bundle.Create(path)
+	dir, base := filepath.Split(path)
+	tmp := dir + "." + base + ".tmp-" + randHex(6)
+	f, err := bundle.Create(tmp)
 	if err != nil {
 		return err
 	}
@@ -228,18 +266,24 @@ func writeBundleFile(path string, s bundle.Source) error {
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
-	if werr != nil {
-		os.Remove(path)
-		return werr
+	if werr == nil {
+		werr = os.Link(tmp, path)
 	}
-	return nil
+	os.Remove(tmp)
+	return werr
 }
 
-func writeSupportBundle(path, data string, rep *checks.Report, stdout, stderr io.Writer) int {
+func writeSupportBundle(path, data string, rep *checks.Report, _, stderr io.Writer) int {
 	env, closeDocker := serviceEnv(data)
 	defer closeDocker()
 	ctx, stop := signalContext()
 	defer stop()
+	return writeSupportBundleCtx(ctx, env, path, data, rep, stderr)
+}
+
+// writeSupportBundleCtx reads the sources, then writes the bundle unless ctx ended. Its
+// message goes to stderr: stdout may hold the --json report, and must stay valid JSON.
+func writeSupportBundleCtx(ctx context.Context, env checks.Env, path, data string, rep *checks.Report, stderr io.Writer) int {
 	host := bundleHost{
 		Run: checks.ExecRunner{Timeout: 30 * time.Second},
 		StatusJSON: func(ctx context.Context) string {
@@ -261,7 +305,12 @@ func writeSupportBundle(path, data string, rep *checks.Report, stdout, stderr io
 		},
 		Database: readDatabaseReadOnly,
 	}
-	if err := writeBundleFile(path, host.source(ctx, rep)); err != nil {
+	src := host.source(ctx, rep)
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "serverdock doctor: it was interrupted while the parts were read, so no bundle was written.")
+		return 1
+	}
+	if err := writeBundleFile(path, src); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			fmt.Fprintf(stderr, "serverdock doctor: %s already exists, so no bundle was written. Name a new file.\n", path)
 		} else {
@@ -269,6 +318,6 @@ func writeSupportBundle(path, data string, rep *checks.Report, stdout, stderr io
 		}
 		return 1
 	}
-	fmt.Fprintf(stdout, "\nSupport bundle written to %s (mode 0600). Secrets and secret files are left out and common secret shapes are removed, but read it before you share it.\n", path)
+	fmt.Fprintf(stderr, "\nSupport bundle written to %s (mode 0600). Secrets and secret files are left out and common secret shapes are removed, but read it before you share it.\n", path)
 	return 0
 }

@@ -234,7 +234,10 @@ func (e *installEnv) notify(parent context.Context) (context.Context, context.Ca
 	if e.NotifyCtx != nil {
 		return e.NotifyCtx(parent)
 	}
-	return signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	// A dead pipe on stdout (`| tee`) must not end the run between the stop and the restart.
+	release := holdSIGPIPE()
+	ctx, cancel := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	return ctx, func() { cancel(); release() }
 }
 
 const rerunNote = "The service is stopped and was not started again. Re-run the same command to finish (it is safe to repeat)."

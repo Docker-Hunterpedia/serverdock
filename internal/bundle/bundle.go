@@ -34,6 +34,10 @@ const (
 	// minSecret is the shortest known secret that is searched for (shorter ones would
 	// match ordinary text; the input floor is 8 bytes, see internal/redact).
 	minSecret = 8
+	// MaxKnownSecrets caps how many known secrets are searched for. The last check costs
+	// (parts x secrets x bytes), so a database with more sealed values than this makes the
+	// bundle fail closed: the journal is left out and the README says why.
+	MaxKnownSecrets = 5000
 	// ListMaxEntries and ListMaxDepth bound the DATA listing.
 	ListMaxEntries = 2000
 	ListMaxDepth   = 3
@@ -59,8 +63,12 @@ type Source struct {
 	StatusJSON  string
 	DoctorText  string
 	Unit        string // the unit file, "" when there is none
-	DropIns     []DropIn
-	ServerEnv   string // the whole file; only its SERVERDOCK_FLAGS= line is kept
+	// UnitStock is true when Unit is byte for byte the unit ServerDock writes. Only then is
+	// it included as it is; any other unit is reduced to its directive names (an edited unit
+	// can hold a secret in an Environment= line).
+	UnitStock bool
+	DropIns   []DropIn
+	ServerEnv string // the whole file; only its SERVERDOCK_FLAGS= line is kept
 	// Journal returns the last lines of the service's journal. It is called only when the
 	// known secrets were read.
 	Journal       func() (string, error)
@@ -82,8 +90,14 @@ type entry struct {
 // Build writes the bundle (tar.gz) to w. It returns an error, and w may then hold a part,
 // so a caller builds into memory first and writes the file only on success.
 func Build(w io.Writer, s Source) error {
-	r := NewRedactor(s.KnownSecrets)
 	var notes []string
+	known := usableSecrets(s.KnownSecrets)
+	secretsErr := s.SecretsErr
+	if secretsErr == nil && len(known) > MaxKnownSecrets {
+		known = known[:MaxKnownSecrets]
+		secretsErr = fmt.Errorf("there are more than %d known secrets, more than the bundle checks for", MaxKnownSecrets)
+	}
+	r := NewRedactor(known)
 	var es []entry
 	add := func(name, text string) {
 		es = append(es, entry{name, []byte(r.Text(text))})
@@ -91,16 +105,19 @@ func Build(w io.Writer, s Source) error {
 	add("version.json", s.VersionJSON)
 	add("status.json", s.StatusJSON)
 	add("doctor.txt", s.DoctorText)
-	if s.Unit == "" {
+	switch {
+	case s.Unit == "":
 		add("unit.txt", "There is no unit file.\n")
-	} else {
+	case s.UnitStock:
 		add("unit.txt", s.Unit)
+	default:
+		add("unit.txt", "The unit file is not the one ServerDock writes, so only its section and directive names are listed (never a value).\n"+DropInNames([]DropIn{{Name: "serverdock.service", Body: s.Unit}}))
 	}
 	add("dropins.txt", DropInNames(s.DropIns))
 	add("server.env.txt", ServerEnvLine(s.ServerEnv))
 	switch {
-	case s.SecretsErr != nil:
-		notes = append(notes, "The journal is left out: the install's known secrets could not be read ("+oneLine(s.SecretsErr.Error())+"), so it could not be checked for them.")
+	case secretsErr != nil:
+		notes = append(notes, "The journal is left out: the install's known secrets could not be read or are too many ("+oneLine(secretsErr.Error())+"), so it could not be checked for them.")
 	case s.Journal == nil:
 		notes = append(notes, "The journal is not included.")
 	default:
@@ -108,7 +125,9 @@ func Build(w io.Writer, s Source) error {
 		if err != nil {
 			notes = append(notes, "The journal is left out: it could not be read ("+oneLine(err.Error())+").")
 		} else {
-			add("journal.txt", CleanJournal(j))
+			// The exact secrets come out of the raw text first: the cuts and the control
+			// character mapping of CleanJournal could otherwise split a secret in two.
+			add("journal.txt", CleanJournal(r.exact.String(j)))
 		}
 	}
 	add("docker.txt", s.Docker)
@@ -121,8 +140,8 @@ func Build(w io.Writer, s Source) error {
 			es[i].body = append(es[i].body[:maxEntryBytes], []byte("\n[cut: larger than the bundle's limit]\n")...)
 		}
 		// The last guard: no known secret may be left in what is written.
-		for _, sec := range s.KnownSecrets {
-			if len(sec) >= minSecret && bytes.Contains(es[i].body, []byte(sec)) {
+		for _, sec := range known {
+			if bytes.Contains(es[i].body, []byte(sec)) {
 				return fmt.Errorf("bundle: %s still holds a known secret after redaction; no bundle was written", es[i].name)
 			}
 		}
@@ -159,8 +178,11 @@ func readme(t time.Time, notes []string) string {
 	b.WriteString("What is never in it: " + strings.Join(Excluded, ", ") + ".\n\n")
 	b.WriteString("Every text was cleaned of the install's known secrets and of common secret shapes (a password in a URL,\n")
 	b.WriteString("Authorization and Bearer values, PEM blocks, ServerDock tokens, token=, password= and secret= values).\n")
-	b.WriteString("That is a safety net, not a promise: read it before you share it. Values that an app stored in the\n")
-	b.WriteString("database are not decrypted by doctor, so they are not among the known secrets.\n")
+	b.WriteString("That is a safety net, not a promise: read it before you share it. Values that an app stored encrypted in\n")
+	b.WriteString("the database (secret environment variables, registry passwords, uploaded certificate keys) are decrypted\n")
+	b.WriteString("in memory only to search for them and remove them; they are never written to the bundle. Not covered:\n")
+	b.WriteString("values shorter than 8 bytes, environment variables not marked secret, TOTP seeds, and escaped forms of a\n")
+	b.WriteString("secret such as JSON-escaped text.\n")
 	for _, n := range notes {
 		b.WriteString("\nNote: " + n + "\n")
 	}
@@ -185,6 +207,19 @@ func oneLine(s string) string {
 // Redactor cleans text: the exact known secrets first, then the patterns.
 type Redactor struct {
 	exact *redact.Redactor
+}
+
+// usableSecrets drops the values that are too short to search for, and the repeats.
+func usableSecrets(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	var out []string
+	for _, s := range in {
+		if len(s) >= minSecret && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // NewRedactor makes a Redactor for the known secrets (values under 8 bytes are not used).

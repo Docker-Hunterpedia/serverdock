@@ -90,6 +90,8 @@ func upgradeMain(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	env.Life = realLifeHooks()
+	// A dead pipe (a closed `| tee`) must not kill this process while the new program runs.
+	defer holdSIGPIPE()()
 	// The new program runs under this one. A Ctrl-C at the terminal reaches both; this one must
 	// survive it, so it does not die under the child (the child decides what a signal means).
 	ctx, stop := signalContext()
@@ -127,6 +129,13 @@ func statfsFree(path string) (uint64, uint64, error) {
 	return uint64(sfs.Bavail) * uint64(sfs.Bsize), dev, nil //nolint:unconvert // field types differ per OS
 }
 
+// signalExit is a child that was ended by a signal (it has no exit status).
+type signalExit struct{ Sig syscall.Signal }
+
+func (s signalExit) Error() string {
+	return fmt.Sprintf("the program was ended by signal %d", int(s.Sig))
+}
+
 // execNew runs the staged new program. Its stdin is /dev/null (it asks on /dev/tty itself)
 // and its environment is fixed.
 func execNew(ctx context.Context, path string, args []string, out io.Writer) (int, error) {
@@ -139,6 +148,9 @@ func execNew(ctx context.Context, path string, args []string, out io.Writer) (in
 	err := cmd.Wait()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 0, signalExit{Sig: ws.Signal()}
+		}
 		return ee.ExitCode(), nil
 	}
 	if err != nil {
@@ -348,11 +360,36 @@ func (e *installEnv) checkSpace(binSize int64) *refusal {
 		}
 		seen[dev] = true
 		if avail < uint64(need) {
-			return refuseWith(guardChecks, "Not enough free space on the file system of %s: %s are needed (2.5 times the new program, plus %s for the database and its log, which the migration backup copies) and %s are free. Free some space (df -h), then run this again. Nothing was downloaded and nothing was changed.",
-				p, humanBytes(need), humanBytes(db), humanBytes(int64(avail)))
+			return refuseWith(guardChecks, "Not enough free space on the file system of %s: %s are needed (2.5 times the new program, plus %s for the database and its log, which the migration backup copies) and %s are free. Free some space (df -h), then run this again.%s Nothing was downloaded and nothing was changed.",
+				p, humanBytes(need), humanBytes(db), humanBytes(int64(avail)), e.leftoverStagesNote())
 		}
 	}
 	return nil
+}
+
+// leftoverStagesNote names staging directories that an earlier cut-off run left under
+// /var/lib (older than one hour) and the command that removes them. It deletes nothing:
+// this process cannot know whether another install is still using one.
+func (e *installEnv) leftoverStagesNote() string {
+	ents, err := os.ReadDir(e.p(instVarLib))
+	if err != nil {
+		return ""
+	}
+	var words []string
+	for _, en := range ents {
+		if !en.IsDir() || !strings.HasPrefix(en.Name(), instStagePrefix) {
+			continue
+		}
+		info, err := en.Info()
+		if err != nil || e.now().Sub(info.ModTime()) < time.Hour {
+			continue
+		}
+		words = append(words, shQuote(instVarLib+"/"+safeWord(en.Name())))
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	return " Staging directories left by an earlier run, older than 1 hour, take space: " + strings.Join(words, ", ") + ". If no install or upgrade is running, remove them with: sudo rm -rf -- " + strings.Join(words, " ") + "."
 }
 
 func humanBytes(n int64) string {
@@ -390,6 +427,14 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 			e.say("serverdock upgrade: %s takes a version such as 0.1.0 (no leading v). Nothing was changed.", v.flag)
 			return 2
 		}
+	}
+	// --downgrade-to V names the release to fetch: it implies --version V.
+	if o.DowngradeTo != "" {
+		if o.Version != "" && o.Version != o.DowngradeTo {
+			e.say("serverdock upgrade: --version %s and --downgrade-to %s name different releases. Give one of them, or the same version twice. Nothing was changed.", o.Version, o.DowngradeTo)
+			return 2
+		}
+		o.Version = o.DowngradeTo
 	}
 	st, err := e.gather(ctx, installOpts{})
 	if err != nil {
@@ -510,6 +555,11 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 		run = execNew
 	}
 	code, err := run(ctx, bin, args, e.Out)
+	var se signalExit
+	if errors.As(err, &se) {
+		e.say("The install was cut off by signal %d; the service may be stopped. Check: sudo serverdock status, then re-run the same command (it is safe to repeat).", int(se.Sig))
+		return 1
+	}
 	if err != nil {
 		e.say("serverdock upgrade: the new program could not be run: %v. Nothing was changed.", err)
 		return 1
