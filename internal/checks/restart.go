@@ -16,7 +16,8 @@ import (
 // docker.service, or behind the old run's stop) reads "inactive", "failed" or even
 // "active" for a while with the OLD invocation id: that is the old state, never this
 // start's outcome. Only after the id has changed is "active" success and "failed" a
-// failure. A systemd that does not report an id at all is judged by state alone.
+// failure. A unit that has never run has an empty id, so its start has begun only once a
+// non-empty id appears.
 //
 // It returns the exit code (ExitServiceOK, ExitServiceFailed, ExitServiceUnknown) and
 // whether the restart request was accepted. A caller must say "the start continues"
@@ -24,10 +25,18 @@ import (
 
 // ServiceRestart restarts the service and waits (at most 13 minutes) for this start's outcome.
 func ServiceRestart(ctx context.Context, env Env, out io.Writer) (code int, issued bool) {
-	return serviceRestart(ctx, env, out, startLimit)
+	return serviceRestart(ctx, ctx, env, out, startLimit)
 }
 
-func serviceRestart(ctx context.Context, env Env, out io.Writer, limit time.Duration) (int, bool) {
+// ServiceRestartWaiting is ServiceRestart with two contexts: reqCtx carries the read
+// before the request and the request itself (so whether it was issued is always known;
+// the request has its own time cap), and waitCtx ends the wait (a signal). When waitCtx
+// ends, the wait says that the start continues in the background.
+func ServiceRestartWaiting(reqCtx, waitCtx context.Context, env Env, out io.Writer) (code int, issued bool) {
+	return serviceRestart(reqCtx, waitCtx, env, out, startLimit)
+}
+
+func serviceRestart(ctx, waitCtx context.Context, env Env, out io.Writer, limit time.Duration) (int, bool) {
 	show, err := showService(ctx, env, pollProps...)
 	if err != nil {
 		fmt.Fprintln(out, "Could not ask systemd about the service (systemctl show failed), so it was not restarted. Check: sudo serverdock status")
@@ -40,7 +49,11 @@ func serviceRestart(ctx context.Context, env Env, out io.Writer, limit time.Dura
 	}
 
 	if err := systemctlAction(ctx, env, "restart", "--no-block", "serverdock"); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) {
+			fmt.Fprintln(out, "The restart request was interrupted. It is not known whether the start was queued. Check: sudo serverdock status")
+			return ExitServiceUnknown, false
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
 			fmt.Fprintln(out, "systemd did not answer the restart request in time. It is not known whether the start was queued. Check: sudo serverdock status")
 			return ExitServiceUnknown, false
 		}
@@ -55,5 +68,5 @@ func serviceRestart(ctx context.Context, env Env, out io.Writer, limit time.Dura
 		return ExitServiceFailed, false
 	}
 	fmt.Fprintln(out, "Start requested. Waiting for ServerDock to say that it is ready.")
-	return waitStarted(ctx, env, out, limit, prev, true), true
+	return waitStarted(waitCtx, env, out, limit, prev, true), true
 }

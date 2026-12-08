@@ -189,7 +189,9 @@ func actionErr(err error) string {
 // InvocationID changes at every start. Result changes too when systemd refuses the job at
 // run time (exit-code becomes start-limit-hit) without beginning an invocation; that is
 // this start's outcome as well (for a restart only start-limit-hit, see below). For a
-// restart, "active" with the old invocation is the old run, not success. A systemd that reports no InvocationID at all is judged by state alone.
+// restart, "active" with the old invocation is the old run, not success. A unit that has
+// never run has an empty InvocationID: its start has begun only once a non-empty id
+// appears (it is never judged by state alone); the idle limit ends a start that never begins.
 func waitStarted(ctx context.Context, env Env, out io.Writer, limit time.Duration, prev ServiceView, restart bool) int {
 	deadline := env.now().Add(limit)
 	var lastState, lastText string
@@ -207,8 +209,9 @@ func waitStarted(ctx context.Context, env Env, out io.Writer, limit time.Duratio
 		} else {
 			errs = 0
 			v := interpretService(show)
-			noID := before == "" && v.InvocationID == ""
-			began := noID || (v.InvocationID != "" && v.InvocationID != before)
+			// A unit that has never run has an empty InvocationID; with an empty baseline the
+			// start has begun only once a non-empty id appears (the idle limit is the backstop).
+			began := v.InvocationID != "" && v.InvocationID != before
 			oldState := v.State == SvcFailed || v.State == SvcStopped || (restart && v.State == SvcRunning)
 			// For a restart, the old run's own stop can change Result (a stop that times out
 			// reads failed/timeout with the old id) before systemd starts the new run, so only

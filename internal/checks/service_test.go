@@ -113,6 +113,27 @@ func TestStartPrintsSuccessOnlyWhenActive(t *testing.T) {
 			t.Errorf("it gave up after %d polls", clk.sleeps)
 		}
 	})
+	t.Run("a unit that never ran (empty id): inactive with no id is queued, not a failure", func(t *testing.T) {
+		clk := newClock()
+		never := svcShow("inactive", "dead", "success", "InvocationID", "")
+		shows := []string{never, never, never, never, svcShow("activating", "start", "success", "InvocationID", "inv-1"), svcShow("active", "running", "success", "MainPID", "7", "InvocationID", "inv-1")}
+		env, _ := svcEnv(clk, shows...)
+		var out strings.Builder
+		code := serviceStart(context.Background(), env, &out, time.Minute)
+		s := out.String()
+		if code != 0 || !strings.Contains(s, ok) || strings.Contains(s, "ended again") || strings.Contains(s, "did not start") {
+			t.Fatalf("exit %d\n%s", code, s)
+		}
+	})
+	t.Run("a unit that never ran and never begins is unknown at the idle limit", func(t *testing.T) {
+		clk := newClock()
+		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success", "InvocationID", ""))
+		var out strings.Builder
+		code := serviceStart(context.Background(), env, &out, 13*time.Minute)
+		if code != 4 || strings.Contains(out.String(), "ended again") || !strings.Contains(out.String(), "systemctl list-jobs") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
 	t.Run("a queued start that never begins is unknown at the deadline, not a failure", func(t *testing.T) {
 		clk := newClock()
 		env, _ := svcEnv(clk, svcShow("inactive", "dead", "success"))

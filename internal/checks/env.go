@@ -279,7 +279,15 @@ const fixedPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 // ExecRunner runs programs found in the fixed PATH, with no shell, no stdin and a
 // timeout. It is the only place in this package that starts a process.
-type ExecRunner struct{ Timeout time.Duration }
+//
+// NewSession starts each program in a new session with no controlling terminal and kills
+// its whole process group when the time is up. The installer uses it for a program that
+// the service user can replace (SEC C4): it must not reach root's terminal (TIOCSTI) and
+// no child of it may outlive the limit.
+type ExecRunner struct {
+	Timeout    time.Duration
+	NewSession bool
+}
 
 type limitedBuffer struct {
 	b   bytes.Buffer
@@ -321,6 +329,10 @@ func (e ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 	out := &limitedBuffer{max: 1 << 20}
 	cmd.Stdout = out
 	cmd.WaitDelay = 2 * time.Second
+	if e.NewSession {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	}
 	err := cmd.Run()
 	return out.b.Bytes(), err
 }
