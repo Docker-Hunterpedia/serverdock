@@ -643,7 +643,7 @@ func (h *host) cutAt(step string, cmd func() result) result {
 
 // assertConverged checks everything an install must hold once a cut run has been finished by its re-run command.
 // keysBefore and envBefore are the hashes taken before the cut (upgrade points; empty for a fresh install).
-// wantRows is the exact number of lifecycle rows with to=NEW (wantLifecycleRows).
+// wantRows is the exact number of lifecycle rows with to=NEW: always 1 (see below).
 func (h *host) assertConverged(label string, upgrade bool, keysBefore, envBefore string, wantRows int) {
 	h.t.Helper()
 	t := h.t
@@ -697,7 +697,9 @@ func (h *host) assertConverged(label string, upgrade bool, keysBefore, envBefore
 			t.Errorf("%s: /etc/serverdock/server.env changed", label)
 		}
 	}
-	// The server records the install in its audit log while it starts: exactly wantRows rows (wantLifecycleRows says why).
+	// The server records the install in its audit log while it starts: exactly wantRows rows. It is 1 at every cut point, restart-issued included: a re-run waits for a start that an
+	// earlier run queued (the unit is "activating") instead of stopping it, so the server records the event once. A second
+	// row would mean a duplicate event or a replayed record, which is the bug this count exists to catch.
 	if n := h.lifecycleRowsAtLeast(relset.New, "", wantRows); n != wantRows {
 		t.Errorf("%s: %d system.lifecycle_recorded rows with to=%s, want exactly %d", label, n, relset.New, wantRows)
 	} else {
@@ -724,19 +726,6 @@ func sortedStrings(in []string) []string {
 // killedCommandLimit caps each install.sh and upgrade run of the two cut scenarios. A normal run takes about two
 // minutes; a hang fails its own subtest after this and the loop goes on with the next point.
 const killedCommandLimit = 5 * time.Minute
-
-// wantLifecycleRows is the number of system.lifecycle_recorded rows with to=NEW once a run cut after `step` has
-// been finished by its re-run: exactly one, at every point. appendLifecycleEvent (cmd/serverdock/installstate.go)
-// writes the event of a run into DATA/lifecycle.json at the step "lifecycle" and writes nothing when the file
-// already holds an event for the same `to`, so a cut before the step gets its one event from the re-run and a cut
-// at or after it keeps the one it wrote (the re-run adds none). The server records an event in the audit log once
-// per event id (the id is in the database), so the start of the re-run, or the one the restart request queued
-// before a cut at "restart-issued", adds one row and never two. A second row would mean a duplicate event or a
-// replayed record, which is the bug this count exists to catch.
-func wantLifecycleRows(step string) int {
-	_ = step // the same at every point; the argument keeps the call sites honest if a step ever differs
-	return 1
-}
 
 // killedPoints runs fn for each of steps as a subtest of the scenario, with the command cap, the duration of each
 // point in the job summary, the staging directories a cut leaves counted, and the transcript written after each.
@@ -784,12 +773,27 @@ func TestE2EKilledAfterEachStepFresh(t *testing.T) {
 		h.srv.SetLatest(relset.New)
 		args := []string{"--version", relset.New, "--yes"}
 		h.cutAt(step, func() result { return h.installSh(relset.New, args...) })
+		// Where DATA/bin exists, leftovers named .serverdock.new.x are planted in it and in /etc/systemd/system
+		// (nothing else is created), and must be gone after the re-run: this covers the sweep on the
+		// nothing-changed path (the cut at restart-issued) as well as the one of a run that places files.
+		var planted []string
+		if h.exists(dataDir + "/bin") {
+			planted = []string{dataDir + "/bin/.serverdock.new.x", filepath.Dir(unitFile) + "/.serverdock.new.x"}
+			for _, p := range planted {
+				h.must(h.rootSh("printf stale > "+shq(p)), "planting "+p)
+			}
+		}
 		rr := h.installSh(relset.New, args...)
 		h.logf("re-run: install.sh %s: exit %d", strings.Join(args, " "), rr.Code)
 		if rr.Code != 0 {
 			h.t.Fatalf("install.sh, run again after a cut at %q, failed: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
 		}
-		h.assertConverged("fresh/"+step, false, "", "", wantLifecycleRows(step))
+		h.assertConverged("fresh/"+step, false, "", "", 1)
+		for _, p := range planted {
+			if h.exists(p) {
+				h.t.Errorf("fresh/%s: the planted leftover %s is still there after the re-run", step, p)
+			}
+		}
 	})
 }
 
@@ -843,7 +847,7 @@ func killedAfterEachStepUpgrade(t *testing.T, steps []string) {
 				h.t.Fatalf("no re-run converged after %q: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
 			}
 		}
-		h.assertConverged("upgrade/"+step, true, keysBefore, envBefore, wantLifecycleRows(step))
+		h.assertConverged("upgrade/"+step, true, keysBefore, envBefore, 1)
 		for _, p := range planted {
 			if h.exists(p) {
 				h.t.Errorf("upgrade/%s: the planted leftover %s is still there after the re-run", step, p)

@@ -437,10 +437,13 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 		}
 		o.Version = o.DowngradeTo
 	}
-	st, err := e.gather(ctx, installOpts{})
+	st, endCode, ended, err := e.gatherSettled(ctx, installOpts{})
 	if err != nil {
 		e.say("serverdock upgrade: could not look at this host: %v. Nothing was changed.", err)
 		return 1
+	}
+	if ended {
+		return endCode
 	}
 
 	stage, err := e.makeStage()
@@ -508,8 +511,22 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 			return 1
 		case c == 0 && !o.Reinstall:
 			if st.complete(target{Version: m.Version, ManifestFlr: m.Floor}) {
-				e.say("ServerDock %s is already installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", m.Version)
-				return 0
+				// Sweep leftovers of an interrupted run too, under the install lock (this run holds none yet).
+				unlock, ref := e.acquireLock()
+				if ref != nil {
+					e.say("%s", ref.Msg)
+					return ref.Exit
+				}
+				// The host is looked at again under the lock: it may have changed since the first look.
+				if again, gerr := e.gather(ctx, installOpts{}); gerr == nil && again.complete(target{Version: m.Version, ManifestFlr: m.Floor}) {
+					if err := e.sweep(); err != nil {
+						e.say("Note: the leftovers of an earlier run could not be removed (%v); the install itself is complete.", err)
+					}
+					unlock()
+					e.say("ServerDock %s is already installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", m.Version)
+					return 0
+				}
+				unlock()
 			}
 			e.say("ServerDock %s is installed, but the install is not complete; it is repaired.", m.Version)
 		}

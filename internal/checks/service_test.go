@@ -326,3 +326,67 @@ func TestStopPrintsStoppedOnlyWhenInactive(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitInFlightStart(t *testing.T) {
+	activating := svcShow("activating", "start", "success", "InvocationID", "inv-1")
+	t.Run("a start that becomes active is running, and nothing is requested", func(t *testing.T) {
+		env, rn := svcEnv(newClock(), activating, activating, svcShow("active", "running", "success", "MainPID", "7", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, time.Minute); code != 0 || !strings.Contains(out.String(), "ServerDock is running.") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+		if rn.did("systemctl start") || rn.did("systemctl restart") || rn.did("systemctl stop") {
+			t.Errorf("it must only read: %v", rn.calls)
+		}
+	})
+	t.Run("a start that fails is a failure", func(t *testing.T) {
+		env, _ := svcEnv(newClock(), activating, svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, time.Minute); code != 1 || !strings.Contains(out.String(), "did not start") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a start that goes to auto-restart ends the wait as failed", func(t *testing.T) {
+		env, _ := svcEnv(newClock(), activating, activating, svcShow("activating", "auto-restart", "timeout", "NRestarts", "1", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, 10*time.Minute); code != 1 || !strings.Contains(out.String(), "restart loop") || strings.Contains(out.String(), "is running") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a new invocation ends the wait as failed", func(t *testing.T) {
+		env, _ := svcEnv(newClock(), activating, activating, svcShow("activating", "start", "success", "NRestarts", "1", "InvocationID", "inv-2"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, 10*time.Minute); code != 1 || !strings.Contains(out.String(), "restart loop") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("a deactivating unit's next start is the one watched", func(t *testing.T) {
+		env, rn := svcEnv(newClock(), svcShow("deactivating", "stop-sigterm", "success", "InvocationID", "inv-0"), svcShow("deactivating", "stop-sigterm", "success", "InvocationID", "inv-0"),
+			activating, svcShow("active", "running", "success", "MainPID", "7", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, time.Minute); code != 0 || !strings.Contains(out.String(), "ServerDock is running.") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+		if rn.did("systemctl start") || rn.did("systemctl restart") || rn.did("systemctl stop") {
+			t.Errorf("it must only read: %v", rn.calls)
+		}
+	})
+	t.Run("an inactive unit with a queued job keeps the wait going", func(t *testing.T) {
+		q := svcShow("inactive", "dead", "success", "Job", "55", "InvocationID", "inv-0")
+		env, rn := svcEnv(newClock(), q, q, q, q, activating, svcShow("active", "running", "success", "MainPID", "7", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, time.Minute); code != 0 || !strings.Contains(out.String(), "ServerDock is running.") || strings.Contains(out.String(), "ended again") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+		if rn.did("systemctl start") || rn.did("systemctl restart") || rn.did("systemctl stop") {
+			t.Errorf("it must only read: %v", rn.calls)
+		}
+	})
+	t.Run("the limit is unknown, not success", func(t *testing.T) {
+		env, _ := svcEnv(newClock(), activating)
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, 5*time.Second); code != 4 || !strings.Contains(out.String(), "Unknown") || strings.Contains(out.String(), "is running") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+}

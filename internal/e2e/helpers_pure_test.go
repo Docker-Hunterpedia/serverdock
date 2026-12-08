@@ -109,12 +109,3 @@ func TestKilledUpgradeHalvesCoverEveryPointOnce(t *testing.T) {
 		t.Error("restart-issued is not the last point of the second half")
 	}
 }
-
-// Every point wants exactly one lifecycle row (the reason is in wantLifecycleRows).
-func TestWantLifecycleRowsIsOneAtEveryPoint(t *testing.T) {
-	for _, step := range installsteps.All() {
-		if n := wantLifecycleRows(step); n != 1 {
-			t.Errorf("%s: %d", step, n)
-		}
-	}
-}

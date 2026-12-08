@@ -147,6 +147,7 @@ type ServiceView struct {
 	MainPID        int    `json:"main_pid"`
 	NRestarts      int    `json:"restarts"`
 	InvocationID   string `json:"-"` // changes at every start; `start` tells its own outcome by it
+	Job            string `json:"-"` // id of the job queued for the unit, if any
 	Since          string `json:"since,omitempty"`
 	StatusText     string `json:"status_text,omitempty"`
 	Meaning        string `json:"meaning"`
@@ -164,6 +165,7 @@ func interpretService(show map[string]string) ServiceView {
 		NRestarts:      atoi(show["NRestarts"]),
 		StatusText:     clean(show["StatusText"], 120),
 		InvocationID:   clean(show["InvocationID"], 64),
+		Job:            clean(show["Job"], 20),
 	}
 	if v.ActiveState == "active" {
 		v.Since = clean(show["ActiveEnterTimestamp"], 60)
