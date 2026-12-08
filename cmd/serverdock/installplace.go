@@ -227,11 +227,12 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		return ref.Exit
 	}
 	if st.complete(tgt) && pl.Case == caseRepair && !o.Reinstall {
-		e.say("ServerDock %s is installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place; the installed program answered through the wrapper). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", tgt.Version)
-		// Leftovers of an interrupted run are removed here too, under the lock held above.
+		// Leftovers of an interrupted run are removed here too, under the lock held above, before
+		// the run says that it is done.
 		if err := e.sweep(); err != nil {
 			e.say("Note: the leftovers of an earlier run could not be removed (%v); the install itself is complete.", err)
 		}
+		e.say("ServerDock %s is installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place; the installed program answered through the wrapper). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", tgt.Version)
 		e.completeFirstRunPointer()
 		return 0
 	}
@@ -353,6 +354,9 @@ func hashFileCapped(path string, limit int64) (string, int64, error) {
 // the service stopped.
 var errStopUnknown = errors.New("the stop did not finish in time")
 
+// errStartInFlight: just before the stop, a start from an earlier run turned out to be on its way.
+var errStartInFlight = errors.New("a start from an earlier run is in progress")
+
 // preStopNote is what a signal before the stop says. "Still running" is said only when the
 // unit is active: a service that was not running is not described as running.
 func preStopNote(st hostState) string {
@@ -374,6 +378,10 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 		if errors.As(err, &k) {
 			e.say("%v.", err)
 			return 1, true
+		}
+		if errors.Is(err, errStartInFlight) {
+			e.say("A start from an earlier run began while this run was preparing (the service is activating), so the service was not stopped. The program, the unit and the service were not changed; only the preparation steps (user, directories, keys, leftovers) ran, and they are safe to repeat. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
+			return 4, true
 		}
 		if errors.Is(err, errStopUnknown) {
 			e.say("serverdock install: the stop did not finish within %s. It is not known whether the service stopped; it may still be stopping. Check: sudo serverdock status, then re-run the same command.", e.stopLimit().Round(time.Second))
@@ -426,6 +434,12 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 				return errPreStopSignal
 			}
 			if st.UnitOurs {
+				// A start from an earlier run may have begun since the host was looked at (the
+				// old server was still stopping then). Stopping it would end that start half
+				// done and write a second lifecycle event, so it is left alone.
+				if act := strings.TrimSpace(e.systemctlOut(ctx, "is-active", "serverdock")); e.startInFlight(ctx, act) {
+					return errStartInFlight
+				}
 				e.logf("systemctl stop serverdock")
 				e.say("Stopping ServerDock (this can take up to about 2 minutes; Ctrl-C now waits until the files are in place).")
 				if out, err := e.run(ctx, e.stopLimit(), "systemctl", "stop", "serverdock"); err != nil {

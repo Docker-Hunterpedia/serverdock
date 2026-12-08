@@ -77,5 +77,5 @@ func serviceRestart(ctx, waitCtx context.Context, env Env, out io.Writer, limit 
 		}
 	}
 	fmt.Fprintln(out, "Start requested. Waiting for ServerDock to say that it is ready.")
-	return waitStarted(waitCtx, env, out, limit, prev, true), true
+	return waitStarted(waitCtx, env, out, limit, prev, true, false), true
 }

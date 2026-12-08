@@ -517,12 +517,16 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 					e.say("%s", ref.Msg)
 					return ref.Exit
 				}
-				if err := e.sweep(); err != nil {
-					e.say("Note: the leftovers of an earlier run could not be removed (%v); the install itself is complete.", err)
+				// The host is looked at again under the lock: it may have changed since the first look.
+				if again, gerr := e.gather(ctx, installOpts{}); gerr == nil && again.complete(target{Version: m.Version, ManifestFlr: m.Floor}) {
+					if err := e.sweep(); err != nil {
+						e.say("Note: the leftovers of an earlier run could not be removed (%v); the install itself is complete.", err)
+					}
+					unlock()
+					e.say("ServerDock %s is already installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", m.Version)
+					return 0
 				}
 				unlock()
-				e.say("ServerDock %s is already installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", m.Version)
-				return 0
 			}
 			e.say("ServerDock %s is installed, but the install is not complete; it is repaired.", m.Version)
 		}

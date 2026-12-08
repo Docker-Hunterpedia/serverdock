@@ -773,12 +773,27 @@ func TestE2EKilledAfterEachStepFresh(t *testing.T) {
 		h.srv.SetLatest(relset.New)
 		args := []string{"--version", relset.New, "--yes"}
 		h.cutAt(step, func() result { return h.installSh(relset.New, args...) })
+		// Where DATA/bin exists, leftovers named .serverdock.new.x are planted in it and in /etc/systemd/system
+		// (nothing else is created), and must be gone after the re-run: this covers the sweep on the
+		// nothing-changed path (the cut at restart-issued) as well as the one of a run that places files.
+		var planted []string
+		if h.exists(dataDir + "/bin") {
+			planted = []string{dataDir + "/bin/.serverdock.new.x", filepath.Dir(unitFile) + "/.serverdock.new.x"}
+			for _, p := range planted {
+				h.must(h.rootSh("printf stale > "+shq(p)), "planting "+p)
+			}
+		}
 		rr := h.installSh(relset.New, args...)
 		h.logf("re-run: install.sh %s: exit %d", strings.Join(args, " "), rr.Code)
 		if rr.Code != 0 {
 			h.t.Fatalf("install.sh, run again after a cut at %q, failed: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
 		}
 		h.assertConverged("fresh/"+step, false, "", "", 1)
+		for _, p := range planted {
+			if h.exists(p) {
+				h.t.Errorf("fresh/%s: the planted leftover %s is still there after the re-run", step, p)
+			}
+		}
 	})
 }
 

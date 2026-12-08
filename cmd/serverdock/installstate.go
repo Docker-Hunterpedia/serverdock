@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -77,7 +78,7 @@ type hostState struct {
 	BinFileKind string // DATA/bin/serverdock: "", "file", "other"
 	Enabled     bool
 	Active      bool
-	Activating  bool // is-active says "activating": a start from an earlier run is in flight
+	Activating  bool // a first start from an earlier run is in flight (see startInFlight)
 
 	Installed   *versionInfo // nil: no usable binary
 	NoUsableWhy string
@@ -367,7 +368,7 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 		s.Enabled = strings.TrimSpace(e.systemctlOut(ctx, "is-enabled", "serverdock")) == "enabled"
 		act := strings.TrimSpace(e.systemctlOut(ctx, "is-active", "serverdock"))
 		s.Active = act == "active"
-		s.Activating = act == "activating"
+		s.Activating = e.startInFlight(ctx, act)
 	}
 	s.Installed, s.NoUsableWhy, s.ViaWrapper = e.probeInstalled(ctx, s)
 	if b, rerr := readCapped(e.p(instWrapper), 64<<10); rerr == nil {
@@ -387,14 +388,46 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 	return s, nil
 }
 
-// gatherSettled is gather, except that a start from an earlier run that is still in flight
-// (the unit is "activating", for instance the restart that a run cut at "restart-issued"
-// queued) is waited for first, with the limit of `serverdock start`, and the host is looked
-// at again. Stopping a starting server would end its start half done and write a second
-// lifecycle event. It changes nothing and asks systemd for nothing. stop is true when the
-// run must end here with code: the start's outcome is not known (limit, or systemd could
-// not be asked), so nothing was changed. A start that ended failed goes on to the normal
-// decision, as for any failed unit; the wait has already said so.
+// startInFlight says whether a start from an earlier run is still on its way, and is the
+// first attempt: the unit is activating or deactivating (the old server is stopping before
+// the start that follows), or has a queued job, and it has not restarted (SubState is not
+// auto-restart, NRestarts is 0, Result is not timeout). The unit is Restart=always with
+// TimeoutStartSec=120s, so a release that never gets ready reads activating/auto-restart for
+// ever: that is a restart loop, not a start to wait for, and it goes to the normal decision.
+// If systemd cannot be asked while the unit is activating, the start is taken as in flight
+// (the wait then says it is unknown).
+func (e *installEnv) startInFlight(ctx context.Context, act string) bool {
+	if act == "active" {
+		return false
+	}
+	out := e.systemctlOut(ctx, "show", "serverdock", "--property=ActiveState,SubState,Result,NRestarts,Job")
+	show := checks.ParseShow([]byte(out))
+	if len(show) == 0 {
+		return act == "activating"
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(show["NRestarts"]))
+	if show["SubState"] == "auto-restart" || n != 0 || show["Result"] == "timeout" {
+		return false
+	}
+	switch act {
+	case "activating", "deactivating":
+		return true
+	}
+	return strings.TrimSpace(show["Job"]) != ""
+}
+
+const inFlightAdvice = "If it never finishes or keeps restarting, stop it first (sudo serverdock stop) and run this command again."
+
+// gatherSettled is gather, except that a first start from an earlier run that is still in
+// flight (the unit is activating, or deactivating or has a queued job on its way to a start;
+// for instance the restart that a run cut at "restart-issued" queued) is waited for first,
+// with the limit of `serverdock start`, and the host is looked at again. Stopping a starting
+// server would end its start half done and write a second lifecycle event. It changes
+// nothing and asks systemd for nothing. A restart loop is not waited for (see startInFlight).
+// stop is true when the run must end here with code: the start's outcome is not known (limit,
+// or systemd could not be asked), so nothing was changed. A start that ended failed, or that
+// went to auto-restart, goes on to the normal decision, as for any failed unit; the wait has
+// already said so.
 func (e *installEnv) gatherSettled(ctx context.Context, opts installOpts) (st hostState, code int, stop bool, err error) {
 	st, err = e.gather(ctx, opts)
 	if err != nil || !st.Activating {
@@ -403,12 +436,12 @@ func (e *installEnv) gatherSettled(ctx context.Context, opts installOpts) (st ho
 	e.say("A start from an earlier run is still in progress (the service is activating). Waiting for it to finish before looking at the install.")
 	env := checks.Env{Run: e.Run, Now: e.Now, Sleep: e.Sleep}
 	if c := checks.WaitInFlightStart(ctx, env, e.Out); c == checks.ExitServiceUnknown {
-		e.say("Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status")
+		e.say("Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
 		return st, c, true, nil
 	}
 	st, err = e.gather(ctx, opts)
 	if err == nil && st.Activating {
-		e.say("The service is activating again (a start is still in progress). Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status")
+		e.say("The service is activating again (a start is still in progress). Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
 		return st, checks.ExitServiceUnknown, true, nil
 	}
 	return st, 0, false, err

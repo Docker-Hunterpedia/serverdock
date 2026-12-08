@@ -70,7 +70,7 @@ type fakeHost struct {
 
 	// A start queued by an earlier run, still in flight: is-active says "activating" while it lasts, and each
 	// `systemctl show` serves the next entry (the last repeats). An entry with ActiveState active ends it as running;
-	// any other state but activating ends it as not running.
+	// a state other than activating, deactivating, or inactive with a Job ends it as not running.
 	activating   bool
 	inflight     []map[string]string
 	inflightShow int
@@ -205,11 +205,20 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 				h.mu.Lock()
 				return nil, ctx.Err()
 			}
-			h.active = false
+			h.active, h.activating = false, false
 			return nil, nil
 		case "is-active":
 			if h.activating {
-				return []byte("activating\n"), errors.New("exit status 3")
+				// The state of the script entry the next `show` will return (is-active does not advance it).
+				i := min(h.inflightShow, len(h.inflight)-1)
+				st := h.inflight[i]["ActiveState"]
+				if st == "active" {
+					return []byte("active\n"), nil
+				}
+				if st == "" {
+					st = "activating"
+				}
+				return []byte(st + "\n"), errors.New("exit status 3")
 			}
 			if h.active {
 				return []byte("active\n"), nil
@@ -401,6 +410,8 @@ func (h *fakeHost) show(args []string) []byte {
 	if h.active {
 		props["ActiveState"], props["SubState"], props["MainPID"] = "active", "running", "1234"
 	}
+	// The in-flight script advances on EVERY `systemctl show` while the unit is activating, so a
+	// show call added to gather (or anywhere before the wait) shifts the scripts of the tests that use it.
 	if h.activating {
 		i := h.inflightShow
 		if i >= len(h.inflight) {
@@ -413,7 +424,12 @@ func (h *fakeHost) show(args []string) []byte {
 		switch props["ActiveState"] {
 		case "active":
 			h.active, h.activating = true, false
-		case "activating":
+		case "activating", "deactivating":
+		case "inactive":
+			// A queued job keeps the start in flight.
+			if props["Job"] == "" {
+				h.active, h.activating = false, false
+			}
 		default:
 			h.active, h.activating = false, false
 		}

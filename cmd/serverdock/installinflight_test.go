@@ -53,7 +53,7 @@ func TestInstallWaitsForAStartInFlightThenFindsItComplete(t *testing.T) {
 func TestInstallStartInFlightThatFailsIsRepairedLikeAFailedUnit(t *testing.T) {
 	h := newHost(t)
 	h.completeAt("0.1.0", "0.1.0")
-	h.inFlight(svcActivating, svcFailedOnce)
+	h.inFlight(svcActivating, svcActivating, svcFailedOnce)
 	code, out := h.run(h.release("0.1.0", "0.1.0"))
 	if !strings.Contains(out, "ServerDock did not start.") || !strings.Contains(out, "REPAIR") || strings.Contains(out, "installed and complete") || code != 0 {
 		t.Fatalf("%d\n%s", code, out)
@@ -151,5 +151,114 @@ func TestUpgradeStartInFlightPastTheLimitIsUnknown(t *testing.T) {
 	code, out := h.upgrade(upgradeOpts{BaseURL: f.base, Yes: true})
 	if code != 4 || !strings.Contains(out, "Unknown:") || !strings.Contains(out, "Nothing was changed") || len(f.ran) != 0 || f.requested(release.NameAMD64) != 0 {
 		t.Fatalf("%d\n%s", code, out)
+	}
+}
+
+var (
+	svcRestartLoop = map[string]string{"ActiveState": "activating", "SubState": "auto-restart", "Result": "timeout", "NRestarts": "3", "InvocationID": "inv-9"}
+	svcDeactiv     = map[string]string{"ActiveState": "deactivating", "SubState": "stop-sigterm", "InvocationID": "inv-8"}
+	svcQueued      = map[string]string{"ActiveState": "inactive", "SubState": "dead", "Job": "55", "InvocationID": "inv-8"}
+)
+
+func noWaitNoStop(t *testing.T, h *fakeHost, out string) {
+	t.Helper()
+	if strings.Contains(out, "A start from an earlier run is still in progress") {
+		t.Fatalf("a restart loop is not waited for\n%s", out)
+	}
+}
+
+func TestInstallRestartLoopIsRepairedWithoutWaiting(t *testing.T) {
+	for name, entry := range map[string]map[string]string{
+		"auto-restart, timeout, restarts": svcRestartLoop,
+		"auto-restart only":               {"ActiveState": "activating", "SubState": "auto-restart", "InvocationID": "inv-9"},
+		"restarts only":                   {"ActiveState": "activating", "SubState": "start", "NRestarts": "2", "InvocationID": "inv-9"},
+		"result timeout only":             {"ActiveState": "activating", "SubState": "start", "Result": "timeout", "InvocationID": "inv-9"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			h.completeAt("0.1.0", "0.1.0")
+			h.inFlight(entry)
+			code, out := h.run(h.release("0.1.0", "0.1.0"))
+			noWaitNoStop(t, h, out)
+			if code == 4 || !strings.Contains(out, "REPAIR") || strings.Contains(out, "installed and complete") || !h.didCall("systemctl stop") {
+				t.Fatalf("%d\n%s", code, out)
+			}
+		})
+	}
+}
+
+func TestInstallFirstAttemptThatGoesToAutoRestartIsRepaired(t *testing.T) {
+	h := newHost(t)
+	h.completeAt("0.1.0", "0.1.0")
+	restarting := map[string]string{"ActiveState": "activating", "SubState": "auto-restart", "Result": "timeout", "NRestarts": "1", "InvocationID": "inv-9"}
+	h.inFlight(svcActivating, svcActivating, svcActivating, restarting)
+	code, out := h.run(h.release("0.1.0", "0.1.0"))
+	if code == 4 || !strings.Contains(out, "A start from an earlier run is still in progress") || !strings.Contains(out, "restart loop") || !strings.Contains(out, "REPAIR") || strings.Contains(out, "installed and complete") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+}
+
+func TestInstallFirstAttemptWhoseInvocationChangesIsRepaired(t *testing.T) {
+	h := newHost(t)
+	h.completeAt("0.1.0", "0.1.0")
+	next := map[string]string{"ActiveState": "activating", "SubState": "start", "NRestarts": "1", "InvocationID": "inv-10"}
+	h.inFlight(svcActivating, svcActivating, svcActivating, next)
+	code, out := h.run(h.release("0.1.0", "0.1.0"))
+	if code == 4 || !strings.Contains(out, "restart loop") || !strings.Contains(out, "REPAIR") || strings.Contains(out, "installed and complete") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+}
+
+func TestInstallWaitsForADeactivatingUnitThenItsStart(t *testing.T) {
+	h := newHost(t)
+	h.completeAt("0.1.0", "0.1.0")
+	h.inFlight(svcDeactiv, svcDeactiv, svcActivating, svcRunning)
+	code, out := h.run(h.release("0.1.0", "0.1.0"))
+	if code != 0 || !strings.Contains(out, "A start from an earlier run is still in progress") || !strings.Contains(out, "installed and complete") || strings.Contains(out, "restart loop") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if h.didCall("systemctl stop") || h.didCall("systemctl restart") || h.exists(instData+"/"+lifecycleFileName) {
+		t.Fatalf("nothing is stopped, restarted or recorded: %v", h.calls)
+	}
+}
+
+func TestInstallWaitsForAQueuedJobThenItsStart(t *testing.T) {
+	h := newHost(t)
+	h.completeAt("0.1.0", "0.1.0")
+	h.inFlight(svcQueued, svcQueued, svcActivating, svcRunning)
+	code, out := h.run(h.release("0.1.0", "0.1.0"))
+	if code != 0 || !strings.Contains(out, "A start from an earlier run is still in progress") || !strings.Contains(out, "installed and complete") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if h.didCall("systemctl stop") || h.didCall("systemctl restart") {
+		t.Fatalf("nothing is stopped or restarted: %v", h.calls)
+	}
+}
+
+func TestInstallTimeoutAdviceNamesStop(t *testing.T) {
+	h := newHost(t)
+	h.completeAt("0.1.0", "0.1.0")
+	h.inFlight(svcActivating)
+	code, out := h.run(h.release("0.1.0", "0.1.0"))
+	if code != 4 || !strings.Contains(out, "sudo serverdock stop") || !strings.Contains(out, "run this command again") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+}
+
+func TestInstallStartAppearingJustBeforeTheStopIsNotStopped(t *testing.T) {
+	h := newHost(t)
+	h.completeAt("0.1.0", "0.1.0")
+	h.env.Hook = func(step string) error {
+		if step == "sweep" {
+			h.inFlight(svcActivating)
+		}
+		return nil
+	}
+	code, out := h.run(h.release("0.2.0", "0.1.0"))
+	if code != 4 || !strings.Contains(out, "was not stopped") || !strings.Contains(out, "sudo serverdock stop") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if h.didCall("systemctl stop") || h.didCall("systemctl restart") || h.exists(instData+"/"+lifecycleFileName) {
+		t.Fatalf("a start in flight must not be stopped: %v", h.calls)
 	}
 }
