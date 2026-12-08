@@ -52,3 +52,5 @@ bench/results/*-quick.*
 # Release public keys (placeholders until the maintainer commits real ones; public, never private)
 !internal/release/keys/*.pem
 !internal/release/testdata/**/*.pem
+/serverdock
+/cmd/serverdock/serverdock

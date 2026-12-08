@@ -46,6 +46,11 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      - name: install scripts, static checks (shellcheck, POSIX only, size limits, Docker key pin and fingerprint)
+        # SERVERDOCK_SCRIPT_TOOLS turns a missing shellcheck, dash or gpg into a failure instead of a skip.
+        env:
+          SERVERDOCK_SCRIPT_TOOLS: "1"
+        run: go test -count=1 -v -run 'TestScriptsAre|TestScriptsPass|TestDockerKey|TestScriptStamped|TestScriptRefusesUnstamped|TestWrapperTemplate|TestWrapperUsesNoTmpfs|TestWrapperVerifies|TestScriptCurl' ./cmd/serverdock
       - name: bench trigger and CI scope script tests
         run: |
           .github/scripts/bench-needed_test.sh
@@ -57,6 +62,31 @@ jobs:
         # delete test: any lock taken out of order fails the run (TestMain).
         run: go test -race -tags testhooks -count=1 ./internal/deploy
       - run: go run golang.org/x/vuln/cmd/govulncheck@"${GOVULNCHECK_VERSION}" ./...
+
+  # build/install.sh and the root wrapper run in real Debian and Ubuntu containers (plan 0009 step 7),
+  # against a local HTTPS release server with throwaway test keys, a stub systemctl and a stub binary. The
+  # tests are off unless SERVERDOCK_CONTAINER_TESTS is set. Not a required check until the maintainer
+  # makes it one (a new job leaves branch protection unchanged).
+  install-scripts:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: wrapper and install.sh tests in a ${{ matrix.image }} container
+        env:
+          SERVERDOCK_CONTAINER_TESTS: "1"
+          SERVERDOCK_CONTAINER_IMAGES: ${{ matrix.image }}
+          SERVERDOCK_SCRIPT_TOOLS: "1"
+        run: go test -count=1 -timeout 25m -run '^Test(Wrapper|Script|Refusals|ParallelRoot)' ./cmd/serverdock
 
   # The single-page app (Node is needed here and in `make web` only). Its output,
   # web/build, is uploaded once; the build and bench jobs embed it with -tags spa.
