@@ -456,7 +456,7 @@ func TestReleasingRunbookKeepsTheReviewedPoints(t *testing.T) {
 		"examples to check against the versions of the tools",
 		"need a certificate",
 		"upload `bench.txt` (from the step 16 VPS run) to the draft before publishing",
-		"## CI cost (measured)",
+		"## CI cost",
 		"estimate, not measured yet",
 		"approval of the `release` environment **twice**",
 		"anything that is not Linux amd64",
