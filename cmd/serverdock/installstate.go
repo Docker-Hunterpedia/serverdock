@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -76,6 +77,7 @@ type hostState struct {
 	BinFileKind string // DATA/bin/serverdock: "", "file", "other"
 	Enabled     bool
 	Active      bool
+	Activating  bool // is-active says "activating": a start from an earlier run is in flight
 
 	Installed   *versionInfo // nil: no usable binary
 	NoUsableWhy string
@@ -363,7 +365,9 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 
 	if s.UnitOurs {
 		s.Enabled = strings.TrimSpace(e.systemctlOut(ctx, "is-enabled", "serverdock")) == "enabled"
-		s.Active = strings.TrimSpace(e.systemctlOut(ctx, "is-active", "serverdock")) == "active"
+		act := strings.TrimSpace(e.systemctlOut(ctx, "is-active", "serverdock"))
+		s.Active = act == "active"
+		s.Activating = act == "activating"
 	}
 	s.Installed, s.NoUsableWhy, s.ViaWrapper = e.probeInstalled(ctx, s)
 	if b, rerr := readCapped(e.p(instWrapper), 64<<10); rerr == nil {
@@ -381,6 +385,33 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 		s.Pending = pendingEventFor(filepath.Join(e.p(instData), lifecycleFileName), s.Installed.Version)
 	}
 	return s, nil
+}
+
+// gatherSettled is gather, except that a start from an earlier run that is still in flight
+// (the unit is "activating", for instance the restart that a run cut at "restart-issued"
+// queued) is waited for first, with the limit of `serverdock start`, and the host is looked
+// at again. Stopping a starting server would end its start half done and write a second
+// lifecycle event. It changes nothing and asks systemd for nothing. stop is true when the
+// run must end here with code: the start's outcome is not known (limit, or systemd could
+// not be asked), so nothing was changed. A start that ended failed goes on to the normal
+// decision, as for any failed unit; the wait has already said so.
+func (e *installEnv) gatherSettled(ctx context.Context, opts installOpts) (st hostState, code int, stop bool, err error) {
+	st, err = e.gather(ctx, opts)
+	if err != nil || !st.Activating {
+		return st, 0, false, err
+	}
+	e.say("A start from an earlier run is still in progress (the service is activating). Waiting for it to finish before looking at the install.")
+	env := checks.Env{Run: e.Run, Now: e.Now, Sleep: e.Sleep}
+	if c := checks.WaitInFlightStart(ctx, env, e.Out); c == checks.ExitServiceUnknown {
+		e.say("Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status")
+		return st, c, true, nil
+	}
+	st, err = e.gather(ctx, opts)
+	if err == nil && st.Activating {
+		e.say("The service is activating again (a start is still in progress). Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status")
+		return st, checks.ExitServiceUnknown, true, nil
+	}
+	return st, 0, false, err
 }
 
 // dataHoldsForeign lists DATA (through os.Root, opened so a FIFO cannot hold it) and says

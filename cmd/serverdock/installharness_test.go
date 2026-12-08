@@ -67,6 +67,13 @@ type fakeHost struct {
 	onRestart   func()   // runs when `systemctl restart` is served
 	onStop      func()   // runs when `systemctl stop` is served
 	stopFail    bool     // `systemctl stop` fails at once
+
+	// A start queued by an earlier run, still in flight: is-active says "activating" while it lasts, and each
+	// `systemctl show` serves the next entry (the last repeats). An entry with ActiveState active ends it as running;
+	// any other state but activating ends it as not running.
+	activating   bool
+	inflight     []map[string]string
+	inflightShow int
 }
 
 // detachedFake is the runner for a program with no controlling terminal; it records the call and answers like Run.
@@ -201,6 +208,9 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 			h.active = false
 			return nil, nil
 		case "is-active":
+			if h.activating {
+				return []byte("activating\n"), errors.New("exit status 3")
+			}
 			if h.active {
 				return []byte("active\n"), nil
 			}
@@ -390,6 +400,23 @@ func (h *fakeHost) show(args []string) []byte {
 	}
 	if h.active {
 		props["ActiveState"], props["SubState"], props["MainPID"] = "active", "running", "1234"
+	}
+	if h.activating {
+		i := h.inflightShow
+		if i >= len(h.inflight) {
+			i = len(h.inflight) - 1
+		}
+		h.inflightShow++
+		for k, v := range h.inflight[i] {
+			props[k] = v
+		}
+		switch props["ActiveState"] {
+		case "active":
+			h.active, h.activating = true, false
+		case "activating":
+		default:
+			h.active, h.activating = false, false
+		}
 	}
 	if h.restarted {
 		h.showCalls++

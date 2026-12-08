@@ -326,3 +326,31 @@ func TestStopPrintsStoppedOnlyWhenInactive(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitInFlightStart(t *testing.T) {
+	activating := svcShow("activating", "start", "success", "InvocationID", "inv-1")
+	t.Run("a start that becomes active is running, and nothing is requested", func(t *testing.T) {
+		env, rn := svcEnv(newClock(), activating, activating, svcShow("active", "running", "success", "MainPID", "7", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, time.Minute); code != 0 || !strings.Contains(out.String(), "ServerDock is running.") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+		if rn.did("systemctl start") || rn.did("systemctl restart") || rn.did("systemctl stop") {
+			t.Errorf("it must only read: %v", rn.calls)
+		}
+	})
+	t.Run("a start that fails is a failure", func(t *testing.T) {
+		env, _ := svcEnv(newClock(), activating, svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, time.Minute); code != 1 || !strings.Contains(out.String(), "did not start") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+	t.Run("the limit is unknown, not success", func(t *testing.T) {
+		env, _ := svcEnv(newClock(), activating)
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, 5*time.Second); code != 4 || !strings.Contains(out.String(), "Unknown") || strings.Contains(out.String(), "is running") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+	})
+}

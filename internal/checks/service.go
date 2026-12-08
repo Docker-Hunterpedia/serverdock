@@ -76,6 +76,28 @@ func serviceStart(ctx context.Context, env Env, out io.Writer, limit time.Durati
 	return waitStarted(ctx, env, out, limit, v, false)
 }
 
+// WaitInFlightStart waits for a start that an earlier run queued (the unit is "activating")
+// to end, with the same limit and the same wording as `serverdock start`. It asks for
+// nothing: it only reads the unit and polls. The in-flight start's invocation is the one
+// being watched, so any end of it (running, failed, stopped) is its outcome. Exit codes are
+// those of start: 0 running, 1 failed, 4 unknown (limit, or systemd could not be asked).
+func WaitInFlightStart(ctx context.Context, env Env, out io.Writer) int {
+	return waitInFlightStart(ctx, env, out, startLimit)
+}
+
+func waitInFlightStart(ctx context.Context, env Env, out io.Writer, limit time.Duration) int {
+	show, err := showService(ctx, env, pollProps...)
+	if err != nil {
+		fmt.Fprintln(out, "Unknown: systemd could not be asked about the service, so it is not known whether ServerDock started. Check: sudo serverdock status")
+		return ExitServiceUnknown
+	}
+	prev := interpretService(show)
+	// A Result that has no value yet counts as "moved" once the start ends, so a start that
+	// ends failed or stopped is its outcome and is not mistaken for the old state.
+	prev.Result = ""
+	return waitStarted(ctx, env, out, limit, prev, false)
+}
+
 // ServiceStop asks systemd to stop the service and waits until it is stopped.
 func ServiceStop(ctx context.Context, env Env, out io.Writer) int {
 	return serviceStop(ctx, env, out, stopLimit)

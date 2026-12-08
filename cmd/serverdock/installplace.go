@@ -213,10 +213,13 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	defer unlock()
 
 	tgt := e.verifyTarget(o)
-	st, err := e.gather(ctx, o)
+	st, endCode, ended, err := e.gatherSettled(ctx, o)
 	if err != nil {
 		e.say("serverdock install: could not look at this host: %v. Nothing was changed.", err)
 		return 1
+	}
+	if ended {
+		return endCode
 	}
 	pl, ref := decide(st, o, tgt)
 	if ref != nil {
@@ -225,6 +228,10 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	}
 	if st.complete(tgt) && pl.Case == caseRepair && !o.Reinstall {
 		e.say("ServerDock %s is installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place; the installed program answered through the wrapper). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", tgt.Version)
+		// Leftovers of an interrupted run are removed here too, under the lock held above.
+		if err := e.sweep(); err != nil {
+			e.say("Note: the leftovers of an earlier run could not be removed (%v); the install itself is complete.", err)
+		}
 		e.completeFirstRunPointer()
 		return 0
 	}
