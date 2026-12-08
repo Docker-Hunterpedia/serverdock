@@ -59,10 +59,13 @@ func mapDockerErr(err error) error {
 // writes, takes no lock and creates no file, and applies the very check a start makes
 // (the schema is one this program knows, no migration was edited, no gap).
 func readDatabaseReadOnly(dir string) (checks.DBState, error) {
-	ro, err := store.OpenReadOnly(dir, store.ReadOnlyOptions{})
+	ro, err := store.OpenReadOnly(dir, readOnlyOptions(dir))
 	if err != nil {
 		if store.IsRefusal(err) {
 			return checks.DBState{Refused: err.Error()}, nil
+		}
+		if store.IsUnmergedWAL(err) {
+			return checks.DBState{Unclean: true}, nil
 		}
 		return checks.DBState{}, err
 	}
@@ -91,7 +94,7 @@ func systemEnv(mode checks.Mode, data, dockerGroup string, skip []string) (check
 // installMain implements `serverdock install --check [--json] [--data DIR]
 // [--docker-group NAME] [--skip-check NAME]...`: the pre-flight of plan 0009 D11.
 // It changes nothing. Exit codes: 0 nothing refused; 10 Docker missing or older than 25;
-// 1 any other refusal; 2 usage. Without --check it runs the install's guards and placement (step 6a).
+// 1 any other refusal; 2 usage. Without --check it runs the guards, the prompts, the placement and the start.
 func installMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -104,7 +107,7 @@ func installMain(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&io_.Stage, "stage", "", "the staging directory of the verified release (install.sh and upgrade set it)")
 	fs.StringVar(&io_.Manifest, "manifest", "", "the release manifest to verify and keep")
 	fs.StringVar(&io_.Sig, "sig", "", "the manifest's signature")
-	fs.BoolVar(&io_.Yes, "yes", false, "answer the prompts with yes (they come in a later step)")
+	fs.BoolVar(&io_.Yes, "yes", false, "answer the prompts with yes (the jobs and DATA-copy questions of an update)")
 	fs.BoolVar(&io_.Reinstall, "reinstall", false, "repair: install again even when the install is complete")
 	fs.StringVar(&io_.DowngradeTo, "downgrade-to", "", "consent to install this older version over a newer one")
 	fs.BoolVar(&io_.AllowBelowFloor, "allow-below-floor", false, "accept a version below the security floor (recorded)")

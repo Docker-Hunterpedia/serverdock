@@ -15,7 +15,7 @@ import (
 // svcShow is what `systemctl show serverdock` prints for the properties status asks for.
 func svcShow(active, sub, result string, kv ...string) string {
 	m := map[string]string{"LoadState": "loaded", "ActiveState": active, "SubState": sub, "Result": result,
-		"ExecMainStatus": "0", "MainPID": "0", "NRestarts": "0", "StatusText": ""}
+		"ExecMainStatus": "0", "MainPID": "0", "NRestarts": "0", "StatusText": "", "InvocationID": "inv-0"}
 	for i := 0; i+1 < len(kv); i += 2 {
 		m[kv[i]] = kv[i+1]
 	}
@@ -144,21 +144,85 @@ func TestStatusShowsExit78AsNoRetry(t *testing.T) {
 }
 
 func TestStatusShowsTimeoutRestartLoop(t *testing.T) {
-	env, _, _ := statusEnv(svcShow("activating", "auto-restart", "timeout", "NRestarts", "3"))
+	// Result=timeout is visible only while systemd waits to restart (spike 04b, lines 5-6, 39-40).
+	for _, sub := range []string{"auto-restart", "auto-restart-queued"} {
+		env, _, _ := statusEnv(svcShow("activating", sub, "timeout", "NRestarts", "3"))
+		rep := Status(context.Background(), env)
+		txt := statusText(rep)
+		for _, want := range []string{"timed out", "keeps retrying", "restart number 3", "sudo serverdock stop"} {
+			if !strings.Contains(txt, want) {
+				t.Errorf("%s: missing %q in:\n%s", sub, want, txt)
+			}
+		}
+		if rep.Service.State == SvcRunning || rep.Exit != ExitStopped {
+			t.Errorf("a start loop was reported as %s, exit %d", rep.Service.State, rep.Exit)
+		}
+	}
+	// The same words without a timeout are a plain restart, not "timed out".
+	env, _, _ := statusEnv(svcShow("activating", "auto-restart", "exit-code", "NRestarts", "2"))
+	if txt := statusText(Status(context.Background(), env)); strings.Contains(txt, "timed out") {
+		t.Errorf("a crash restart was called a timeout:\n%s", txt)
+	}
+	// Once the next start begins, systemd shows Result=success again: one honest message.
+	env, _, _ = statusEnv(svcShow("activating", "start", "success", "NRestarts", "3"))
 	rep := Status(context.Background(), env)
 	txt := statusText(rep)
-	for _, want := range []string{"timing out", "keeps retrying", "restart number 3", "sudo serverdock stop"} {
+	for _, want := range []string{"starting again after 3 restarts; if this keeps going, the start is hanging or crashing", "journalctl -u serverdock", "sudo serverdock stop"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q in:\n%s", want, txt)
 		}
 	}
-	if rep.Service.State == SvcRunning || rep.Exit != ExitStopped {
-		t.Errorf("a start loop was reported as %s, exit %d", rep.Service.State, rep.Exit)
+	if strings.Contains(txt, "result: success") || strings.Contains(txt, "ended") || rep.Service.State == SvcRunning || rep.Exit != ExitStopped {
+		t.Errorf("%s exit %d:\n%s", rep.Service.State, rep.Exit, txt)
 	}
-	// The same words without a timeout are a plain restart, not "timing out".
-	env, _, _ = statusEnv(svcShow("activating", "auto-restart", "exit-code", "NRestarts", "2"))
-	if txt := statusText(Status(context.Background(), env)); strings.Contains(txt, "timing out") {
-		t.Errorf("a crash restart was called a timeout:\n%s", txt)
+	// A first start (no restarts) is a plain start.
+	env, _, _ = statusEnv(svcShow("activating", "start", "success"))
+	if txt := statusText(Status(context.Background(), env)); strings.Contains(txt, "starting again") {
+		t.Errorf("%s", txt)
+	}
+}
+
+func TestStatusShowsGaveUpAfterAutomaticRestarts(t *testing.T) {
+	// Spike 04-v6-v7.txt lines 108 and 139: five fast failures end as failed/exit-code with NRestarts=5.
+	env, _, _ := statusEnv(svcShow("failed", "failed", "exit-code", "NRestarts", "5", "ExecMainStatus", "1"))
+	txt := statusText(Status(context.Background(), env))
+	for _, want := range []string{"gave up restarting it", "after 5 automatic restarts", "sudo systemctl reset-failed serverdock", "sudo serverdock start"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("missing %q in:\n%s", want, txt)
+		}
+	}
+	if strings.Index(txt, "reset-failed") > strings.Index(txt, "sudo serverdock start") {
+		t.Errorf("reset-failed must come before start:\n%s", txt)
+	}
+	// Exit 78 after restarts is still a refusal that systemd does not retry.
+	env, _, _ = statusEnv(svcShow("failed", "failed", "exit-code", "NRestarts", "2", "ExecMainStatus", "78"))
+	if txt := statusText(Status(context.Background(), env)); strings.Contains(txt, "reset-failed") || !strings.Contains(txt, "will not retry") {
+		t.Errorf("%s", txt)
+	}
+	// A failure with no restarts is a plain failure.
+	env, _, _ = statusEnv(svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1"))
+	if txt := statusText(Status(context.Background(), env)); strings.Contains(txt, "gave up") {
+		t.Errorf("%s", txt)
+	}
+}
+
+func TestStatusLoadStatesAndReloading(t *testing.T) {
+	for _, tc := range []struct {
+		load, state, fix string
+	}{
+		{"masked", SvcMasked, "sudo systemctl unmask serverdock"},
+		{"bad-setting", SvcBadSetting, "systemctl cat serverdock"},
+		{"error", SvcLoadError, "systemctl cat serverdock"},
+	} {
+		env, _, _ := statusEnv(svcShow("inactive", "dead", "success", "LoadState", tc.load))
+		rep := Status(context.Background(), env)
+		if rep.Service.State != tc.state || !strings.Contains(rep.Service.Fix, tc.fix) || rep.Exit == ExitRunning {
+			t.Errorf("%s: %q exit %d fix %q", tc.load, rep.Service.State, rep.Exit, rep.Service.Fix)
+		}
+	}
+	env, _, _ := statusEnv(svcShow("reloading", "reload", "success", "MainPID", "7"))
+	if rep := Status(context.Background(), env); rep.Service.State != SvcRunning || rep.Exit != ExitRunning {
+		t.Errorf("reloading: %q exit %d", rep.Service.State, rep.Exit)
 	}
 }
 
@@ -247,10 +311,18 @@ func TestStatusStaleRunningJobsAfterACrash(t *testing.T) {
 		name  string
 		show  string
 		stale bool
+		known string // words the meaning must hold when the state is not known
 	}{
-		{"failed", svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1"), true},
-		{"stopped", svcShow("inactive", "dead", "success"), true},
-		{"running: they are live", svcShow("active", "running", "success", "MainPID", "7"), false},
+		{"failed", svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1"), true, ""},
+		{"stopped", svcShow("inactive", "dead", "success"), true, ""},
+		{"starting: a normal start has not settled them yet", svcShow("activating", "start", "success"), false, "ServerDock is starting, so it is not known whether they are still running"},
+		{"starting again after restarts (sub-state start)", svcShow("activating", "start", "success", "NRestarts", "2"), false, "not known whether they are still running"},
+		{"waiting to restart (auto-restart)", svcShow("activating", "auto-restart", "exit-code", "NRestarts", "1"), true, ""},
+		{"waiting to restart after a start timeout", svcShow("activating", "auto-restart", "timeout", "NRestarts", "4"), true, ""},
+		{"not installed", svcShow("inactive", "dead", "success", "LoadState", "not-found"), true, ""},
+		{"running: they are live", svcShow("active", "running", "success", "MainPID", "7"), false, ""},
+		{"stopping: they may still run", svcShow("deactivating", "stop-sigterm", "success"), false, "not known whether they are still running"},
+		{"unknown state: they may still run", svcShow("maintenance", "x", ""), false, "not known whether they are still running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, _, m := statusEnv(tc.show)
@@ -267,7 +339,24 @@ func TestStatusStaleRunningJobsAfterACrash(t *testing.T) {
 			if !tc.stale && strings.Contains(txt, "still marked running") {
 				t.Errorf("live jobs were called stale:\n%s", txt)
 			}
+			if tc.known != "" && (!strings.Contains(txt, tc.known) || strings.Contains(txt, "Nothing is running them")) {
+				t.Errorf("an unknown state must not be called stale:\n%s", txt)
+			}
 		})
+	}
+}
+
+func TestStatusUncleanDatabaseAfterACrash(t *testing.T) {
+	env, _, m := statusEnv(svcShow("failed", "failed", "exit-code", "ExecMainStatus", "1"))
+	m.file("/var/lib/serverdock/serverdock.db", "x", 0o600, 1, 1)
+	env.Status = func(string, time.Time) (StatusDB, error) { return StatusDB{Unclean: true}, nil }
+	rep := Status(context.Background(), env)
+	txt := statusText(rep)
+	if !strings.Contains(txt, "the last run did not close the database (crash or kill); jobs it was running will be marked interrupted at the next start") {
+		t.Errorf("%s", txt)
+	}
+	if strings.Contains(txt, "could not be read") || rep.Jobs.Known || rep.DB.State != Unknown {
+		t.Errorf("a crash was reported as a read failure:\n%s", txt)
 	}
 }
 

@@ -240,16 +240,29 @@ func (r *runner) checkDisks() []Result {
 
 	switch {
 	case dataKnown && kKnown && dev == kDev:
-		// One file system: one line. Docker's warning level is the higher one.
+		// One file system: one line. Docker's warning level is the higher one. A skipped
+		// id never hides the other's threshold: with disk-data skipped the line is
+		// Docker's, with disk-docker skipped it is DATA's, and the skipped one is listed.
+		line := Result{ID: IDDiskData, Title: "Free disk space for ServerDock's and Docker's data (one file system)",
+			Detail: gib(free) + " free where " + clean(data, 120) + " and Docker's data root " + clean(root, 120) + " both are."}
+		switch {
+		case r.skip[IDDiskData] && !r.skip[IDDiskDocker]:
+			line.ID, line.Title, line.State = IDDiskDocker, titleOf(IDDiskDocker), DockerRootDiskState(free)
+			line.Detail += " (Free space for ServerDock's data was skipped on request; Docker's own threshold still applies.)"
+			line.Fix = diskFix(line.State)
+			return []Result{skipped(IDDiskData), line}
+		case r.skip[IDDiskDocker] && !r.skip[IDDiskData]:
+			line.State = DataDiskState(free)
+			line.Fix = diskFix(line.State)
+			return []Result{line, skipped(IDDiskDocker)}
+		}
 		st := DataDiskState(free)
 		if st == Ok {
 			st = DockerRootDiskState(free)
 		}
-		dRes.State = st
-		dRes.Title = "Free disk space for ServerDock's and Docker's data (one file system)"
-		dRes.Detail = gib(free) + " free where " + clean(data, 120) + " and Docker's data root " + clean(root, 120) + " both are."
-		dRes.Fix = diskFix(st)
-		return []Result{dRes}
+		line.State = st
+		line.Fix = diskFix(st)
+		return []Result{line}
 	}
 	if dataKnown {
 		dRes.State = DataDiskState(free)

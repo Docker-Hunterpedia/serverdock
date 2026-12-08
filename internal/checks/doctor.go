@@ -19,12 +19,17 @@ import (
 // socket or writes anything.
 
 // unitWanted is what `systemctl show serverdock` should print for the settings that
-// matter, as systemd prints them (spike/m7a/evidence/05-probe-v5.txt). Step 6a's unit
-// template must keep this table true (a test there compares them). Values with no
-// secret in them only: Environment=, EnvironmentFile= and ExecStart= are never read.
+// matter. The values are written from systemd's documented format of `systemctl show`:
+// no real dump of it has been taken yet (spike/m7a/evidence/05-probe-v5.txt is a probe of
+// the sandbox, not a show dump). See unitprops.go for the open TODO and the fixture
+// testdata/systemctl-show-unverified.txt. Step 6a's unit template must keep this table
+// true (a test there compares them). Values with no secret in them only: Environment=,
+// EnvironmentFile= and ExecStart= are never read. The durations, the system call filter
+// and the groups are compared by their own rules (unitprops.go).
 func unitWanted() [][2]string {
 	return [][2]string{
-		{"Type", "notify"}, {"NotifyAccess", "main"}, {"User", "serverdock"},
+		{"Type", "notify"}, {"NotifyAccess", "main"}, {"User", "serverdock"}, {"Group", "serverdock"},
+		{"StartLimitBurst", "5"},
 		{"Restart", "always"}, {"RestartPreventExitStatus", "78"},
 		{"NoNewPrivileges", "yes"}, {"ProtectSystem", "strict"}, {"ProtectHome", "read-only"},
 		{"PrivateTmp", "yes"}, {"PrivateDevices", "yes"}, {"PrivateIPC", "yes"}, {"RemoveIPC", "yes"},
@@ -59,7 +64,7 @@ func (r *runner) loadShow() (map[string]string, error) {
 		r.showErr = errors.New("no program runner")
 		return nil, r.showErr
 	}
-	props := []string{"LoadState", "ActiveState", "SubState", "Result", "SupplementaryGroups"}
+	props := append([]string{"LoadState", "ActiveState", "SubState", "Result", "MainPID"}, unitExtraProps()...)
 	for _, kv := range unitWanted() {
 		props = append(props, kv[0])
 	}
@@ -132,6 +137,21 @@ func (r *runner) checkUnitOverrides() []Result {
 		return []Result{res}
 	}
 	var diffs, missing []string
+	for _, w := range unitWantedTimes() {
+		got, ok := show[w.prop]
+		d, parsed := parseTimespan(got)
+		switch {
+		case !ok || !parsed:
+			missing = append(missing, w.prop)
+		case d != w.want:
+			diffs = append(diffs, fmt.Sprintf("%s is %q, ServerDock's unit sets %q", w.prop, clean(got, 40), showTimespan(w.want)))
+		}
+	}
+	if got, ok := show["SystemCallFilter"]; !ok {
+		missing = append(missing, "SystemCallFilter")
+	} else if p := syscallFilterProblem(got); p != "" {
+		diffs = append(diffs, p)
+	}
 	for _, kv := range unitWanted() {
 		got, ok := show[kv[0]]
 		switch {
@@ -213,13 +233,66 @@ func (r *runner) checkWrapper() []Result {
 			bad = append(bad, cliCachePath+" is not owned by root with mode 0700")
 		}
 	}
+	// The keys root trusts and the floor it enforces must not be changeable by anyone else.
+	ks, kerr := fsys.Lstat(keysDir)
+	switch {
+	case kerr != nil && isNotExist(kerr):
+		bad = append(bad, keysDir+" is missing")
+	case kerr != nil:
+		bad = append(bad, "could not look at "+keysDir)
+	case !ks.IsDir():
+		bad = append(bad, keysDir+" is not a plain directory")
+	case ks.UID != 0:
+		bad = append(bad, keysDir+" is not owned by root")
+	case ks.Mode.Perm()&0o022 != 0:
+		bad = append(bad, keysDir+" can be changed by users other than root")
+	}
+	floorMissing := false
+	switch fl, ferr := fsys.Lstat(floorPath); {
+	case ferr != nil && isNotExist(ferr):
+		floorMissing = true
+	case ferr != nil:
+		bad = append(bad, "could not look at "+floorPath)
+	case !fl.IsRegular() || fl.UID != 0 || fl.Mode.Perm()&0o022 != 0:
+		bad = append(bad, floorPath+" is not a plain file owned by root that others cannot change")
+	}
 	if len(bad) > 0 {
 		res.State = Refuse
 		res.Detail = strings.Join(bad, "; ") + "."
 		res.Fix = "Repair with: sudo serverdock upgrade --reinstall (verify the installer first: docs/install.md)."
 		return []Result{res}
 	}
+	if floorMissing {
+		res.State = Warn
+		res.Detail = "There is no " + floorPath + ", so the wrapper enforces no minimum version: an older, signed release with a known flaw would be accepted."
+		res.Fix = "Repair with: sudo serverdock upgrade --reinstall (verify the installer first: docs/install.md)."
+		return []Result{res}
+	}
 	res.State, res.Detail = Ok, wrapperPath+" is a root-owned file that others cannot change, and its cache directory is private to root."
+	return []Result{res}
+}
+
+// checkRunningProgram says whether the service's main process runs the installed program
+// (status's check, shared): after an upgrade replaced the file, the old process runs on.
+func (r *runner) checkRunningProgram() []Result {
+	res := Result{ID: IDRunning, Title: "The running program is the installed one"}
+	show, err := r.loadShow()
+	if err != nil {
+		res.State, res.Detail = Unknown, "Could not ask systemd about the service (systemctl show failed), so the running program was not compared."
+		return []Result{res}
+	}
+	state, detail := r.runningProgram(interpretService(show))
+	res.Detail = detail
+	switch state {
+	case "yes":
+		res.State = Ok
+	case "no":
+		res.State = Refuse
+	case "not-running":
+		res.State = Skipped
+	default:
+		res.State = Unknown
+	}
 	return []Result{res}
 }
 
@@ -721,6 +794,9 @@ func (r *runner) checkDatabase() []Result {
 	case err != nil:
 		res.State = Unknown
 		res.Detail = "The database could not be read without writing to it: " + clean(err.Error(), 160)
+	case st.Unclean:
+		res.State = Unknown
+		res.Detail = "The database was not read: " + uncleanText
 	case st.Refused != "":
 		res.State = Refuse
 		res.Detail = "A start would refuse this database: " + clean(st.Refused, 160)

@@ -37,16 +37,6 @@ func (r *runner) dockerNonDefault() bool {
 	return h != "" && h != dockerSocketURL
 }
 
-// bannedGroups are groups that must never be put in the unit's SupplementaryGroups=,
-// whatever the socket says: each grants far more than Docker access.
-func bannedGroup(name string) bool {
-	switch name {
-	case "root", "sudo", "wheel", "adm":
-		return true
-	}
-	return false
-}
-
 // validGroupName is a conservative group name: what useradd accepts, so one that can
 // never carry a space or a newline into a unit file.
 func validGroupName(s string) bool {
@@ -65,20 +55,41 @@ func validGroupName(s string) bool {
 	return true
 }
 
-// groupName finds the name of a group id in /etc/group.
-func (r *runner) groupName(gid uint32) (string, bool, error) {
+// groupNames finds every name that /etc/group gives a group id (a second line with the
+// same gid is a second name for the same group, and the kernel does not care which one a
+// tool looks up).
+func (r *runner) groupNames(gid uint32) ([]string, error) {
 	b, err := r.env.fs().ReadFile("/etc/group", 1<<20)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	want := strconv.FormatUint(uint64(gid), 10)
+	var names []string
 	for _, line := range strings.Split(string(b), "\n") {
 		f := strings.Split(line, ":")
 		if len(f) >= 3 && f[2] == want && f[0] != "" {
-			return f[0], true, nil
+			names = append(names, f[0])
 		}
 	}
-	return "", false, nil
+	return names, nil
+}
+
+// dockerHostScheme is the scheme of a DOCKER_HOST value, only when the value has "://" and
+// the text before it is a short plain scheme; "" otherwise. Nothing else of the value is
+// ever shown: it can carry a password, and a value without "://" (user:secret@host) is
+// all secret.
+func dockerHostScheme(h string) string {
+	scheme, _, found := strings.Cut(h, "://")
+	if !found || len(scheme) < 1 || len(scheme) > 10 {
+		return ""
+	}
+	for i := 0; i < len(scheme); i++ {
+		c := scheme[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+') {
+			return ""
+		}
+	}
+	return scheme
 }
 
 // checkDockerSocket is D1's check of the Docker socket and of the group that will be
@@ -89,14 +100,18 @@ func (r *runner) checkDockerSocket() []Result {
 
 	if h := r.env.getenv("DOCKER_HOST"); h != "" && h != dockerSocketURL {
 		// The value is never shown: it can carry a password (tcp://user:pass@host).
-		scheme, _, _ := strings.Cut(h, "://")
+		scheme := dockerHostScheme(h)
 		switch {
 		case strings.HasPrefix(h, "unix://") && (strings.Contains(h, "/run/user/") || strings.Contains(h, "/.docker/run/")):
 			sock.Detail = "DOCKER_HOST points to a rootless Docker socket. ServerDock supports the standard Docker socket only."
 		case strings.HasPrefix(h, "unix://"):
 			sock.Detail = "DOCKER_HOST points to a socket other than " + dockerSocket + ". ServerDock supports the standard Docker socket only."
 		default:
-			sock.Detail = "DOCKER_HOST points to a network address (" + clean(scheme, 12) + "://...). ServerDock supports the local Docker socket only."
+			if scheme != "" {
+				sock.Detail = "DOCKER_HOST points to a network address (" + scheme + "://...). ServerDock supports the local Docker socket only."
+			} else {
+				sock.Detail = "DOCKER_HOST is set to an unsupported value. ServerDock supports the local Docker socket only."
+			}
 		}
 		sock.State = Refuse
 		sock.Fix = "Unset DOCKER_HOST (sudo drops it by default) so ServerDock uses " + dockerSocket + "."
@@ -140,20 +155,36 @@ func (r *runner) checkDockerSocket() []Result {
 		return []Result{sock, grp}
 	}
 	want := r.wantedGroup()
-	name, found, gerr := r.groupName(st.GID)
+	names, gerr := r.groupNames(st.GID)
+	name := ""
+	if len(names) > 0 {
+		name = names[0]
+		for _, n := range names {
+			if n == want || want == "" && n == "docker" {
+				name = n
+			}
+		}
+	}
+	banned := ""
+	for _, n := range names {
+		if bannedGroup(n) {
+			banned = n
+		}
+	}
 	switch {
 	case gerr != nil:
 		grp.State = Unknown
 		grp.Detail = "Could not read /etc/group, so the socket's group name is not known."
 		return []Result{sock, grp}
-	case !found:
+	case len(names) == 0:
 		grp.State = Refuse
 		grp.Detail = fmt.Sprintf("The Docker socket's group (gid %d) has no name in /etc/group.", st.GID)
 		grp.Fix = "Give the group a name in /etc/group, then name it with --docker-group."
 		return []Result{sock, grp}
-	case bannedGroup(name):
+	case banned != "":
+		// Any name for this gid counts: a second line in /etc/group with the same gid is the same group.
 		grp.State = Refuse
-		grp.Detail = "The Docker socket belongs to the group " + clean(name, 40) + ". That group grants far more than Docker access, so ServerDock will not run with it."
+		grp.Detail = "The Docker socket belongs to a group that is also called " + clean(banned, 40) + ". That group grants far more than Docker access, so ServerDock will not run with it."
 		grp.Fix = "Use a normal Docker Engine install, whose socket belongs to the group docker."
 		return []Result{sock, grp}
 	case !validGroupName(name):
@@ -163,6 +194,11 @@ func (r *runner) checkDockerSocket() []Result {
 	case want != "" && !validGroupName(want):
 		grp.State = Refuse
 		grp.Detail = "--docker-group is not a plain group name (lower case letters, digits, - and _)."
+		return []Result{sock, grp}
+	case r.unitGroupsProblem(name) != "":
+		grp.State = Refuse
+		grp.Detail = r.unitGroupsProblem(name)
+		grp.Fix = "Make SupplementaryGroups in the unit (and in any drop-in: systemctl cat serverdock) name only " + clean(name, 40) + ", then restart ServerDock."
 		return []Result{sock, grp}
 	case want != "" && want != name:
 		grp.State = Refuse
@@ -219,10 +255,10 @@ func (r *runner) checkDocker() []Result {
 			res.Detail = "This user may not use the Docker socket, so Docker was not queried. Run as root."
 			return []Result{res}
 		}
+		// The socket is there, so Docker is installed: installing it again would not help (exit 1, not 10).
 		res.State = Refuse
-		res.dockerExit = true
-		res.Detail = "Docker did not answer: " + clean(err.Error(), 160)
-		res.Fix = "Check that Docker is running: systemctl status docker"
+		res.Detail = "Docker is installed but not answering: " + clean(err.Error(), 160)
+		res.Fix = "Check that Docker is running: systemctl status docker. If it is stuck, restart it: systemctl restart docker"
 		return []Result{res}
 	}
 	if strings.Contains(f.DataRoot, "/snap/") {
@@ -250,4 +286,18 @@ func (r *runner) checkDocker() []Result {
 		res.State, res.Detail = Ok, "Docker "+ver+"."
 	}
 	return []Result{res}
+}
+
+// unitGroupsProblem is the problem with the unit's effective SupplementaryGroups=, only
+// for `doctor` (it reads the installed unit) and only when systemd reported the unit.
+func (r *runner) unitGroupsProblem(socketGroup string) string {
+	if r.env.Mode != ModeDoctor {
+		return ""
+	}
+	show, err := r.loadShow()
+	if err != nil || show["LoadState"] == "not-found" {
+		return ""
+	}
+	groups, present := show["SupplementaryGroups"]
+	return unitGroupsProblem(groups, present, socketGroup)
 }
