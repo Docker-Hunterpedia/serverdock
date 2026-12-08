@@ -18,17 +18,15 @@ on:
       - "web/package.json"
       - "web/package-lock.json"
       - "web/.nvmrc"
+      - "web/vite.config.ts"
       - ".github/workflows/reproducible.yml"
+  # On a pull request only the files that define the build image and the build script (and this file) start
+  # it: it is the most expensive workflow here. A change to the other inputs is checked after it merges
+  # (the push trigger above) and by the weekly run.
   pull_request:
     paths:
       - "build/release.Dockerfile"
       - "build/release-inner.sh"
-      - "Makefile"
-      - "go.mod"
-      - "go.sum"
-      - "web/package.json"
-      - "web/package-lock.json"
-      - "web/.nvmrc"
       - ".github/workflows/reproducible.yml"
   workflow_dispatch:
 
@@ -50,17 +48,29 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # The version is only stamped into the binary; the same value both times. 0.1.0 satisfies build/FLOOR.
-      - name: first build
+      # The version is only stamped into the binary; the same value both times. It is build/FLOOR itself, which
+      # is never above itself, so `reltool check-version` (run by make release-build) always accepts it.
+      - name: the version to stamp, from build/FLOOR
+        id: ver
         run: |
           set -eu
-          make release-build VERSION=0.1.0
+          v=$(tr -d ' \t\r\n' < build/FLOOR)
+          go run ./internal/release/reltool check-version --tag "v$v" --floor-file build/FLOOR
+          printf 'version=%s\n' "$v" >>"$GITHUB_OUTPUT"
+      - name: first build
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -eu
+          make release-build VERSION="$VERSION"
           mkdir -p "$RUNNER_TEMP/one"
           cp dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 "$RUNNER_TEMP/one/"
       - name: second build, from scratch
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -eu
-          make release-build VERSION=0.1.0
+          make release-build VERSION="$VERSION"
           mkdir -p "$RUNNER_TEMP/two"
           cp dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 "$RUNNER_TEMP/two/"
       - name: the two builds are identical

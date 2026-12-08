@@ -12,11 +12,23 @@ Nothing in this file has been run for a real release yet. The first one is the r
 
 Two ECDSA P-256 keys, `current` and `next`, each on its own hardware token (a YubiKey 5, PIV slot 9c, or equivalent). `next` is kept offline and takes over at the next rotation (ADR 0017).
 
-- **Generate on the device.** The private key is never on a computer. Example with `yubico-piv-tool` (check the options against your tool version):
+- **Change the factory secrets first, before you generate anything.** A new YubiKey has the default PIV PIN, PUK and management key, which everyone knows. Change all three: the PIN, the PUK, and the management key (a generated one that is protected by the PIN, so you need not keep a 48 digit value). Optionally lower the PIN retry limit. **The PIN is never typed on a command line and never put in a script**, so it does not land in your shell history or in a process list; let the tool prompt for it. Examples with `ykman` (these are examples to check against the versions of the tools you have; run `ykman piv --help` first):
+
+  ```sh
+  ykman piv access change-pin
+  ykman piv access change-puk
+  ykman piv access change-management-key --generate --protect
+  ykman piv access set-retries 5 5        # optional: PIN and PUK tries; check the argument order in your version
+  ```
+
+  `yubico-piv-tool` has equivalents (`-a change-pin`, `-a change-puk`, `-a set-mgm-key`); its `-P`/`--pin` option would put the PIN on the command line, so do not use it.
+- **Generate on the device.** The private key is never on a computer. Example with `yubico-piv-tool` (an example, check the options against your tool version; it asks for the management key and, if you did not use `--protect`, so should you not put it on the command line either):
 
   ```sh
   yubico-piv-tool -a generate -s 9c -A ECCP256 --pin-policy=always --touch-policy=always -o current-public.pem
   ```
+
+  Usability note: some versions of `ykcs11` (the PKCS#11 module used for signing below) need a certificate in the slot: they list the slot as a signing key only when it also holds one. If `pkcs11-tool --list-objects` shows no key, make a self-signed certificate for the slot (`yubico-piv-tool -a verify-pin -a selfsign-certificate -s 9c -S "/CN=ServerDock release/" -i current-public.pem -o cert.pem`, then `-a import-certificate -s 9c -i cert.pem`; again, examples to check) and keep the attestation certificates below as the proof that the key was made on the device.
 
 - **PIN and touch for every signature** (`--pin-policy=always --touch-policy=always`). A key without both is not accepted.
 - **Commit the PIV attestation certificates**, so anyone can check that the key was made on a device and cannot be exported: the slot's attestation (`yubico-piv-tool -a attest -s 9c`) and the device's attestation certificate (slot f9). Put them in `docs/release-keys/` next to the key id (`current.attest.pem`, `current.f9.pem`, and the same for `next`).
@@ -53,16 +65,18 @@ Work in your normal clone, with `main` up to date and clean. **Never** build the
 git switch main && git pull --ff-only
 git log --oneline <previous signed tag>..HEAD      # read every commit
 git diff <previous signed tag>..HEAD               # read the diff; for the first release, read the whole tree you ship
-git tag -s vX.Y.Z -m "ServerDock X.Y.Z"            # a SIGNED tag (SSH or GPG, ideally on the hardware token)
+git tag -s vX.Y.Z -m "ServerDock X.Y.Z"            # a gpg-signed tag (gpg.format openpgp), ideally with a key on the hardware token
 git verify-tag vX.Y.Z                              # check your own signature
 git push origin vX.Y.Z
 ```
 
 The tag is on a commit in your local `main` that you have reviewed (SEC C1). A lightweight tag is refused later by `make release-verify`. Pushing the tag starts `release.yml`.
 
+**Tags are signed with gpg only.** `make release-verify` accepts a tag only when git reports a good OpenPGP signature by a key whose fingerprint is listed in `docs/release-keys/tag-signers`. It refuses SSH-signed and X.509-signed tags with a message (a conservative choice: pinning SSH signers would need an allowed-signers file as well). Before the first release, add your fingerprint to that file in a reviewed pull request (`gpg --fingerprint --with-colons <key id> | grep '^fpr'`). While the file lists nobody, `release-verify` refuses everything. A good signature by another key that is merely in your keyring is refused too.
+
 ### 2. Approve the workflow; CI builds the draft
 
-`release.yml` waits at the `attest` job for your approval of the `release` environment. Before approving, check that the run is for your tag. It then:
+`release.yml` waits for your approval of the `release` environment **twice**: at the `attest` job and again at the `draft` job (each job that uses the environment asks). Before approving, check that the run is for your tag. It then:
 
 - checks the version is SemVer and the floor fits (`reltool check-version`), takes the notes from `CHANGELOG.md`;
 - builds both binaries in the pinned image (`make release-build`) and writes the manifest (`make release-manifest`);
@@ -71,7 +85,7 @@ The tag is on a commit in your local `main` that you have reviewed (SEC C1). A l
 - attests every artifact and the SBOM (`gh attestation verify <file> -R Docker-Hunterpedia/serverdock`);
 - creates a **draft** release with the assets and `source-commit.txt` (the commit it built). It signs nothing and publishes nothing.
 
-A workflow dry run (Actions, release, "Run workflow", with a version such as `0.1.0-rc.1`) does the build, the smoke tests and the SBOM, and stops there: no attestation, no draft.
+A workflow dry run (Actions, release, "Run workflow", with a version such as `0.1.0-rc.1`) does the build of both binaries, the smoke tests, SEC12 and the SBOM, and stops there: **no manifest** (the log says "dry run: manifest not built (it needs the real keys)"), no attestation, no draft. A pushed tag always builds the manifest and fails closed while the committed keys are placeholders.
 
 ### 3. The required rebuild (do not skip)
 
@@ -86,8 +100,8 @@ make release-verify VERSION=X.Y.Z                  # the check below
 
 `make release-verify` downloads the draft's `serverdock-release.txt` and `source-commit.txt` (it needs `gh`, signed in as you) and says **OK only when all of these hold**:
 
-1. `git verify-tag vX.Y.Z` passes (a signed, annotated tag; its output names the signer, read it);
-2. the draft was built from the commit the tag points at, and your clone is at that commit with no change to a tracked file;
+1. the tag is an annotated tag whose own name inside it is `vX.Y.Z`, and `git verify-tag --raw` reports one good gpg signature by a key listed in `docs/release-keys/tag-signers` (its output names the signer and the fingerprint, read it);
+2. the draft was built from the commit the tag points at, your clone is at that commit, that commit is an ancestor of your local `main`, and the tree has **no change to a tracked file and no untracked file** (Go records untracked files in the binary as `vcs.modified` and compiles stray `.go` files; ignored files are fine);
 3. both manifests parse, name version X.Y.Z, and are **equal byte for byte**. On a difference it names the first differing line and stops.
 
 If it does not say OK, **do not sign and do not publish.** Find out why first: a difference means the two builds are not the same, which is either a reproducibility bug or something worse. Delete the draft, keep the tag (it is immutable once pushed; the next attempt is a new tag), and open a security advisory if you suspect tampering.
@@ -109,7 +123,7 @@ dist/serverdock-linux-amd64 verify-manifest --manifest dist/serverdock-release.t
   --version X.Y.Z --os linux --arch amd64
 ```
 
-It prints the id of the key that verified. **Compare it with the id you published.** On a non-amd64 machine use `openssl dgst -sha256 -verify <key>.pem -signature dist/serverdock-release.txt.sig dist/serverdock-release.txt`.
+It prints the id of the key that verified. **Compare it with the id you published.** On anything that is not Linux amd64 use `openssl dgst -sha256 -verify <key>.pem -signature dist/serverdock-release.txt.sig dist/serverdock-release.txt`.
 
 Upload the signature and, for the record, the bench figures:
 
@@ -118,9 +132,11 @@ gh release upload vX.Y.Z dist/serverdock-release.txt.sig
 gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the VPS run (plan 0009 step 16); not trusted, for people
 ```
 
+**Checklist line: upload `bench.txt` (from the step 16 VPS run) to the draft before publishing.** Nothing checks it (neither `release-check.yml` nor the preflight reads it, and the manifest does not list it), so it is easy to forget; the release is immutable once published, and an asset cannot be added afterwards.
+
 ### 5. The preflight, before publishing
 
-Run **release-preflight** (Actions, "Run workflow", with the tag). It downloads the draft's assets, serves them on loopback and runs the draft's own `install.sh --base-url` on fresh amd64 and arm64 runners. **Publishing depends on both jobs being green.** (Its job that reads the draft has `contents: write`, because GitHub shows draft releases only to people with push access; that job runs no code from the repository and writes nothing.)
+Run **release-preflight** (Actions, "Run workflow", with the tag). It downloads the draft's assets, serves them on loopback and, on fresh amd64 and arm64 runners, runs two legs: the draft's own `install.sh --base-url` (fresh), and the newest published release installed with its own `install.sh` and then moved to the draft with `serverdock upgrade --version X.Y.Z --base-url ... --yes` (upgrade; with no earlier release it says "no earlier release: upgrade leg skipped" and passes). Each leg then checks that the service is active, is the draft's version, and holds TCP 80 and 443 and nothing else (no UDP). **Publishing depends on all four being green.** (Its job that reads the draft has `contents: write`, because GitHub shows draft releases only to people with push access; that job runs no code from the repository and writes nothing.)
 
 ### 6. Publish
 
@@ -157,11 +173,25 @@ A published release is immutable. If it does not install, or is unsafe:
 
 | Check | Where |
 |---|---|
-| tag is signed, draft and clone are at one commit, manifests equal | `make release-verify` (you, locally) |
+| tag signed by a pinned gpg key, draft and clone at one commit on main, clean tree, manifests equal | `make release-verify` (you, locally) |
 | version is SemVer, floor fits, notes exist | `release.yml`, `make release-build` |
 | both binaries start to READY; SEC12 | `release.yml`, `smoke` |
 | `go.mod`, `go.sum`, `go mod graph` unchanged by the SBOM step | `release.yml`, `sbom` |
-| fresh install from the draft, both architectures | `release-preflight.yml` (before publishing) |
+| fresh install and upgrade from the previous release, both architectures | `release-preflight.yml` (before publishing) |
 | fresh install from the published release | `release-check.yml` (after publishing) |
 | two builds are identical (weekly, and when a build file changes) | `reproducible.yml` |
 | every Action pinned to a commit; actionlint | `ci.yml` and `internal/release/workflows_test.go` |
+
+## CI cost (measured)
+
+Nothing here is measured yet. Every figure below is the implementer's **estimate, not measured yet — fill in after the first rc tag and the first reproducible run.** Replace the estimate column with the run time and the billed minutes from the Actions page, and delete the word "estimate" only then.
+
+| Workflow | When it runs | Runner minutes per run (estimate, not measured yet) | Notes |
+|---|---|---|---|
+| `release.yml` | a pushed tag `v*`, or a dry run by hand | about 40 to 50 (build image and two builds' worth of Node and Go about 20, smoke on two architectures about 4, SBOM about 5, attest and draft about 3) | rare: a few times per release |
+| `release-preflight.yml` | by hand, once per draft | about 20 (four legs of about 4 to 5 minutes, plus the fetch job) | the arm64 runners are the same price class |
+| `release-check.yml` | when a release is published | about 8 (two installs) | |
+| `reproducible.yml` | weekly, a push to `main` that changes a build input, and a pull request that changes the build image, `build/release-inner.sh` or the workflow | about 20 to 30 (two full release builds in the image) | the dearest workflow: the build image is rebuilt every run |
+| `ci.yml` | every pull request and push | see `CONTRIBUTING.md`; this plan adds about 1 minute for the workflow checks | |
+
+If a figure is far above its estimate, change the trigger before the cost compounds (for `reproducible.yml`, the weekly run alone is the cheapest safe floor).
