@@ -23,6 +23,10 @@ In scope: the control plane, the agent, the agent ↔ control-plane channel, the
 
 Design rules and the threat model are in [docs/security.md](docs/security.md).
 
+## Release signing keys
+
+Releases are verified against two ECDSA P-256 keys (`current` and `next`) that live on hardware tokens. **No release has been signed yet, so no key id is published here.** When the first release is made, both key ids (the first 16 hex digits of the SHA-256 of the key's public-key DER) will be listed here, in the README and on the website, together with the PIV attestation certificates under `docs/release-keys/`. How releases are made and signed: [RELEASING.md](RELEASING.md).
+
 ## Retiring a release key
 
 A release key that must no longer be trusted is retired by writing its id (16 lowercase hexadecimal characters, the name of its file in `/etc/serverdock/keys/` without `.pem`) into `/etc/serverdock/keys/retired`, one id per line. A manifest signed by a retired key is refused by `install.sh`, by the root wrapper and by `serverdock install`, and a downgrade never puts the key file back. All three read the file the same way: spaces, tabs and carriage returns are removed from every line, empty lines are ignored, and a line counts only when it equals the id exactly (no prefixes, no comments).

@@ -25,6 +25,17 @@ This plan is AI-written and not confirmed by the maintainer.
 - **Code at `main` (`28efb70`):** `cmd/serverdock/main.go` (subcommands; `version` from `-ldflags -X main.version`), `server.go` (flags only; `store.Open` runs migrations **before** the proxy starts, so apps are offline during migrations; `SD_AGENT_TOKEN` from the environment), `admin.go` (refuses root on a `DATA` owned by another uid), `internal/store/readonly.go` (`OpenReadOnly`), `internal/store` (`verifyApplied`, the migration checksum and gap checks), `internal/datadir` (`SecretPaths`), `internal/api` (`GET /healthz`), `Makefile`, `.github/workflows/ci.yml` (Docker's apt key fingerprint `9DC858229FC7DD38854AE2D88D81803C0EBFCD88`), `CONTRIBUTING.md` (release checklist; a release workflow builds `web/build` itself), `site/src/data/status.json`.
 - **The M4a CI bench** (plan 0006 Revision 12, run 46845642337 at `cafc545`), the M7a baseline: **S2 live watcher 57.1 MB, S4 48.0 MB**, idle CPU 0.01 % / 0.00 %, **binary 20.7 MB gzip**.
 
+## Revision 8 (batch G: steps 10a and 10b)
+
+2026-12-08. Choices made while building the release pipeline. The decisions above stay as written except where this section says so.
+
+- **`build/FLOOR` and release candidates (settles Revision 7's open point).** `make release-build`, `make release-manifest` and `release.yml` refuse a floor above the version (`reltool check-version`). `build/FLOOR` stays `0.1.0`; the commit tagged for a `0.1.0-rc.N` sets it to `0.0.0` and the commit for `v0.1.0` sets it back (RELEASING.md).
+- **Dry runs do not attest.** The `attest` and `draft` jobs run only for a pushed tag, in the `release` environment (which accepts tags `v*` only), so a `workflow_dispatch` run stops after the build, smoke and SBOM jobs. A dry run therefore shows no attestations. Chosen because an attestation from a branch run would sit beside the real ones.
+- **Draft access.** `release-preflight.yml` has `contents: write` in its `fetch` job only: GitHub shows a draft only to people with push access. That job has no checkout and runs only `gh release view` and `gh release download`; the install jobs hold no permission.
+- **Build image.** The base is `debian:13-slim` pinned by its linux/amd64 manifest digest; the arm64 binary is cross-compiled, so no arm64 digest is pinned. Go 1.27.4 and Node 24.18.0 (`web/.nvmrc`). The apt packages (`ca-certificates`, `curl`, `git`, `make`) cannot change a binary's bytes.
+- **Release notes** are the body of the `## vX.Y.Z` section without its heading line (the title carries the version). `source-commit.txt` (the built commit id) is an asset of the draft; `bench.txt` is added by the maintainer from the step 16 VPS run.
+- **Not in 10a:** the preflight's upgrade leg (it needs `serverdock upgrade`, step 8).
+
 ## Revision 7 (batch E review)
 
 2026-12-08. Rule changes made in the batch E review-fix commits (step 7, `build/install.sh` and the root wrapper). The decisions above stay as written except where this section says so. It is listed first because it is the newest.

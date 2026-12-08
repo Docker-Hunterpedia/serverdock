@@ -53,6 +53,21 @@ The maintainer ticks these in the release pull request. CI cannot do them.
 - [ ] **Docker RC.** The `integration-rc` job of `ci.yml` (the newest Engine on Docker's `test` channel; its summary names the version, and says so when that build is older than the runner's stable engine) is green on the release branch, **or** the PR carries a written note naming the Docker bug that breaks it (with a link to the Docker issue) and what ServerDock does about it. The job is never a required check, so a red one does not stop a merge: this line is where it is read.
 - [ ] **RC on the release branch's last push.** If the last push to the release branch skipped the RC job (a docs-only push turns the whole Go scope off, and the RC with it), run the workflow by hand with `workflow_dispatch` on that branch and read the result.
 
+### Gates for a release (plan 0009 step 16)
+
+The release itself is run from [RELEASING.md](RELEASING.md). These gates are read before `v0.1.0` and recorded in the release pull request; a failed gate blocks the release, and its fix is its own reviewed change and a new release candidate.
+
+- [ ] **Release candidate through the whole pipeline.** `v0.1.0-rc.1` was tagged locally (signed), rebuilt from that clone, `make release-verify` said OK, the manifest was signed, `release-preflight.yml` was green on amd64 and arm64, it was published as a pre-release, and `release-check.yml` was green.
+- [ ] **Fresh installs recorded** on fresh VMs (Debian 12 with Docker through the offer, Debian 13, Ubuntu 22.04, 24.04 and 26.04, one arm64), each pair in `docs/research/07-phase1-vps-bench.md`'s "Install evidence" table.
+- [ ] **An update recorded** (`rc.1` to `rc.2` with `serverdock upgrade`) with an administrator, an app and a domain.
+- [ ] **The M4a manual real-domain check** (plan 0006's checklist, including idle VmRSS with 0 and 3 domains).
+- [ ] **The VPS bench:** the full `bench/run.sh`, `serverdock bench` on the systemd install, the cut-down loaded run with its issuer named, the host facts.
+- [ ] **Release numbers:** S2, S4 (median of at least 3), VmHWM as a watch figure, binary (21.5 MB gzip at most), SPA.
+- [ ] **Y3, the Docker RC item** (above), **screen-reader passes** for M3b's, M4a's and M7a's screens, the **paused-identifier decision**, and the **first pre-dogfood run** in `docs/research/08-dogfood.md`.
+- [ ] **`install-e2e.yml` is green** on the RC commit, and the `reproducible` workflow is green (weekly run, or by hand on the release commit).
+- [ ] **The fixture database** from the recorded update is kept for M7b (`internal/store/testdata/`).
+- [ ] **Release settings are in place** (maintainer): the `release` environment, immutable releases, the `v*` tag ruleset, and both key ids published in the README, the website and `SECURITY.md`.
+
 ## Sign your commits (DCO)
 
 We use the [Developer Certificate of Origin](https://developercertificate.org/), not a CLA. Add a sign-off to every commit:
