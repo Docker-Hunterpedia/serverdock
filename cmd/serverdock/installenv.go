@@ -97,6 +97,8 @@ type installEnv struct {
 	// StopLimit bounds the blocking `systemctl stop` (0: 150 seconds; the unit has TimeoutStopSec=60s).
 	StopLimit time.Duration
 	Out       io.Writer
+	// Life holds what upgrade and uninstall need beyond the installer (step 8).
+	Life lifeHooks
 
 	// Step 6b. Ask puts one question to the person at the terminal (/dev/tty) and returns
 	// the answer; ok is false when there is no terminal. Sleep and Now drive the wait for

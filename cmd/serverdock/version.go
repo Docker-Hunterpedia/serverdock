@@ -19,7 +19,7 @@ const versionFormat = 1
 // capabilities are what this binary can do for the installer, which asks before
 // it relies on one (plan 0009 D18). A capability is listed only when its code is in
 // this binary.
-var capabilities = []string{"lifecycle-v1", "verify-manifest"}
+var capabilities = []string{"lifecycle-v1", "verify-manifest", "upgrade-v1"}
 
 // versionInfo is the output of `serverdock version --json`.
 type versionInfo struct {
