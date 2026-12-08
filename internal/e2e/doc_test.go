@@ -13,6 +13,11 @@
 //     writes it) and never a release key;
 //   - sudo without a password, Docker, ssh to localhost, age, strace and `script` for the scenarios that need them.
 //
+// A "scenario" is one TestE2E* function: the workflow gives each its own fresh VM, and the checks that share one
+// install are its subtests. The test build of the installer (-tags releasetestkeys) can be cut after any step by
+// writing the step's name to /etc/serverdock-e2e/kill-after (cmd/serverdock/installhook_testkeys.go); the names come
+// from internal/installsteps.
+//
 // Environment:
 //
 //	SERVERDOCK_E2E_SYSTEMD=1          run the scenarios
@@ -23,5 +28,5 @@
 //	SERVERDOCK_E2E_RESET=1            wipe an existing install before and after each scenario
 //	SERVERDOCK_E2E_SUMMARY=FILE       append the footprint numbers (Markdown) here; the workflow passes $GITHUB_STEP_SUMMARY
 //
-// Run one scenario: go test ./internal/e2e -run '^TestE2EFreshInstallReady$' -v
+// Run one scenario: go test ./internal/e2e -run '^TestE2EFreshInstallChecks$' -v
 package e2e

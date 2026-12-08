@@ -306,7 +306,8 @@ func TestReleaseBuildEmbedsOnlyProductionKeyIDs(t *testing.T) {
 		t.Fatal("the normal build contains the test key override")
 	}
 	// The install end-to-end job's test hooks (plan 0009 step 11) are in the same test-only build.
-	for _, hook := range []string{"/etc/serverdock-e2e/test-keys.pem", "e2e_sleep"} {
+	testHooks := []string{"/etc/serverdock-e2e/test-keys.pem", "/etc/serverdock-e2e/kill-after", "serverdock-e2e", "e2e_sleep"}
+	for _, hook := range testHooks {
 		if bytes.Contains(plain, []byte(hook)) {
 			t.Fatalf("the normal build contains the test hook %q", hook)
 		}
@@ -318,6 +319,15 @@ func TestReleaseBuildEmbedsOnlyProductionKeyIDs(t *testing.T) {
 	raw, _ := os.ReadFile(tagged)
 	if !bytes.Contains(raw, []byte(envName)) {
 		t.Fatal("the releasetestkeys build lacks the override: the end-to-end check below proves nothing")
+	}
+	// The tagged build holds every test hook the end-to-end job relies on (and the check above is not vacuous).
+	for _, hook := range testHooks[:2] {
+		if !bytes.Contains(raw, []byte(hook)) {
+			t.Fatalf("the releasetestkeys build lacks the test hook %q", hook)
+		}
+	}
+	if !bytes.Contains(raw, []byte("e2e_sleep")) {
+		t.Fatal("the releasetestkeys build lacks the e2e_sleep function")
 	}
 
 	k := releasetest.NewKey(t)

@@ -36,12 +36,15 @@ func hangSocket(path string) int {
 			_ = os.Chown(path, 0, gid)
 		}
 	}
+	// Every accepted connection is kept in this slice: a connection nothing refers to is closed when the garbage
+	// collector finalizes it, and the server would then see an answer (an end of file) instead of silence.
+	var held []net.Conn
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		_ = c // held open and never read from or written to
+		held = append(held, c) // held open and never read from or written to
 	}
 }

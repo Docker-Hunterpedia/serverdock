@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release/releasetest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -985,5 +986,37 @@ func TestWrapperTemplateIsPOSIXAndSmall(t *testing.T) {
 	fi, err := os.Stat(h.p(instWrapper))
 	if err != nil || fi.Mode().Perm() != 0o755 || h.read(instWrapper) != wrapperScript {
 		t.Fatalf("wrapper: %v %v", fi, err)
+	}
+}
+
+// The step "restart-issued" is reported once, after the last step of the write order, when systemd has accepted
+// the restart and before the wait says the service is running (the install end-to-end job cuts a run there).
+func TestRestartIssuedIsReportedAfterTheLastStepAndBeforeTheWait(t *testing.T) {
+	for _, upgrade := range []bool{false, true} {
+		h := newHost(t)
+		if upgrade {
+			h.installed("0.1.0", "0.1.0")
+		}
+		var seen []string
+		h.env.Hook = func(s string) error { seen = append(seen, s); return nil }
+		if code, out := h.run(h.release("0.2.0", "0.1.0")); code != 0 || !strings.Contains(out, "is running") {
+			t.Fatalf("upgrade=%v: %d %s", upgrade, code, out)
+		}
+		want := installsteps.All()
+		if strings.Join(seen, ",") != strings.Join(want, ",") {
+			t.Fatalf("upgrade=%v: the hook saw %v, want %v", upgrade, seen, want)
+		}
+	}
+	// A hook that stops the run at restart-issued ends it with exit 1, before the success text.
+	h := newHost(t)
+	h.env.Hook = func(s string) error {
+		if s == installsteps.RestartIssued {
+			return killedError{step: s}
+		}
+		return nil
+	}
+	code, out := h.run(h.release("0.2.0", "0.1.0"))
+	if code != 1 || !strings.Contains(out, "ended after step restart-issued") || strings.Contains(out, "is installed and running") {
+		t.Fatalf("%d %s", code, out)
 	}
 }

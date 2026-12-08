@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/e2e/relset"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 const (
@@ -31,6 +34,7 @@ const (
 	wrapper   = "/usr/local/bin/serverdock"
 	unitFile  = "/etc/systemd/system/serverdock.service"
 	testKeys  = "/etc/serverdock-e2e/test-keys.pem"
+	killAfter = "/etc/serverdock-e2e/kill-after" // read by the test build of the installer (cmd/serverdock/installhook_testkeys.go)
 	dataBin   = dataDir + "/bin/serverdock"
 	appImage  = "127.0.0.1:5000/sd-testapp:1"
 	regImage  = "registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
@@ -243,6 +247,7 @@ if command -v docker >/dev/null 2>&1; then
   vols=$(docker volume ls -q --filter label=serverdock.managed=1 2>/dev/null); [ -z "$vols" ] || docker volume rm $vols >/dev/null 2>&1
 fi
 rm -rf /var/lib/serverdock /var/lib/serverdock-cli /etc/serverdock /var/lib/.serverdock-install.* /usr/local/bin/serverdock /run/serverdock-e2e
+rm -f /etc/serverdock-e2e/kill-after
 userdel serverdock 2>/dev/null
 getent group serverdock >/dev/null && groupdel serverdock 2>/dev/null
 exit 0`
@@ -409,14 +414,17 @@ func (h *host) script(version string) string {
 }
 
 // installSh runs the install.sh of `of` against the local release server, as a person would: sudo sh install.sh ...
+// The --skip-check flags of this host (SERVERDOCK_E2E_SKIP_CHECKS) are added here, so no caller repeats them.
 func (h *host) installSh(of string, args ...string) result {
 	a := append([]string{"-n", "sh", h.script(of), "--base-url", h.srv.URL()}, args...)
+	a = append(a, h.skipFlags()...)
 	return h.run(opts{Timeout: 25 * time.Minute}, "sudo", a...)
 }
 
 // installShCmd is installSh without waiting: the command, for a scenario that kills it part way.
 func (h *host) installShCmd(of string, args ...string) *exec.Cmd {
 	a := append([]string{"-n", "sh", h.script(of), "--base-url", h.srv.URL()}, args...)
+	a = append(a, h.skipFlags()...)
 	cmd := exec.Command("sudo", a...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd
@@ -430,8 +438,7 @@ func (h *host) upgrade(args ...string) result {
 // fresh installs a version on a clean host with install.sh and waits for the service to be ready.
 func (h *host) fresh(version string) result {
 	h.t.Helper()
-	args := append([]string{"--version", version, "--yes"}, h.skipFlags()...)
-	r := h.installSh(version, args...)
+	r := h.installSh(version, "--version", version, "--yes")
 	h.must(r, "install.sh --version "+version)
 	h.expectText(r, "the fresh install", "is installed and running")
 	h.waitReady(2 * time.Minute)
@@ -619,7 +626,13 @@ func (h *host) schemaNumber() int {
 
 // lifecycleRows counts the outcome rows of system.lifecycle_recorded whose arguments name `to` (and `from`, when given).
 // The server writes the row while it starts, so a count of 0 is asked again for up to 30 seconds.
-func (h *host) lifecycleRows(to, from string) int {
+func (h *host) lifecycleRows(to, from string) int { return h.lifecycleRowsAtLeast(to, from, 1) }
+
+// lifecycleRowsAtLeast is lifecycleRows that asks again (up to 30 seconds) until there are at least min rows, and
+// returns what is there: a caller that wants an exact number compares the result, so a row that is still being
+// written is waited for and an extra row is still seen.
+func (h *host) lifecycleRowsAtLeast(to, from string, min int) int {
+	h.t.Helper()
 	n := 0
 	for try := 0; try < 30; try++ {
 		n = 0
@@ -632,7 +645,7 @@ func (h *host) lifecycleRows(to, from string) int {
 				n++
 			}
 		}
-		if n > 0 {
+		if n >= min {
 			break
 		}
 		time.Sleep(time.Second)
@@ -668,4 +681,162 @@ func (h *host) summary(format string, a ...any) {
 			f.Close()
 		}
 	}
+}
+
+// ---- subtests, the kill hook, doctor, containers ----
+
+// sub runs fn as a subtest of the scenario. The host's helpers report on the subtest while it runs (a Fatal ends
+// only it), and on the scenario again afterwards.
+func (h *host) sub(name string, fn func()) {
+	parent := h.t
+	parent.Run(name, func(t *testing.T) {
+		h.t = t
+		defer func() { h.t = parent }()
+		fn()
+	})
+}
+
+// setKillAfter makes the TEST build of the installer SIGKILL its process group right after the named step
+// (cmd/serverdock/installhook_testkeys.go). The file is root's and mode 0644, which is what the hook requires.
+func (h *host) setKillAfter(step string) {
+	h.t.Helper()
+	h.must(h.run(opts{Silent: true}, "sudo", "-n", "sh", "-c",
+		fmt.Sprintf("mkdir -p %s && printf '%%s\\n' %s > %s && chown root:root %s && chmod 0644 %s", filepath.Dir(killAfter), shq(step), killAfter, killAfter, killAfter)),
+		"writing "+killAfter)
+}
+
+func (h *host) clearKillAfter() {
+	h.run(opts{Silent: true}, "sudo", "-n", "rm", "-f", killAfter)
+}
+
+// doctorReport is `serverdock doctor --json`.
+type doctorReport struct {
+	Exit    int `json:"exit"`
+	Results []struct {
+		ID     string `json:"id"`
+		State  string `json:"state"`
+		Title  string `json:"title"`
+		Detail string `json:"detail"`
+	} `json:"results"`
+}
+
+func (h *host) doctor() (doctorReport, result) {
+	h.t.Helper()
+	r := h.sd("doctor", "--json")
+	var rep doctorReport
+	if err := json.Unmarshal([]byte(r.Out), &rep); err != nil {
+		h.t.Errorf("doctor --json: %v\n%s", err, tail(r.All(), 2000))
+	}
+	return rep, r
+}
+
+// expectDoctorOK requires doctor to exit 0 and every named check to be "ok" (not warn, skipped or unknown).
+func (h *host) expectDoctorOK(label string, ids ...string) {
+	h.t.Helper()
+	rep, r := h.doctor()
+	h.expectCode(r, 0, label+": doctor")
+	for _, id := range ids {
+		found := false
+		for _, x := range rep.Results {
+			if x.ID == id {
+				found = true
+				if x.State != "ok" {
+					h.t.Errorf("%s: doctor check %s is %q, want ok: %s", label, id, x.State, x.Detail)
+				}
+			}
+		}
+		if !found {
+			h.t.Errorf("%s: doctor has no result for %s", label, id)
+		}
+	}
+}
+
+// treeHashExisting is treeHash for the directories of DATA that exist (a host that never ran has no pki/).
+func (h *host) treeHashExisting(dirs ...string) string {
+	var have []string
+	for _, d := range dirs {
+		if h.exists(dataDir + "/" + d) {
+			have = append(have, d)
+		}
+	}
+	if len(have) == 0 {
+		return ""
+	}
+	return h.treeHash(have...)
+}
+
+// testKeyIDs are the ids of the two throwaway release keys the test builds trust.
+func (h *host) testKeyIDs() []string {
+	h.t.Helper()
+	b, err := os.ReadFile(filepath.Join(h.set.Dir, relset.TestKeys))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var ids []string
+	for {
+		blk, rest := pem.Decode(b)
+		if blk == nil {
+			break
+		}
+		pub, err := release.ParsePublicKey(pem.EncodeToMemory(blk))
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		id, err := release.KeyID(pub)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		ids = append(ids, id)
+		b = rest
+	}
+	if len(ids) == 0 {
+		h.t.Fatal("no key in test-keys.pem")
+	}
+	return ids
+}
+
+// container is a container ServerDock manages.
+type container struct{ ID, Name string }
+
+// managedContainers lists the containers that carry the label serverdock.managed=1 (running or not), oldest id first.
+func (h *host) managedContainers() []container {
+	h.t.Helper()
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "docker", "ps", "-a", "--no-trunc", "--filter", "label=serverdock.managed=1", "--format", "{{.ID}} {{.Names}}")
+	var out []container
+	for _, l := range strings.Split(strings.TrimSpace(r.Out), "\n") {
+		if f := strings.Fields(l); len(f) == 2 {
+			out = append(out, container{f[0], f[1]})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// onlyManagedContainer is the one container the scenario made (it fails when there are none or several).
+func (h *host) onlyManagedContainer() container {
+	h.t.Helper()
+	cs := h.managedContainers()
+	if len(cs) != 1 {
+		h.t.Fatalf("want exactly one managed container, have %v", cs)
+	}
+	return cs[0]
+}
+
+func (h *host) inspect(id, format string) string {
+	h.t.Helper()
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "docker", "inspect", "-f", format, id)
+	if r.Code != 0 {
+		h.t.Fatalf("docker inspect %s: %s", id, r.All())
+	}
+	return strings.TrimSpace(r.Out)
+}
+
+// containerIP is the container's address on its (app) network, reachable from the host with no Docker-published port.
+func (h *host) containerIP(id string) string {
+	h.t.Helper()
+	ip := strings.Fields(h.inspect(id, `{{range $k, $v := .NetworkSettings.Networks}}{{$v.IPAddress}} {{end}}`))
+	if len(ip) == 0 {
+		h.t.Fatalf("container %s has no address on any network", id)
+	}
+	return ip[0]
 }

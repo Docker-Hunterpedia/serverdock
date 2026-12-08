@@ -2,14 +2,19 @@
 #
 # One fresh GitHub runner VM per scenario (a matrix of scenario x runner on ubuntu-22.04, ubuntu-24.04 and ubuntu-24.04-arm):
 # install.sh, `serverdock install`, `upgrade`, `uninstall`, the root wrapper and the real unit, from a release directory
-# that is signed with a THROWAWAY key made in the build job (never committed; it is in the job's artifact for one day).
-# The binaries are built with -tags releasetestkeys, which trusts only that key and exists in no release build; install.sh
-# is stamped with it, served on loopback over plain http (the installers allow http to loopback only) and reached with
-# --base-url. The scenarios are internal/e2e (Go tests behind SERVERDOCK_E2E_SYSTEMD=1); run one with
-# `go test ./internal/e2e -run '^TestE2E...$'` on a throw-away host.
+# that is signed with a THROWAWAY key made in the build job (never committed, and never uploaded: the private key is
+# deleted before the upload and the job checks that it is gone). The binaries are built with -tags releasetestkeys,
+# which trusts only that key and exists in no release build; install.sh is stamped with it, served on loopback over
+# plain http (the installers allow http to loopback only) and reached with --base-url. A "scenario" is one TestE2E*
+# function of internal/e2e (Go tests behind SERVERDOCK_E2E_SYSTEMD=1), with its checks as subtests; run one with
+# `go test ./internal/e2e -run '^TestE2E...$'` on a throw-away host. TestWorkflowListsEveryScenario keeps the list
+# below equal to the functions.
 #
 # When: every night, on pushes to release branches, and on pull requests labelled `ci:full` (not every pull request;
-# a labelled pull request runs ubuntu-24.04 only). The step 16 release gate is this workflow green on the release branch.
+# a labelled pull request runs ubuntu-24.04 only). Adding the label `ci:full` starts it; adding any other label
+# starts nothing. While the label stays on, EVERY push to the pull request (event `synchronize`) starts it again and
+# cancels the run before: a full run of about 40 jobs per push. Take the label off to stop that. The step 16 release gate
+# is this workflow green on the release branch.
 #
 # No secret, no pull_request_target, no write permission. Logs and journals are kept 7 days, the release directory 1 day.
 name: install-e2e
@@ -19,7 +24,8 @@ on:
   push:
     branches: ["release/**"]
   pull_request:
-    # labeled: adding `ci:full` starts it. Every job also checks the label, so another label starts nothing.
+    # labeled: adding `ci:full` starts it (the jobs below ignore a `labeled` event for any other label). synchronize:
+    # a push to a pull request that carries the label starts it again.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
@@ -29,11 +35,19 @@ concurrency:
   group: install-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# bash with -e and -o pipefail in every run step: a failing `go test ... | tee` fails the step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # Builds the release set (six versions of this tree, signed with a throwaway key) and the scenario binary once per
   # architecture. The scenario jobs need no Go and no checkout.
   build:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'ci:full') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))
     strategy:
       fail-fast: false
       matrix:
@@ -52,13 +66,31 @@ jobs:
       - name: the helpers' own tests (no host needed), and the test-only hooks
         run: |
           set -eu
-          go test ./internal/e2e/...
+          go test ./internal/e2e/... ./internal/installsteps
           go test -tags releasetestkeys ./internal/release -run TestTestKeysFileFallback
           go test -tags releasetestkeys ./internal/store -run TestE2EMigrationsSlowEndlessAndBad
+          go test -tags releasetestkeys ./cmd/serverdock -run 'TestReadKillAfter|TestInstallTestHook|TestRestartIssued'
       - name: build the release set with a throwaway signing key
         run: go run ./internal/e2e/mkrelease --out "$RUNNER_TEMP/bundle/release"
       - name: build the scenario binary
         run: go test -c -o "$RUNNER_TEMP/bundle/e2e.test" ./internal/e2e
+      - name: the private signing key is not in what is uploaded
+        run: |
+          set -eu
+          # The scenarios never sign anything (the set is signed already): only the public keys are needed.
+          rm -f "$RUNNER_TEMP/bundle/release/keys/signing.key"
+          test -d "$RUNNER_TEMP/bundle/release/keys"
+          test -s "$RUNNER_TEMP/bundle/release/keys/test-keys.pem"
+          if find "$RUNNER_TEMP/bundle" \( -name 'signing.key' -o -name '*.key' \) | grep -q .; then
+            echo "a key file is still in the upload directory" >&2
+            exit 1
+          fi
+          # No text file holds a private key (-I skips the binary scenario program).
+          if grep -rIl -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' "$RUNNER_TEMP/bundle" | grep -q .; then
+            echo "a private key is in the upload directory" >&2
+            exit 1
+          fi
+          grep -q 'BEGIN PUBLIC KEY' "$RUNNER_TEMP/bundle/release/keys/test-keys.pem"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-bundle-${{ matrix.arch }}
@@ -68,7 +100,10 @@ jobs:
 
   scenario:
     needs: build
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'ci:full') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))
     strategy:
       fail-fast: false
       matrix:
@@ -76,25 +111,21 @@ jobs:
         docker: ["runner"]
         scenario:
           # 11a
-          - TestE2EFreshInstallReady
+          - TestE2EFreshInstallChecks
           - TestE2EUpgradeKeepsEverything
-          - TestE2EInstallShOnCompleteInstallPointsToUpgrade
-          - TestE2EUpgradeReinstallRepairs
-          - TestE2EInstallShReinstallRepairsRemovedBinary
+          - TestE2EInstallRepairAndTamper
           - TestE2EUpgradeRefusesOlderAndNewerSchema
           - TestE2ERerunDuringDeploy
           - TestE2ENeverReadyBinaryReportedFailed
           - TestE2ESlowMigrationPastTimeoutStartSec
-          - TestE2EKilledAfterEachStepThenRerunConverges
-          - TestE2ETamperedBinaryRefusedByWrapperAndDoctor
+          - TestE2EKilledAfterEachStepFresh
+          - TestE2EKilledAfterEachStepUpgrade
           - TestE2EParallelRootCommandsLeaveShmemUnchanged
           - TestE2ERootNeverExecsDataBinary
-          - TestE2EDoctorClean
-          - TestE2EBundleSentinels
-          - TestE2EOnlyPorts80And443
-          - TestE2EAnalyzeSecurityNotWorse
+          # 11a, the Docker cases (plan 0009 Revision 3)
           - TestE2EDockerStopWithSocketListening
           - TestE2EDockerDownAtStart
+          - TestE2EDockerStartWaitsForHungDockerService
           - TestE2EDockerRestartDuringDeploy
           - TestE2EDockerAcceptsButNeverAnswers
           - TestE2EStopDuringMigration
@@ -106,25 +137,45 @@ jobs:
           - TestE2ELostTOTPAdminResetNewSetupToken
           - TestE2EUninstall
         exclude:
-          # The two longest scenarios (a 10 minute cap; about thirteen interrupted installs) are not about the
+          # The longest scenarios (a 10 minute cap; about thirty-four interrupted installs) are not about the
           # distribution: they run on ubuntu-24.04 amd64 only.
-          - {runner: ubuntu-22.04, scenario: TestE2EMigrationCapReachedExit78}
-          - {runner: ubuntu-24.04-arm, scenario: TestE2EMigrationCapReachedExit78}
-          - {runner: ubuntu-22.04, scenario: TestE2EKilledAfterEachStepThenRerunConverges}
-          - {runner: ubuntu-24.04-arm, scenario: TestE2EKilledAfterEachStepThenRerunConverges}
-        include:
-          # Docker 25 to 27 (plan 0009 Revision 3): the failure cases again with the engine pinned to the ends of the
-          # supported range, on ubuntu-24.04. The other runs use the engine the runner image ships.
-          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerStopWithSocketListening}
-          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerDownAtStart}
-          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerRestartDuringDeploy}
-          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerAcceptsButNeverAnswers}
-          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EStopDuringMigration}
-          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerStopWithSocketListening}
-          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerDownAtStart}
-          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerRestartDuringDeploy}
-          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerAcceptsButNeverAnswers}
-          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EStopDuringMigration}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EMigrationCapReachedExit78}
+          - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EMigrationCapReachedExit78}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EKilledAfterEachStepFresh}
+          - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EKilledAfterEachStepFresh}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EKilledAfterEachStepUpgrade}
+          - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EKilledAfterEachStepUpgrade}
+          # The Docker cases run on ubuntu-22.04 only with Docker pinned to 25 (the include below): that is the
+          # oldest engine the product supports, and the one the runner's engine on 22.04 would not be.
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EDockerStopWithSocketListening}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EDockerDownAtStart}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EDockerStartWaitsForHungDockerService}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EDockerRestartDuringDeploy}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EDockerAcceptsButNeverAnswers}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EStopDuringMigration}
+        # Docker 25 to 27 (plan 0009 Revision 3): the Docker cases again with the engine pinned to the ends of the
+        # supported range: 25 on ubuntu-22.04, 27 on ubuntu-24.04 (a pull request runs the 27 ones only). The other
+        # runs use the engine the runner image ships; its version is in each job's summary.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' &&
+          '[{"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerStopWithSocketListening"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerDownAtStart"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerStartWaitsForHungDockerService"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerRestartDuringDeploy"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerAcceptsButNeverAnswers"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EStopDuringMigration"}]' ||
+          '[{"runner":"ubuntu-22.04","docker":"25","scenario":"TestE2EDockerStopWithSocketListening"},
+          {"runner":"ubuntu-22.04","docker":"25","scenario":"TestE2EDockerDownAtStart"},
+          {"runner":"ubuntu-22.04","docker":"25","scenario":"TestE2EDockerStartWaitsForHungDockerService"},
+          {"runner":"ubuntu-22.04","docker":"25","scenario":"TestE2EDockerRestartDuringDeploy"},
+          {"runner":"ubuntu-22.04","docker":"25","scenario":"TestE2EDockerAcceptsButNeverAnswers"},
+          {"runner":"ubuntu-22.04","docker":"25","scenario":"TestE2EStopDuringMigration"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerStopWithSocketListening"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerDownAtStart"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerStartWaitsForHungDockerService"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerRestartDuringDeploy"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EDockerAcceptsButNeverAnswers"},
+          {"runner":"ubuntu-24.04","docker":"27","scenario":"TestE2EStopDuringMigration"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     permissions: {}
@@ -132,7 +183,8 @@ jobs:
       SCENARIO: ${{ matrix.scenario }}
       RUNNER_LABEL: ${{ matrix.runner }}
       DOCKER_SERIES: ${{ matrix.docker }}
-      BUNDLE_ARCH: ${{ endsWith(matrix.runner, '-arm') && 'arm64' || 'amd64' }}
+      # Docker's apt signing key ("Docker Release (CE deb) <docker@docker.com>"): used only with exactly this fingerprint.
+      DOCKER_APT_KEY_FPR: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -143,24 +195,76 @@ jobs:
           set -eu
           chmod +x bundle/e2e.test
           find bundle/release/site -type f -name 'serverdock-linux-*' -exec chmod +x {} +
-      - name: tools the scenarios use (strace, age, sshd)
+      - name: apt timeouts
         run: |
           set -eu
           printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends strace age openssh-server
-      - name: pin Docker to the series under test
-        if: matrix.docker != 'runner'
+      - name: strace (the exec rule scenario only)
+        if: matrix.scenario == 'TestE2ERootNeverExecsDataBinary'
         run: |
           set -eu
           sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends strace
+      - name: age and sshd (the restore scenarios only)
+        if: contains(matrix.scenario, 'Restore')
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends age openssh-server
+      - name: pin Docker to the series under test (Docker's apt repository, its key checked by fingerprint)
+        if: matrix.docker != 'runner'
+        run: |
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          # 1. Remove the preinstalled engine, so the pinned one is the only one.
+          sudo systemctl stop docker.socket docker containerd || true
+          installed() {
+            { dpkg-query -W -f='${binary:Package} ${db:Status-Abbrev}\n' 'moby-*' 'docker-*' 'docker.io' 'containerd*' 'runc' 2>/dev/null || true; } \
+              | awk '$2 ~ /^ii/ {print $1}'
+          }
+          installed | xargs -r sudo apt-get purge -y
+          left=$(installed)
+          if [ -n "$left" ]; then
+            echo "the runner's own Docker packages are still installed: $left" >&2; exit 1
+          fi
+          # 2. Docker's apt source, with the key pinned by fingerprint (exactly one public key in the file: apt would
+          #    trust every key in a file named by signed-by).
+          sudo rm -f /etc/apt/sources.list.d/docker*.list /etc/apt/sources.list.d/docker*.sources
+          curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$RUNNER_TEMP/docker.asc"
+          pubs=$(gpg --show-keys --with-colons "$RUNNER_TEMP/docker.asc" | grep -c '^pub:' || true)
+          if [ "$pubs" != 1 ]; then
+            echo "Docker's apt key file holds $pubs public keys, not exactly 1" >&2; exit 1
+          fi
+          fpr=$(gpg --show-keys --with-colons "$RUNNER_TEMP/docker.asc" | awk -F: '$1 == "fpr" && !seen {print $10; seen = 1}')
+          if [ "$fpr" != "$DOCKER_APT_KEY_FPR" ]; then
+            echo "Docker's apt key has fingerprint $fpr, not the pinned $DOCKER_APT_KEY_FPR" >&2; exit 1
+          fi
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo install -m 0644 "$RUNNER_TEMP/docker.asc" /etc/apt/keyrings/docker.asc
+          . /etc/os-release
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+            | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+          sudo apt-get update -qq
+          # 3. The newest build of the series.
           v=$(apt-cache madison docker-ce | awk -v s="5:${DOCKER_SERIES}." 'index($3, s) == 1 { print $3; exit }')
           cli=$(apt-cache madison docker-ce-cli | awk -v s="5:${DOCKER_SERIES}." 'index($3, s) == 1 { print $3; exit }')
-          [ -n "$v" ] && [ -n "$cli" ] || { echo "no docker-ce ${DOCKER_SERIES}.x in the apt repository of this runner" >&2; apt-cache madison docker-ce | head -20 >&2; exit 1; }
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "docker-ce=$v" "docker-ce-cli=$cli"
-          sudo systemctl restart docker
-          docker version --format 'engine {{.Server.Version}}'
-      - name: ssh to localhost as root with a key (the documented copy command needs it)
+          if [ -z "$v" ] || [ -z "$cli" ]; then
+            echo "no docker-ce ${DOCKER_SERIES}.x in Docker's apt repository for $VERSION_CODENAME" >&2
+            apt-cache madison docker-ce | head -20 >&2
+            exit 1
+          fi
+          sudo apt-get install -y --allow-downgrades "docker-ce=$v" "docker-ce-cli=$cli" containerd.io docker-buildx-plugin
+          for _ in $(seq 1 30); do
+            docker info >/dev/null 2>&1 && break
+            sleep 1
+          done
+          got=$(docker version --format '{{.Server.Version}}')
+          echo "engine $got"
+          case "$got" in
+            "${DOCKER_SERIES}".*) ;;
+            *) echo "the engine is $got, not ${DOCKER_SERIES}.x" >&2; exit 1 ;;
+          esac
+      - name: ssh to localhost as root with a key (the documented copy command needs it); sshd listens on loopback only
         if: contains(matrix.scenario, 'Restore')
         run: |
           set -eu
@@ -170,8 +274,19 @@ jobs:
           sudo mkdir -p -m 700 /root/.ssh
           sudo sh -c "cat '$HOME/.ssh/id_e2e.pub' >> /root/.ssh/authorized_keys"
           sudo chmod 600 /root/.ssh/authorized_keys
-          printf 'PermitRootLogin prohibit-password\nPasswordAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/00-e2e.conf >/dev/null
+          # Root may log in with a key, from this machine only: sshd listens on 127.0.0.1 and ::1, and a systemd
+          # socket (ssh.socket on newer images listens on every address whatever ListenAddress says) is turned off.
+          printf 'PermitRootLogin prohibit-password\nPasswordAuthentication no\nListenAddress 127.0.0.1\nListenAddress ::1\n' | sudo tee /etc/ssh/sshd_config.d/00-e2e.conf >/dev/null
+          sudo systemctl disable --now ssh.socket 2>/dev/null || true
           sudo systemctl restart ssh
+          # Prove it: every listener on port 22 is on loopback.
+          sleep 2
+          listeners=$(sudo ss -H -ltn 'sport = :22' | awk '{print $4}')
+          echo "sshd listens on: $listeners"
+          if [ -z "$listeners" ] || printf '%s\n' "$listeners" | grep -v -e '^127\.0\.0\.1:22$' -e '^\[::1\]:22$' | grep -q .; then
+            echo "sshd listens on an address other than loopback" >&2
+            exit 1
+          fi
           ssh-keyscan -H localhost >> "$HOME/.ssh/known_hosts" 2>/dev/null
           printf 'Host localhost\n  IdentityFile %s/.ssh/id_e2e\n  IdentitiesOnly yes\n' "$HOME" >> "$HOME/.ssh/config"
           ssh -o BatchMode=yes root@localhost true
@@ -196,8 +311,19 @@ jobs:
           export SERVERDOCK_E2E_SUMMARY="$GITHUB_STEP_SUMMARY"
           mkdir -p "$SERVERDOCK_E2E_LOGS"
           # An exact name: only this scenario runs. The summary lines the scenario writes (idle RSS, the wrapper's
-          # cache, outage times) are reported, not gated.
+          # cache, outage times) are reported, not gated. The shell has pipefail, so a failing test fails this step
+          # even though tee succeeds.
           bundle/e2e.test -test.run "^${SCENARIO}\$" -test.v -test.timeout 50m 2>&1 | tee "$SERVERDOCK_E2E_LOGS/go-test.txt"
+          # The test program can also exit 0 having run nothing ("no tests to run") or having skipped: require the
+          # scenario's own PASS line (its subtests are indented, so only the scenario matches), and no SKIP at all.
+          if ! grep -Eq "^--- PASS: ${SCENARIO} \(" "$SERVERDOCK_E2E_LOGS/go-test.txt"; then
+            echo "the scenario ${SCENARIO} has no '--- PASS' line: it did not run, or did not pass" >&2
+            exit 1
+          fi
+          if grep -Eq -e '--- SKIP' -e 'no tests to run' "$SERVERDOCK_E2E_LOGS/go-test.txt"; then
+            echo "the scenario ${SCENARIO} skipped something, or ran nothing" >&2
+            exit 1
+          fi
       - name: logs of a failed or finished scenario
         if: always()
         run: |

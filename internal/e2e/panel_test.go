@@ -78,6 +78,9 @@ type panel struct {
 	hc   *http.Client
 	csrf string
 	acc  *account
+	// recovery holds the recovery codes setup/complete returned. They are secrets: the scenario registers them
+	// (host.registerSecrets) so none may appear in a printed line, the journal or a support bundle.
+	recovery []string
 }
 
 func newPanel(acc *account) *panel {
@@ -170,7 +173,8 @@ func (p *panel) setup(token string) error {
 		return err
 	}
 	var done struct {
-		CSRF string `json:"csrf"`
+		CSRF     string   `json:"csrf"`
+		Recovery []string `json:"recovery_codes"`
 	}
 	if err := p.do("POST", "/api/v1/setup/complete", map[string]string{"token": token, "enrollment_id": en.EnrollmentID,
 		"username": adminUser, "password": adminPass, "code": code}, &done, false); err != nil {
@@ -180,6 +184,7 @@ func (p *panel) setup(token string) error {
 		return errors.New("setup/complete returned no session")
 	}
 	p.csrf = done.CSRF
+	p.recovery = done.Recovery
 	time.Sleep(2 * time.Second) // a job refuses a tie with the credential change second
 	return nil
 }
@@ -250,12 +255,23 @@ func (p *panel) waitDeploy(ref deployRef, limit time.Duration) error {
 // "/" for a healthy app; a path that answers 502 keeps a deploy running (the test app's /cgi-bin/peer answers 502
 // until the named peer exists).
 func (p *panel) createApp(name string, hostPort int, healthPath string, deploy bool) (deployRef, error) {
+	return p.createAppWithTimeout(name, hostPort, healthPath, deploy, 0)
+}
+
+// createAppWithTimeout is createApp with the health check's time limit in seconds (5 to 600; 0 keeps the default of
+// 60). A scenario whose deploy must stay running for minutes (a health path that answers 502) asks for 600, so the
+// deploy is still running when the scenario acts and does not fail for time first.
+func (p *panel) createAppWithTimeout(name string, hostPort int, healthPath string, deploy bool, timeoutS int) (deployRef, error) {
 	var out struct {
 		Deploy *deployRef `json:"deploy"`
 	}
+	health := map[string]any{"kind": "http", "path": healthPath, "passes": 1}
+	if timeoutS > 0 {
+		health["timeout_s"] = timeoutS
+	}
 	err := p.action("services.create", map[string]any{"project": project, "name": name, "image_ref": appImage,
 		"container_port": 8080, "public_port": hostPort, "deploy": false,
-		"health": map[string]any{"kind": "http", "path": healthPath, "passes": 1}}, &out)
+		"health": health}, &out)
 	if err != nil {
 		return deployRef{}, fmt.Errorf("services.create %s: %w", name, err)
 	}
@@ -297,10 +313,10 @@ func (p *panel) dockerAvailable() (bool, error) {
 
 // ---- watching an app while the server is down ----
 
-// watcher sends a request every 100 ms and keeps count: how many answered 200, how many did not, and the longest
-// stretch of failures (the outage). `direct` goes to the app's published port, which Docker serves, so ServerDock
-// stopping must not matter; the domain probe goes through ServerDock's own proxy on :443, which is down while the
-// service is stopped.
+// watcher sends a request every 100 ms and keeps count: how many answered 200 with the app's own body, how many did
+// not, and the longest stretch of failures (the outage). The app's public_port and its domain are both served by the
+// proxy inside the ServerDock process, so they are down while the service is stopped. Only a request straight to
+// the container's address on its network (containerGet) does not depend on ServerDock.
 type watcher struct {
 	name  string
 	do    func() error
@@ -361,7 +377,9 @@ func (w *watcher) finish() (ok, bad int64, worst time.Duration) {
 	return w.ok.Load(), w.bad.Load(), w.worst
 }
 
-func httpGetOK(c *http.Client, url, host string) func() error {
+// httpGetOK asks for url (with the Host header `host` when it is not empty) and wants a 200 whose body starts with
+// `marker`: the app's own answer, not an error page of the proxy.
+func httpGetOK(c *http.Client, url, host, marker string) func() error {
 	return func() error {
 		req, err := http.NewRequest("GET", url, nil)
 		if err != nil {
@@ -375,13 +393,19 @@ func httpGetOK(c *http.Client, url, host string) func() error {
 			return err
 		}
 		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		if resp.StatusCode != 200 {
 			return fmt.Errorf("status %d", resp.StatusCode)
+		}
+		if marker != "" && !strings.HasPrefix(string(b), marker) {
+			return fmt.Errorf("the body does not start with %q: %.60q", marker, b)
 		}
 		return nil
 	}
 }
+
+// appMarker starts the body of the test app's /cgi-bin/id: "app-<container id>".
+const appMarker = "app-"
 
 func shortClient() *http.Client {
 	return &http.Client{Timeout: 2 * time.Second,
