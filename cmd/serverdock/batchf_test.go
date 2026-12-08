@@ -74,14 +74,15 @@ func TestBundleLeavesJournalOutWhenDataHasNoDatabaseButTheUnitExists(t *testing.
 	if _, ok := files["journal.txt"]; ok || !strings.Contains(files["README.txt"], "has no serverdock.db") {
 		t.Fatalf("journal must be out and say why:\n%s", files["README.txt"])
 	}
-	// Nothing installed and never run (no unit, no database): the journal may come in.
+	// No unit and no database (for example after a purge that kept DATA as a mount point):
+	// the journal can still hold an earlier install's lines, so it stays out.
 	h2, _ := bundleRoot(t)
 	os.Remove(filepath.Join(h2.Root, instData, "serverdock.db"))
 	os.Remove(filepath.Join(h2.Root, instUnit))
 	_, b2 := makeBundle(t, h2)
 	f2, _ := untar(t, b2)
-	if _, ok := f2["journal.txt"]; !ok {
-		t.Fatal("a host that never ran may have its journal included")
+	if _, ok := f2["journal.txt"]; ok || !strings.Contains(f2["README.txt"], "nothing to check the journal against") {
+		t.Fatalf("with no database the journal must be out and say why:\n%s", f2["README.txt"])
 	}
 }
 

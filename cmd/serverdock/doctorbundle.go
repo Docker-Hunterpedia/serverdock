@@ -115,8 +115,8 @@ func (h bundleHost) source(ctx context.Context, rep *checks.Report) bundle.Sourc
 
 // dataWasRead says whether DATA was found and looked at well enough for "no secret files
 // here" to mean "no secrets". Only then may the journal in. A wrong --data would otherwise
-// look like an install without secrets. A missing DATA, or a DATA without the database
-// while the service unit exists, leaves the journal out.
+// look like an install without secrets. A missing DATA, or a DATA without the database,
+// leaves the journal out.
 func dataWasRead(data string, unitExists bool) error {
 	r, err := os.OpenRoot(data)
 	if errors.Is(err, os.ErrNotExist) {
@@ -128,10 +128,13 @@ func dataWasRead(data string, unitExists bool) error {
 	defer r.Close()
 	if _, err := r.Lstat("serverdock.db"); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			// With no database there is nothing to check the journal against. The journal
+			// can still hold an earlier install's lines (after a purge that kept DATA as a
+			// mount point, say), so it is always left out.
 			if unitExists {
 				return fmt.Errorf("DATA at %s has no serverdock.db although the service is installed (is --data right?), so the journal is left out", data)
 			}
-			return nil // nothing installed and never run: no database and no secrets yet
+			return fmt.Errorf("DATA at %s has no serverdock.db, so there is nothing to check the journal against and it is left out", data)
 		}
 		return fmt.Errorf("the database file in DATA could not be looked at, so the journal is left out")
 	}

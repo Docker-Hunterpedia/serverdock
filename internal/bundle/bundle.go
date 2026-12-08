@@ -34,9 +34,10 @@ const (
 	// minSecret is the shortest known secret that is searched for (shorter ones would
 	// match ordinary text; the input floor is 8 bytes, see internal/redact).
 	minSecret = 8
-	// MaxKnownSecrets caps how many known secrets are searched for. The last check costs
-	// (parts x secrets x bytes), so a database with more sealed values than this makes the
-	// bundle fail closed: the journal is left out and the README says why.
+	// MaxKnownSecrets caps how many known secrets the journal is checked against. The last
+	// check costs (parts x secrets x bytes) and the journal is the large part, so with more
+	// known secrets than this the bundle fails closed: the journal is left out and the README
+	// says why. The small parts are still cleaned of every known secret.
 	MaxKnownSecrets = 5000
 	// ListMaxEntries and ListMaxDepth bound the DATA listing.
 	ListMaxEntries = 2000
@@ -94,7 +95,8 @@ func Build(w io.Writer, s Source) error {
 	known := usableSecrets(s.KnownSecrets)
 	secretsErr := s.SecretsErr
 	if secretsErr == nil && len(known) > MaxKnownSecrets {
-		known = known[:MaxKnownSecrets]
+		// The cap only decides whether the journal comes in. The other parts are small,
+		// so they are still cleaned of, and checked against, every known secret.
 		secretsErr = fmt.Errorf("there are more than %d known secrets, more than the bundle checks for", MaxKnownSecrets)
 	}
 	r := NewRedactor(known)

@@ -254,6 +254,14 @@ func TestBundleLeavesJournalOutAboveTheKnownSecretCap(t *testing.T) {
 	if r := files["README.txt"]; !strings.Contains(r, "journal is left out") || !strings.Contains(r, "more than 5000 known secrets") {
 		t.Fatalf("it must say why:\n%s", r)
 	}
+	// Above the cap the other parts are still cleaned of every known secret, the last ones included.
+	last := secrets[MaxKnownSecrets]
+	files = buildFiles(t, Source{
+		Time: time.Now(), KnownSecrets: secrets, StatusJSON: `{"note":"` + last + `"}`,
+	})
+	if strings.Contains(files["status.json"], last) {
+		t.Fatal("a known secret past the cap must still be removed from the other parts")
+	}
 	// At the cap it is still checked.
 	files = buildFiles(t, Source{
 		Time: time.Now(), KnownSecrets: secrets[:MaxKnownSecrets],
