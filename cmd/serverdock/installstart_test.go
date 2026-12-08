@@ -463,6 +463,8 @@ func TestEveryExternalCallHasATimeout(t *testing.T) {
 		switch {
 		case strings.HasPrefix(call, "systemctl show"), strings.HasPrefix(call, "systemctl is-"):
 			return 5 * time.Second
+		case strings.HasPrefix(call, "systemctl stop"):
+			return 150 * time.Second // the unit's TimeoutStopSec=60s, the kill after it, and a margin
 		case strings.HasPrefix(call, "setpriv"), strings.Contains(call, "serverdock version"), strings.Contains(call, "serverdock status"):
 			return 10 * time.Second
 		}

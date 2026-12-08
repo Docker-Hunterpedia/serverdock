@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -28,6 +30,8 @@ type jobsView struct {
 	Queued  int
 	Stale   bool // running jobs left over from before the service stopped
 	List    []checks.JobInfo
+	// NotRunning: no usable program could be asked because the service is not running, so no job runs.
+	NotRunning bool
 }
 
 // readJobs asks the installed program for `status --json`, through the verified wrapper
@@ -35,7 +39,7 @@ type jobsView struct {
 func (e *installEnv) readJobs(ctx context.Context, st hostState) jobsView {
 	switch {
 	case st.Installed == nil && !st.Active:
-		return jobsView{Known: true}
+		return jobsView{Known: true, NotRunning: true}
 	case st.Installed == nil:
 		return jobsView{Why: "the service is running but no usable installed program could be asked: " + st.NoUsableWhy}
 	}
@@ -83,6 +87,9 @@ func (j jobsView) text() string {
 		return "Jobs right now: not known (" + j.Why + "). Wait for running jobs to finish if you can."
 	}
 	if j.Running+j.Queued == 0 {
+		if j.NotRunning {
+			return "Jobs right now: none. The service is not running, so no job is running."
+		}
 		return "Jobs right now: none."
 	}
 	var items []string
@@ -133,10 +140,11 @@ func (e *installEnv) intro(pl plan, tgt target) string {
 }
 
 func (e *installEnv) wayBack(pl plan) string {
+	const restore = "To go back, stop the service, remove serverdock.db, serverdock.db-wal and serverdock.db-shm from " + instData + " (an old database must never be mixed with a newer -wal), restore your copy of DATA over it (the steps are in docs/install.md), then run"
 	if pl.From != "" && pl.From != "unknown" {
-		return fmt.Sprintf("There is no automatic way back. To go back, restore your copy of DATA and run\n      sudo serverdock upgrade --version %s --downgrade-to %s", pl.From, pl.From)
+		return fmt.Sprintf("There is no automatic way back. %s\n      sudo serverdock upgrade --version %s --downgrade-to %s", restore, pl.From, pl.From)
 	}
-	return "There is no automatic way back. To go back, restore your copy of DATA and install the older release with --downgrade-to."
+	return "There is no automatic way back. " + restore + " the install of the older release with --downgrade-to."
 }
 
 // printUpdate writes the update printout: the jobs first, then the rules, then the copy
@@ -154,9 +162,11 @@ func (e *installEnv) printUpdate(pl plan, tgt target, jobs jobsView) {
 	e.say("    is filling, keeping the images of deploys you may roll back to.")
 	e.say("  - Until the panel has a domain with a trusted certificate, reach it over an SSH tunnel (ssh -L 8443:127.0.0.1:443 you@SERVER)")
 	e.say("    or allow port 443 only from your own addresses.")
-	e.say("  - %s", e.wayBack(pl))
-	e.say("  - If you restore an older copy, ServerDock removes the containers of apps deployed after that copy was made;")
-	e.say("    deploy them again.")
+	if pl.Case != caseRepair { // a repair puts the same release in place again: there is no way back to speak of
+		e.say("  - %s", e.wayBack(pl))
+		e.say("  - If you restore an older copy, ServerDock removes the containers of apps deployed after that copy was made;")
+		e.say("    deploy them again.")
+	}
 	e.say("")
 	e.say("Copy DATA off this server first (run it on your own machine). This command stops the service, so apps go offline")
 	e.say("until ServerDock starts again. If you stop here and do not update, start it again with:")
@@ -191,10 +201,11 @@ func (e *installEnv) confirmUpdate(ctx context.Context, st hostState, pl plan, o
 		return 0, false
 	}
 	ask := func(q string) bool {
-		if e.Ask == nil {
-			return false
+		var a string
+		ok := false
+		if e.Ask != nil {
+			a, ok = e.Ask(q)
 		}
-		a, ok := e.Ask(q)
 		if !ok {
 			e.say("No terminal to ask on. Nothing was changed. Run this from a terminal, or add --yes once you have checked the jobs and copied DATA.")
 			return false
@@ -257,7 +268,9 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 	}
 	env := checks.Env{Run: e.Run, Now: e.Now, Sleep: e.Sleep}
 	e.logf("restart")
-	code, issued := checks.ServiceRestart(sig, env, e.Out)
+	// The request itself runs on ctx (a signal cannot cut it short, so whether it was issued is
+	// known, and it has its own time cap); only the wait ends with the signal.
+	code, issued := checks.ServiceRestartWaiting(ctx, sig, env, e.Out)
 	if !issued {
 		e.say("The new files are in place, but the restart was not confirmed. If the service is stopped, re-run the same command to finish; check first with: sudo serverdock status")
 		return max(code, 1)
@@ -294,6 +307,8 @@ func (e *installEnv) printSuccess(ctx context.Context, pl plan, tgt target) {
 
 // panelURLs are the panel's URLs on this server's own public addresses, read from the
 // interfaces. No outside service is asked what this server's address is.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
 func (e *installEnv) panelURLs() []string {
 	if e.LocalAddrs == nil {
 		return nil
@@ -305,7 +320,7 @@ func (e *installEnv) panelURLs() []string {
 	var urls []string
 	seen := map[netip.Addr]bool{}
 	for _, a := range as {
-		if seen[a] || !a.IsGlobalUnicast() || a.IsPrivate() {
+		if seen[a] || !a.IsGlobalUnicast() || a.IsPrivate() || cgnat.Contains(a) {
 			continue
 		}
 		seen[a] = true
@@ -321,17 +336,56 @@ func (e *installEnv) panelURLs() []string {
 	return urls
 }
 
-// panelFingerprint reads the public fingerprint file the server keeps beside the panel certificate.
+var fingerprintRe = regexp.MustCompile(`^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$`)
+
+// panelFingerprint reads the public fingerprint file the server keeps beside the panel
+// certificate, through os.Root (nothing is followed out of DATA). Only the exact format
+// (32 hex pairs joined by colons) is printed; anything else prints nothing.
 func (e *installEnv) panelFingerprint() string {
-	b, err := readCapped(filepath.Join(e.p(instData), "pki", pki.PanelFingerprintFile), 256)
+	r, err := e.dataRoot()
 	if err != nil {
 		return ""
 	}
+	defer r.Close()
+	f, err := r.Open(filepath.Join("pki", pki.PanelFingerprintFile))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 257))
+	if err != nil || len(b) > 256 {
+		return ""
+	}
 	fp := strings.TrimSpace(string(b))
-	if len(fp) < 20 || strings.ContainsAny(fp, " \t\r\n") {
+	if !fingerprintRe.MatchString(fp) {
 		return ""
 	}
 	return fp
+}
+
+// setupTokenFile is the name of the file the server writes its setup token to. Only its
+// existence is ever looked at here; it is never opened.
+const setupTokenFile = "setup-token"
+
+// completeFirstRunPointer follows the "complete" message: a fresh install that was cut
+// off while it waited can be complete before anyone has signed in. While the setup token
+// file exists (a stat only), say how to read it and where the first-run steps are.
+func (e *installEnv) completeFirstRunPointer() {
+	r, err := e.dataRoot()
+	if err != nil {
+		return
+	}
+	defer r.Close()
+	if _, err := r.Lstat(setupTokenFile); err != nil {
+		return
+	}
+	e.say("")
+	e.say("The first sign-in may not be done yet: the setup token is in a file, and is not printed here:")
+	e.say("  sudo cat %s/%s", instData, setupTokenFile)
+	e.say("It lasts one hour; a restart writes a new one while no administrator exists. The first-run steps (the SSH tunnel, the panel's fingerprint) are in docs/install.md, under First run.")
 }
 
 // firstRun is what a person needs after a fresh install. It never contains the setup

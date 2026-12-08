@@ -16,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release/releasetest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -119,7 +120,7 @@ func TestCompleteInstallRule(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return st.complete()
+		return st.complete(target{ManifestFlr: "0.1.0"})
 	}
 	if complete() {
 		t.Fatal("a stopped service is not complete")
@@ -203,9 +204,6 @@ func TestRootNeverExecsDataBinDirectly(t *testing.T) {
 		t.Fatalf("root exec'd directly: %v", h2.execs)
 	}
 	// The only place that starts a process is execFile (the wrapper) and the runner.
-	for _, f := range []string{"install_test.go"} {
-		_ = f
-	}
 	for _, name := range []string{"installenv.go", "installstate.go", "installplace.go"} {
 		b, _ := os.ReadFile(name)
 		n := strings.Count(string(b), "exec.Command")
@@ -263,39 +261,6 @@ func TestLifecycleEventWrittenBeforePlacement(t *testing.T) {
 	}
 }
 
-func TestSignalsDeferredDuringPlacementAndUnitWrites(t *testing.T) {
-	h := newHost(t)
-	o := h.release("0.1.0", "0.1.0")
-	h.env.Hook = func(step string) error {
-		if step == "binary" || step == "unit" {
-			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-				t.Error(err)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		return nil
-	}
-	code, out := h.run(o)
-	if code != 1 || !strings.Contains(out, "hangup") || !strings.Contains(out, "held until placement ended") {
-		t.Fatalf("the held signal was not reported: %d\n%s", code, out)
-	}
-	for _, f := range []string{instUnit, instWrapper, instFloor} {
-		if !h.exists(f) {
-			t.Fatalf("placement did not finish: %s missing", f)
-		}
-	}
-	hold, stop, floor, rel := h.logIndex("hold signals"), h.logIndex("systemctl stop"), h.logIndex("step floor"), h.logIndex("release signals")
-	if stop < 0 {
-		stop = h.logIndex("step stop")
-	}
-	if !(hold >= 0 && hold < stop && stop < floor && floor < rel) {
-		t.Fatalf("hold %d, stop %d, floor %d, release %d", hold, stop, floor, rel)
-	}
-	if hold < h.logIndex("step lifecycle") {
-		t.Fatal("signals were held before the lifecycle event was written")
-	}
-}
-
 func TestFloorFileHoldsTheSecurityFloorAndOnlyAllowBelowFloorLowersIt(t *testing.T) {
 	h := newHost(t)
 	h.installed("0.3.0", "0.2.0")
@@ -335,7 +300,13 @@ func TestFloorFileHoldsTheSecurityFloorAndOnlyAllowBelowFloorLowersIt(t *testing
 
 func TestDowngradeNeverReaddsARetiredKey(t *testing.T) {
 	h := newHost(t)
-	id := h.keys.Keys[0].ID
+	// Two keys are trusted; the one that signs the release is current, the other is retired.
+	ks, err := release.NewKeySet(h.key.PublicPEM, releasetest.NewKey(t).PublicPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.env.Keys = ks
+	id := ks.Keys[1].ID
 	if err := os.MkdirAll(h.p(instKeys), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +319,9 @@ func TestDowngradeNeverReaddsARetiredKey(t *testing.T) {
 	}
 	if !strings.Contains(h.read(instRetired), id) {
 		t.Fatal("the retired list was changed")
+	}
+	if !h.exists(instKeys + "/" + ks.Keys[0].ID + ".pem") {
+		t.Fatal("the key that is not retired was not written")
 	}
 	// Without the retirement the key is written, with the exact PEM.
 	h2 := newHost(t)
@@ -577,7 +551,7 @@ func TestNoUsableBinaryOnVersionTimeout(t *testing.T) {
 		t.Fatalf("a timeout must mean no usable binary: %+v", st)
 	}
 	// So an older release needs no consent (nothing usable reports a newer one).
-	if code, out := h.run(h.release("0.2.0", "0.1.0")); code != 0 || strings.Contains(out, "--downgrade-to") {
+	if code, out := h.run(h.release("0.2.0", "0.1.0")); code != 0 || strings.Contains(out, "If you mean to go back") {
 		t.Fatalf("%d %s", code, out)
 	}
 }
@@ -809,8 +783,15 @@ func TestKilledAfterEachStepThenRerunConverges(t *testing.T) {
 				}
 				h.env.Hook = nil
 				o = h.release("0.2.0", "0.1.0") // the re-run command stages the release again
-				if code, out := h.run(o); code != 0 || !strings.Contains(out, "is running") {
+				code, out := h.run(o)
+				if code != 0 || !strings.Contains(out, "is running") {
 					t.Fatalf("the re-run did not finish: %d %s", code, out)
+				}
+				if !upgrade {
+					// No database means the server never ran: a fresh install whatever the binary answers.
+					if !strings.Contains(out, "This run is: FRESH.") || strings.Contains(out, "REPAIR") || !strings.Contains(out, "First run") || !strings.Contains(out, "sudo cat /var/lib/serverdock/setup-token") {
+						t.Fatalf("after a kill at %q the re-run is not finished as a fresh install with the first-run text:\n%s", step, out)
+					}
 				}
 				if got := normalizeRoot(h.snapshot(), h.root); got != want {
 					t.Fatalf("after a kill at %q the re-run did not converge:\n--- clean\n%s\n--- re-run\n%s", step, want, got)

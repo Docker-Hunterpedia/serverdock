@@ -72,15 +72,22 @@ type hostState struct {
 	Enabled     bool
 	Active      bool
 
-	Installed    *versionInfo // nil: no usable binary
-	NoUsableWhy  string
-	Pending      bool // lifecycle.json holds an event for the installed version
-	FloorFile    string
-	FloorBad     bool
-	UpdatePhase  string
-	UpdateBad    bool
-	Compat       error // store.CheckCompatible on DATA (nil: compatible)
-	HomeMismatch bool
+	Installed   *versionInfo // nil: no usable binary
+	NoUsableWhy string
+	// ViaWrapper: the version came through the root wrapper (the verified path), not
+	// through the unprivileged setpriv probe.
+	ViaWrapper     bool
+	WrapperCurrent bool // the wrapper file holds exactly this binary's template
+	KeysPresent    bool // this binary's non-retired key files are in /etc/serverdock/keys
+	// LifecycleNewer: lifecycle.json has a format this installer does not rewrite.
+	LifecycleNewer bool
+	Pending        bool // lifecycle.json holds an event for the installed version
+	FloorFile      string
+	FloorBad       bool
+	UpdatePhase    string
+	UpdateBad      bool
+	Compat         error // store.CheckCompatible on DATA (nil: compatible)
+	HomeMismatch   bool
 }
 
 // target is what is being installed.
@@ -88,6 +95,12 @@ type target struct {
 	Version     string
 	VerifyErr   error
 	ManifestFlr string
+
+	// What verifyTarget verified; place uses these and never reads the files again.
+	Manifest      *release.Manifest
+	ManifestBytes []byte
+	SigBytes      []byte
+	Bin           release.File
 }
 
 // plan is what decide settled.
@@ -101,10 +114,19 @@ type plan struct {
 // file, no /var/lib/serverdock, no serverdock user.
 func (s hostState) isFresh() bool { return !s.UnitExists && !s.DataExists && !s.UserExists }
 
-// complete is the complete-install rule (D5): our current unit, enabled and active, a
-// usable binary and no pending lifecycle event for its version.
-func (s hostState) complete() bool {
-	return s.UnitOurs && s.UnitCurrent && s.Enabled && s.Active && s.Installed != nil && !s.Pending
+// complete is the complete-install rule (D5, Revision 6): our current unit, enabled and
+// active; a usable binary whose version came through the wrapper (not the setpriv probe);
+// the wrapper present with exactly the current template; a floor file at least the
+// manifest's floor; this binary's non-retired key files present; and no pending
+// lifecycle event for the installed version. Anything less is a repair.
+func (s hostState) complete(t target) bool {
+	if !(s.UnitOurs && s.UnitCurrent && s.Enabled && s.Active && s.Installed != nil && !s.Pending) {
+		return false
+	}
+	if !s.ViaWrapper || !s.WrapperCurrent || !s.KeysPresent {
+		return false
+	}
+	return s.FloorFile != "" && !versionOlder(s.FloorFile, t.ManifestFlr)
 }
 
 // versionNewer reports a > b; a non-SemVer reads as "not newer".
@@ -192,8 +214,17 @@ func decide(s hostState, o installOpts, t target) (plan, *refusal) {
 		return plan{}, refuseWith(guardM7b, "The installed ServerDock can update itself. Use: sudo serverdock update. Nothing was changed.")
 	}
 
-	// The printed name.
+	// An allowed below-floor install must be recorded; a lifecycle file of a newer format
+	// is never rewritten, so the override could not be.
+	if o.AllowBelowFloor && s.LifecycleNewer {
+		return plan{}, refuseWith(guardFloor, "--allow-below-floor must be recorded in %s/%s, and that file has a newer format than this installer can rewrite, so the override could not be recorded. Nothing was changed.", instData, lifecycleFileName)
+	}
+
+	// The printed name. No database means the server never ran: a fresh install, whatever
+	// a binary there answers (the consent guard above has already looked at that binary).
 	switch {
+	case !s.HasDB:
+		return plan{Case: caseFresh, Kind: "install", From: "unknown"}, nil
 	case s.Installed != nil:
 		switch c, _ := release.CompareVersions(t.Version, s.Installed.Version); {
 		case c == 0:
@@ -203,10 +234,8 @@ func decide(s hostState, o installOpts, t target) (plan, *refusal) {
 		default:
 			return plan{Case: caseDowngr, Kind: "downgrade", From: s.Installed.Version}, nil
 		}
-	case s.HasDB:
-		return plan{Case: caseOverData, Kind: "install-over-data", From: "unknown"}, nil
 	}
-	return plan{Case: caseFresh, Kind: "install", From: "unknown"}, nil
+	return plan{Case: caseOverData, Kind: "install-over-data", From: "unknown"}, nil
 }
 
 func kindWord(k string) string {
@@ -326,7 +355,18 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 		s.Enabled = strings.TrimSpace(e.systemctlOut(ctx, "is-enabled", "serverdock")) == "enabled"
 		s.Active = strings.TrimSpace(e.systemctlOut(ctx, "is-active", "serverdock")) == "active"
 	}
-	s.Installed, s.NoUsableWhy = e.probeInstalled(ctx, s)
+	s.Installed, s.NoUsableWhy, s.ViaWrapper = e.probeInstalled(ctx, s)
+	if b, rerr := readCapped(e.p(instWrapper), 64<<10); rerr == nil {
+		s.WrapperCurrent = string(b) == wrapperScript
+	}
+	s.KeysPresent = e.keysPresent()
+	if s.DataKind == "dir" {
+		if b, rerr := readCapped(filepath.Join(e.p(instData), lifecycleFileName), lifecycleMaxBytes); rerr == nil {
+			if doc, _, perr := parseLifecycle(b); perr == nil && doc.Format > lifecycleFormat {
+				s.LifecycleNewer = true
+			}
+		}
+	}
 	if s.Installed != nil && s.DataKind == "dir" {
 		s.Pending = pendingEventFor(filepath.Join(e.p(instData), lifecycleFileName), s.Installed.Version)
 	}
@@ -380,9 +420,9 @@ func pendingEventFor(path, ver string) bool {
 // probe runs as the service user with no capabilities and its answer is untrusted: it
 // is used only to pick the printed name and the consent rule. A failure, a timeout, a
 // refusal by the wrapper or no binary all mean "no usable binary".
-func (e *installEnv) probeInstalled(ctx context.Context, s hostState) (*versionInfo, string) {
+func (e *installEnv) probeInstalled(ctx context.Context, s hostState) (*versionInfo, string, bool) {
 	if s.BinFileKind != "file" {
-		return nil, "there is no installed binary"
+		return nil, "there is no installed binary", false
 	}
 	limit := e.ProbeTimeout
 	if limit <= 0 {
@@ -393,51 +433,58 @@ func (e *installEnv) probeInstalled(ctx context.Context, s hostState) (*versionI
 	var out []byte
 	var err error
 	wk, _, _ := lstatKind(e.p(instWrapper))
+	viaWrapper := wk == "file"
 	switch {
-	case wk == "file":
+	case viaWrapper:
 		e.logf("exec %s version --json", instWrapper)
 		out, err = e.Exec(ctx, e.p(instWrapper), "version", "--json")
 	case s.UserExists:
+		// The program is a file the service user can replace: run it in a new session with
+		// no controlling terminal, and kill its whole process group at the limit (SEC C4).
 		e.logf("setpriv probe")
-		out, err = e.run(ctx, limitBinary, "setpriv", "--reuid="+serviceUser, "--regid="+serviceUser, "--clear-groups",
+		out, err = e.runDetached(ctx, limitBinary, "setpriv", "--reuid="+serviceUser, "--regid="+serviceUser, "--clear-groups",
 			"--inh-caps=-all", "--bounding-set=-all", "--no-new-privs",
 			filepath.Join(e.p(instData), "bin", "serverdock"), "version", "--json")
 	default:
-		return nil, "the wrapper is missing and there is no service user to probe as"
+		return nil, "the wrapper is missing and there is no service user to probe as", false
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, "the installed binary did not answer `version --json` in time (limit 10 seconds)"
+			return nil, "the installed binary did not answer `version --json` in time (limit 10 seconds)", false
 		}
-		return nil, "the installed binary's `version --json` failed or was refused by the wrapper"
+		return nil, "the installed binary's `version --json` failed or was refused by the wrapper", false
 	}
 	var v versionInfo
 	if json.Unmarshal(out, &v) != nil || v.Format < 1 {
-		return nil, "the installed binary's `version --json` was not understood"
+		return nil, "the installed binary's `version --json` was not understood", false
 	}
 	if _, perr := release.ParseSemVer(v.Version); perr != nil {
-		return nil, "the installed binary's version is not a release version"
+		return nil, "the installed binary's version is not a release version", false
 	}
-	return &v, ""
+	return &v, "", viaWrapper
 }
 
 // ---- the lifecycle event, written before placement (D5a step 4) ----
 
 // appendLifecycleEvent adds the event of this run to DATA/lifecycle.json. An unfinished
 // event for the same target version is reused, so a re-run adds none. A file of a newer
-// format is never rewritten.
+// format is never rewritten (and then --allow-below-floor is refused: it could not be
+// recorded). The file stays within lifecycleMaxBytes: the oldest events are dropped, and
+// every dropped or unreadable event is counted in `dropped`.
 func (e *installEnv) appendLifecycleEvent(pl plan, o installOpts, to string, schema int) error {
 	dataRoot, err := e.dataRoot()
 	if err != nil {
 		return err
 	}
+	defer dataRoot.Close()
 	var doc lifecycleDoc
 	b, rerr := readCapped(filepath.Join(e.p(instData), lifecycleFileName), lifecycleMaxBytes)
 	switch {
 	case rerr == nil:
-		d, _, perr := parseLifecycle(b)
+		d, skipped, perr := parseLifecycle(b)
 		if perr == nil {
 			doc = d
+			doc.Dropped += skipped // events that did not parse (or were beyond the newest eight) are dropped
 		} else {
 			e.say("Note: lifecycle.json could not be read (%v); it is replaced.", perr)
 		}
@@ -445,6 +492,9 @@ func (e *installEnv) appendLifecycleEvent(pl plan, o installOpts, to string, sch
 		e.say("Note: lifecycle.json could not be read (%v); it is replaced.", rerr)
 	}
 	if doc.Format > lifecycleFormat {
+		if o.AllowBelowFloor {
+			return errors.New("lifecycle.json has a newer format than this installer can rewrite, so --allow-below-floor could not be recorded")
+		}
 		e.say("Note: lifecycle.json has a newer format than this installer knows; it is left as it is and this run is not recorded in it.")
 		return nil
 	}
@@ -463,9 +513,18 @@ func (e *installEnv) appendLifecycleEvent(pl plan, o installOpts, to string, sch
 	if over := len(doc.Events) - lifecycleMaxEvents; over > 0 {
 		doc.Events, doc.Dropped = doc.Events[over:], doc.Dropped+over
 	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return err
+	for {
+		out, err := json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		out = append(out, '\n')
+		if len(out) <= lifecycleMaxBytes {
+			return e.writeInData(dataRoot, lifecycleFileName, out, 0o600)
+		}
+		if len(doc.Events) <= 1 {
+			return fmt.Errorf("the lifecycle event does not fit in %d bytes", lifecycleMaxBytes)
+		}
+		doc.Events, doc.Dropped = doc.Events[1:], doc.Dropped+1
 	}
-	return e.writeInData(dataRoot, lifecycleFileName, append(out, '\n'), 0o600)
 }

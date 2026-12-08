@@ -61,6 +61,20 @@ type fakeHost struct {
 	clock       time.Time
 	deadlines   []callLimit
 	failCalls   []string // a program call that starts with one of these fails
+	invSeq      int
+	detached    []string // programs run through the detached runner (no controlling terminal)
+	stopBlocks  bool     // `systemctl stop` waits for its time limit and then fails
+	onRestart   func()   // runs when `systemctl restart` is served
+}
+
+// detachedFake is the runner for a program with no controlling terminal; it records the call and answers like Run.
+type detachedFake struct{ h *fakeHost }
+
+func (d detachedFake) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	d.h.mu.Lock()
+	d.h.detached = append(d.h.detached, name+" "+strings.Join(args, " "))
+	d.h.mu.Unlock()
+	return d.h.Run(ctx, name, args...)
 }
 
 // callLimit is the time limit one external call was given.
@@ -83,7 +97,7 @@ func newHost(t *testing.T) *fakeHost {
 	}
 	h.keys = ks
 	h.reports = []*checks.Report{okReport("docker")}
-	h.inv = "inv-0"
+	h.inv = "" // a unit that has never run has no invocation id
 	h.clock = time.Now()
 	h.statusJSON = `{"format":1,"exit":0,"jobs":{"known":true,"running":0,"queued":0,"stale":false,"list":[],"meaning":""}}`
 	for _, d := range []string{"/var/lib", "/etc/systemd/system", "/usr/local/bin", "/run"} {
@@ -93,7 +107,7 @@ func newHost(t *testing.T) *fakeHost {
 	}
 	h.env = &installEnv{
 		Root: h.root, EUID: os.Geteuid(), RootUID: os.Geteuid(),
-		Run: h, Exec: h.exec,
+		Run: h, Detached: detachedFake{h}, Exec: h.exec,
 		LookupUser: func(name string) (userInfo, bool, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -111,7 +125,7 @@ func newHost(t *testing.T) *fakeHost {
 			return h.reports[i]
 		},
 		Compat: func(string) error { return nil }, Schema: func(string) int { return 6 },
-		Keys: ks, GOOS: "linux", GOARCH: "amd64", Signals: &osSignals{}, Out: h.out,
+		Keys: ks, GOOS: "linux", GOARCH: "amd64", Out: h.out,
 		Ask: h.ask, Now: h.now, Sleep: h.sleep,
 		LocalAddrs: func() ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("203.0.113.5"),
@@ -153,16 +167,29 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 			h.enabled = true
 			return nil, nil
 		case "restart":
+			if h.onRestart != nil {
+				h.onRestart()
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err // a request given an ended context was not issued
+			}
 			if h.restartFail {
 				return nil, errors.New("exit status 1")
 			}
 			h.restarted = true
-			h.inv = fmt.Sprintf("inv-%d", len(h.calls))
+			h.invSeq++
+			h.inv = fmt.Sprintf("inv-%d", h.invSeq)
 			if len(h.showScript) == 0 {
 				h.active = true
 			}
 			return nil, nil
 		case "stop":
+			if h.stopBlocks {
+				h.mu.Unlock()
+				<-ctx.Done()
+				h.mu.Lock()
+				return nil, ctx.Err()
+			}
 			h.active = false
 			return nil, nil
 		case "is-active":
@@ -324,6 +351,10 @@ func (h *fakeHost) installed(ver, flr string, caps ...string) {
 	o := h.release(ver, flr, caps...)
 	if code, out := h.run(o); code != 0 || !strings.Contains(out, "is running") && !strings.Contains(out, "and running") {
 		h.t.Fatalf("install of %s: %d\n%s", ver, code, out)
+	}
+	// The server has run once: its database exists.
+	if err := os.WriteFile(h.p(instData+"/serverdock.db"), nil, 0o600); err != nil {
+		h.t.Fatal(err)
 	}
 	h.mu.Lock()
 	h.active, h.enabled = false, false

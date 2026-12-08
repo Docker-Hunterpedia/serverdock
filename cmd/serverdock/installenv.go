@@ -14,13 +14,11 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"os/signal"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
@@ -71,47 +69,18 @@ type userInfo struct {
 	Home     string
 }
 
-// sigGate holds SIGINT, SIGTERM and SIGHUP while files are placed.
-type sigGate interface {
-	Hold()
-	// Release lets the signals through again and returns the first one that arrived while held.
-	Release() os.Signal
-}
-
-type osSignals struct{ ch chan os.Signal }
-
-func (o *osSignals) Hold() {
-	o.ch = make(chan os.Signal, 8)
-	signal.Notify(o.ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-}
-
-func (o *osSignals) Release() os.Signal {
-	if o.ch == nil {
-		return nil
-	}
-	signal.Stop(o.ch)
-	var first os.Signal
-	for {
-		select {
-		case s := <-o.ch:
-			if first == nil {
-				first = s
-			}
-		default:
-			o.ch = nil
-			return first
-		}
-	}
-}
-
 // installEnv is everything the installer touches.
 type installEnv struct {
 	Root    string // "" on a real host; a temporary directory in a test
 	EUID    int
 	RootUID int // the uid root-owned files must have (0)
 
-	Run  checks.Runner // systemctl, useradd, setpriv: fixed PATH, no shell, no stdin
-	Exec func(ctx context.Context, path string, args ...string) ([]byte, error)
+	Run checks.Runner // systemctl, useradd: fixed PATH, no shell, no stdin
+	// Detached runs a program in a new session with no controlling terminal and kills its
+	// process group at the limit. The version probe as the service user uses it: it runs a
+	// file the service user can replace, and must not reach root's terminal (SEC C4).
+	Detached checks.Runner
+	Exec     func(ctx context.Context, path string, args ...string) ([]byte, error)
 	// LookupUser answers for the service user.
 	LookupUser func(name string) (userInfo, bool, error)
 	Checks     func(ctx context.Context) *checks.Report
@@ -125,8 +94,9 @@ type installEnv struct {
 	Now        func() time.Time
 	// ProbeTimeout bounds the installed binary's `version --json` (0: 10 seconds).
 	ProbeTimeout time.Duration
-	Signals      sigGate
-	Out          io.Writer
+	// StopLimit bounds the blocking `systemctl stop` (0: 150 seconds; the unit has TimeoutStopSec=60s).
+	StopLimit time.Duration
+	Out       io.Writer
 
 	// Step 6b. Ask puts one question to the person at the terminal (/dev/tty) and returns
 	// the answer; ok is false when there is no terminal. Sleep and Now drive the wait for
@@ -165,7 +135,7 @@ func (e *installEnv) say(format string, a ...any) { fmt.Fprintf(e.Out, format+"\
 // The steps of the write order (D5a), in order. A step's name is passed to Hook after it ran.
 var installSteps = []string{
 	"user", "data-dirs", "etc-dirs", "keys", "cli-cache", "server-env",
-	"sweep", "lifecycle", "stop", "manifest-pair", "binary", "old-pair-removed",
+	"sweep", "stop", "lifecycle", "floor-lowered", "manifest-pair", "binary", "old-pair-removed",
 	"unit", "wrapper", "floor",
 }
 
@@ -191,9 +161,13 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	run := checks.ExecRunner{Timeout: 30 * time.Second}
+	// The runner's own timeout is only a backstop above the longest limit a caller gives
+	// (the stop's 150 seconds); every call site sets its own limit through installEnv.run.
+	run := checks.ExecRunner{Timeout: 160 * time.Second}
 	return &installEnv{
 		EUID: os.Geteuid(), RootUID: 0, Run: run, Exec: execFile,
+		Detached: checks.ExecRunner{Timeout: limitBinary, NewSession: true},
+		Ask:      askTTY, LocalAddrs: interfaceAddrs,
 		LookupUser: lookupOSUser,
 		Checks: func(ctx context.Context) *checks.Report {
 			env, closeDocker := systemEnv(checks.ModeInstall, instData, o.DockerGroup, o.Skip)
@@ -202,7 +176,7 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 		},
 		Compat: store.CheckCompatible, Schema: readSchemaNumber,
 		Keys: keys, Version: version, SelfPath: self, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Now: time.Now, Signals: &osSignals{}, Out: out,
+		Now: time.Now, Out: out,
 	}, nil
 }
 
@@ -279,6 +253,9 @@ const (
 	limitBinary  = 10 * time.Second
 	limitShow    = 5 * time.Second
 	limitProgram = 30 * time.Second
+	// limitStop is the blocking `systemctl stop`: the unit's TimeoutStopSec=60s, the kill
+	// that follows, and a margin (the same 150 seconds as `serverdock stop`).
+	limitStop = 150 * time.Second
 )
 
 // run starts one program through the runner within d. It is the only way the installer
@@ -286,7 +263,28 @@ const (
 func (e *installEnv) run(ctx context.Context, d time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	return e.Run.Run(ctx, name, args...)
+	out, err := e.Run.Run(ctx, name, args...)
+	return out, limitError(ctx, err)
+}
+
+// runDetached is run for a program that must have no controlling terminal (see Detached).
+func (e *installEnv) runDetached(ctx context.Context, d time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	if e.Detached == nil {
+		return nil, errors.New("no detached runner")
+	}
+	out, err := e.Detached.Run(ctx, name, args...)
+	return out, limitError(ctx, err)
+}
+
+// limitError marks an error that came with the call's own time limit running out, so a
+// caller can say "not known" and not "failed".
+func limitError(ctx context.Context, err error) error {
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
+	}
+	return err
 }
 
 // askTTY asks on the controlling terminal, never on stdin (install.sh may pipe it).

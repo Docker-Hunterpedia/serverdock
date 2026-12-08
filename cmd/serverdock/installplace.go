@@ -217,13 +217,14 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		e.say("%s", ref.Msg)
 		return ref.Exit
 	}
-	if st.complete() && pl.Case == caseRepair && !o.Reinstall {
-		e.say("ServerDock %s is installed and complete (our unit, enabled and active, a verified binary). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", tgt.Version)
+	if st.complete(tgt) && pl.Case == caseRepair && !o.Reinstall {
+		e.say("ServerDock %s is installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place; the installed program answered through the wrapper). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", tgt.Version)
+		e.completeFirstRunPointer()
 		return 0
 	}
 	e.say("ServerDock %s. This run is: %s.", tgt.Version, strings.ToUpper(pl.Case))
-	if !st.isFresh() && !st.HasDB && st.Installed == nil {
-		e.say("Some parts of an earlier install were found; it is finished as a fresh install, reusing what exists.")
+	if !st.isFresh() && pl.Case == caseFresh {
+		e.say("Some parts of an earlier install were found, and there is no database, so the server never ran; it is finished as a fresh install, reusing what exists.")
 	}
 
 	// The pre-flight checks. Exit 10 (Docker missing or too old) and any refusal stop here.
@@ -247,11 +248,12 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		}
 	}
 
-	// A signal that arrives from here on ends the run at the next safe point: held during
-	// placement, then before the restart ("stopped; re-run"), or after it ("the start continues").
+	// One signal mechanism. A signal that arrives before the stop ends the run with nothing
+	// stopped; from the stop on it is only noted: placement finishes, then the run says
+	// "stopped, re-run" before the restart, or "the start continues" after it.
 	sig, stop := e.notify(ctx)
 	defer stop()
-	if code, done := e.place(ctx, st, pl, o, tgt); done {
+	if code, done := e.place(ctx, sig, st, pl, o, tgt); done {
 		return code
 	}
 	e.removeStage(o.Stage) // the staged copy is not needed any more; the wait can take minutes
@@ -278,9 +280,16 @@ func (e *installEnv) verifyTarget(o installOpts) target {
 	if err != nil {
 		return fail("%v", err)
 	}
-	m, _, err := release.Check(mb, sb, e.Keys)
+	m, keyID, err := release.Check(mb, sb, e.Keys)
 	if err != nil {
 		return fail("%v", err)
+	}
+	retired, err := e.readRetired()
+	if err != nil {
+		return fail("the list of retired release keys could not be read: %v", err)
+	}
+	if retired[keyID] {
+		return fail("the manifest was signed by release key %s, which is listed in %s as retired", keyID, instRetired)
 	}
 	if m.Version != e.Version {
 		return fail("the manifest is for version %s but this program is version %s", m.Version, e.Version)
@@ -297,6 +306,8 @@ func (e *installEnv) verifyTarget(o installOpts) target {
 		return fail("this program's file does not match the manifest's hash and size")
 	}
 	t.ManifestFlr = m.Floor
+	// Only these verified bytes and this parsed manifest are used from here on.
+	t.Manifest, t.ManifestBytes, t.SigBytes, t.Bin = m, mb, sb, bf
 	return t
 }
 
@@ -314,18 +325,27 @@ func hashFileCapped(path string, limit int64) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
+// errStopUnknown is a stop that did not finish in its limit: it is not known whether
+// the service stopped.
+var errStopUnknown = errors.New("the stop did not finish in time")
+
+const preStopNote = "Nothing was stopped; the service is still running. Re-run to finish."
+
 // place runs D5a steps 2 to 6. It returns (exit status, true) when the run ends here.
-func (e *installEnv) place(ctx context.Context, st hostState, pl plan, o installOpts, t target) (int, bool) {
-	mb, _ := readCapped(o.Manifest, release.MaxManifestSize)
-	sb, _ := readCapped(o.Sig, release.MaxSignatureSize)
-	m, _ := release.ParseManifest(mb)
-	bf, _ := m.FindBinary(e.GOOS, e.GOARCH)
+// A signal (sig ends) before the stop ends the run with nothing stopped; from the stop on
+// the work is finished first and the caller says "stopped, re-run" before the restart.
+func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o installOpts, t target) (int, bool) {
+	mb, sb, m, bf := t.ManifestBytes, t.SigBytes, t.Manifest, t.Bin
 
 	stopped := false
 	fail := func(step string, err error) (int, bool) {
 		var k killedError
 		if errors.As(err, &k) {
 			e.say("%v.", err)
+			return 1, true
+		}
+		if errors.Is(err, errStopUnknown) {
+			e.say("serverdock install: the stop did not finish within %s. It is not known whether the service stopped; it may still be stopping. Check: sudo serverdock status, then re-run the same command.", e.stopLimit().Round(time.Second))
 			return 1, true
 		}
 		e.say("serverdock install: %s failed: %v", step, err)
@@ -337,10 +357,11 @@ func (e *installEnv) place(ctx context.Context, st hostState, pl plan, o install
 		return 1, true
 	}
 	var u userInfo
-	steps := []struct {
+	type step struct {
 		name string
 		fn   func() error
-	}{
+	}
+	pre := []step{
 		{"user", func() error { var err error; u, err = e.ensureUser(ctx); return err }},
 		{"data-dirs", func() error { return e.ensureDataDirs(u) }},
 		{"etc-dirs", func() error { return e.ensureEtcDirs() }},
@@ -348,42 +369,49 @@ func (e *installEnv) place(ctx context.Context, st hostState, pl plan, o install
 		{"cli-cache", func() error { return e.ensureCLICache() }},
 		{"server-env", func() error { return e.ensureServerEnv() }},
 		{"sweep", func() error { return e.sweep() }},
-		{"lifecycle", func() error {
-			return e.appendLifecycleEvent(pl, o, t.Version, e.Schema(e.p(instData)))
-		}},
 	}
-	for _, s := range steps {
+	for _, s := range pre {
 		if err := s.fn(); err != nil {
 			return fail(s.name, err)
 		}
 		if err := e.done(s.name); err != nil {
 			return fail(s.name, err)
 		}
+		if sig.Err() != nil {
+			e.say("%s", preStopNote)
+			return 1, true
+		}
 	}
 
-	// From the stop to the end of the unit, wrapper and floor writes, SIGINT, SIGTERM and
-	// SIGHUP are held. A run that dies after the stop says so.
-	e.logf("hold signals")
-	e.Signals.Hold()
-	defer func() {
-		e.logf("release signals")
-		if sig := e.Signals.Release(); sig != nil {
-			e.say("Note: %v arrived while the files were being placed; it was held until placement ended.", sig)
-		}
-	}()
-
-	rest := []struct {
-		name string
-		fn   func() error
-	}{
+	next, lowers := floorTarget(st, o, m)
+	rest := []step{
 		{"stop", func() error {
+			if sig.Err() != nil {
+				return errPreStopSignal
+			}
 			if st.UnitOurs {
 				e.logf("systemctl stop serverdock")
-				if out, err := e.run(ctx, limitProgram, "systemctl", "stop", "serverdock"); err != nil {
+				if out, err := e.run(ctx, e.stopLimit(), "systemctl", "stop", "serverdock"); err != nil {
+					if errors.Is(err, context.DeadlineExceeded) {
+						return errStopUnknown
+					}
 					return fmt.Errorf("systemctl stop serverdock failed (%v %s)", err, strings.TrimSpace(string(out)))
 				}
 			}
 			stopped = true
+			return nil
+		}},
+		// The event is written after the stop: the read-modify-write of lifecycle.json is safe
+		// only while the server is not running (D16). Placement still comes after it.
+		{"lifecycle", func() error {
+			return e.appendLifecycleEvent(pl, o, t.Version, e.Schema(e.p(instData)))
+		}},
+		// A floor that is being lowered (--allow-below-floor) is written before the binary: the
+		// old binary is above it, so this is safe. A raised floor is written last.
+		{"floor-lowered", func() error {
+			if lowers {
+				return e.writeFloorValue(next)
+			}
 			return nil
 		}},
 		{"manifest-pair", func() error { return e.placeManifestPair(t.Version, mb, sb) }},
@@ -401,6 +429,10 @@ func (e *installEnv) place(ctx context.Context, st hostState, pl plan, o install
 	}
 	for _, s := range rest {
 		if err := s.fn(); err != nil {
+			if errors.Is(err, errPreStopSignal) {
+				e.say("%s", preStopNote)
+				return 1, true
+			}
 			return fail(s.name, err)
 		}
 		if err := e.done(s.name); err != nil {
@@ -408,6 +440,15 @@ func (e *installEnv) place(ctx context.Context, st hostState, pl plan, o install
 		}
 	}
 	return 0, false
+}
+
+var errPreStopSignal = errors.New("a signal arrived before the stop")
+
+func (e *installEnv) stopLimit() time.Duration {
+	if e.StopLimit > 0 {
+		return e.StopLimit
+	}
+	return limitStop
 }
 
 // ensureUser creates the service user with DATA as its home (F5), when it is missing.
@@ -491,20 +532,12 @@ func (e *installEnv) ensureEtcDirs() error {
 // keys/retired is never added, and a file of a retired key is removed: a downgrade to a
 // binary that still embeds a retired key does not bring it back.
 func (e *installEnv) ensureKeys() error {
-	retired := map[string]bool{}
-	if f, err := os.Open(e.p(instRetired)); err == nil {
-		sc := bufio.NewScanner(io.LimitReader(f, 16<<10))
-		for sc.Scan() {
-			if l := strings.TrimSpace(sc.Text()); l != "" {
-				retired[l] = true
-			}
-		}
-		f.Close()
-	} else if !errors.Is(err, os.ErrNotExist) {
+	retired, err := e.readRetired()
+	if err != nil {
 		return err
 	}
 	for id := range retired {
-		if !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(id) {
+		if !keyIDRe.MatchString(id) {
 			continue
 		}
 		if err := os.Remove(e.p(filepath.Join(instKeys, id+".pem"))); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -529,6 +562,45 @@ func (e *installEnv) ensureKeys() error {
 		}
 	}
 	return nil
+}
+
+var keyIDRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// readRetired reads /etc/serverdock/keys/retired: one key id per line. A missing file is an empty list.
+func (e *installEnv) readRetired() (map[string]bool, error) {
+	retired := map[string]bool{}
+	f, err := os.Open(e.p(instRetired))
+	if errors.Is(err, os.ErrNotExist) {
+		return retired, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(io.LimitReader(f, 16<<10))
+	for sc.Scan() {
+		if l := strings.TrimSpace(sc.Text()); l != "" {
+			retired[l] = true
+		}
+	}
+	return retired, nil
+}
+
+// keysPresent: every key this binary trusts, and that is not retired, has its file in /etc/serverdock/keys.
+func (e *installEnv) keysPresent() bool {
+	retired, err := e.readRetired()
+	if err != nil {
+		return false
+	}
+	for _, k := range e.Keys.Keys {
+		if retired[k.ID] {
+			continue
+		}
+		if kind, _, _ := lstatKind(e.p(filepath.Join(instKeys, k.ID+".pem"))); kind != "file" {
+			return false
+		}
+	}
+	return true
 }
 
 // ensureCLICache makes /var/lib/serverdock-cli: root only, 0700, outside DATA, not a link.
@@ -566,11 +638,41 @@ func (e *installEnv) ensureServerEnv() error {
 	return e.writeSystemFile(instServerEnv, []byte(serverEnvTemplate), 0o600)
 }
 
-// sweep removes the leftovers of an interrupted M7a run, and only those: DATA/bin/.serverdock.new.*,
+// sweep removes the leftovers of an interrupted M7a run, and only those: DATA/.serverdock.new.*
+// and DATA/bin/.serverdock.new.* (through os.Root, so nothing is followed out of DATA),
 // staging directories /var/lib/.serverdock-install.* older than an hour (never this run's own),
-// and stale wrapper temp entries. M7b's names (serverdock.new, serverdock.prev) are reserved
-// and never touched.
+// and stale temp entries of the system files. M7b's names (serverdock.new, serverdock.prev)
+// are reserved and never touched.
 func (e *installEnv) sweep() error {
+	if r, err := e.dataRoot(); err == nil {
+		defer r.Close()
+		for _, dir := range []string{".", "bin"} {
+			d, err := r.Open(dir)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			names, err := d.Readdirnames(-1)
+			d.Close()
+			if err != nil {
+				return err
+			}
+			for _, n := range names {
+				if !strings.HasPrefix(n, instTempPrefix) {
+					continue
+				}
+				rel := filepath.Join(dir, n)
+				e.logf("sweep %s", filepath.Join(instData, rel))
+				if err := r.RemoveAll(rel); err != nil {
+					return err
+				}
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	rm := func(dir, prefix string, minAge time.Duration, keep string) error {
 		ents, err := os.ReadDir(e.p(dir))
 		if errors.Is(err, os.ErrNotExist) {
@@ -600,13 +702,11 @@ func (e *installEnv) sweep() error {
 		}
 		return nil
 	}
-	bin := filepath.Join(instData, "bin")
 	for _, j := range []struct {
 		dir, prefix string
 		age         time.Duration
 		keep        string
 	}{
-		{bin, instTempPrefix, 0, ""},
 		{instVarLib, instStagePrefix, time.Hour, e.stageDir()},
 		{instCLI, "tmp.", time.Hour, ""},
 		{instEtc, instTempPrefix, 0, ""},
@@ -739,20 +839,28 @@ func (e *installEnv) removeOldPairs(keep string) error {
 	return nil
 }
 
-// writeFloor sets /etc/serverdock/floor to max(its value, the manifest's floor). Only an
-// explicit --allow-below-floor for a target below it lowers it, to the manifest's floor.
+// floorTarget is the floor this run leaves: max(the file's value, the manifest's floor);
+// only an explicit --allow-below-floor for a target below the file's floor lowers it, to
+// the manifest's floor. lowers says that the result is below the file's current value.
+func floorTarget(st hostState, o installOpts, m *release.Manifest) (next string, lowers bool) {
+	next = m.Floor
+	if st.FloorFile != "" && versionNewer(st.FloorFile, m.Floor) && !(o.AllowBelowFloor && versionOlder(m.Version, st.FloorFile)) {
+		next = st.FloorFile
+	}
+	return next, st.FloorFile != "" && versionOlder(next, st.FloorFile)
+}
+
+// writeFloor sets /etc/serverdock/floor to floorTarget (the last step; a lowered floor
+// was written before the binary, so this finds it in place).
 func (e *installEnv) writeFloor(st hostState, o installOpts, m *release.Manifest) error {
-	next := m.Floor
-	if st.FloorFile != "" {
-		switch {
-		case versionNewer(st.FloorFile, m.Floor) && !(o.AllowBelowFloor && versionOlder(m.Version, st.FloorFile)):
-			next = st.FloorFile
-		}
+	next, _ := floorTarget(st, o, m)
+	return e.writeFloorValue(next)
+}
+
+func (e *installEnv) writeFloorValue(next string) error {
+	if b, err := os.ReadFile(e.p(instFloor)); err == nil && strings.TrimSpace(string(b)) == next {
+		return nil
 	}
-	if st.FloorFile == next {
-		if b, err := os.ReadFile(e.p(instFloor)); err == nil && strings.TrimSpace(string(b)) == next {
-			return nil
-		}
-	}
+	e.logf("write floor %s", next)
 	return e.writeSystemFile(instFloor, []byte(next+"\n"), 0o644)
 }
