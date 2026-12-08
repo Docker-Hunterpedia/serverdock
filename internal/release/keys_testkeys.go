@@ -13,10 +13,20 @@ import (
 // (TestReleaseBuildEmbedsOnlyProductionKeyIDs).
 const TestKeysEnv = "SERVERDOCK_RELEASE_TEST_KEYS"
 
+// defaultTestKeysFile is read when the variable is not set. The install end-to-end job
+// (plan 0009 step 11, .github/workflows/install-e2e.yml) needs it: `serverdock upgrade` starts the new
+// program with a fixed environment (PATH and LC_ALL only), so the variable cannot reach it, and neither can
+// it reach a program that root starts through sudo and the wrapper. A build without the releasetestkeys
+// tag has neither this path nor the variable. A var, so a test of this file can point it elsewhere.
+var defaultTestKeysFile = "/etc/serverdock-e2e/test-keys.pem"
+
 func testKeyOverride() (*KeySet, bool) {
 	path := os.Getenv(TestKeysEnv)
 	if path == "" {
-		return nil, false
+		path = defaultTestKeysFile
+		if _, err := os.Stat(path); err != nil {
+			return nil, false // no file: the committed keys, as before
+		}
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {

@@ -305,6 +305,12 @@ func TestReleaseBuildEmbedsOnlyProductionKeyIDs(t *testing.T) {
 	if bytes.Contains(plain, []byte(envName)) {
 		t.Fatal("the normal build contains the test key override")
 	}
+	// The install end-to-end job's test hooks (plan 0009 step 11) are in the same test-only build.
+	for _, hook := range []string{"/etc/serverdock-e2e/test-keys.pem", "e2e_sleep"} {
+		if bytes.Contains(plain, []byte(hook)) {
+			t.Fatalf("the normal build contains the test hook %q", hook)
+		}
+	}
 
 	root := repoRoot(t)
 	tagged := filepath.Join(t.TempDir(), "serverdock-testkeys")
