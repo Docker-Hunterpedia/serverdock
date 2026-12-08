@@ -68,6 +68,9 @@ check "sitex is not site" true true sitex/a
 check "web/site is web" false true web/site/a
 check "web plus docs" false true web/src/a.ts docs/a.md
 check "web/dist is embedded by Go" true true web/dist/index.html
+check "node version is read by the image test" true true web/.nvmrc
+check "web package.json is read by the image test" true true web/package.json
+check "web vite config is read by the image test" true true web/vite.config.ts
 check "committed screenshots" false true site/public/screens/x.webp
 check "screenshot script" false true site/scripts/screens.mjs
 check "other site script" false false site/scripts/gates.mjs

@@ -10,6 +10,8 @@
 #     https://nodejs.org/dist/v24.18.0/SHASUMS256.txt, both read on 2026-12-08.
 #   - GOTOOLCHAIN=local (the toolchain below is the only one; go.mod's "go 1.27" is satisfied by it and
 #     nothing is ever downloaded to replace it) and -mod=readonly (go.mod and go.sum are never changed).
+#   - GOWORK=off: a go.work file in the tree (the tree is refused when it has untracked files, but the
+#     image does not rely on that) cannot change which modules are built.
 #
 # Changing any digit below is a reviewed pull request (RELEASING.md, "Bumping the build image"): copy
 # the new values from the same two sources and from the registry (the amd64 entry of the image index
@@ -40,6 +42,7 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/node.tgz https://nodejs.org/di
 ENV PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin \
     GOTOOLCHAIN=local \
     GOFLAGS=-mod=readonly \
+    GOWORK=off \
     GOTELEMETRY=off \
     CGO_ENABLED=0 \
     NPM_CONFIG_UPDATE_NOTIFIER=false \

@@ -1,10 +1,11 @@
 # The check before publishing (plan 0009 D21 item 4, RV-M4). The maintainer runs it by hand after uploading
 # the signature to the draft: Actions -> release-preflight -> Run workflow, with the tag. It downloads the
-# draft's assets, serves them on loopback and runs the draft's own install.sh against them (--base-url) on
-# fresh amd64 and arm64 runners. RELEASING.md makes publishing depend on a green run.
-#
-# Not here yet: the leg that installs the previous release and runs `serverdock upgrade` to this one.
-# `serverdock upgrade` is plan 0009 step 8; this workflow gains the leg when that step lands.
+# draft's assets, serves them on loopback and, on fresh amd64 and arm64 runners, runs two legs:
+#   fresh    the draft's own install.sh against them (--base-url);
+#   upgrade  the newest published release installed with its own install.sh, then `serverdock upgrade` to
+#            the draft (--base-url, the same loopback server). With no earlier release the leg says so
+#            and passes: there is nothing to upgrade from.
+# RELEASING.md makes publishing depend on a green run of all four.
 name: release-preflight
 on:
   workflow_dispatch:
@@ -56,6 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        leg: [fresh, upgrade]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     permissions: {}
@@ -79,28 +81,75 @@ jobs:
           done
           echo "the loopback server did not start" >&2
           exit 1
+      # Reading the list of published releases of a public repository needs no permission, so the job keeps
+      # `permissions: {}`; the default token is passed only because gh refuses to run without one. If the
+      # repository were private this would fail (a failure, never a skip).
+      - name: upgrade leg, find the newest published release
+        id: prev
+        if: matrix.leg == 'upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          prev=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [ -z "$prev" ]; then
+            echo "no earlier release: upgrade leg skipped"
+            echo "tag=" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$prev" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "the newest release is not a release tag: $prev" >&2; exit 1; }
+          echo "upgrading from $prev"
+          echo "tag=$prev" >>"$GITHUB_OUTPUT"
       - name: fresh install from the draft with its own install.sh
+        if: matrix.leg == 'fresh'
         env:
           TAG: ${{ inputs.tag }}
         run: |
           set -eu
           version=${TAG#v}
           sudo sh assets/install.sh --version "$version" --base-url http://127.0.0.1:18999 --yes
-      - name: the service is up on the draft's version and holds only 80 and 443
+      - name: upgrade leg, install the earlier release with its own published install.sh
+        if: matrix.leg == 'upgrade' && steps.prev.outputs.tag != ''
+        env:
+          PREV: ${{ steps.prev.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          curl --proto '=https' --tlsv1.2 -fsSL -o prev-install.sh "https://github.com/$REPO/releases/download/$PREV/install.sh"
+          sudo sh prev-install.sh --version "${PREV#v}" --yes
+          [ "$(systemctl is-active serverdock)" = active ] || { echo "the earlier release is not active" >&2; exit 1; }
+          sudo serverdock version --json | grep -q "\"version\": *\"${PREV#v}\"" || { echo "the installed version is not ${PREV#v}" >&2; exit 1; }
+          echo "installed the earlier release ${PREV#v}"
+      - name: upgrade leg, serverdock upgrade to the draft
+        if: matrix.leg == 'upgrade' && steps.prev.outputs.tag != ''
         env:
           TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          sudo serverdock upgrade --version "$version" --base-url http://127.0.0.1:18999 --yes
+      - name: the service is up on the draft's version and holds only TCP 80 and 443
+        if: matrix.leg == 'fresh' || steps.prev.outputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          LEG: ${{ matrix.leg }}
         run: |
           set -eu
           version=${TAG#v}
           [ "$(systemctl is-active serverdock)" = active ] || { echo "serverdock is not active" >&2; exit 1; }
           sudo serverdock version --json | grep -q "\"version\": *\"$version\"" || { echo "the installed version is not $version" >&2; exit 1; }
           sudo serverdock status
-          listeners=$(sudo ss -H -ltnup | awk '/serverdock/ {print $5}' | sort -u | tr '\n' ' ')
-          echo "listeners of serverdock: $listeners"
-          for l in $listeners; do
-            case $l in *:80 | *:443) ;; *) echo "unexpected listener $l" >&2; exit 1 ;; esac
+          # One row per socket: "<netid> <local address:port>". Both TCP ports must be there, nothing else may be.
+          sockets=$(sudo ss -H -ltnup | awk '/serverdock/ {print $1, $5}' | sort -u)
+          echo "sockets of serverdock:"
+          echo "$sockets"
+          if printf '%s\n' "$sockets" | grep -q '^udp'; then echo "serverdock holds a UDP socket" >&2; exit 1; fi
+          for want in 80 443; do
+            printf '%s\n' "$sockets" | awk -v p="$want" '$1 == "tcp" && $2 ~ (":" p "$") {found = 1} END {exit !found}' || { echo "serverdock is not listening on TCP $want" >&2; exit 1; }
           done
-          echo "preflight: installed $version from the draft's assets and it is running on $(uname -m)"
+          printf '%s\n' "$sockets" | awk '$1 != "tcp" || ($2 !~ /:80$/ && $2 !~ /:443$/) {bad = 1; print "unexpected socket: " $0 > "/dev/stderr"} END {exit bad}'
+          echo "preflight ($LEG): serverdock $version from the draft's assets is running on $(uname -m)"
       - name: stop the loopback server
         if: always()
         run: |

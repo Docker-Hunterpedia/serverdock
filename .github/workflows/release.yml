@@ -4,10 +4,12 @@
 # rebuilds from their own signed tag, checks the draft with `make release-verify`, and signs their own
 # manifest (RELEASING.md).
 #
-# Dry run: Actions -> release -> Run workflow, with a version such as 0.1.0-rc.1. It runs the build, the
-# smoke tests and the SBOM and then STOPS: the attest and draft jobs run only for a pushed tag, and
-# the `release` environment only accepts tags v*. Until the maintainer commits the real public keys
-# (internal/release/keys), `make release-manifest` refuses and the run fails closed at that step.
+# Dry run: Actions -> release -> Run workflow, with a version such as 0.1.0-rc.1. It builds both binaries
+# and runs the smoke tests, SEC12 and the SBOM, and then STOPS: the attest and draft jobs run only for a
+# pushed tag, and the `release` environment only accepts tags v*. A dry run does not build the manifest
+# (it needs the real public keys, internal/release/keys) and attests nothing; it says so in the log. A
+# pushed tag always builds the manifest, and `make release-manifest` refuses while the keys are
+# placeholders, so a tag fails closed.
 name: release
 on:
   push:
@@ -43,9 +45,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # No cache: this workflow builds and attests a release, and a cache restored from another run is an
+      # input nobody reviewed.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: the version is SemVer and the floor fits it
         id: ver
         env:
@@ -68,15 +73,25 @@ jobs:
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: make release-build VERSION="$VERSION"
+      # A dry run does not build the manifest: it needs the real public keys, which a release candidate commits
+      # and a dry run on an earlier commit may not have. The pushed tag still builds it and fails closed.
       - name: stamp install.sh and write the manifest (refuses while the release keys are placeholders)
+        if: github.event_name == 'push'
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: make release-manifest VERSION="$VERSION"
       - name: checksums for people and the commit id for make release-verify
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -eu
           cd dist
-          sha256sum serverdock-linux-amd64 serverdock-linux-arm64 install.sh docker.asc serverdock-release.txt >SHA256SUMS
+          if [ "$EVENT" = push ]; then
+            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 install.sh docker.asc serverdock-release.txt >SHA256SUMS
+          else
+            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 >SHA256SUMS
+            echo "dry run: manifest not built (it needs the real keys)"
+          fi
           printf '%s\n' "$GITHUB_SHA" >source-commit.txt
           cp "$RUNNER_TEMP/out/notes.md" notes.md
           ls -l
@@ -105,9 +120,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No cache: this workflow builds and attests a release, and a cache restored from another run is an
+      # input nobody reviewed.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
@@ -136,9 +154,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # No cache: this workflow builds and attests a release, and a cache restored from another run is an
+      # input nobody reviewed.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: install the SBOM tool outside the module, at a pinned version
         run: |
           set -eu
@@ -150,10 +171,15 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -eu
+          # The SBOM is built with the same tags as the binary (-tags=spa), and that tag embeds web/build, which
+          # must exist. Its contents do not matter here (the module list does not depend on them), so a
+          # one-file placeholder stands in; web/build is ignored by git.
+          mkdir -p web/build
+          echo placeholder >web/build/index.html
           go mod graph >"$RUNNER_TEMP/graph.before"
           # The tool names the main module by the nearest tag; a dry run has none, so it gets a local one.
           git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null || git tag "$TAG"
-          GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=linux "$RUNNER_TEMP/tools/cyclonedx-gomod" app -json -main cmd/serverdock -output "$RUNNER_TEMP/sbom.cdx.json" .
+          GOFLAGS='-mod=readonly -tags=spa' CGO_ENABLED=0 GOOS=linux "$RUNNER_TEMP/tools/cyclonedx-gomod" app -json -main cmd/serverdock -output "$RUNNER_TEMP/sbom.cdx.json" .
       - name: go.mod, go.sum and go mod graph are unchanged
         run: |
           set -eu

@@ -36,7 +36,7 @@ has_commit() {
 	[ -n "$1" ] && [ "$1" != "$ZERO" ] && git cat-file -e "$1^{commit}" 2>/dev/null
 }
 
-GO_READS='docs/security.md docs/api/ web/dist/'
+GO_READS='docs/security.md docs/api/ web/dist/ web/.nvmrc web/package.json web/vite.config.ts'
 WEB_READS='web/ docs/api/ site/public/screens/ site/scripts/screens.mjs'
 
 base=${BASE:-}

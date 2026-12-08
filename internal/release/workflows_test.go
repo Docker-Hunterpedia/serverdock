@@ -271,7 +271,7 @@ func TestReleaseBuildImagePins(t *testing.T) {
 	if !regexp.MustCompile(`https://go\.dev/dl/go` + regexp.QuoteMeta(gm[1]) + `\.\d+\.linux-amd64\.tar\.gz`).MatchString(df) {
 		t.Errorf("the image's Go is not %s.x", gm[1])
 	}
-	for _, want := range []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly", "CGO_ENABLED=0"} {
+	for _, want := range []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly", "GOWORK=off", "CGO_ENABLED=0"} {
 		if !strings.Contains(df, want) {
 			t.Errorf("the image does not set %s", want)
 		}
@@ -288,5 +288,186 @@ func TestReleaseBuildImagePins(t *testing.T) {
 		if !strings.Contains(mk, want) {
 			t.Errorf("the Makefile lacks %q", want)
 		}
+	}
+	// The single-page app is part of the binary, so its version name must not be the build's timestamp
+	// (SvelteKit's default): the config takes it from SD_WEB_VERSION, and the build script sets that to the
+	// commit id, so two builds of one commit agree.
+	vite := repoFile(t, "web/vite.config.ts")
+	if !regexp.MustCompile(`version:\s*\{\s*name:\s*process\.env\.SD_WEB_VERSION\s*\?\?\s*'[a-z]+'\s*\}`).MatchString(vite) {
+		t.Error("web/vite.config.ts must set kit version.name from process.env.SD_WEB_VERSION with a fixed fallback")
+	}
+	if strings.Contains(vite, "Date.now") || strings.Contains(vite, "Math.random") {
+		t.Error("web/vite.config.ts must hold no timestamp or random value")
+	}
+	if !regexp.MustCompile(`(?m)^SD_WEB_VERSION=\$\(git rev-parse --verify HEAD\)$`).MatchString(inner) ||
+		!regexp.MustCompile(`(?m)^export SD_WEB_VERSION$`).MatchString(inner) ||
+		strings.Index(inner, "export SD_WEB_VERSION") > strings.Index(inner, "npm run build") {
+		t.Error("release-inner.sh must set SD_WEB_VERSION to the commit id and export it before the web build")
+	}
+	// A release is built from a tree with no untracked file (Go records them in the binary), and release-verify
+	// reads the draft from this repository whatever repository the clone's origin names.
+	if !strings.Contains(mk, "git status --porcelain --untracked-files=all") || strings.Contains(mk, "--untracked-files=no") {
+		t.Error("the Makefile must refuse untracked files as well as changed tracked files")
+	}
+	if !strings.Contains(mk, "RELEASE_REPO ?= Docker-Hunterpedia/serverdock") || !strings.Contains(mk, `-R "$(RELEASE_REPO)"`) {
+		t.Error("make release-verify must pass -R $(RELEASE_REPO) to gh")
+	}
+	if !regexp.MustCompile(`(?m)^release-install-script:\n\t\$\(need_release_version\)\n`).MatchString(mk) {
+		t.Error("release-install-script must check VERSION first")
+	}
+}
+
+func wfText(t *testing.T, name string) string {
+	t.Helper()
+	return workflowFiles(t)[name]
+}
+
+// A dry run (workflow_dispatch) must get as far as the smoke tests, SEC12 and the SBOM, and a pushed tag
+// must still fail closed: only the manifest step is skipped on a dry run, and it says so.
+func TestReleaseDryRunSkipsOnlyTheManifest(t *testing.T) {
+	rel := wfText(t, "release.yml")
+	build := jobBlock(t, rel, "build")
+	i := strings.Index(build, "- name: stamp install.sh and write the manifest")
+	if i < 0 {
+		t.Fatal("the manifest step is missing")
+	}
+	step := build[i:]
+	if j := strings.Index(step[3:], "\n      - "); j >= 0 {
+		step = step[:j+3]
+	}
+	if !strings.Contains(step, "if: github.event_name == 'push'") || !strings.Contains(step, "make release-manifest") {
+		t.Errorf("the manifest step must run for a pushed tag only:\n%s", step)
+	}
+	if strings.Count(build, "if: github.event_name") != 1 {
+		t.Error("the build job may skip the manifest step on a dry run and nothing else")
+	}
+	if !strings.Contains(build, "dry run: manifest not built (it needs the real keys)") {
+		t.Error("a dry run must say that it built no manifest")
+	}
+	// The checksums of a dry run list the binaries only; a tag lists the manifest as well.
+	if !strings.Contains(build, `if [ "$EVENT" = push ]; then`) || strings.Count(build, "SHA256SUMS") != 2 {
+		t.Error("SHA256SUMS must differ between a pushed tag and a dry run")
+	}
+	// The smoke and SBOM jobs do not read the manifest or install.sh.
+	for _, job := range []string{"smoke", "sbom"} {
+		b := jobBlock(t, rel, job)
+		if strings.Contains(b, "serverdock-release") || strings.Contains(b, "install.sh") || strings.Contains(b, "if: github.event_name") {
+			t.Errorf("job %s must run the same on a dry run and for a tag", job)
+		}
+	}
+	// The attest and draft jobs still stop a dry run (TestReleaseWorkflowsHoldLeastPrivilege) and a tag
+	// builds the manifest, so a tag with placeholder keys fails there.
+	if !strings.Contains(rel, "make release-manifest") {
+		t.Error("the manifest is no longer built")
+	}
+	// The SBOM is built the way the binary is.
+	if !strings.Contains(jobBlock(t, rel, "sbom"), "GOFLAGS='-mod=readonly -tags=spa'") {
+		t.Error("the SBOM must be built with -mod=readonly -tags=spa, like the binary")
+	}
+}
+
+// No Go build cache in the jobs that build or attest a release.
+func TestReleaseJobsUseNoGoCache(t *testing.T) {
+	rel := wfText(t, "release.yml")
+	for _, job := range []string{"build", "smoke", "sbom"} {
+		b := jobBlock(t, rel, job)
+		if strings.Count(b, "actions/setup-go@") != 1 || !strings.Contains(b, "          cache: false\n") {
+			t.Errorf("job %s: setup-go must have cache: false", job)
+		}
+	}
+}
+
+// The reproducibility check is the dearest workflow: a pull request starts it only for the build image,
+// the build script and the workflow itself; the other inputs start it after the merge. Its version is
+// derived from build/FLOOR.
+func TestReproducibleTriggersAndVersion(t *testing.T) {
+	rep := wfText(t, "reproducible.yml")
+	pr := rep[strings.Index(rep, "\n  pull_request:\n"):]
+	pr = pr[:strings.Index(pr, "\n  workflow_dispatch:")]
+	var got []string
+	for _, m := range regexp.MustCompile(`(?m)^      - "([^"]+)"$`).FindAllStringSubmatch(pr, -1) {
+		got = append(got, m[1])
+	}
+	want := []string{"build/release.Dockerfile", "build/release-inner.sh", ".github/workflows/reproducible.yml"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("pull_request paths are %v, want %v", got, want)
+	}
+	push := rep[strings.Index(rep, "\n  push:\n"):strings.Index(rep, "\n  # On a pull request")]
+	for _, p := range []string{"Makefile", "go.mod", "go.sum", "web/package.json", "web/package-lock.json", "web/.nvmrc", "web/vite.config.ts"} {
+		if !strings.Contains(push, `"`+p+`"`) {
+			t.Errorf("a push to main must start the reproducibility check for %s", p)
+		}
+	}
+	if !strings.Contains(rep, "cron:") {
+		t.Error("the weekly run is gone")
+	}
+	if regexp.MustCompile(`VERSION=\d`).MatchString(rep) || !strings.Contains(rep, "tr -d ' \\t\\r\\n' < build/FLOOR") || !strings.Contains(rep, "check-version --tag") {
+		t.Error("the version must come from build/FLOOR and pass check-version")
+	}
+}
+
+// The preflight has an upgrade leg next to the fresh install, both without permissions, and its listener
+// check wants TCP 80 and 443 and refuses UDP.
+func TestPreflightHasAnUpgradeLeg(t *testing.T) {
+	pre := wfText(t, "release-preflight.yml")
+	b := jobBlock(t, pre, "install")
+	for _, want := range []string{
+		"permissions: {}",
+		"leg: [fresh, upgrade]",
+		"gh release list --exclude-drafts",
+		"no earlier release: upgrade leg skipped",
+		"serverdock upgrade --version \"$version\" --base-url http://127.0.0.1:18999 --yes",
+		"is not listening on TCP $want",
+		"serverdock holds a UDP socket",
+		"for want in 80 443",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the install job lacks %q", want)
+		}
+	}
+	if strings.Contains(b, ": write") {
+		t.Error("the install job must hold no write permission")
+	}
+	if strings.Contains(strings.ToLower(pre), "not here yet") || strings.Contains(pre, "gains the leg") {
+		t.Error("the header still says the upgrade leg is deferred")
+	}
+}
+
+// The release signer list is committed, holds no fingerprint until the maintainer adds one (so release-verify
+// refuses), and every line of it is a comment or a fingerprint.
+func TestReleaseSignersFileIsCommittedAndWellFormed(t *testing.T) {
+	list, err := ParseSigners([]byte(repoFile(t, SignersPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Logf("the maintainer has pinned %d signer(s)", len(list))
+	}
+}
+
+// RELEASING.md carries the points the reviews asked for: the PIV secrets are changed before the key is made,
+// the PIN never goes on a command line, bench.txt is on the checklist, and the CI cost table says that its
+// figures are estimates until they are measured.
+func TestReleasingRunbookKeepsTheReviewedPoints(t *testing.T) {
+	r := repoFile(t, "RELEASING.md")
+	for _, want := range []string{
+		"change-pin", "change-puk", "change-management-key --generate --protect",
+		"never typed on a command line and never put in a script",
+		"examples to check against the versions of the tools",
+		"need a certificate",
+		"upload `bench.txt` (from the step 16 VPS run) to the draft before publishing",
+		"## CI cost",
+		"estimate, not measured yet",
+		"approval of the `release` environment **twice**",
+		"anything that is not Linux amd64",
+		"docs/release-keys/tag-signers",
+		"gpg only",
+	} {
+		if !strings.Contains(r, want) {
+			t.Errorf("RELEASING.md lacks %q", want)
+		}
+	}
+	if strings.Contains(r, "\n```sh\nyubico-piv-tool -a generate") && strings.Index(r, "change-pin") > strings.Index(r, "yubico-piv-tool -a generate") {
+		t.Error("the PIN, PUK and management key must be changed before the key is generated")
 	}
 }

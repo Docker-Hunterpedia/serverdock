@@ -11,7 +11,13 @@ import type { Plugin } from 'vite';
 // to each .js and .css) so the server can serve the files as they are. The server
 // sets the CSP from the hashes of index.html's inline scripts (internal/api/spa.go):
 // no CSP meta tag and no 'unsafe-inline'.
+//
+// version.name is embedded in the app (and so in the Go binary). SvelteKit's default is the build's
+// timestamp, which would make two builds of one commit differ; the release build sets SD_WEB_VERSION
+// to the commit id (build/release-inner.sh), and any other build gets the fixed word 'dev'.
+// pollInterval stays at SvelteKit's default.
 const config = {
+	version: { name: process.env.SD_WEB_VERSION ?? 'dev' },
 	adapter: adapter({ pages: 'build', assets: 'build', fallback: 'index.html', precompress: false, strict: true })
 };
 
