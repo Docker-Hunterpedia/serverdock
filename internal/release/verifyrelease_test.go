@@ -30,35 +30,83 @@ func manifestFor(t *testing.T, version string, tweak byte) []byte {
 	return b
 }
 
-// fakeGit answers like a clean clone at commit with a signed tag, unless a field says otherwise.
+const fprB = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+const fprA = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+// fakeGit answers like a clean clone at a commit on main with a good tag signed by the pinned key, unless a
+// field says otherwise.
 type fakeGit struct {
 	tagType     string // "tag" or "commit"
+	tagName     string // the `tag` line inside the tag object; "" means the right one (set by input)
+	tagTypeLine string // the `type` line; "" means "type commit"
+	signers     string // the committed signer list; "-" means the file is missing
+	raw         string // what verify-tag --raw prints on stderr; "" means one good signature by fprA
 	verifyErr   error
 	tagCommit   string
 	head        string
 	status      string
+	notOnMain   bool
 	verifyCalls int
+	tag         string
 }
 
 func (f *fakeGit) run(dir string, args ...string) (string, string, error) {
 	switch args[0] {
 	case "cat-file":
-		return f.tagType + "\n", "", nil
+		switch args[1] {
+		case "-t":
+			return f.tagType + "\n", "", nil
+		case "tag":
+			name, typ := f.tagName, f.tagTypeLine
+			if name == "" {
+				name = f.tag
+			}
+			if typ == "" {
+				typ = "type commit"
+			}
+			return "object " + f.tagCommit + "\n" + typ + "\ntag " + name + "\ntagger T <t@example.test> 1 +0000\n\nrelease\n", "", nil
+		case "blob":
+			if f.signers == "-" {
+				return "", "fatal: path does not exist", errors.New("exit status 128")
+			}
+			if f.signers == "" {
+				return "# signers\n" + fprA + " # the maintainer\n", "", nil
+			}
+			return f.signers, "", nil
+		}
 	case "verify-tag":
 		f.verifyCalls++
-		return "", "gpg: Good signature from \"Maintainer\"\n", f.verifyErr
+		raw := f.raw
+		if raw == "" {
+			raw = goodRaw(fprA, fprA)
+		}
+		return "", raw, f.verifyErr
 	case "rev-parse":
 		if strings.HasPrefix(args[len(args)-1], "refs/tags/") {
 			return f.tagCommit + "\n", "", nil
 		}
 		return f.head + "\n", "", nil
+	case "merge-base":
+		if f.notOnMain {
+			return "", "", errors.New("exit status 1")
+		}
+		return "", "", nil
 	case "status":
 		return f.status, "", nil
 	}
 	return "", "", errors.New("unexpected git " + strings.Join(args, " "))
 }
 
-func okFake() *fakeGit { return &fakeGit{tagType: "tag", tagCommit: commitA, head: commitA} }
+// goodRaw is what git verify-tag --raw prints for one good OpenPGP signature.
+func goodRaw(signing, primary string) string {
+	return "[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED " + primary + " 0\n[GNUPG:] SIG_ID abc 2026-01-01 1\n" +
+		"[GNUPG:] GOODSIG 0123456789ABCDEF Test Maintainer <t@example.test>\n" +
+		"[GNUPG:] VALIDSIG " + signing + " 2026-01-01 1 0 4 0 22 8 00 " + primary + "\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n"
+}
+
+func okFake() *fakeGit {
+	return &fakeGit{tagType: "tag", tagCommit: commitA, head: commitA, tag: "v0.1.0-rc.1"}
+}
 
 func input(t *testing.T, f *fakeGit) VerifyInput {
 	m := manifestFor(t, "0.1.0-rc.1", 0)
@@ -128,6 +176,20 @@ func TestReleaseVerifyNeedsVerifiedTagAndSameCommit(t *testing.T) {
 		{"draft commit in capitals", func(f *fakeGit, in *VerifyInput) { in.DraftCommit = strings.Repeat("A", 40) }, "40 digit"},
 		{"clone is at another commit", func(f *fakeGit, in *VerifyInput) { f.head = commitB }, "not at the tag's commit"},
 		{"tracked file changed", func(f *fakeGit, in *VerifyInput) { f.status = " M Makefile\n" }, "changes to tracked files"},
+		{"untracked file", func(f *fakeGit, in *VerifyInput) { f.status = "?? stray.go\n" }, "vcs.modified"},
+		{"untracked file names it", func(f *fakeGit, in *VerifyInput) { f.status = "?? go.work\n" }, "go.work"},
+		{"tag commit is not on main", func(f *fakeGit, in *VerifyInput) { f.notOnMain = true }, "ancestor of your local main"},
+		{"tag object has another name", func(f *fakeGit, in *VerifyInput) { f.tagName = "v0.1.0-rc.9" }, "is named \"v0.1.0-rc.9\" inside"},
+		{"tag of a tag", func(f *fakeGit, in *VerifyInput) { f.tagTypeLine = "type tag" }, "does not point straight at a commit"},
+		{"signer list empty (comments only)", func(f *fakeGit, in *VerifyInput) { f.signers = "# nobody yet\n\n" }, "lists no signer"},
+		{"signer list missing", func(f *fakeGit, in *VerifyInput) { f.signers = "-" }, "no signer is pinned"},
+		{"signer list malformed", func(f *fakeGit, in *VerifyInput) { f.signers = "maintainer@example.test\n" }, "not an OpenPGP fingerprint"},
+		{"good signature by a key that is not pinned", func(f *fakeGit, in *VerifyInput) { f.raw = goodRaw(fprB, fprB) }, "not listed in " + SignersPath},
+		{"ssh signature", func(f *fakeGit, in *VerifyInput) {
+			f.raw = "Good \"git\" signature for t@example.test with ED25519 key SHA256:abc\n"
+		}, "only a tag signed with gpg"},
+		{"bad signature that git let through", func(f *fakeGit, in *VerifyInput) { f.raw = "[GNUPG:] BADSIG 0123 x\n" + goodRaw(fprA, fprA) }, "not good"},
+		{"two signatures", func(f *fakeGit, in *VerifyInput) { f.raw = goodRaw(fprA, fprA) + goodRaw(fprA, fprA) }, "more than one"},
 		{"tag is not a version", func(f *fakeGit, in *VerifyInput) { in.Tag = "v1" }, "tag"},
 		{"tag without v", func(f *fakeGit, in *VerifyInput) { in.Tag = "0.1.0-rc.1" }, "tag"},
 	} {
@@ -144,6 +206,18 @@ func TestReleaseVerifyNeedsVerifiedTagAndSameCommit(t *testing.T) {
 	res, err := VerifyRelease(input(t, f))
 	if err != nil || f.verifyCalls != 1 || res.Commit != commitA || !strings.Contains(res.SignerLog, "Good signature") {
 		t.Fatalf("%+v %v %d", res, err, f.verifyCalls)
+	}
+	// The pinned fingerprint may be the signing subkey or the primary key; lowercase and spaced lists are read.
+	for _, sub := range []struct{ raw, signers string }{
+		{goodRaw(fprB, fprA), ""},
+		{goodRaw(fprA, fprB), fprB + "\n"},
+		{goodRaw(fprA, fprA), strings.ToLower(strings.Join([]string{fprA[:20], fprA[20:]}, " ")) + "\n"},
+	} {
+		f := okFake()
+		f.raw, f.signers = sub.raw, sub.signers
+		if _, err := VerifyRelease(input(t, f)); err != nil {
+			t.Errorf("%q with signers %q must pass: %v", sub.raw, sub.signers, err)
+		}
 	}
 	// No runner at all is a refusal, not a pass.
 	in := input(t, f)
@@ -205,16 +279,61 @@ func TestReleaseVerifyWithARealSignedTag(t *testing.T) {
 	if err := os.Mkdir(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The two keys' fingerprints. Key 1 is the maintainer's and is pinned; key 2 is only in the keyring.
+	fpr := func(home string) string {
+		cmd := exec.Command("gpg", "--batch", "--with-colons", "--fingerprint")
+		cmd.Env = append(os.Environ(), "GNUPGHOME="+home)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			if strings.HasPrefix(l, "fpr:") {
+				return strings.Split(l, ":")[9]
+			}
+		}
+		t.Fatal("no fingerprint")
+		return ""
+	}
+	fpr1, fpr2 := fpr(gpgHome), fpr(otherHome)
+	// Key 2's public half goes into key 1's keyring: git can then verify its signatures, so only the pin stops them.
+	pub := exec.Command("gpg", "--batch", "--export", fpr2)
+	pub.Env = append(os.Environ(), "GNUPGHOME="+otherHome)
+	pubBytes, err := pub.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp := exec.Command("gpg", "--batch", "--import")
+	imp.Env = append(os.Environ(), "GNUPGHOME="+gpgHome)
+	imp.Stdin = bytes.NewReader(pubBytes)
+	if out, err := imp.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	g2 := ExecGit(env(otherHome))
+
 	must("init", "-q", "-b", "main")
-	must("config", "user.signingkey", "t@example.test")
+	must("config", "user.signingkey", fpr1)
 	must("config", "commit.gpgsign", "false")
 	must("config", "tag.gpgsign", "false")
+	// The first commit has a signer list with comments only; a tag on it must be refused.
+	os.MkdirAll(filepath.Join(repo, "docs", "release-keys"), 0o755)
+	os.WriteFile(filepath.Join(repo, SignersPath), []byte("# no signer yet\n"), 0o644)
 	os.WriteFile(filepath.Join(repo, "f"), []byte("a\n"), 0o644)
-	must("add", "f")
-	must("commit", "-q", "-m", "one")
+	must("add", "f", SignersPath)
+	must("commit", "-q", "-m", "zero")
+	must("tag", "-s", "-u", fpr1, "-m", "signed, nobody pinned", "v0.1.0-rc.8")
+	os.WriteFile(filepath.Join(repo, SignersPath), []byte("# the maintainer\n"+fpr1+"\n"), 0o644)
+	must("commit", "-q", "-a", "-m", "one")
 	must("tag", "-s", "-m", "signed", "v0.1.0-rc.1")
 	must("tag", "-a", "-m", "annotated, not signed", "v0.1.0-rc.2")
 	must("tag", "v0.1.0-rc.3")
+	// Signed by key 2, which is in the keyring but not pinned.
+	if out, errs, err := g2(repo, "tag", "-s", "-u", fpr2, "-m", "signed by the other key", "v0.1.0-rc.4"); err != nil {
+		t.Fatalf("%v\n%s%s", err, out, errs)
+	}
+	// A good tag by the pinned key, then the same tag object under another name.
+	must("tag", "-s", "-m", "signed, will be renamed", "v0.1.0-rc.6")
+	must("update-ref", "refs/tags/v0.1.0-rc.7", must("rev-parse", "refs/tags/v0.1.0-rc.6"))
 	commit := must("rev-parse", "HEAD")
 
 	m := manifestFor(t, "0.1.0-rc.1", 0)
@@ -231,6 +350,28 @@ func TestReleaseVerifyWithARealSignedTag(t *testing.T) {
 	in2.DraftCommit = commitB
 	if _, err := VerifyRelease(in2); err == nil || !strings.Contains(err.Error(), "do not sign") {
 		t.Fatalf("another commit passed: %v", err)
+	}
+	// A tag signed by a second key that git can verify but that is not pinned; the same tag under another
+	// name than the one inside it; a tag at a commit whose signer list is empty.
+	for tag, want := range map[string]string{
+		"v0.1.0-rc.4": "not listed in " + SignersPath,
+		"v0.1.0-rc.7": "is named \"v0.1.0-rc.6\" inside",
+		"v0.1.0-rc.8": "lists no signer",
+	} {
+		in6 := in
+		in6.Tag = tag
+		in6.DraftManifest, in6.LocalManifest = manifestFor(t, strings.TrimPrefix(tag, "v"), 0), manifestFor(t, strings.TrimPrefix(tag, "v"), 0)
+		if _, err := VerifyRelease(in6); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want an error with %q, got %v", tag, want, err)
+		}
+	}
+	// The pinned key's own tag with the other name in it is the only difference: rc.6 itself passes its checks
+	// up to the clone (HEAD is at rc.1's commit, the same commit).
+	in7 := in
+	in7.Tag = "v0.1.0-rc.6"
+	in7.DraftManifest, in7.LocalManifest = manifestFor(t, "0.1.0-rc.6", 0), manifestFor(t, "0.1.0-rc.6", 0)
+	if _, err := VerifyRelease(in7); err != nil {
+		t.Fatalf("the pinned key's tag must pass: %v", err)
 	}
 	// Unsigned annotated tag, lightweight tag.
 	for _, tag := range []string{"v0.1.0-rc.2", "v0.1.0-rc.3"} {
@@ -269,6 +410,44 @@ func TestReleaseVerifyWithARealSignedTag(t *testing.T) {
 	must("checkout", "-q", "--", "f")
 	if _, err := VerifyRelease(in); err != nil {
 		t.Fatalf("clean again: %v", err)
+	}
+	// An untracked file stops it (Go records it in the binary and compiles a stray .go file); an ignored one does not.
+	os.WriteFile(filepath.Join(repo, "stray.go"), []byte("package x\n"), 0o644)
+	if _, err := VerifyRelease(in); err == nil || !strings.Contains(err.Error(), "untracked files (stray.go)") || !strings.Contains(err.Error(), "vcs.modified") {
+		t.Fatalf("an untracked file passed: %v", err)
+	}
+	os.Remove(filepath.Join(repo, "stray.go"))
+	os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("ignored.txt\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, "ignored.txt"), []byte("x\n"), 0o644)
+	if _, err := VerifyRelease(in); err != nil {
+		t.Fatalf("an ignored file must not stop it: %v", err)
+	}
+	// A signed tag of a commit that is not on main.
+	must("checkout", "-q", "-b", "side", "v0.1.0-rc.1")
+	os.WriteFile(filepath.Join(repo, "f"), []byte("side\n"), 0o644)
+	must("commit", "-q", "-a", "-m", "side")
+	must("tag", "-s", "-m", "signed, off main", "v0.1.0-rc.9")
+	in8 := in
+	in8.Tag = "v0.1.0-rc.9"
+	in8.DraftCommit = must("rev-parse", "HEAD") + "\n"
+	in8.DraftManifest, in8.LocalManifest = manifestFor(t, "0.1.0-rc.9", 0), manifestFor(t, "0.1.0-rc.9", 0)
+	if _, err := VerifyRelease(in8); err == nil || !strings.Contains(err.Error(), "ancestor of your local main") {
+		t.Fatalf("a commit off main passed: %v", err)
+	}
+}
+
+func TestParseSigners(t *testing.T) {
+	list, err := ParseSigners([]byte("# header\n\n  " + strings.ToLower(fprA[:4]) + " " + fprA[4:] + "  # me\n" + strings.Repeat("c", 64) + "\n"))
+	if err != nil || len(list) != 2 || list[0] != fprA || list[1] != strings.Repeat("C", 64) {
+		t.Fatalf("%v %v", list, err)
+	}
+	for _, bad := range []string{"abc\n", fprA + "00\n", "ZZZZ" + fprA[4:] + "\n", fprA + " " + fprB + "\n"} {
+		if _, err := ParseSigners([]byte(bad)); err == nil {
+			t.Errorf("%q was read as a fingerprint", bad)
+		}
+	}
+	if l, err := ParseSigners(nil); err != nil || len(l) != 0 {
+		t.Fatal(l, err)
 	}
 }
 

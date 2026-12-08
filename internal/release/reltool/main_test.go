@@ -80,13 +80,21 @@ func TestVerifyCommandSaysOKOnlyAfterEveryCheck(t *testing.T) {
 	local := filepath.Join(dir, "serverdock-release.txt")
 	os.WriteFile(local, m, 0o644)
 
+	const fpr = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	git := func(_ string, args ...string) (string, string, error) {
 		switch args[0] {
 		case "cat-file":
-			return "tag\n", "", nil
+			switch args[1] {
+			case "-t":
+				return "tag\n", "", nil
+			case "tag":
+				return "object " + commit + "\ntype commit\ntag v0.1.0\n\nrelease\n", "", nil
+			default:
+				return fpr + "\n", "", nil
+			}
 		case "verify-tag":
-			return "", "Good signature\n", nil
-		case "status":
+			return "", "[GNUPG:] GOODSIG 01 Maintainer\n[GNUPG:] VALIDSIG " + fpr + " 2026-01-01 1 0 4 0 22 8 00 " + fpr + "\n", nil
+		case "status", "merge-base":
 			return "", "", nil
 		}
 		return commit + "\n", "", nil

@@ -1,0 +1,11 @@
+# The OpenPGP fingerprints that may sign a ServerDock release tag.
+#
+# `make release-verify` accepts a signed tag only when git reports a good gpg signature whose key
+# fingerprint (the signing key's or its primary key's) is listed here, as committed in the tag's commit.
+# A good signature by any other key, even one in your keyring, is refused, and so is an empty list.
+# SSH and X.509 signed tags are refused: release tags are signed with gpg only.
+#
+# The maintainer adds their own fingerprint here, one per line, in a reviewed pull request, before the
+# first release (RELEASING.md, "One time: the signing key"). Read it from the key on the token:
+#   gpg --fingerprint --with-colons <key id> | grep '^fpr'
+# Spaces inside a fingerprint are fine; `#` starts a comment. This file lists no signer yet.

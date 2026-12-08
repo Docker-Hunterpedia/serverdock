@@ -271,7 +271,7 @@ func TestReleaseBuildImagePins(t *testing.T) {
 	if !regexp.MustCompile(`https://go\.dev/dl/go` + regexp.QuoteMeta(gm[1]) + `\.\d+\.linux-amd64\.tar\.gz`).MatchString(df) {
 		t.Errorf("the image's Go is not %s.x", gm[1])
 	}
-	for _, want := range []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly", "CGO_ENABLED=0"} {
+	for _, want := range []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly", "GOWORK=off", "CGO_ENABLED=0"} {
 		if !strings.Contains(df, want) {
 			t.Errorf("the image does not set %s", want)
 		}
@@ -288,5 +288,31 @@ func TestReleaseBuildImagePins(t *testing.T) {
 		if !strings.Contains(mk, want) {
 			t.Errorf("the Makefile lacks %q", want)
 		}
+	}
+	// The single-page app is part of the binary, so its version name must not be the build's timestamp
+	// (SvelteKit's default): the config takes it from SD_WEB_VERSION, and the build script sets that to the
+	// commit id, so two builds of one commit agree.
+	vite := repoFile(t, "web/vite.config.ts")
+	if !regexp.MustCompile(`version:\s*\{\s*name:\s*process\.env\.SD_WEB_VERSION\s*\?\?\s*'[a-z]+'\s*\}`).MatchString(vite) {
+		t.Error("web/vite.config.ts must set kit version.name from process.env.SD_WEB_VERSION with a fixed fallback")
+	}
+	if strings.Contains(vite, "Date.now") || strings.Contains(vite, "Math.random") {
+		t.Error("web/vite.config.ts must hold no timestamp or random value")
+	}
+	if !regexp.MustCompile(`(?m)^SD_WEB_VERSION=\$\(git rev-parse --verify HEAD\)$`).MatchString(inner) ||
+		!regexp.MustCompile(`(?m)^export SD_WEB_VERSION$`).MatchString(inner) ||
+		strings.Index(inner, "export SD_WEB_VERSION") > strings.Index(inner, "npm run build") {
+		t.Error("release-inner.sh must set SD_WEB_VERSION to the commit id and export it before the web build")
+	}
+	// A release is built from a tree with no untracked file (Go records them in the binary), and release-verify
+	// reads the draft from this repository whatever repository the clone's origin names.
+	if !strings.Contains(mk, "git status --porcelain --untracked-files=all") || strings.Contains(mk, "--untracked-files=no") {
+		t.Error("the Makefile must refuse untracked files as well as changed tracked files")
+	}
+	if !strings.Contains(mk, "RELEASE_REPO ?= Docker-Hunterpedia/serverdock") || !strings.Contains(mk, `-R "$(RELEASE_REPO)"`) {
+		t.Error("make release-verify must pass -R $(RELEASE_REPO) to gh")
+	}
+	if !regexp.MustCompile(`(?m)^release-install-script:\n\t\$\(need_release_version\)\n`).MatchString(mk) {
+		t.Error("release-install-script must check VERSION first")
 	}
 }

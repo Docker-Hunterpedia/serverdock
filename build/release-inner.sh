@@ -24,6 +24,13 @@ echo "build image: $(go version), node $(node --version)"
 # A release must embed an app it built itself from this commit, never a leftover one (CONTRIBUTING.md).
 rm -rf web/build "$DIST"
 mkdir -p "$DIST"
+# SvelteKit stamps a version name into the app, by default the build's timestamp, and the app is embedded in
+# the binary. The commit id is used so that two builds of one commit agree whatever VERSION they are given
+# (the plan's reproducibility check builds one commit twice; a VERSION-based stamp would also tie the app
+# bytes to a name the tag can change). web/vite.config.ts reads SD_WEB_VERSION.
+SD_WEB_VERSION=$(git rev-parse --verify HEAD)
+case $SD_WEB_VERSION in *[!0-9a-f]* | "") echo "release-inner: git rev-parse HEAD did not give a commit id" >&2; exit 1 ;; esac
+export SD_WEB_VERSION
 (cd web && npm ci --ignore-scripts && npm run build)
 
 for arch in amd64 arm64; do
