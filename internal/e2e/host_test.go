@@ -430,7 +430,6 @@ func (h *host) upgrade(args ...string) result {
 // fresh installs a version on a clean host with install.sh and waits for the service to be ready.
 func (h *host) fresh(version string) result {
 	h.t.Helper()
-	h.srv.SetLatest(version)
 	args := append([]string{"--version", version, "--yes"}, h.skipFlags()...)
 	r := h.installSh(version, args...)
 	h.must(r, "install.sh --version "+version)
@@ -505,6 +504,13 @@ func (h *host) active() string {
 }
 
 // ---- files and the database ----
+
+// tamperBinary changes one byte of the installed program the way someone with the service user's rights could. The file is
+// replaced (a running program cannot be opened for writing).
+func (h *host) tamperBinary() {
+	h.t.Helper()
+	h.must(h.rootSh("cp -p "+dataBin+" "+dataBin+".t && printf x >> "+dataBin+".t && mv -f "+dataBin+".t "+dataBin), "changing a byte of the installed binary")
+}
 
 func (h *host) readRoot(path string) string {
 	r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "cat", path)
@@ -612,17 +618,24 @@ func (h *host) schemaNumber() int {
 }
 
 // lifecycleRows counts the outcome rows of system.lifecycle_recorded whose arguments name `to` (and `from`, when given).
+// The server writes the row while it starts, so a count of 0 is asked again for up to 30 seconds.
 func (h *host) lifecycleRows(to, from string) int {
-	rows := h.dbQuery(`SELECT args_json FROM audit_log WHERE action='system.lifecycle_recorded' AND phase='outcome' AND result='ok'`)
 	n := 0
-	for _, r := range rows {
-		var a struct{ From, To string }
-		if json.Unmarshal([]byte(r[0]), &a) != nil {
-			continue
+	for try := 0; try < 30; try++ {
+		n = 0
+		for _, r := range h.dbQuery(`SELECT args_json FROM audit_log WHERE action='system.lifecycle_recorded' AND phase='outcome' AND result='ok'`) {
+			var a struct{ From, To string }
+			if json.Unmarshal([]byte(r[0]), &a) != nil {
+				continue
+			}
+			if a.To == to && (from == "" || a.From == from) {
+				n++
+			}
 		}
-		if a.To == to && (from == "" || a.From == from) {
-			n++
+		if n > 0 {
+			break
 		}
+		time.Sleep(time.Second)
 	}
 	return n
 }

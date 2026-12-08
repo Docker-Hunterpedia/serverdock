@@ -298,7 +298,7 @@ func TestE2EFloorLoweredOnlyByAllowBelowFloor(t *testing.T) {
 	}
 	var found bool
 	for _, row := range h.dbQuery(`SELECT args_json FROM audit_log WHERE action='system.lifecycle_recorded' AND phase='outcome' AND result='ok'`) {
-		if strings.Contains(row[0], `"to":"`+relset.New+`"`) && strings.Contains(row[0], `"allow_below_floor":true`) {
+		if strings.Contains(row[0], `"to":"`+relset.New+`"`) && regexp.MustCompile(`"allow_below_floor": ?true`).MatchString(row[0]) {
 			found = true
 		}
 	}

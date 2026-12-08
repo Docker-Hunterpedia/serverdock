@@ -15,6 +15,19 @@ import (
 // The step 1 failure cases (plan 0009 Revision 3) on the real units: Docker stopped, restarted, hung, and a
 // migration cut by a stop. The service has Wants=docker.service, not Requires=, so none of them may stop it.
 
+// dockerDown stops Docker and its socket and masks both until dockerUp: the unit says Wants=docker.service, so a start of
+// ServerDock would otherwise start Docker again, and the case "Docker is down when ServerDock starts" could not be made.
+func (h *host) dockerDown() {
+	h.t.Helper()
+	h.must(h.sudo("systemctl", "stop", "docker.socket", "docker.service"), "stopping Docker and its socket")
+	h.must(h.sudo("systemctl", "mask", "--runtime", "docker.socket", "docker.service"), "masking Docker until the end of the case")
+}
+
+func (h *host) dockerUp() {
+	h.sudo("systemctl", "unmask", "--runtime", "docker.socket", "docker.service")
+	h.sudo("systemctl", "start", "docker.socket", "docker.service")
+}
+
 func (h *host) invocation() string { return h.systemctlShow("InvocationID")["InvocationID"] }
 
 // `systemctl stop docker` while docker.socket still listens: ServerDock stays up, and Docker comes back on demand.
@@ -58,7 +71,8 @@ func TestE2EDockerStopWithSocketListening(t *testing.T) {
 func TestE2EDockerDownAtStart(t *testing.T) {
 	h := newHost(t)
 	h.fresh(relset.New)
-	h.must(h.sudo("systemctl", "stop", "docker.socket", "docker.service"), "stopping Docker and its socket")
+	h.dockerDown()
+	t.Cleanup(h.dockerUp)
 	start := time.Now()
 	h.must(h.sudo("systemctl", "restart", "serverdock"), "restart serverdock with Docker down")
 	h.waitReady(2 * time.Minute)
@@ -67,7 +81,7 @@ func TestE2EDockerDownAtStart(t *testing.T) {
 		t.Errorf("READY took %s with Docker down: it waited for Docker", time.Since(start).Round(time.Second))
 	}
 	inv := h.invocation()
-	h.must(h.sudo("systemctl", "start", "docker.socket", "docker.service"), "starting Docker")
+	h.dockerUp()
 	time.Sleep(20 * time.Second)
 	if h.active() != "active" || h.invocation() != inv {
 		t.Errorf("ServerDock stopped or restarted when Docker appeared (%s)", h.active())
@@ -132,7 +146,7 @@ func TestE2EDockerRestartDuringDeploy(t *testing.T) {
 func TestE2EDockerAcceptsButNeverAnswers(t *testing.T) {
 	h := newHost(t)
 	h.fresh(relset.New)
-	h.must(h.sudo("systemctl", "stop", "docker.socket", "docker.service"), "stopping Docker and its socket")
+	h.dockerDown()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +160,8 @@ func TestE2EDockerAcceptsButNeverAnswers(t *testing.T) {
 		// The helper is found by its environment (the variable is not in its command line), never by name.
 		h.run(opts{Silent: true}, "sudo", "-n", "sh", "-c", `for p in /proc/[0-9]*; do tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qx SERVERDOCK_E2E_HELPER=hangsock && kill -9 "${p#/proc/}"; done; exit 0`)
 		_ = helper.Wait()
-		h.run(opts{Silent: true}, "sudo", "-n", "sh", "-c", "rm -f /run/docker.sock; systemctl start docker.socket docker.service")
+		h.run(opts{Silent: true}, "sudo", "-n", "sh", "-c", "rm -f /run/docker.sock")
+		h.dockerUp()
 	})
 	h.waitFor("the hanging socket", 30*time.Second, 200*time.Millisecond, func() bool { return h.exists("/run/docker.sock") })
 

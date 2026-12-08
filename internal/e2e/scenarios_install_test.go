@@ -420,7 +420,7 @@ func TestE2ETamperedBinaryRefusedByWrapperAndDoctor(t *testing.T) {
 	h := newHost(t)
 	h.fresh(relset.New)
 	h.must(h.sd("version"), "filling the cache")
-	h.must(h.rootSh("printf x >> "+dataBin), "appending a byte to the installed binary")
+	h.tamperBinary()
 
 	// Cache hit: root runs the verified cached copy, and doctor and status say the installed file is wrong.
 	r := h.sd("doctor", "--json")
