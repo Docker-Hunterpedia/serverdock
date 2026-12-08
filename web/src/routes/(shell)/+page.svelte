@@ -132,7 +132,7 @@
 				status =
 					`Updated. ${list.length} ${list.length === 1 ? 'service' : 'services'}, ${needing} ${needing === 1 ? 'needs' : 'need'} attention.` +
 					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
-					(chk.ok ? '' : ' Could not read the server checks.');
+					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ' The clock status is unknown.' : '') : ' Could not read the server checks.');
 				clearLater();
 			} else status = '';
 		} catch (e) {
@@ -403,7 +403,7 @@
 		</section>
 	{/if}
 
-	{#if services.length > 0 || dockerChanged || anyExtra}
+	{#if services.length > 0 || dockerChanged || anyExtra || clockUnknown}
 		<section aria-labelledby="attention-title" class="block">
 			<h2 id="attention-title" tabindex="-1" bind:this={attentionHeading}>Needs attention</h2>
 			{#if attention.length === 0 && !dockerChanged && !anyExtra}
@@ -478,7 +478,7 @@
 
 	<section aria-labelledby="server-title" class="block" data-testid="server-card">
 		<h2 id="server-title">Server</h2>
-		{#if dockerShown || clock}
+		{#if dockerShown || clock || checksFailed}
 			<dl class="facts">
 				{#if dockerShown && docker}
 					<div><dt>Docker engine</dt><dd>{dockerVersionLine(docker)}{#if !docker.available} <span class="muted">(last read; Docker does not answer now)</span>{/if}</dd></div>
@@ -489,9 +489,11 @@
 					<div>
 						<dt>Clock</dt>
 						<dd>
-							{#if clock.state === 'ok'}<span aria-hidden="true">●</span> Synchronised (systemd-timesyncd){:else}<span aria-hidden="true">◌</span> Unknown. {@render cmdText(clock.detail)}{/if}
+							{#if clock.state === 'ok'}<span aria-hidden="true">●</span> Synchronised (systemd-timesyncd){:else}{@const w = checkWord(clock.state)}<span aria-hidden="true">{w.symbol}</span> {w.word}. {@render cmdText(clock.detail)}{/if}
 						</dd>
 					</div>
+				{:else if checksFailed}
+					<div><dt>Clock</dt><dd><span aria-hidden="true">◌</span> Unknown. The server checks could not be read. Use Refresh to ask again.</dd></div>
 				{/if}
 			</dl>
 		{/if}

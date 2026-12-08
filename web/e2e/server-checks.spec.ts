@@ -119,7 +119,7 @@ test.describe('Overview server checks', () => {
 		await expect(section).toContainText('Status unknown: could not read the server checks.');
 		await expect(section).not.toContainText('Nothing needs attention');
 		await expect(page.getByRole('heading', { name: 'No services yet' })).toBeVisible(); // the rest of the page stays
-		await expect(page.getByTestId('server-card').getByText('Clock', { exact: true })).toHaveCount(0); // no clock row while the checks failed
+		await expect(page.getByTestId('server-card')).toContainText('Clock◌ Unknown. The server checks could not be read. Use Refresh to ask again.');
 		await expectNoAxeViolations(page, 'Overview, server checks failed');
 		// Refresh says it too.
 		await page.getByRole('button', { name: 'Refresh' }).click();
@@ -149,6 +149,28 @@ test.describe('Overview server checks', () => {
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Updated. 0 services, 2 need attention.' })).toBeVisible();
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/system.checks')).length).toBe(1);
+	});
+
+	test('zero services with the clock unknown: Needs attention says so, never "Nothing needs attention"', async ({ page, server, admin }) => {
+		await mockServices(page, []);
+		await mockExposure(page, []);
+		await mockChecks(page, 'clock_unknown');
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/`);
+		const section = page.getByRole('region', { name: 'Needs attention' });
+		await expect(section).toContainText('The clock status is unknown (see Server).');
+		await expect(section).not.toContainText('Nothing needs attention');
+		await expectNoAxeViolations(page, 'Overview, no services, clock unknown');
+	});
+
+	test('Refresh says when the clock status is unknown', async ({ page, server, admin }) => {
+		await mockServices(page, []);
+		await mockExposure(page, []);
+		await mockChecks(page, 'clock_unknown');
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/`);
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'Updated. 0 services, 0 need attention. The clock status is unknown.' })).toBeVisible();
 	});
 
 	test('the page asks system.checks once on load and sends nothing more while idle', async ({ page, server, admin }) => {

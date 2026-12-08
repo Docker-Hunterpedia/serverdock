@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, test } from './fixtures';
-import { deployFixture, deployGetFixture, mockAction, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
+import { deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
 // Plan 0005 step 14: Settings (Resources, Storage, Network, Strategy), the delete dialog with volumes, Registries,
@@ -599,6 +599,7 @@ test.describe('Review fixes', () => {
 	});
 
 	test('acknowledging with no services: the entry goes and focus lands on the status', async ({ page, server, admin }) => {
+		await mockChecks(page, 'ok'); // the clock is fine, so the whole section goes with the entry
 		await mockAction(page, 'system.docker', { ...DOCKER, engine: '28.0.1', changed: true, acknowledged: '27.5.1' });
 		await mockAction(page, 'system.docker_ack', { acknowledged: '28.0.1' });
 		await signIn(page, server, admin);

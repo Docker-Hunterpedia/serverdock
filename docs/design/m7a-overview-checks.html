@@ -304,7 +304,7 @@ sync();b.addEventListener('click',function(){document.documentElement.dataset.th
 <p class="note">Loading the overview…</p>
 </section>
 <section class="state" aria-labelledby="o12"><p class="cap" id="o12">State: <b>Refresh announcement (the existing status region, read by screen readers; nothing is drawn)</b></p>
-<p class="note">The existing "Updated. N services, M need attention." counts the server checks (Warning or Problem) with the services that need attention. When the checks could not be read the sentence is added at the end, like the exposure one.</p><ul class="inline-list"><li>Nothing needs attention: "Updated. 3 services, 0 need attention."</li><li>One service and two server checks: "Updated. 3 services, 3 need attention."</li><li>Checks failed: "Updated. 3 services, 0 need attention. Could not read the server checks."</li></ul></section>
+<p class="note">The existing "Updated. N services, M need attention." counts the server checks (Warning, Problem or Unknown disk) with the services that need attention. When the checks could not be read the sentence is added at the end, like the exposure one.</p><ul class="inline-list"><li>Nothing needs attention: "Updated. 3 services, 0 need attention."</li><li>One service and two server checks: "Updated. 3 services, 3 need attention."</li><li>Checks failed: "Updated. 3 services, 0 need attention. Could not read the server checks."</li><li>Clock unknown (checks read): "Updated. 3 services, 0 need attention. The clock status is unknown."</li></ul></section>
 
 </main>
 <footer class="foot"><p>ServerDock itself · 41 MB RAM · 0.4% CPU · v0.1.0-dev</p></footer>
