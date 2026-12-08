@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -52,7 +53,7 @@ type VerifyResult struct {
 	SignerLog string // what git verify-tag printed (names the signer)
 }
 
-var commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var commitRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{40}$`) })
 
 // VerifyRelease is `make release-verify`. Every one of these must hold, and the first that does not
 // stops it with a message that says which:
@@ -95,7 +96,7 @@ func VerifyRelease(in VerifyInput) (*VerifyResult, error) {
 		return nil, err
 	}
 	draft := strings.TrimSpace(in.DraftCommit)
-	if !commitRE.MatchString(draft) {
+	if !commitRE().MatchString(draft) {
 		return nil, errors.New("release-verify: the draft's source-commit.txt does not hold one 40 digit commit id")
 	}
 	if draft != tagCommit {
@@ -140,7 +141,7 @@ func revParse(g GitRunner, repo, rev string) (string, error) {
 		return "", fmt.Errorf("release-verify: git rev-parse %s: %w", rev, err)
 	}
 	c := strings.TrimSpace(out)
-	if !commitRE.MatchString(c) {
+	if !commitRE().MatchString(c) {
 		return "", fmt.Errorf("release-verify: git rev-parse %s gave %q, not a commit id", rev, c)
 	}
 	return c, nil

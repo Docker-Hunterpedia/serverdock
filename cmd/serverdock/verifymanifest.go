@@ -18,6 +18,9 @@ import (
 // has 0.0.0.
 var floor = "0.0.0"
 
+// retiredListPath is the retired-keys list verify-manifest honours (a test points it elsewhere).
+var retiredListPath = instRetired
+
 // readCapped reads a regular file that is at most limit bytes. A larger file, a link, a
 // FIFO or a device is refused; it never reads past limit + 1.
 func readCapped(path string, limit int) ([]byte, error) {
@@ -94,6 +97,13 @@ func verifyManifestMain(args []string, stdout, stderr io.Writer, keys func() (*r
 	m, id, err := release.Check(mb, sb, ks)
 	if err != nil {
 		return fail(err)
+	}
+	retired, err := readRetiredFile(retiredListPath)
+	if err != nil {
+		return fail(fmt.Errorf("the list of retired release keys could not be read: %v", err))
+	}
+	if retired[id] {
+		return fail(fmt.Errorf("the manifest was signed by release key %s, which is listed in %s as retired", id, instRetired))
 	}
 	if m.Version != *want {
 		return fail(fmt.Errorf("the manifest is for version %s, not %s", m.Version, *want))

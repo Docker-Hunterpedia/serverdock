@@ -266,6 +266,24 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	return e.start(ctx, sig, pl, tgt)
 }
 
+// verifySigned is the signature check both `install` and `upgrade` use: the signature
+// against this binary's keys, the strict manifest, and a refusal of a manifest signed by
+// a key on the retired list.
+func (e *installEnv) verifySigned(mb, sb []byte) (*release.Manifest, error) {
+	m, keyID, err := release.Check(mb, sb, e.Keys)
+	if err != nil {
+		return nil, err
+	}
+	retired, err := e.readRetired()
+	if err != nil {
+		return nil, fmt.Errorf("the list of retired release keys could not be read: %v", err)
+	}
+	if retired[keyID] {
+		return nil, fmt.Errorf("the manifest was signed by release key %s, which is listed in %s as retired", keyID, instRetired)
+	}
+	return m, nil
+}
+
 // verifyTarget checks this release: the signature with this binary's keys (the second
 // check, after the outer verifier's), the strict manifest, the version, and the bytes
 // of the binary that is about to be placed.
@@ -286,16 +304,9 @@ func (e *installEnv) verifyTarget(o installOpts) target {
 	if err != nil {
 		return fail("%v", err)
 	}
-	m, keyID, err := release.Check(mb, sb, e.Keys)
+	m, err := e.verifySigned(mb, sb)
 	if err != nil {
 		return fail("%v", err)
-	}
-	retired, err := e.readRetired()
-	if err != nil {
-		return fail("the list of retired release keys could not be read: %v", err)
-	}
-	if retired[keyID] {
-		return fail("the manifest was signed by release key %s, which is listed in %s as retired", keyID, instRetired)
 	}
 	if m.Version != e.Version {
 		return fail("the manifest is for version %s but this program is version %s", m.Version, e.Version)
@@ -592,8 +603,14 @@ var retiredStrip = strings.NewReplacer(" ", "", "\t", "", "\r", "")
 // readRetired reads /etc/serverdock/keys/retired: one key id per line, with spaces, tabs and CRs
 // removed and empty lines ignored. A missing file is an empty list.
 func (e *installEnv) readRetired() (map[string]bool, error) {
+	return readRetiredFile(e.p(instRetired))
+}
+
+// readRetiredFile reads a retired-keys list. Every line is normalised the same way
+// everywhere: spaces, tabs and CRs are stripped, and empty lines are ignored.
+func readRetiredFile(path string) (map[string]bool, error) {
 	retired := map[string]bool{}
-	f, err := os.Open(e.p(instRetired))
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return retired, nil
 	}

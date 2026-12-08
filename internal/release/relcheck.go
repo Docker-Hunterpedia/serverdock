@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // CheckReleaseVersion is the SemVer check of the release build (plan 0009 step 10a). tag is
@@ -25,7 +26,7 @@ func CheckReleaseVersion(tag, floor string) (string, error) {
 	}
 	// "git describe" output for an untagged or dirty tree looks like SemVer ("0.1.0-3-gabc1234",
 	// "0.1.0-dirty"); a release is never one of those.
-	if describeShaped.MatchString(version) {
+	if describeShaped().MatchString(version) {
 		return "", fmt.Errorf("release tag %q looks like the output of git describe for a tree that is not exactly at a tag", tag)
 	}
 	fl, err := ParseSemVer(floor)
@@ -42,7 +43,7 @@ func CheckReleaseVersion(tag, floor string) (string, error) {
 }
 
 // describeShaped matches "-dirty" and "-N-g<hex>" ("git describe --tags --always --dirty" output).
-var describeShaped = regexp.MustCompile(`(-dirty$)|(-[0-9]+-g[0-9a-f]{4,}(-dirty)?$)`)
+var describeShaped = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(-dirty$)|(-[0-9]+-g[0-9a-f]{4,}(-dirty)?$)`) })
 
 // MaxNotesBytes is below GitHub's limit for a release body (125000 characters).
 const MaxNotesBytes = 100_000

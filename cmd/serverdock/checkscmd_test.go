@@ -169,7 +169,7 @@ func TestInstallAndDoctorCommands(t *testing.T) {
 		}
 	})
 	t.Run("unknown flags and arguments are usage errors", func(t *testing.T) {
-		for _, args := range [][]string{{"install", "--check", "--bogus"}, {"install", "--check", "extra"}, {"doctor", "--bundle", "x"}, {"doctor", "extra"}} {
+		for _, args := range [][]string{{"install", "--check", "--bogus"}, {"install", "--check", "extra"}, {"doctor", "--bundle"}, {"doctor", "extra"}} {
 			var out, errb bytes.Buffer
 			if code := run(args, &out, &errb); code != 2 {
 				t.Errorf("%v: exit %d", args, code)

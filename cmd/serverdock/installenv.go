@@ -97,6 +97,8 @@ type installEnv struct {
 	// StopLimit bounds the blocking `systemctl stop` (0: 150 seconds; the unit has TimeoutStopSec=60s).
 	StopLimit time.Duration
 	Out       io.Writer
+	// Life holds what upgrade and uninstall need beyond the installer (step 8).
+	Life lifeHooks
 
 	// Step 6b. Ask puts one question to the person at the terminal (/dev/tty) and returns
 	// the answer; ok is false when there is no terminal. Sleep and Now drive the wait for
@@ -107,6 +109,8 @@ type installEnv struct {
 	Sleep      func(ctx context.Context, d time.Duration) error
 	NotifyCtx  func(parent context.Context) (context.Context, context.CancelFunc)
 	LocalAddrs func() ([]netip.Addr, error)
+	// Mounts lists the mount points of the host (nil: /proc/self/mountinfo). A test fakes it.
+	Mounts func() ([]string, error)
 
 	// Test hooks. Hook runs after each step; an error stops the run there ("killed").
 	// AfterCopy runs between the copy of the binary and its hash. Log records effects in order.
@@ -130,7 +134,9 @@ func (e *installEnv) now() time.Time {
 	return time.Now()
 }
 
-func (e *installEnv) say(format string, a ...any) { fmt.Fprintf(e.Out, format+"\n", a...) }
+// say prints one line. A write error (a closed pipe, a full disk) is ignored on purpose: the
+// work goes on, and a lost line must never end a run between the stop and the restart.
+func (e *installEnv) say(format string, a ...any) { _, _ = fmt.Fprintf(e.Out, format+"\n", a...) }
 
 // The steps of the write order (D5a), in order. A step's name is passed to Hook after it ran.
 var installSteps = []string{
