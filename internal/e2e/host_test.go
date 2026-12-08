@@ -1,0 +1,649 @@
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/e2e/relset"
+)
+
+const (
+	gateEnv   = "SERVERDOCK_E2E_SYSTEMD"
+	dataDir   = "/var/lib/serverdock"
+	cliDir    = "/var/lib/serverdock-cli"
+	etcDir    = "/etc/serverdock"
+	wrapper   = "/usr/local/bin/serverdock"
+	unitFile  = "/etc/systemd/system/serverdock.service"
+	testKeys  = "/etc/serverdock-e2e/test-keys.pem"
+	dataBin   = dataDir + "/bin/serverdock"
+	appImage  = "127.0.0.1:5000/sd-testapp:1"
+	regImage  = "registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+	serverEnv = etcDir + "/server.env"
+)
+
+// result is what a command did. Out and Err are its standard output and error.
+type result struct {
+	Out, Err string
+	Code     int
+	Elapsed  time.Duration
+}
+
+func (r result) All() string { return r.Out + r.Err }
+func (r result) OK() bool    { return r.Code == 0 }
+
+type opts struct {
+	Timeout time.Duration
+	Stdin   string
+	Dir     string
+	Env     []string
+	Silent  bool // the output is not copied to the transcript (a command that prints a secret on purpose)
+}
+
+// host is one scenario's view of the machine.
+type host struct {
+	t    *testing.T
+	set  *relset.Set
+	srv  *relset.Server
+	user string
+
+	mu         sync.Mutex
+	transcript bytes.Buffer
+	secrets    map[string]string // what must never appear in anything printed or logged
+	logDir     string
+}
+
+var (
+	setOnce sync.Once
+	theSet  *relset.Set
+	setErr  error
+)
+
+// loadSet finds the prepared release set or builds one, and makes the test keys trusted by the test builds.
+func loadSet(t *testing.T) *relset.Set {
+	setOnce.Do(func() {
+		dir := os.Getenv("SERVERDOCK_E2E_RELEASE_DIR")
+		if dir == "" {
+			repo, err := repoRoot()
+			if err != nil {
+				setErr = err
+				return
+			}
+			dir, err = os.MkdirTemp("", "serverdock-e2e-set-")
+			if err != nil {
+				setErr = err
+				return
+			}
+			if _, err := relset.Build(relset.Options{Repo: repo, Out: dir, Log: os.Stderr}); err != nil {
+				setErr = err
+				return
+			}
+		}
+		theSet, setErr = relset.LoadSet(dir)
+		if setErr != nil {
+			return
+		}
+		// The test build trusts this file (internal/release/keys_testkeys.go). It is a public key.
+		for _, a := range [][]string{{"mkdir", "-p", filepath.Dir(testKeys)}, {"install", "-m", "0644", filepath.Join(dir, relset.TestKeys), testKeys}} {
+			if b, err := exec.Command("sudo", append([]string{"-n"}, a...)...).CombinedOutput(); err != nil {
+				setErr = fmt.Errorf("%v: %v %s", a, err, b)
+				return
+			}
+		}
+	})
+	if setErr != nil {
+		t.Fatalf("the release set: %v", setErr)
+	}
+	return theSet
+}
+
+func repoRoot() (string, error) {
+	if r := os.Getenv("SERVERDOCK_E2E_REPO"); r != "" {
+		return r, nil
+	}
+	d, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(d, "go.mod")); err == nil {
+			return d, nil
+		}
+		if p := filepath.Dir(d); p != d {
+			d = p
+			continue
+		}
+		return "", fmt.Errorf("no go.mod above the working directory; set SERVERDOCK_E2E_REPO")
+	}
+}
+
+// newHost starts a scenario: skip without the gate, refuse a host that is not clean, start the release server.
+func newHost(t *testing.T) *host {
+	t.Helper()
+	if os.Getenv(gateEnv) != "1" {
+		t.Skip("install end-to-end scenario: set " + gateEnv + "=1 on a throw-away systemd host (see internal/e2e/doc_test.go)")
+	}
+	set := loadSet(t)
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &host{t: t, set: set, user: u.Username, secrets: map[string]string{}}
+	h.logDir = os.Getenv("SERVERDOCK_E2E_LOGS")
+	if h.logDir == "" {
+		h.logDir = t.TempDir()
+	}
+	_ = os.MkdirAll(h.logDir, 0o755)
+	if h.dirty() {
+		if os.Getenv("SERVERDOCK_E2E_RESET") != "1" {
+			t.Fatal("this host already has a ServerDock install (or its user, data or unit). The scenarios change the whole host: use a fresh VM, or set SERVERDOCK_E2E_RESET=1 to let them wipe it")
+		}
+		h.wipe()
+	}
+	h.srv, err = relset.NewServer(set, relset.New)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.logf("host: %s, runner %q, release server %s, set arch %s, base schema %d", h.kernel(), os.Getenv("SERVERDOCK_E2E_RUNNER"), h.srv.URL(), set.Arch, set.Base)
+	t.Cleanup(h.finish)
+	return h
+}
+
+func (h *host) kernel() string {
+	r := h.run(opts{Silent: true}, "uname", "-sr")
+	return strings.TrimSpace(r.Out)
+}
+
+func (h *host) dirty() bool {
+	for _, p := range []string{dataDir, cliDir, etcDir, unitFile, wrapper} {
+		if _, err := os.Lstat(p); err == nil {
+			return true
+		}
+	}
+	return exec.Command("id", "-u", "serverdock").Run() == nil
+}
+
+// finish runs at the end of a scenario: logs, the secret check, the wipe.
+func (h *host) finish() {
+	h.srv.Close()
+	jr := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "journalctl", "-u", "serverdock", "--no-pager", "-o", "short-iso", "--since", "-3h")
+	_ = os.WriteFile(filepath.Join(h.logDir, h.t.Name()+".journal.txt"), []byte(jr.Out), 0o644)
+	_ = os.WriteFile(filepath.Join(h.logDir, h.t.Name()+".transcript.txt"), h.transcript.Bytes(), 0o644)
+	// The setup token and the other secrets must be in neither the transcript nor the journal.
+	h.mu.Lock()
+	for name, v := range h.secrets {
+		if v == "" {
+			continue
+		}
+		if strings.Contains(h.transcript.String(), v) {
+			h.t.Errorf("the %s appears in the printed output of this scenario", name)
+		}
+		if strings.Contains(jr.Out, v) {
+			h.t.Errorf("the %s appears in the journal of the service", name)
+		}
+	}
+	h.mu.Unlock()
+	if h.t.Failed() {
+		h.snapshotOnFailure()
+	}
+	if os.Getenv("SERVERDOCK_E2E_RESET") == "1" {
+		h.wipe()
+	}
+}
+
+func (h *host) snapshotOnFailure() {
+	var b strings.Builder
+	for _, c := range [][]string{
+		{"sudo", "-n", "systemctl", "status", "serverdock", "--no-pager", "-l"},
+		{"sudo", "-n", "systemctl", "show", "serverdock", "-p", "ActiveState,SubState,Result,ExecMainStatus,NRestarts,StatusText"},
+		{"sudo", "-n", "ss", "-H", "-ltnup"},
+		{"sudo", "-n", "docker", "ps", "-a"},
+		{"sudo", "-n", "ls", "-la", dataDir, dataDir + "/bin", etcDir, cliDir},
+		{"df", "-h"},
+	} {
+		r := h.run(opts{Silent: true, Timeout: time.Minute}, c[0], c[1:]...)
+		fmt.Fprintf(&b, "$ %s\n%s%s\n", strings.Join(c, " "), r.Out, r.Err)
+	}
+	_ = os.WriteFile(filepath.Join(h.logDir, h.t.Name()+".state.txt"), []byte(b.String()), 0o644)
+}
+
+// wipe removes every trace of an install: the service, the files, the user and the app containers.
+func (h *host) wipe() {
+	script := `
+systemctl stop serverdock 2>/dev/null
+systemctl disable serverdock 2>/dev/null
+systemctl kill -s KILL serverdock 2>/dev/null
+rm -rf /etc/systemd/system/serverdock.service /etc/systemd/system/serverdock.service.d /etc/systemd/system/multi-user.target.wants/serverdock.service
+systemctl daemon-reload
+systemctl reset-failed serverdock 2>/dev/null
+if command -v docker >/dev/null 2>&1; then
+  ids=$(docker ps -aq --filter label=serverdock.managed=1 2>/dev/null); [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1
+  nets=$(docker network ls -q --filter label=serverdock.managed=1 2>/dev/null); [ -z "$nets" ] || docker network rm $nets >/dev/null 2>&1
+  vols=$(docker volume ls -q --filter label=serverdock.managed=1 2>/dev/null); [ -z "$vols" ] || docker volume rm $vols >/dev/null 2>&1
+fi
+rm -rf /var/lib/serverdock /var/lib/serverdock-cli /etc/serverdock /var/lib/.serverdock-install.* /usr/local/bin/serverdock /run/serverdock-e2e
+userdel serverdock 2>/dev/null
+getent group serverdock >/dev/null && groupdel serverdock 2>/dev/null
+exit 0`
+	h.run(opts{Silent: true, Timeout: 3 * time.Minute}, "sudo", "-n", "sh", "-c", script)
+}
+
+func (h *host) logf(format string, a ...any) {
+	line := fmt.Sprintf(format, a...)
+	h.mu.Lock()
+	h.transcript.WriteString("# " + line + "\n")
+	h.mu.Unlock()
+	h.t.Log(line)
+}
+
+// addSecret registers a value that must never be printed or logged. A value shorter than 12 bytes is not
+// registered: it would match by chance.
+func (h *host) addSecret(name, v string) {
+	if len(v) >= 12 {
+		h.mu.Lock()
+		h.secrets[name] = v
+		h.mu.Unlock()
+	}
+}
+
+// run executes one command with no controlling terminal (a new session), a time limit and the output kept.
+func (h *host) run(o opts, name string, args ...string) result {
+	if o.Timeout == 0 {
+		o.Timeout = 15 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Dir = o.Dir
+	if o.Env != nil {
+		cmd.Env = append(os.Environ(), o.Env...)
+	}
+	var so, se bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &so, &se
+	if o.Stdin != "" {
+		cmd.Stdin = strings.NewReader(o.Stdin)
+	}
+	start := time.Now()
+	err := cmd.Run()
+	r := result{Out: so.String(), Err: se.String(), Elapsed: time.Since(start)}
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			r.Code = ee.ExitCode()
+			if r.Code < 0 {
+				r.Code = 128 + int(ee.Sys().(syscall.WaitStatus).Signal())
+			}
+		} else {
+			r.Code = 127
+			r.Err += err.Error() + "\n"
+		}
+	}
+	if ctx.Err() != nil {
+		r.Code = 124
+		r.Err += "e2e: the command ran out of time\n"
+	}
+	h.mu.Lock()
+	fmt.Fprintf(&h.transcript, "$ %s %s\n", name, strings.Join(args, " "))
+	if !o.Silent {
+		h.transcript.WriteString(r.Out)
+		h.transcript.WriteString(r.Err)
+	}
+	fmt.Fprintf(&h.transcript, "(exit %d, %s)\n", r.Code, r.Elapsed.Round(time.Millisecond))
+	h.mu.Unlock()
+	return r
+}
+
+func (h *host) sh(script string) result { return h.run(opts{}, "sh", "-c", script) }
+func (h *host) sudo(args ...string) result {
+	return h.run(opts{}, "sudo", append([]string{"-n"}, args...)...)
+}
+func (h *host) sudoO(o opts, args ...string) result {
+	return h.run(o, "sudo", append([]string{"-n"}, args...)...)
+}
+func (h *host) rootSh(script string) result {
+	return h.run(opts{}, "sudo", "-n", "sh", "-c", script)
+}
+
+// sd runs the installed command the way an operator does: sudo serverdock ... (through the root wrapper).
+func (h *host) sd(args ...string) result { return h.sudo(append([]string{wrapper}, args...)...) }
+
+func (h *host) must(r result, what string) result {
+	h.t.Helper()
+	if r.Code != 0 {
+		h.t.Fatalf("%s: exit %d\n%s", what, r.Code, tail(r.All(), 3000))
+	}
+	return r
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		return "..." + s[len(s)-n:]
+	}
+	return s
+}
+
+func (h *host) expectCode(r result, want int, what string) {
+	h.t.Helper()
+	if r.Code != want {
+		h.t.Errorf("%s: exit %d, want %d\n%s", what, r.Code, want, tail(r.All(), 2500))
+	}
+}
+
+func (h *host) expectText(r result, what string, parts ...string) {
+	h.t.Helper()
+	all := r.All()
+	for _, p := range parts {
+		if !strings.Contains(all, p) {
+			h.t.Errorf("%s: the output does not contain %q\n%s", what, p, tail(all, 2500))
+		}
+	}
+}
+
+func (h *host) expectNoText(r result, what string, parts ...string) {
+	h.t.Helper()
+	all := r.All()
+	for _, p := range parts {
+		if strings.Contains(all, p) {
+			h.t.Errorf("%s: the output contains %q\n%s", what, p, tail(all, 2500))
+		}
+	}
+}
+
+// waitFor polls until f is true or the time is up.
+func (h *host) waitFor(what string, limit, every time.Duration, f func() bool) bool {
+	h.t.Helper()
+	end := time.Now().Add(limit)
+	for {
+		if f() {
+			return true
+		}
+		if time.Now().After(end) {
+			h.t.Errorf("gave up waiting for %s after %s", what, limit)
+			return false
+		}
+		time.Sleep(every)
+	}
+}
+
+// ---- installing ----
+
+func (h *host) skipFlags() []string {
+	var out []string
+	for _, n := range strings.Split(os.Getenv("SERVERDOCK_E2E_SKIP_CHECKS"), ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, "--skip-check", n)
+		}
+	}
+	return out
+}
+
+// script is the stamped install.sh of a version.
+func (h *host) script(version string) string {
+	return filepath.Join(h.set.ArtifactDir(version), "install.sh")
+}
+
+// installSh runs the install.sh of `of` against the local release server, as a person would: sudo sh install.sh ...
+func (h *host) installSh(of string, args ...string) result {
+	a := append([]string{"-n", "sh", h.script(of), "--base-url", h.srv.URL()}, args...)
+	return h.run(opts{Timeout: 25 * time.Minute}, "sudo", a...)
+}
+
+// installShCmd is installSh without waiting: the command, for a scenario that kills it part way.
+func (h *host) installShCmd(of string, args ...string) *exec.Cmd {
+	a := append([]string{"-n", "sh", h.script(of), "--base-url", h.srv.URL()}, args...)
+	cmd := exec.Command("sudo", a...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
+}
+
+// upgradeArgs is `serverdock upgrade` with the release server's address.
+func (h *host) upgrade(args ...string) result {
+	return h.run(opts{Timeout: 25 * time.Minute}, "sudo", append([]string{"-n", wrapper, "upgrade", "--base-url", h.srv.URL()}, args...)...)
+}
+
+// fresh installs a version on a clean host with install.sh and waits for the service to be ready.
+func (h *host) fresh(version string) result {
+	h.t.Helper()
+	h.srv.SetLatest(version)
+	args := append([]string{"--version", version, "--yes"}, h.skipFlags()...)
+	r := h.installSh(version, args...)
+	h.must(r, "install.sh --version "+version)
+	h.expectText(r, "the fresh install", "is installed and running")
+	h.waitReady(2 * time.Minute)
+	return r
+}
+
+type statusDoc struct {
+	Exit    int `json:"exit"`
+	Service struct {
+		State          string `json:"state"`
+		ActiveState    string `json:"active_state"`
+		SubState       string `json:"sub_state"`
+		Result         string `json:"result"`
+		ExecMainStatus int    `json:"exec_main_status"`
+		MainPID        int    `json:"main_pid"`
+		NRestarts      int    `json:"restarts"`
+		StatusText     string `json:"status_text"`
+		Meaning        string `json:"meaning"`
+	} `json:"service"`
+	Program struct {
+		Version string `json:"version"`
+		Binary  string `json:"binary"`
+	} `json:"program"`
+	DB struct {
+		Schema       string `json:"schema"`
+		AdminSetUp   bool   `json:"admin_set_up"`
+		SetupPending bool   `json:"setup_pending"`
+	} `json:"database"`
+	Jobs struct {
+		Known   bool `json:"known"`
+		Running int  `json:"running"`
+		Queued  int  `json:"queued"`
+	} `json:"jobs"`
+}
+
+func (h *host) status() (statusDoc, result) {
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", wrapper, "status", "--json")
+	var d statusDoc
+	_ = json.Unmarshal([]byte(r.Out), &d)
+	return d, r
+}
+
+// waitReady waits until `serverdock status` says the service is running (READY was sent).
+func (h *host) waitReady(limit time.Duration) {
+	h.t.Helper()
+	var last statusDoc
+	ok := h.waitFor("the service to be running (READY)", limit, 2*time.Second, func() bool {
+		last, _ = h.status()
+		return last.Service.State == "running" && last.Exit == 0
+	})
+	if !ok {
+		h.t.Fatalf("the service is %q (%s/%s, result %s): %s", last.Service.State, last.Service.ActiveState, last.Service.SubState, last.Service.Result, last.Service.Meaning)
+	}
+}
+
+func (h *host) systemctlShow(props ...string) map[string]string {
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "systemctl", "show", "serverdock", "--no-pager", "-p", strings.Join(props, ","))
+	out := map[string]string{}
+	for _, l := range strings.Split(r.Out, "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (h *host) active() string {
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "systemctl", "is-active", "serverdock")
+	return strings.TrimSpace(r.Out)
+}
+
+// ---- files and the database ----
+
+func (h *host) readRoot(path string) string {
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "cat", path)
+	return r.Out
+}
+
+func (h *host) exists(path string) bool {
+	return h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "test", "-e", path).Code == 0
+}
+
+func (h *host) sha(path string) string {
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "sha256sum", path)
+	f := strings.Fields(r.Out)
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
+}
+
+// treeHash lists the SHA-256 of every file under the given directories of DATA, sorted by name.
+func (h *host) treeHash(dirs ...string) string {
+	script := "cd " + dataDir + " && find " + strings.Join(dirs, " ") + " -type f -print0 | sort -z | xargs -0 -r sha256sum"
+	r := h.run(opts{Silent: true, Timeout: 2 * time.Minute}, "sudo", "-n", "sh", "-c", script)
+	if r.Code != 0 {
+		h.t.Fatalf("hashing %v: %s", dirs, r.All())
+	}
+	return r.Out
+}
+
+var dbMu sync.Mutex
+
+// dbQuery copies the database (and its log) to a temporary directory and runs one query on the copy, so the
+// running service is never disturbed. The copy can be caught half-way between two writes; a failed integrity
+// check is retried.
+func (h *host) dbQuery(query string, args ...any) [][]string {
+	h.t.Helper()
+	dbMu.Lock()
+	defer dbMu.Unlock()
+	var lastErr error
+	for try := 0; try < 4; try++ {
+		dir := h.t.TempDir()
+		r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "sh", "-c",
+			fmt.Sprintf("cd %s && cp -p serverdock.db %s/ && { [ ! -f serverdock.db-wal ] || cp -p serverdock.db-wal %s/; } && chown -R %s %s", dataDir, dir, dir, h.user, dir))
+		if r.Code != 0 {
+			lastErr = fmt.Errorf("copying the database: %s", r.All())
+			continue
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "serverdock.db")+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		rows, err := func() ([][]string, error) {
+			defer db.Close()
+			var ic string
+			if err := db.QueryRow("PRAGMA integrity_check").Scan(&ic); err != nil || ic != "ok" {
+				return nil, fmt.Errorf("integrity_check on the copy: %q %v", ic, err)
+			}
+			rs, err := db.Query(query, args...)
+			if err != nil {
+				return nil, err
+			}
+			defer rs.Close()
+			cols, _ := rs.Columns()
+			var out [][]string
+			for rs.Next() {
+				vals := make([]sql.NullString, len(cols))
+				ptrs := make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
+				}
+				if err := rs.Scan(ptrs...); err != nil {
+					return nil, err
+				}
+				row := make([]string, len(cols))
+				for i, v := range vals {
+					row[i] = v.String
+				}
+				out = append(out, row)
+			}
+			return out, rs.Err()
+		}()
+		if err == nil {
+			return rows
+		}
+		lastErr = err
+		time.Sleep(500 * time.Millisecond)
+	}
+	h.t.Fatalf("database query %q: %v", query, lastErr)
+	return nil
+}
+
+func (h *host) dbScalar(query string, args ...any) string {
+	h.t.Helper()
+	rows := h.dbQuery(query, args...)
+	if len(rows) == 0 || len(rows[0]) == 0 {
+		return ""
+	}
+	return rows[0][0]
+}
+
+func (h *host) schemaNumber() int {
+	n, _ := strconv.Atoi(h.dbScalar("SELECT max(version) FROM schema_migrations"))
+	return n
+}
+
+// lifecycleRows counts the outcome rows of system.lifecycle_recorded whose arguments name `to` (and `from`, when given).
+func (h *host) lifecycleRows(to, from string) int {
+	rows := h.dbQuery(`SELECT args_json FROM audit_log WHERE action='system.lifecycle_recorded' AND phase='outcome' AND result='ok'`)
+	n := 0
+	for _, r := range rows {
+		var a struct{ From, To string }
+		if json.Unmarshal([]byte(r[0]), &a) != nil {
+			continue
+		}
+		if a.To == to && (from == "" || a.From == from) {
+			n++
+		}
+	}
+	return n
+}
+
+var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{20,}$`)
+
+// setupToken reads the setup token from its file (as root) and registers it as a secret that must never be
+// printed. Only this function reads it; its text never reaches the transcript.
+func (h *host) setupToken() string {
+	h.t.Helper()
+	r := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "cat", dataDir+"/setup-token")
+	if r.Code != 0 {
+		h.t.Fatalf("the setup token file is not there: %s", r.Err)
+	}
+	tok := strings.TrimSpace(r.Out)
+	if !tokenRe.MatchString(tok) {
+		h.t.Fatalf("the setup token file holds something that does not look like a token (%d bytes)", len(tok))
+	}
+	h.addSecret("setup token", tok)
+	return tok
+}
+
+// summary appends Markdown to the job's step summary (footprint numbers; not a gate).
+func (h *host) summary(format string, a ...any) {
+	line := fmt.Sprintf(format, a...)
+	h.logf("%s", line)
+	if p := os.Getenv("SERVERDOCK_E2E_SUMMARY"); p != "" {
+		if f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644); err == nil {
+			fmt.Fprintf(f, "- %s: %s (%s)\n", h.t.Name(), line, os.Getenv("SERVERDOCK_E2E_RUNNER"))
+			f.Close()
+		}
+	}
+}

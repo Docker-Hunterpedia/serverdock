@@ -1,0 +1,27 @@
+// Package e2e holds the install end-to-end scenarios of plan 0009 steps 11a and 11b: the real install.sh, the real
+// `serverdock install`, `upgrade` and `uninstall`, the real root wrapper and the real unit, on a real systemd host.
+//
+// Nothing here runs unless SERVERDOCK_E2E_SYSTEMD=1, so `go test ./...` skips every scenario. A scenario changes the
+// whole host (it installs a system service, creates a user, removes /var/lib/serverdock), so it needs a throw-away
+// machine: the GitHub runner of .github/workflows/install-e2e.yml, one fresh VM per scenario. It refuses to start on
+// a host that already has a ServerDock install, unless SERVERDOCK_E2E_RESET=1 says the host may be wiped.
+//
+// What the scenarios use:
+//   - a release set built from this tree with throwaway test keys (internal/e2e/relset), served on loopback
+//     over plain http (the installers allow http to loopback only), reached with --base-url;
+//   - the binaries are built with -tags releasetestkeys, which trusts /etc/serverdock-e2e/test-keys.pem (the job
+//     writes it) and never a release key;
+//   - sudo without a password, Docker, ssh to localhost, age, strace and `script` for the scenarios that need them.
+//
+// Environment:
+//
+//	SERVERDOCK_E2E_SYSTEMD=1          run the scenarios
+//	SERVERDOCK_E2E_RELEASE_DIR=DIR    a set made by internal/e2e/mkrelease (default: build one now, which is slow)
+//	SERVERDOCK_E2E_LOGS=DIR           where transcripts and journals are written (default: a temporary directory)
+//	SERVERDOCK_E2E_RUNNER=NAME        the runner's label, for the baseline of `systemd-analyze security` and the summary
+//	SERVERDOCK_E2E_SKIP_CHECKS=a,b    pre-flight checks to skip with install.sh --skip-check (recorded in the audit log)
+//	SERVERDOCK_E2E_RESET=1            wipe an existing install before and after each scenario
+//	SERVERDOCK_E2E_SUMMARY=FILE       append the footprint numbers (Markdown) here; the workflow passes $GITHUB_STEP_SUMMARY
+//
+// Run one scenario: go test ./internal/e2e -run '^TestE2EFreshInstallReady$' -v
+package e2e
