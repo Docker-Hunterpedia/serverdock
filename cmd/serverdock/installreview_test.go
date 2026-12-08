@@ -50,6 +50,9 @@ func TestRealInstallEnvUsesTheRealPromptsAndRunners(t *testing.T) {
 		t.Fatalf("the version probe runner must start a new session: %#v", env.Detached)
 	}
 	r, ok := env.Run.(checks.ExecRunner)
+	if ok && !r.OwnGroup {
+		t.Fatal("the installer's runner must run each program in its own process group, so a Ctrl-C does not kill a blocking stop")
+	}
 	if !ok || r.Timeout < limitStop {
 		t.Fatalf("the runner's own timeout must not cut the stop's %v short: %#v", limitStop, env.Run)
 	}

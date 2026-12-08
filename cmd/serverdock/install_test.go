@@ -344,6 +344,7 @@ func TestCLICacheDirRootOnlyOutsideData(t *testing.T) {
 	}
 	// A looser mode is tightened; a link is refused.
 	os.Chmod(h.p(instCLI), 0o755)
+	os.WriteFile(h.p(instData+"/serverdock.db"), nil, 0o600) // the server ran: a running unit has a database
 	h.run(h.release("0.1.0", "0.1.0"))
 	if fi, _ = os.Lstat(h.p(instCLI)); fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mode %v", fi.Mode())

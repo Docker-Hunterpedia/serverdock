@@ -284,9 +284,15 @@ const fixedPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 // its whole process group when the time is up. The installer uses it for a program that
 // the service user can replace (SEC C4): it must not reach root's terminal (TIOCSTI) and
 // no child of it may outlive the limit.
+//
+// OwnGroup starts each program in its own process group (still in the session), so a
+// Ctrl-C at the terminal reaches only the caller, which decides what to say; the program
+// (for instance a blocking `systemctl stop`) is not killed under it. Its group is killed
+// when the time is up.
 type ExecRunner struct {
 	Timeout    time.Duration
 	NewSession bool
+	OwnGroup   bool
 }
 
 type limitedBuffer struct {
@@ -329,8 +335,12 @@ func (e ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 	out := &limitedBuffer{max: 1 << 20}
 	cmd.Stdout = out
 	cmd.WaitDelay = 2 * time.Second
-	if e.NewSession {
+	switch {
+	case e.NewSession:
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	case e.OwnGroup:
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	}
 	err := cmd.Run()

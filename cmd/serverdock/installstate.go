@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -67,6 +68,10 @@ type hostState struct {
 	DataUID     int
 	DataMode    fs.FileMode
 	HasDB       bool
+	// DataForeign: DATA holds something the installer does not make itself (anything but bin,
+	// lifecycle.json and its own temp files), or could not be listed. With no database that
+	// means the server ran (or someone else put files there), so it is not a fresh install.
+	DataForeign bool
 	BinKind     string // DATA/bin: "", "dir", "link", "other"
 	BinFileKind string // DATA/bin/serverdock: "", "file", "other"
 	Enabled     bool
@@ -176,6 +181,8 @@ func decide(s hostState, o installOpts, t target) (plan, *refusal) {
 		return plan{}, refuseWith(guardUncovered, "The user %s exists but its home directory is not %s. ServerDock needs that home, because systemd then sets HOME to the data directory. Fix with: sudo usermod --home %s %s (this was not run), then run the same command again.", serviceUser, instData, instData, serviceUser)
 	case s.DataExists && !s.UserExists && s.HasDB:
 		return plan{}, refuseWith(guardUncovered, "%s holds a ServerDock database but the user %s does not exist, so who owns the data cannot be told. Create the user with the data directory as its home (sudo useradd --system --user-group --home-dir %s --no-create-home --shell /usr/sbin/nologin %s), give it the data (sudo chown -R %s:%s %s), then run the same command again. Nothing was changed.", instData, serviceUser, instData, serviceUser, serviceUser, serviceUser, instData)
+	case !s.HasDB && s.DataExists && (s.Active || s.DataForeign):
+		return plan{}, refuseWith(guardUncovered, "%s holds ServerDock files but no serverdock.db. Restore the database from your copy (see docs/install.md), or move %s away to start over. Nothing was changed.", instData, instData)
 	case s.FloorBad:
 		return plan{}, refuseWith(guardUncovered, "%s does not hold a version, so the security floor cannot be applied. Look at it (it should hold one version such as 0.1.0); this installer does not guess. Nothing was changed.", instFloor)
 	case s.UpdateBad:
@@ -326,6 +333,9 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 		if k, _, _ := lstatKind(filepath.Join(data, "serverdock.db")); k != "" {
 			s.HasDB = true
 		}
+		if !s.HasDB {
+			s.DataForeign = e.dataHoldsForeign()
+		}
 		s.BinKind, _, _ = lstatKind(filepath.Join(data, "bin"))
 		if s.BinKind == "dir" {
 			k, _, _ := lstatKind(filepath.Join(data, "bin", "serverdock"))
@@ -371,6 +381,34 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 		s.Pending = pendingEventFor(filepath.Join(e.p(instData), lifecycleFileName), s.Installed.Version)
 	}
 	return s, nil
+}
+
+// dataHoldsForeign lists DATA (through os.Root, opened so a FIFO cannot hold it) and says
+// whether anything is there that the installer does not write before the server first
+// runs: its own names are bin, lifecycle.json and the .serverdock.new.* temp files. A
+// directory that cannot be listed counts as foreign (the safe answer).
+func (e *installEnv) dataHoldsForeign() bool {
+	r, err := e.dataRoot()
+	if err != nil {
+		return true
+	}
+	defer r.Close()
+	d, err := openDirIn(r, ".")
+	if err != nil {
+		return true
+	}
+	defer d.Close()
+	for {
+		names, err := d.Readdirnames(64)
+		for _, n := range names {
+			if n != "bin" && n != lifecycleFileName && !strings.HasPrefix(n, instTempPrefix) {
+				return true
+			}
+		}
+		if err != nil {
+			return err != io.EOF
+		}
+	}
 }
 
 // systemctlOut runs systemctl and returns what it printed, whatever the exit status

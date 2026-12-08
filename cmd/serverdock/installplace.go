@@ -80,12 +80,18 @@ func (e *installEnv) writeInData(r *os.Root, rel string, data []byte, mode fs.Fi
 }
 
 func syncDir(r *os.Root, dir string) error {
-	d, err := r.Open(dir)
+	d, err := openDirIn(r, dir)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
 	return d.Sync()
+}
+
+// openDirIn opens a directory inside DATA. O_DIRECTORY makes anything else (a FIFO the
+// service user put in its place) fail at once, and O_NONBLOCK keeps open() from waiting.
+func openDirIn(r *os.Root, dir string) (*os.File, error) {
+	return r.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 }
 
 // writeSystemFile writes a file outside DATA (the unit, the wrapper, keys, floor): the
@@ -329,7 +335,14 @@ func hashFileCapped(path string, limit int64) (string, int64, error) {
 // the service stopped.
 var errStopUnknown = errors.New("the stop did not finish in time")
 
-const preStopNote = "Nothing was stopped; the service is still running. Re-run to finish."
+// preStopNote is what a signal before the stop says. "Still running" is said only when the
+// unit is active: a service that was not running is not described as running.
+func preStopNote(st hostState) string {
+	if st.Active {
+		return "Nothing was stopped; the service is still running. Re-run to finish."
+	}
+	return "Nothing was stopped. Re-run to finish."
+}
 
 // place runs D5a steps 2 to 6. It returns (exit status, true) when the run ends here.
 // A signal (sig ends) before the stop ends the run with nothing stopped; from the stop on
@@ -349,6 +362,11 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			return 1, true
 		}
 		e.say("serverdock install: %s failed: %v", step, err)
+		if step == "stop" && sig.Err() != nil {
+			// A signal arrived while the stop was under way: the outcome is not known.
+			e.say("A signal arrived during the stop, so it is not known whether the service stopped. Check: sudo serverdock status, then re-run the same command.")
+			return 1, true
+		}
 		if stopped {
 			e.say("The service is stopped. Re-run the same command to finish.")
 		} else {
@@ -378,7 +396,7 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			return fail(s.name, err)
 		}
 		if sig.Err() != nil {
-			e.say("%s", preStopNote)
+			e.say("%s", preStopNote(st))
 			return 1, true
 		}
 	}
@@ -391,6 +409,7 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			}
 			if st.UnitOurs {
 				e.logf("systemctl stop serverdock")
+				e.say("Stopping ServerDock (this can take up to about 2 minutes; Ctrl-C now waits until the files are in place).")
 				if out, err := e.run(ctx, e.stopLimit(), "systemctl", "stop", "serverdock"); err != nil {
 					if errors.Is(err, context.DeadlineExceeded) {
 						return errStopUnknown
@@ -430,7 +449,7 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 	for _, s := range rest {
 		if err := s.fn(); err != nil {
 			if errors.Is(err, errPreStopSignal) {
-				e.say("%s", preStopNote)
+				e.say("%s", preStopNote(st))
 				return 1, true
 			}
 			return fail(s.name, err)
@@ -647,7 +666,7 @@ func (e *installEnv) sweep() error {
 	if r, err := e.dataRoot(); err == nil {
 		defer r.Close()
 		for _, dir := range []string{".", "bin"} {
-			d, err := r.Open(dir)
+			d, err := openDirIn(r, dir)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
@@ -819,7 +838,7 @@ func (e *installEnv) removeOldPairs(keep string) error {
 		return err
 	}
 	defer r.Close()
-	d, err := r.Open("bin")
+	d, err := openDirIn(r, "bin")
 	if err != nil {
 		return err
 	}

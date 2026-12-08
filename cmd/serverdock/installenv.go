@@ -163,7 +163,7 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 	}
 	// The runner's own timeout is only a backstop above the longest limit a caller gives
 	// (the stop's 150 seconds); every call site sets its own limit through installEnv.run.
-	run := checks.ExecRunner{Timeout: 160 * time.Second}
+	run := checks.ExecRunner{Timeout: 160 * time.Second, OwnGroup: true}
 	return &installEnv{
 		EUID: os.Geteuid(), RootUID: 0, Run: run, Exec: execFile,
 		Detached: checks.ExecRunner{Timeout: limitBinary, NewSession: true},

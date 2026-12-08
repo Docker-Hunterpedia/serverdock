@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -270,8 +271,12 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 	e.logf("restart")
 	// The request itself runs on ctx (a signal cannot cut it short, so whether it was issued is
 	// known, and it has its own time cap); only the wait ends with the signal.
-	code, issued := checks.ServiceRestartWaiting(ctx, sig, env, e.Out)
+	code, issued := checks.ServiceRestartWaiting(ctx, sig, env, noClaimAfterSignal{w: e.Out, sig: sig})
 	if !issued {
+		if sig.Err() != nil {
+			e.say("A signal arrived during the restart request, so it is not known whether the start was queued. Check: sudo serverdock status, then re-run the same command.")
+			return max(code, 1)
+		}
 		e.say("The new files are in place, but the restart was not confirmed. If the service is stopped, re-run the same command to finish; check first with: sudo serverdock status")
 		return max(code, 1)
 	}
@@ -281,6 +286,21 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 	}
 	e.printSuccess(ctx, pl, tgt)
 	return 0
+}
+
+// noClaimAfterSignal passes the restart's lines through, but once a signal has arrived it
+// drops the line that claims the service "was not started" or "was not restarted": after a
+// signal that is not known, and the installer says so itself.
+type noClaimAfterSignal struct {
+	w   io.Writer
+	sig context.Context
+}
+
+func (n noClaimAfterSignal) Write(b []byte) (int, error) {
+	if n.sig.Err() != nil && (bytes.Contains(b, []byte("was not started")) || bytes.Contains(b, []byte("was not restarted"))) {
+		return len(b), nil
+	}
+	return n.w.Write(b)
 }
 
 func (e *installEnv) printSuccess(ctx context.Context, pl plan, tgt target) {
@@ -347,7 +367,8 @@ func (e *installEnv) panelFingerprint() string {
 		return ""
 	}
 	defer r.Close()
-	f, err := r.Open(filepath.Join("pki", pki.PanelFingerprintFile))
+	// O_NONBLOCK: a FIFO in its place must not hold root's install open for ever.
+	f, err := r.OpenFile(filepath.Join("pki", pki.PanelFingerprintFile), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return ""
 	}

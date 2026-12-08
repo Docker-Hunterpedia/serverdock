@@ -65,6 +65,8 @@ type fakeHost struct {
 	detached    []string // programs run through the detached runner (no controlling terminal)
 	stopBlocks  bool     // `systemctl stop` waits for its time limit and then fails
 	onRestart   func()   // runs when `systemctl restart` is served
+	onStop      func()   // runs when `systemctl stop` is served
+	stopFail    bool     // `systemctl stop` fails at once
 }
 
 // detachedFake is the runner for a program with no controlling terminal; it records the call and answers like Run.
@@ -184,6 +186,12 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 			}
 			return nil, nil
 		case "stop":
+			if h.onStop != nil {
+				h.onStop()
+			}
+			if h.stopFail {
+				return nil, errors.New("exit status 1")
+			}
 			if h.stopBlocks {
 				h.mu.Unlock()
 				<-ctx.Done()
