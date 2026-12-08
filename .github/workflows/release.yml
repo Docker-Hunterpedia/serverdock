@@ -142,6 +142,28 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           SERVERDOCK_RELEASE_BINARY="$PWD/dist/serverdock-linux-$ARCH" go test -count=1 -run '^TestReleaseBinaryHoldsOnly80And443$' ./cmd/serverdock
+      - name: the release binary was built with exactly -tags=spa and holds no test hook
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          bin="dist/serverdock-linux-$ARCH"
+          # The tag list recorded in the binary (go version -m) is exactly spa: a build with the test-key tag would add
+          # releasetestkeys, and a build without the web interface would have no tags at all.
+          tags=$(go version -m "$bin" | awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }')
+          if [ "$tags" != "-tags=spa" ]; then
+            echo "the binary was built with '$tags', want exactly -tags=spa" >&2
+            exit 1
+          fi
+          # None of the end-to-end test hooks (internal/e2e, plan 0009 step 11) is in the binary: the test-keys
+          # variable and file, the kill hook's file, and the test SQL function.
+          for needle in SERVERDOCK_RELEASE_TEST_KEYS serverdock-e2e /etc/serverdock-e2e/kill-after e2e_sleep; do
+            if grep -a -q -F -e "$needle" "$bin"; then
+              echo "the release binary contains the test hook '$needle'" >&2
+              exit 1
+            fi
+          done
+          echo "$bin: -tags=spa, no test hook"
 
   sbom:
     needs: build
