@@ -26,6 +26,8 @@ STAGE=
 PROTO='=https'
 ARCH=
 KEYID=
+DOCKER_DONE=0
+DOCKER_FILES="Docker's apt key and source (/etc/apt/keyrings/docker.asc, /etc/apt/sources.list.d/docker.sources)"
 NL='
 '
 
@@ -48,6 +50,8 @@ matches() {
 	case $2 in *"$NL"*) return 1 ;; esac
 	printf '%s\n' "$2" | grep -Eqx "$1"
 }
+# retired ID: ID is listed in keys/retired (spaces, tabs and CRs removed per line; the wrapper does the same).
+retired() { tr -d ' \t\r' 2>/dev/null </etc/serverdock/keys/retired | grep -qxF "$1"; }
 # vlt A B: true when version A is lower than version B (a pre-release is lower than its release).
 vlt() {
 	awk -v a="$1" -v b="$2" 'BEGIN {
@@ -70,7 +74,7 @@ ask() {
 # fetch URL DEST CAP SECONDS: https only (http only for a loopback --base-url), no redirect to http,
 # never more than CAP bytes: head stops the stream (curl then fails), and the size is checked again here.
 fetch() {
-	rm -f -- "$2"
+	rm -f -- "$2" "$STAGE/curl.rc"
 	{
 		curl --proto "$PROTO" --proto-redir '=https' --tlsv1.2 --location --max-redirs 5 --connect-timeout 20 --max-time "$4" \
 			--max-filesize "$3" -fsS --url "$1" </dev/null 2>"$STAGE/curl.err"
@@ -110,6 +114,16 @@ installed_version() {
 	return 0
 }
 
+# lifecycle_pending: DATA/lifecycle.json (the service user controls it) names the installed version as a target.
+# Read only as a regular file, 64 KiB, 5 s. Any other kind of file there counts as pending (a repair).
+lifecycle_pending() {
+	lc=$DATA/lifecycle.json
+	if [ ! -e "$lc" ] && [ ! -L "$lc" ]; then return 1; fi
+	if [ ! -f "$lc" ] || [ -L "$lc" ]; then return 0; fi
+	ivre=$(printf '%s\n' "$iv" | sed 's/[.+]/\\&/g')
+	timeout 5 head -c 65536 "$lc" 2>/dev/null | grep -Eqs "\"to\" *: *\"$ivre\""
+}
+
 # survey says which case this is before anything changes: the fresh rule (no unit, no data directory, no
 # user: the same rule as the Go side) and the complete-install rule (D5).
 survey() {
@@ -119,8 +133,8 @@ survey() {
 	if id -u serverdock >/dev/null 2>&1; then HAS_USER=yes; fi
 	if [ "$HAS_UNIT" = yes ] && [ -f "$UNIT" ] && [ ! -L "$UNIT" ] && [ "$(head -n 1 "$UNIT")" = "$UNIT_HEADER" ]; then OURS=yes; fi
 	if installed_version; then USABLE=yes; fi
-	if [ "$USABLE" = yes ] && [ "$OURS" = yes ] && systemctl is-enabled --quiet serverdock 2>/dev/null && systemctl is-active --quiet serverdock 2>/dev/null; then
-		if ! grep -Eqs "\"to\" *: *\"$iv\"" "$DATA/lifecycle.json"; then COMPLETE=yes; fi
+	if [ "$USABLE" = yes ] && [ "$OURS" = yes ] && timeout 5 systemctl is-enabled --quiet serverdock 2>/dev/null && timeout 5 systemctl is-active --quiet serverdock 2>/dev/null; then
+		if ! lifecycle_pending; then COMPLETE=yes; fi
 	fi
 	if [ "$HAS_UNIT" = no ] && [ "$HAS_DATA" = no ] && [ "$HAS_USER" = no ]; then
 		say "Host state: fresh (no unit file, no $DATA, no serverdock user)."
@@ -132,7 +146,9 @@ survey() {
 			refuse "ServerDock $iv is installed and its binary passes the check, so install.sh will not reinstall it. Repair it with: sudo serverdock upgrade --reinstall"
 		fi
 		if [ "$COMPLETE" = yes ]; then
-			refuse "ServerDock $iv is installed and complete. Update it with: sudo serverdock upgrade (repair it with: sudo serverdock upgrade --reinstall)."
+			tok=
+			if [ -f "$DATA/setup-token" ]; then tok=" The setup token is in a file: sudo cat $DATA/setup-token (docs/install.md)."; fi
+			refuse "ServerDock $iv is installed and complete. Update it with: sudo serverdock upgrade (repair it with: sudo serverdock upgrade --reinstall).$tok"
 		fi
 		say "ServerDock $iv is installed but the install is not complete (the unit is not ours, or not enabled and running, or a lifecycle event is pending). Continuing as a repair."
 	else
@@ -160,7 +176,7 @@ verify_signature() {
 		i=$((i + 1))
 		printf '%s\n' "$pem" >"$STAGE/key$i.pem"
 		# A key listed in /etc/serverdock/keys/retired never verifies a manifest (SEC L2).
-		if grep -qxF "$(key_id "$STAGE/key$i.pem")" /etc/serverdock/keys/retired 2>/dev/null; then continue; fi
+		if retired "$(key_id "$STAGE/key$i.pem")"; then continue; fi
 		if out=$(openssl dgst -sha256 -verify "$STAGE/key$i.pem" -signature "$s" "$m" 2>&1 </dev/null) && [ "$out" = "Verified OK" ]; then
 			KEYID=$(key_id "$STAGE/key$i.pem")
 			return 0
@@ -234,6 +250,20 @@ download_and_verify() {
 }
 
 # install_docker writes the shipped docker.asc (checked against the signed manifest) and Docker's apt source, then installs Docker.
+# docker_present: some Docker is already here (a command, a socket or a package).
+docker_present() {
+	command -v docker >/dev/null 2>&1 && return 0
+	[ -e /var/run/docker.sock ] || [ -e /run/docker.sock ] && return 0
+	command -v dpkg-query >/dev/null 2>&1 || return 1
+	# shellcheck disable=SC2016 # the ${...} is dpkg-query's format, not ours
+	for p in docker.io docker-ce docker-engine; do
+		[ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] && return 0
+	done
+	return 1
+}
+
+# install_docker writes the shipped docker.asc (checked against the signed manifest) and Docker's apt source, then
+# installs Docker. If apt fails, the two files stay in place and the message names them.
 install_docker() {
 	[ -f /etc/os-release ] || die "cannot tell which distribution this is (no /etc/os-release); install Docker yourself: https://docs.docker.com/engine/install/"
 	osid=$(sed -n 's/^ID=//p' /etc/os-release | head -n 1 | tr -d '"')
@@ -256,9 +286,10 @@ install_docker() {
 	printf '%s\n' "Types: deb" "URIs: https://download.docker.com/linux/$osid" "Suites: $code" "Components: stable" \
 		"Architectures: $ARCH" "Signed-By: /etc/apt/keyrings/docker.asc" >"$STAGE/docker.sources"
 	install -m 0644 "$STAGE/docker.sources" /etc/apt/sources.list.d/docker.sources
-	DEBIAN_FRONTEND=noninteractive apt-get update </dev/null || die "apt-get update failed."
+	DEBIAN_FRONTEND=noninteractive apt-get update </dev/null || die "apt-get update failed. Docker was not installed. ServerDock was not installed. $DOCKER_FILES were written and are left in place."
 	DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin </dev/null ||
-		die "apt-get could not install Docker."
+		die "apt-get could not install Docker. ServerDock was not installed. $DOCKER_FILES were written and are left in place."
+	DOCKER_DONE=1
 }
 
 main() {
@@ -293,16 +324,23 @@ main() {
 	survey
 	make_stage
 	download_and_verify
-	# Docker: the check runs first; exit 10 means Docker is missing or older than 25.
+	# Docker: the check runs first; exit 10 means Docker is missing or older than 25. Docker is offered only
+	# when none is installed: an older one is never replaced (apt would swap the distribution's packages).
 	rc=0
 	"$STAGE/serverdock" install --check "$@" </dev/null || rc=$?
+	if [ "$rc" -eq 10 ] && docker_present; then
+		refuse "Docker is installed but older than 25, and install.sh will not replace Docker packages that are already there. To switch, remove the distribution's (for example: sudo apt-get remove docker.io containerd runc), then run this script again with --install-docker. See docs/install.md."
+	fi
 	if [ "$rc" -eq 10 ]; then
 		if [ "$INSTALL_DOCKER" -eq 1 ]; then :
-		elif has_tty && ask "Docker is missing or older than 25. Install Docker Engine from Docker's apt repository now?"; then :
-		else die "Docker is missing or older than 25. Install it yourself (https://docs.docker.com/engine/install/) or run this script again with --install-docker. Nothing was installed."; fi
+		elif has_tty && ask "Docker is not installed. Install Docker Engine from Docker's apt repository now?"; then :
+		else die "Docker is not installed. Install it yourself (https://docs.docker.com/engine/install/) or run this script again with --install-docker. Nothing was installed."; fi
 		install_docker
 		rc=0
 		"$STAGE/serverdock" install --check "$@" </dev/null || rc=$?
+	fi
+	if [ "$rc" -ne 0 ] && [ "$DOCKER_DONE" -eq 1 ]; then
+		die "the pre-flight checks refused ($rc). ServerDock was not installed. Docker Engine was installed from Docker's apt repository (/etc/apt/keyrings/docker.asc, /etc/apt/sources.list.d/docker.sources)."
 	fi
 	[ "$rc" -eq 0 ] || die "the pre-flight checks refused ($rc). Nothing was installed."
 	say "Installing ServerDock $RELVER ..."

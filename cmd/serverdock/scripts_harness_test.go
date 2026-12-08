@@ -178,29 +178,40 @@ func (s scenario) run(t *testing.T, image string) *scenarioResult {
 	tag := testImage(t, image)
 	tmp := t.TempDir()
 	in, out := filepath.Join(tmp, "in"), filepath.Join(tmp, "out")
-	for _, d := range []string{in, out} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+	// Every mode is set with Chmod, never left to the process umask: earlier in-process tests leave the
+	// umask at 077, and a container user other than root (--user 1000:1000) must still read /in.
+	chmod := func(p string, m os.FileMode) {
+		if err := os.Chmod(p, m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Chmod(out, 0o777); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{tmp, in, out} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		chmod(d, 0o755)
 	}
+	chmod(out, 0o777)
 	files := map[string][]byte{"systemctl": []byte(stubSystemctl), "apt-get-stub": []byte(stubAptGet), "ca.pem": nil}
 	for k, v := range s.files {
 		files[k] = v
 	}
+	files["run.sh"] = []byte(scenarioPrelude + s.body + "\n")
 	for name, b := range files {
 		p := filepath.Join(in, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, b, 0o755); err != nil {
+		chmod(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, b, 0o644); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(in, "run.sh"), []byte(scenarioPrelude+s.body+"\n"), 0o755); err != nil {
-		t.Fatal(err)
+		// Scripts (anything that starts with a shebang) are 0755, data files 0644.
+		if bytes.HasPrefix(b, []byte("#!")) || name == "run.sh" {
+			chmod(p, 0o755)
+		} else {
+			chmod(p, 0o644)
+		}
 	}
 	timeout := s.timeout
 	if timeout == 0 {
@@ -298,7 +309,7 @@ version)
 verify-manifest) exit "$(knob verify-rc 0)" ;;
 install)
 	if [ "$2" = --check ]; then
-		[ -f /etc/apt/keyrings/docker.asc ] && exit 0
+		[ -f /etc/apt/keyrings/docker.asc ] && exit "$(knob check-rc-after-docker 0)"
 		exit "$(knob check-rc 0)"
 	fi
 	stage=; prev=
@@ -565,16 +576,6 @@ func (s *relServer) asked(prefix, name string) bool {
 	}
 	for _, p := range s.requests() {
 		if strings.HasPrefix(p, root+"/") && strings.HasSuffix(p, "/"+name) {
-			return true
-		}
-	}
-	return false
-}
-
-// askedAnything reports whether any request came for a path under prefix.
-func (s *relServer) askedAnything(prefix string) bool {
-	for _, p := range s.requests() {
-		if strings.HasPrefix(p, "/"+prefix+"/") || (prefix == "" && strings.HasPrefix(p, "/latest/") || prefix == "" && strings.HasPrefix(p, "/download/")) {
 			return true
 		}
 	}

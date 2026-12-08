@@ -119,7 +119,7 @@ func TestScriptRefusesWithoutRoot(t *testing.T) {
 		sc := srv.scenario(srv.step("inst"))
 		sc.user = "1000:1000"
 		r := sc.run(t, img)
-		wantRefused(t, r, "inst", "root")
+		wantRefused(t, r, "inst", "install.sh: this must run as root")
 		if len(srv.requests()) != 0 {
 			t.Errorf("nothing may be downloaded without root: %v", srv.requests())
 		}
@@ -154,9 +154,8 @@ func TestScriptRefusesUnknownFlag(t *testing.T) {
 			}
 		}
 		r := srv.scenario(body.String()).run(t, img)
-		for i, a := range bad {
+		for i := range bad {
 			wantRefused(t, r, fmt.Sprintf("bad%d", i))
-			_ = a
 		}
 		if len(srv.requests()) != 0 {
 			t.Errorf("a refused command line must download nothing: %v", srv.requests())
@@ -351,9 +350,6 @@ func TestScriptPointsToUpgradeWhenInstalled(t *testing.T) {
 			"echo '[Unit]' > /etc/systemd/system/serverdock.service\n"+srv.step("foreign-unit")).run(t, img)
 		wantRefused(t, r, "complete", "sudo serverdock upgrade", "is installed and complete", verifyFirstWords)
 		wantRefused(t, r, "complete-reinstall", "sudo serverdock upgrade --reinstall", verifyFirstWords)
-		if srv.askedAnything("") {
-			// the refusals above come first; only the later steps may have downloaded. Check the log order instead.
-		}
 		for _, n := range []string{"inactive", "pending", "disabled", "foreign-unit"} {
 			if r.status(n) != 0 || !strings.Contains(r.text(n), "not complete") && n != "foreign-unit" {
 				t.Errorf("%s: an incomplete install must continue as a repair: %d %s", n, r.status(n), r.text(n))
@@ -614,7 +610,6 @@ func TestScriptCutOffDownloadRunsNothing(t *testing.T) {
 	forEachImage(t, func(t *testing.T, img string) {
 		rel := newTestRelease(t, releaseOpts{})
 		srv := newRelServer(t, rel)
-		full := srv.files()["install.sh"]
 		r := scenario{files: mergeFiles(srv.files(), nil), body: `
 mv /usr/bin/curl /usr/bin/curl.real
 printf '#!/bin/sh\ntouch /out/curl-called\n' > /usr/bin/curl; chmod 0755 /usr/bin/curl
@@ -630,7 +625,6 @@ cat /in/install.sh | sh -s -- --yes --base-url https://127.0.0.1:1 >/out/full.ou
 echo $? > /out/full.rc
 ls /out > /out/full.listing
 `}.run(t, img)
-		_ = full
 		if r.status("full") != 0 && !strings.Contains(r.file("full.listing"), "curl-called") {
 			t.Fatalf("the control run never reached the first download:\n%s", r.file("full.out"))
 		}
@@ -863,6 +857,142 @@ func TestScriptIgnoresRetiredKeys(t *testing.T) {
 		if r.status("next-key") != 0 || !strings.Contains(r.text("next-key"), "(key "+id2+")") {
 			t.Errorf("the other key must still verify: %s", r.text("next-key"))
 		}
-		_ = id1
+	})
+}
+
+const dockerFilesText = "/etc/apt/keyrings/docker.asc, /etc/apt/sources.list.d/docker.sources"
+
+func TestScriptSaysSoWhenDockerWasInstalledButTheCheckStillRefuses(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		srv := newRelServer(t, newTestRelease(t, releaseOpts{}))
+		// The first check says Docker is missing (10); after Docker is installed the check refuses for another reason.
+		r := srv.scenario("echo 10 > /stub/check-rc\necho 1 > /stub/check-rc-after-docker\n"+srv.step("inst", "--install-docker")).run(t, img)
+		wantRefused(t, r, "inst", "ServerDock was not installed. Docker Engine was installed from Docker's apt repository ("+dockerFilesText+").")
+		if strings.Contains(r.text("inst"), "Nothing was installed") {
+			t.Errorf("Docker was installed, so \"Nothing was installed\" is false:\n%s", r.text("inst"))
+		}
+		if !strings.Contains(r.file("apt.log"), "apt-get install -y docker-ce") {
+			t.Errorf("the scenario did not install Docker:\n%s", r.file("apt.log"))
+		}
+	})
+}
+
+func TestScriptNamesTheDockerFilesWhenAptFails(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		srv := newRelServer(t, newTestRelease(t, releaseOpts{}))
+		r := srv.scenario("echo 10 > /stub/check-rc\necho 100 > /stub/apt-rc\n"+srv.step("inst", "--install-docker")+
+			"ls /etc/apt/keyrings/docker.asc /etc/apt/sources.list.d/docker.sources > /out/left 2>&1\n").run(t, img)
+		wantRefused(t, r, "inst", "ServerDock was not installed", dockerFilesText, "left in place")
+		if strings.Contains(r.text("inst"), "Nothing was installed") {
+			t.Errorf("files were written, so \"Nothing was installed\" is false:\n%s", r.text("inst"))
+		}
+		if strings.Contains(r.file("left"), "No such file") {
+			t.Errorf("the files the message says are left in place are gone:\n%s", r.file("left"))
+		}
+	})
+}
+
+func TestScriptNeverReplacesAnOlderDocker(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		srv := newRelServer(t, newTestRelease(t, releaseOpts{}))
+		// Exit 10 with a Docker present means it is older than 25 (for example Debian's docker.io 20.10).
+		older := "echo 10 > /stub/check-rc\nprintf '#!/bin/sh\\nexit 0\\n' > /usr/bin/docker; chmod 0755 /usr/bin/docker\n"
+		r := srv.scenario(older+srv.step("flag", "--install-docker")+srv.step("plain")+
+			`run tty sh -c 'printf "y\n" | script -qec "sh /in/install.sh --base-url `+srv.base()+`" /dev/null'
+`+"rm /usr/bin/docker\n"+srv.step("none", "--install-docker")).run(t, img)
+		for _, n := range []string{"flag", "plain"} {
+			wantRefused(t, r, n, "older than 25", "remove the distribution's", "--install-docker", "docs/install.md", "Nothing was changed")
+		}
+		if r.status("tty") == 0 || strings.Contains(r.text("tty"), "Install Docker Engine") {
+			t.Errorf("an older Docker must never be offered a replacement: %d %s", r.status("tty"), r.text("tty"))
+		}
+		// With no Docker at all, --install-docker installs it, and only then.
+		if r.status("none") != 0 || strings.Count(r.file("apt.log"), "apt-get install -y docker-ce") != 1 {
+			t.Errorf("with no Docker installed, --install-docker must install it once: %d %s\n%s", r.status("none"), r.text("none"), r.file("apt.log"))
+		}
+	})
+}
+
+func TestScriptDoesNotHangOnAFileTheServiceUserControls(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		rel := newTestRelease(t, releaseOpts{})
+		srv := newRelServer(t, rel)
+		h := installedHost(t, rel)
+		L := "/var/lib/serverdock/lifecycle.json"
+		sc := srv.hostScenario(h, "mkfifo "+L+"\n"+stepAt("fifo", srv.base())+"rm -f "+L+"\n"+
+			"ln -s /dev/zero "+L+"\n"+stepAt("zero", srv.base())+"rm -f "+L+"\n"+
+			// A stuck systemctl must not hang it either.
+			"printf '#!/bin/sh\\nexec sleep 300\\n' > /usr/bin/systemctl\n"+stepAt("systemctl", srv.base()))
+		sc.timeout = 100 * time.Second
+		r := sc.run(t, img)
+		for _, n := range []string{"fifo", "zero", "systemctl"} {
+			if r.status(n) != 0 || !strings.Contains(r.text(n), "not complete") {
+				t.Errorf("%s: the script must finish and continue as a repair: %d %s", n, r.status(n), r.text(n))
+			}
+		}
+	})
+}
+
+func TestScriptMatchesTheInstalledVersionLiterally(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		rel := newTestRelease(t, releaseOpts{})
+		srv := newRelServer(t, rel)
+		h := installedHost(t, rel)
+		// A pending event for 0X1X0 is not one for 0.1.0: a dot in the version is not "any character".
+		r := srv.hostScenario(h, "printf '{\"format\":1,\"events\":[{\"id\":\"0\",\"kind\":\"upgrade\",\"from\":\"0.0.9\",\"to\":\"0X1X0\"}]}' > /var/lib/serverdock/lifecycle.json\n"+
+			srv.step("other")+
+			"printf '{\"format\":1,\"events\":[{\"id\":\"0\",\"kind\":\"upgrade\",\"from\":\"0.0.9\",\"to\":\"0.1.0\"}]}' > /var/lib/serverdock/lifecycle.json\n"+
+			srv.step("same")).run(t, img)
+		wantRefused(t, r, "other", "is installed and complete")
+		if r.status("same") != 0 || !strings.Contains(r.text("same"), "not complete") {
+			t.Errorf("a pending event for this version means not complete: %d %s", r.status("same"), r.text("same"))
+		}
+	})
+}
+
+func TestScriptCompleteMessagePointsToTheSetupTokenFile(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		rel := newTestRelease(t, releaseOpts{})
+		srv := newRelServer(t, rel)
+		h := installedHost(t, rel)
+		r := srv.hostScenario(h, srv.step("without")+"echo SECRET-TOKEN-VALUE > /var/lib/serverdock/setup-token\n"+srv.step("with")).run(t, img)
+		wantRefused(t, r, "without", "is installed and complete")
+		if strings.Contains(r.text("without"), "setup-token") {
+			t.Errorf("no token file, so no hint: %s", r.text("without"))
+		}
+		wantRefused(t, r, "with", "is installed and complete", "sudo cat /var/lib/serverdock/setup-token", "docs/install.md")
+		if strings.Contains(r.text("with"), "SECRET-TOKEN-VALUE") {
+			t.Error("the setup token was printed")
+		}
+	})
+}
+
+func TestScriptReadsTheRetiredFileLikeTheWrapper(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		rel := newTestRelease(t, releaseOpts{})
+		srv := newRelServer(t, rel)
+		id := keyIDOf(t, rel.key)
+		variants := map[string]string{
+			"crlf":    `printf '%s\r\n' ` + id,
+			"leading": `printf ' \t%s\n' ` + id,
+			"spaced":  `printf '%s \n' ` + id,
+			"blanks":  `printf '\n\r\n%s\n\n' ` + id,
+			// Not retired: another id, and an id inside a longer line.
+			"other":  `printf '\r\n%s\n' 0123456789abcdef`,
+			"longer": `printf '%sx\n' ` + id,
+		}
+		body := "mkdir -p /etc/serverdock/keys\n"
+		for _, n := range []string{"crlf", "leading", "spaced", "blanks", "other", "longer"} {
+			body += variants[n] + " > /etc/serverdock/keys/retired\n" + srv.step(n)
+		}
+		r := srv.scenario(body).run(t, img)
+		for _, n := range []string{"crlf", "leading", "spaced", "blanks"} {
+			wantRefused(t, r, n, "signature does not match")
+		}
+		for _, n := range []string{"other", "longer"} {
+			if r.status(n) != 0 {
+				t.Errorf("%s: the key is not retired and must verify: %s", n, r.text(n))
+			}
+		}
 	})
 }

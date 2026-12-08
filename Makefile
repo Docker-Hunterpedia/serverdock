@@ -66,8 +66,8 @@ screens: web build
 # serverdock-linux-arm64, install.sh, docker.asc) at this VERSION (X.Y.Z, no leading v) and the
 # floor from build/FLOOR. It refuses while the committed release keys are placeholders.
 # Sign the result with the hardware key, then check it with `serverdock verify-manifest`
-# (RELEASING.md, step 10b). Run release-install-script first: the manifest lists the stamped install.sh.
-release-manifest:
+# (RELEASING.md, step 10b). It depends on release-install-script: the manifest lists the stamped install.sh.
+release-manifest: release-install-script
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)"
 
 # Write the release copy of install.sh (the security floor and both committed public keys filled in)

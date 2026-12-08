@@ -238,7 +238,9 @@ du -sk /var/lib/serverdock-cli > /out/cachesize
 func TestWrapperRefusesOverCap(t *testing.T) {
 	forEachImage(t, func(t *testing.T, img string) {
 		good := newTestRelease(t, releaseOpts{})
-		// A manifest that is validly signed but larger than 16 KiB must still be refused.
+		// A manifest that is validly signed but larger than 16 KiB must still be refused. The wrapper does
+		// not parse the manifest format (the comment line is harmless to its sed), so only the size cap
+		// can refuse it.
 		big := newTestRelease(t, releaseOpts{rawManif: func(m []byte) []byte {
 			return append(m, []byte("# "+strings.Repeat("padding ", 2100)+"\n")...)
 		}})
@@ -329,10 +331,14 @@ func TestWrapperMatchesKeyNamesExactly(t *testing.T) {
 				try("dotfile", "cp /in/k "+K+"/."+id+".pem")+
 				try("retired-prefix", "cp /in/k "+K+"/"+id+".pem; printf '%s\\n' "+id[:8]+" "+id+"x > "+K+"/retired")+
 				try("retired-exact", "cp /in/k "+K+"/"+id+".pem; printf '%s\\n' other "+id+" > "+K+"/retired")+
-				try("retired-spaced", "cp /in/k "+K+"/"+id+".pem; printf '%s \\n' "+id+" > "+K+"/retired"),
+				try("retired-spaced", "cp /in/k "+K+"/"+id+".pem; printf '%s \\n' "+id+" > "+K+"/retired")+
+				try("retired-crlf", "cp /in/k "+K+"/"+id+".pem; printf '%s\\r\\n' "+id+" > "+K+"/retired")+
+				try("retired-leading", "cp /in/k "+K+"/"+id+".pem; printf ' \\t%s\\n' "+id+" > "+K+"/retired")+
+				try("retired-blank-lines", "cp /in/k "+K+"/"+id+".pem; printf '\\n\\r\\n%s\\n\\n' other > "+K+"/retired"),
 		).run(t, img)
 		want := map[string]bool{"exact": true, "suffix": false, "prefixed": false, "upper": false, "short": false,
-			"dotfile": false, "retired-prefix": true, "retired-exact": false, "retired-spaced": true}
+			"dotfile": false, "retired-prefix": true, "retired-exact": false, "retired-spaced": false,
+			"retired-crlf": false, "retired-leading": false, "retired-blank-lines": true}
 		for n, ok := range want {
 			if got := r.status(n) == 0; got != ok {
 				t.Errorf("%s: accepted=%v, want %v: %s", n, got, ok, r.text(n))
@@ -607,7 +613,7 @@ func TestWrapperVerifiesAndParsesTheSameManifestBytes(t *testing.T) {
 	forEachImage(t, func(t *testing.T, img string) {
 		// A manifest that verifies but whose version line sits where a different parse would see another
 		// value: the version and hash used are those of the verified copy, so the first matching line wins in
-		// both. The installed pair is replaced after the run to show nothing is re-read.
+		// both. (The static checks above show nothing is read from DATA/bin a second time.)
 		rel := newTestRelease(t, releaseOpts{})
 		h := newHostTree(t)
 		h.release(rel)
@@ -820,6 +826,32 @@ ls -d /var/lib/serverdock-cli/tmp.* > /out/after 2>/dev/null
 		}
 		if strings.TrimSpace(r.file("after")) != "" || r.has("stub.log") {
 			t.Errorf("a signal must stop the wrapper and remove its temp directory: %q ", r.file("after"))
+		}
+	})
+}
+
+func TestWrapperStopsAtFourManifestFiles(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		rel := newTestRelease(t, releaseOpts{})
+		h := newHostTree(t)
+		h.release(rel)
+		B := "/var/lib/serverdock/bin/serverdock-release-"
+		// copies of the valid pair under other names: 4 files in all is accepted, 5 is refused (with
+		// no signature beside them, they still count as candidates).
+		r := h.scenario(`for i in 1 2 3; do cp `+B+rel.version+`.txt `+B+`c$i.txt; cp `+B+rel.version+`.txt.sig `+B+`c$i.txt.sig; done
+run four /usr/local/bin/serverdock x
+rm -rf /var/lib/serverdock-cli/cache
+touch `+B+`c4.txt
+run five /usr/local/bin/serverdock x
+`).run(t, img)
+		if r.status("four") != 0 {
+			t.Errorf("four manifest files must be accepted: %s", r.text("four"))
+		}
+		if r.status("five") == 0 || !strings.Contains(r.text("five"), "more than 4 manifest files") {
+			t.Errorf("five manifest files must be refused with a clear message: %s", r.text("five"))
+		}
+		if got := logValues(r.file("stub.log"), "ARGV"); len(got) != 1 {
+			t.Errorf("the stub must run exactly once (with four files), ran %d times", len(got))
 		}
 	})
 }

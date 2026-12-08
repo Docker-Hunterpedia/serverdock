@@ -585,7 +585,12 @@ func (e *installEnv) ensureKeys() error {
 
 var keyIDRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// readRetired reads /etc/serverdock/keys/retired: one key id per line. A missing file is an empty list.
+// retiredStrip removes every space, tab and CR from a line of keys/retired. install.sh and the root
+// wrapper do the same (tr -d ' \t\r'), so all three read the file alike.
+var retiredStrip = strings.NewReplacer(" ", "", "\t", "", "\r", "")
+
+// readRetired reads /etc/serverdock/keys/retired: one key id per line, with spaces, tabs and CRs
+// removed and empty lines ignored. A missing file is an empty list.
 func (e *installEnv) readRetired() (map[string]bool, error) {
 	retired := map[string]bool{}
 	f, err := os.Open(e.p(instRetired))
@@ -598,7 +603,7 @@ func (e *installEnv) readRetired() (map[string]bool, error) {
 	defer f.Close()
 	sc := bufio.NewScanner(io.LimitReader(f, 16<<10))
 	for sc.Scan() {
-		if l := strings.TrimSpace(sc.Text()); l != "" {
+		if l := retiredStrip.Replace(sc.Text()); l != "" {
 			retired[l] = true
 		}
 	}
