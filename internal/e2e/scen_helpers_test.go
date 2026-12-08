@@ -3,9 +3,12 @@ package e2e
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -125,6 +128,23 @@ func (h *host) restartAndWait() {
 	h.waitReady(3 * time.Minute)
 }
 
+// startViaCLI stops the service and starts it the way an operator does, with `sudo serverdock start`, which waits
+// for this start's outcome. It returns the command's result; a caller that expects another outcome than a start
+// to READY looks at the result itself.
+func (h *host) startViaCLI() result {
+	h.t.Helper()
+	h.must(h.sudo("systemctl", "stop", "serverdock"), "systemctl stop serverdock")
+	return h.sd("start")
+}
+
+// restartViaCLI is startViaCLI for a start that must succeed (exit 0, "ServerDock is running.").
+func (h *host) restartViaCLI() result {
+	h.t.Helper()
+	r := h.must(h.startViaCLI(), "sudo serverdock start")
+	h.expectText(r, "serverdock start", "ServerDock is running")
+	return r
+}
+
 // firstAdmin signs the first administrator up with the setup token (read from its file, never printed).
 func (h *host) firstAdmin() (*panel, *account) {
 	h.t.Helper()
@@ -137,9 +157,18 @@ func (h *host) firstAdmin() (*panel, *account) {
 	if err := p.setup(tok); err != nil {
 		h.t.Fatalf("first sign-up: %v", err)
 	}
+	h.registerSecrets(p, acc)
+	return p, acc
+}
+
+// registerSecrets makes the password, the TOTP seed and the recovery codes of a sign-up secrets that must never be
+// printed, logged or put in a bundle.
+func (h *host) registerSecrets(p *panel, acc *account) {
 	h.addSecret("admin password", acc.Pass)
 	h.addSecret("TOTP seed", acc.Secret)
-	return p, acc
+	for i, c := range p.recovery {
+		h.addSecret(fmt.Sprintf("recovery code %d", i+1), c)
+	}
 }
 
 // appWithDomain deploys the test app (published on hostPort) and gives it a domain on the internal issuer.
@@ -171,12 +200,35 @@ func (h *host) appWithDomain(p *panel, name string, hostPort int, domain string)
 	})
 }
 
-func directGet(port int) func() error {
-	return httpGetOK(shortClient(), fmt.Sprintf("http://127.0.0.1:%d/", port), "")
+// publicPortGet asks the app on its public_port. That port is served by the proxy inside the ServerDock process, so it
+// answers only while ServerDock runs.
+func publicPortGet(port int) func() error {
+	return httpGetOK(shortClient(), fmt.Sprintf("http://127.0.0.1:%d/cgi-bin/id", port), "", appMarker)
 }
 
-func domainGet(domain string) func() error {
-	return httpGetOK(shortClient(), "https://127.0.0.1/", domain)
+// containerGet asks the container straight at its address on the app network (port 8080): no ServerDock and no
+// Docker-published port is in the path.
+func containerGet(ip string) func() error {
+	return httpGetOK(shortClient(), "http://"+ip+":8080/cgi-bin/id", "", appMarker)
+}
+
+// domainGet asks for the app by its domain through the proxy on :443. The connection is verified: the certificate
+// must be for `domain` and chain to one of the CA files of DATA (Caddy's internal root, DATA/pki's CA), read as root.
+func (h *host) domainGet(domain string) func() error {
+	h.t.Helper()
+	pool := x509.NewCertPool()
+	n := 0
+	for _, f := range []string{dataDir + "/caddy/pki/authorities/local/root.crt", dataDir + "/pki/ca.crt"} {
+		if pemBytes := h.readRoot(f); pemBytes != "" && pool.AppendCertsFromPEM([]byte(pemBytes)) {
+			n++
+		}
+	}
+	if n == 0 {
+		h.t.Fatalf("no CA certificate under %s/caddy/pki or %s/pki to verify the domain's certificate with", dataDir, dataDir)
+	}
+	c := &http.Client{Timeout: 2 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: domain, RootCAs: pool, MinVersion: tls.VersionTLS12}, DisableKeepAlives: true}}
+	return httpGetOK(c, "https://127.0.0.1/cgi-bin/id", domain, appMarker)
 }
 
 // waitServing waits until a probe answers.
@@ -194,23 +246,6 @@ func (h *host) processRSSkB(pid int) int {
 	}
 	n, _ := strconv.Atoi(f[1])
 	return n
-}
-
-// shmemKB is Shmem from /proc/meminfo.
-func (h *host) shmemKB() int {
-	b, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	for _, l := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(l, "Shmem:") {
-			f := strings.Fields(l)
-			n, _ := strconv.Atoi(f[1])
-			return n
-		}
-	}
-	h.t.Fatal("no Shmem line in /proc/meminfo")
-	return 0
 }
 
 // runWithPTY runs a command with a pseudo terminal as its controlling terminal (util-linux `script`) and feeds

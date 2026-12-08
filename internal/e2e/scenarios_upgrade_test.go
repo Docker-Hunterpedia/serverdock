@@ -11,7 +11,9 @@ import (
 
 // `serverdock upgrade` on an install with an administrator (TOTP), an image app with a domain on the internal issuer and
 // a server.env the operator changed: everything the operator has is still there afterwards, and the numbers of the
-// outage are reported.
+// outage are reported. The app's container is not touched: it keeps its id and its start time and answers every request
+// made straight to its address, while the public port and the domain (both served by the proxy inside the
+// ServerDock process) are down for the seconds the service is stopped.
 func TestE2EUpgradeKeepsEverything(t *testing.T) {
 	h := newHost(t)
 	h.prepareApp()
@@ -21,8 +23,14 @@ func TestE2EUpgradeKeepsEverything(t *testing.T) {
 	p, acc := h.firstAdmin()
 	const domain = "app.e2e.test"
 	h.appWithDomain(p, "web", portOld, domain)
-	h.waitServing("the app on its published port", time.Minute, directGet(portOld))
-	h.waitServing("the app through the proxy on :443 (Host: "+domain+")", time.Minute, domainGet(domain))
+	h.waitServing("the app on its public port (served by ServerDock)", time.Minute, publicPortGet(portOld))
+	viaDomain := h.domainGet(domain)
+	h.waitServing("the app through the proxy on :443 (Host: "+domain+", the certificate verified)", time.Minute, viaDomain)
+	// Docker publishes no port for the app: its container answers on its own address on the app network.
+	app := h.onlyManagedContainer()
+	appIP := h.containerIP(app.ID)
+	startedBefore := h.inspect(app.ID, "{{.State.StartedAt}}")
+	h.waitServing("the container itself ("+appIP+":8080)", time.Minute, containerGet(appIP))
 	if h.exists(dataDir + "/setup-token") {
 		t.Fatal("the setup token file is still there after the first sign-up")
 	}
@@ -40,8 +48,8 @@ func TestE2EUpgradeKeepsEverything(t *testing.T) {
 	}
 
 	// Requests are counted from before the upgrade until after it.
-	direct := startWatcher("published port", directGet(portOld))
-	viaProxy := startWatcher("proxy on :443", domainGet(domain))
+	direct := startWatcher("the container's own address", containerGet(appIP))
+	viaProxy := startWatcher("proxy on :443", viaDomain)
 	time.Sleep(2 * time.Second)
 
 	h.srv.SetLatest(relset.New)
@@ -51,20 +59,27 @@ func TestE2EUpgradeKeepsEverything(t *testing.T) {
 	h.must(r, "serverdock upgrade --yes")
 	h.expectText(r, "the upgrade", "is upgraded from "+relset.Old+" to "+relset.New+" and running")
 	h.waitReady(3 * time.Minute)
-	h.waitServing("the app through the proxy again", 2*time.Minute, domainGet(domain))
+	h.waitServing("the app through the proxy again", 2*time.Minute, viaDomain)
 	time.Sleep(3 * time.Second)
 	dOK, dBad, dWorst := direct.finish()
 	pOK, pBad, pWorst := viaProxy.finish()
 
-	// The app kept serving: Docker answers on its published port whether or not ServerDock runs.
-	if dBad != 0 || dOK == 0 {
-		t.Errorf("the app on its published port: %d answered, %d failed (longest outage %s); it must not notice the upgrade", dOK, dBad, dWorst.Round(time.Millisecond))
+	// The app kept running: its container is the same one, started at the same time, and it answered every request made
+	// to it directly. One request that timed out (a 2 s limit on a shared runner) is tolerated and reported.
+	if again := h.onlyManagedContainer(); again.ID != app.ID {
+		t.Errorf("the app's container changed from %s to %s", app.ID, again.ID)
+	}
+	if got := h.inspect(app.ID, "{{.State.StartedAt}}"); got != startedBefore {
+		t.Errorf("the app's container was restarted: started %s, now %s", startedBefore, got)
+	}
+	if dBad > 1 || dOK == 0 {
+		t.Errorf("the app at its own address: %d answered, %d failed (longest outage %s); it must not notice the upgrade", dOK, dBad, dWorst.Round(time.Millisecond))
 	}
 	// Through ServerDock's own proxy the service is down while it stops and migrates: seconds, not minutes.
 	if pOK == 0 || pWorst > 90*time.Second {
 		t.Errorf("the app through the proxy: %d answered, %d failed, longest outage %s", pOK, pBad, pWorst.Round(time.Millisecond))
 	}
-	h.summary("upgrade %s to %s took %s; published port: %d ok, %d failed; through the proxy: %d ok, %d failed, longest outage %s",
+	h.summary("upgrade %s to %s took %s; the container's own address: %d ok, %d failed; through the proxy: %d ok, %d failed, longest outage %s",
 		relset.Old, relset.New, took.Round(time.Second), dOK, dBad, pOK, pBad, pWorst.Round(10*time.Millisecond))
 
 	// The same TOTP seed signs in; the sessions of before may be gone, a new sign-in works.

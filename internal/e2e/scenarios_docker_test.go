@@ -33,13 +33,15 @@ func (h *host) invocation() string { return h.systemctlShow("InvocationID")["Inv
 // `systemctl stop docker` while docker.socket still listens: ServerDock stays up, and Docker comes back on demand.
 func TestE2EDockerStopWithSocketListening(t *testing.T) {
 	h := newHost(t)
+	// A host without docker.socket listening cannot show this case; that is a broken runner, not a case that does not
+	// apply (every supported engine ships the socket unit), so it fails.
 	if h.run(opts{Silent: true}, "systemctl", "is-active", "docker.socket").Code != 0 {
-		t.Skip("this host's Docker has no docker.socket listening; the case does not apply")
+		t.Fatal("docker.socket is not active on this host: the case \"docker stop while its socket listens\" cannot be shown")
 	}
 	h.prepareApp()
 	h.fresh(relset.New)
 	h.setServerEnv(appFlags)
-	h.restartAndWait()
+	h.restartViaCLI()
 	p, _ := h.firstAdmin()
 	if ok, err := p.dockerAvailable(); err != nil || !ok {
 		t.Fatalf("the panel does not see Docker before the test: %v %v", ok, err)
@@ -67,30 +69,124 @@ func TestE2EDockerStopWithSocketListening(t *testing.T) {
 	h.expectCode(h.sd("doctor"), 0, "doctor after Docker came back")
 }
 
-// A start while Docker is down must not wait for Docker: READY comes, and Docker is picked up when it appears.
+// A start while Docker is down or cannot start must not wait for Docker: READY comes, `serverdock start` exits 0, and
+// Docker is picked up when it appears. The service has Wants=docker.service, not Requires=.
 func TestE2EDockerDownAtStart(t *testing.T) {
 	h := newHost(t)
 	h.fresh(relset.New)
-	h.dockerDown()
-	t.Cleanup(h.dockerUp)
-	start := time.Now()
-	h.must(h.sudo("systemctl", "restart", "serverdock"), "restart serverdock with Docker down")
-	h.waitReady(2 * time.Minute)
-	h.summary("READY with Docker down came %s after the restart request", time.Since(start).Round(time.Second))
-	if time.Since(start) > 90*time.Second {
-		t.Errorf("READY took %s with Docker down: it waited for Docker", time.Since(start).Round(time.Second))
-	}
-	inv := h.invocation()
-	h.dockerUp()
-	time.Sleep(20 * time.Second)
-	if h.active() != "active" || h.invocation() != inv {
-		t.Errorf("ServerDock stopped or restarted when Docker appeared (%s)", h.active())
-	}
-	p, _ := h.firstAdmin()
-	h.waitFor("the panel to see Docker", 3*time.Minute, 3*time.Second, func() bool {
-		ok, err := p.dockerAvailable()
-		return err == nil && ok
+	var acc *account
+
+	h.sub("docker-masked", func() {
+		h.dockerDown()
+		h.t.Cleanup(h.dockerUp)
+		start := time.Now()
+		r := h.startViaCLI()
+		h.expectCode(r, 0, "sudo serverdock start with Docker down")
+		h.expectText(r, "serverdock start", "ServerDock is running")
+		h.waitReady(2 * time.Minute)
+		h.summary("READY with Docker down came %s after the start request", time.Since(start).Round(time.Second))
+		if time.Since(start) > 90*time.Second {
+			h.t.Errorf("READY took %s with Docker down: it waited for Docker", time.Since(start).Round(time.Second))
+		}
+		inv := h.invocation()
+		h.dockerUp()
+		time.Sleep(20 * time.Second)
+		if h.active() != "active" || h.invocation() != inv {
+			h.t.Errorf("ServerDock stopped or restarted when Docker appeared (%s)", h.active())
+		}
+		p, a := h.firstAdmin()
+		acc = a
+		h.waitFor("the panel to see Docker", 3*time.Minute, 3*time.Second, func() bool {
+			ok, err := p.dockerAvailable()
+			return err == nil && ok
+		})
 	})
+
+	// Docker is installed but its configuration is invalid, so docker.service fails to start: the service still starts.
+	h.sub("invalid-daemon-json", func() {
+		if acc == nil {
+			h.t.Fatal("the first phase made no administrator; this phase needs one to look at the panel")
+		}
+		const daemonJSON = "/etc/docker/daemon.json"
+		had := h.exists(daemonJSON)
+		original := h.readRoot(daemonJSON)
+		restore := func() {
+			if had {
+				h.run(opts{Silent: true, Stdin: original}, "sudo", "-n", "sh", "-c", "cat > "+daemonJSON)
+			} else {
+				h.sudo("rm", "-f", daemonJSON)
+			}
+			h.sudo("systemctl", "reset-failed", "docker.service", "docker.socket")
+			h.sudo("systemctl", "start", "docker.socket", "docker.service")
+		}
+		h.t.Cleanup(restore)
+		h.must(h.sudo("systemctl", "stop", "serverdock"), "stopping the service")
+		h.must(h.sudo("systemctl", "stop", "docker.socket", "docker.service"), "stopping Docker")
+		h.must(h.run(opts{Stdin: "{ this is not json\n"}, "sudo", "-n", "sh", "-c", "mkdir -p /etc/docker && cat > "+daemonJSON), "writing an invalid daemon.json")
+		r := h.sd("start")
+		h.expectCode(r, 0, "sudo serverdock start with an invalid daemon.json")
+		h.expectText(r, "serverdock start", "ServerDock is running")
+		if h.run(opts{Silent: true}, "systemctl", "is-active", "docker.service").Code == 0 {
+			h.t.Error("docker.service is active with an invalid daemon.json: the case was not made")
+		}
+		h.waitReady(2 * time.Minute)
+		inv := h.invocation()
+		restore()
+		h.waitFor("Docker to start with a valid configuration", 2*time.Minute, 2*time.Second, func() bool {
+			return h.run(opts{Silent: true}, "systemctl", "is-active", "docker.service").Code == 0
+		})
+		p := newPanel(acc)
+		if err := p.login(); err != nil {
+			h.t.Fatalf("sign-in: %v", err)
+		}
+		h.waitFor("the panel to see Docker", 3*time.Minute, 3*time.Second, func() bool {
+			ok, err := p.dockerAvailable()
+			return err == nil && ok
+		})
+		if h.invocation() != inv {
+			h.t.Error("ServerDock was restarted when Docker came back")
+		}
+	})
+}
+
+// `sudo serverdock start` while docker.service is stuck in its start (the unit orders ServerDock after it): the
+// command does not claim success. After its idle limit it says Unknown (exit 4) and that systemd has not begun this
+// start; when docker.service is stopped, ServerDock starts on its own, with no second command. (The unit's
+// After=docker.service means a Docker that never finishes starting keeps the panel from starting at boot: see
+// Revision 10 of plan 0009, "for the maintainer".)
+func TestE2EDockerStartWaitsForHungDockerService(t *testing.T) {
+	h := newHost(t)
+	h.fresh(relset.New)
+	const dropIn = "/etc/systemd/system/docker.service.d/e2e-hang.conf"
+	h.must(h.sudo("systemctl", "stop", "serverdock"), "stopping the service")
+	h.must(h.sudo("systemctl", "stop", "docker.socket", "docker.service"), "stopping Docker")
+	t.Cleanup(func() {
+		h.sudo("rm", "-f", dropIn)
+		h.sudo("systemctl", "daemon-reload")
+		h.sudo("systemctl", "stop", "docker.service")
+		h.sudo("systemctl", "reset-failed", "docker.service", "docker.socket")
+		h.sudo("systemctl", "start", "docker.socket", "docker.service")
+	})
+	h.must(h.run(opts{Stdin: "[Service]\nExecStartPre=/bin/sleep infinity\nTimeoutStartSec=infinity\n"}, "sudo", "-n", "sh", "-c",
+		"mkdir -p /etc/systemd/system/docker.service.d && cat > "+dropIn+" && systemctl daemon-reload"), "a docker.service that never finishes starting")
+
+	r := h.sd("start")
+	h.expectCode(r, 4, "sudo serverdock start while docker.service is stuck starting")
+	h.expectText(r, "serverdock start", "has not begun this start yet", "Unknown")
+	if r.Elapsed < 100*time.Second || r.Elapsed > 5*time.Minute {
+		t.Errorf("the command ended after %s; its idle limit is 2 minutes", r.Elapsed.Round(time.Second))
+	}
+	if h.active() == "active" {
+		t.Error("ServerDock is active while docker.service has not finished starting")
+	}
+	h.summary("serverdock start behind a stuck docker.service: exit %d after %s", r.Code, r.Elapsed.Round(time.Second))
+
+	// docker.service is stopped: the queued start of ServerDock goes ahead, with no second command.
+	h.must(h.sudo("systemctl", "stop", "docker.service"), "stopping the stuck docker.service")
+	h.waitReady(3 * time.Minute)
+	if h.active() != "active" {
+		t.Errorf("the service is %s", h.active())
+	}
 }
 
 // A Docker restart during a deploy does not stop ServerDock, the deploy settles, and the next deploy works.
@@ -99,9 +195,10 @@ func TestE2EDockerRestartDuringDeploy(t *testing.T) {
 	h.prepareApp()
 	h.fresh(relset.New)
 	h.setServerEnv(appFlags)
-	h.restartAndWait()
+	h.restartViaCLI()
 	p, _ := h.firstAdmin()
-	ref, err := p.createApp("slow", 18081, "/cgi-bin/peer?name=nobody", true)
+	// The longest health limit (600 s): the deploy is still running when Docker is restarted, and does not fail for time.
+	ref, err := p.createAppWithTimeout("slow", 18081, "/cgi-bin/peer?name=nobody", true, 600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +263,8 @@ func TestE2EDockerAcceptsButNeverAnswers(t *testing.T) {
 	h.waitFor("the hanging socket", 30*time.Second, 200*time.Millisecond, func() bool { return h.exists("/run/docker.sock") })
 
 	start := time.Now()
-	h.must(h.sudo("systemctl", "restart", "serverdock"), "restart with a hung Docker")
+	sr := h.startViaCLI()
+	h.expectCode(sr, 0, "sudo serverdock start with a hung Docker")
 	h.waitReady(2 * time.Minute)
 	if d := time.Since(start); d > 100*time.Second {
 		t.Errorf("READY took %s with a hung Docker", d.Round(time.Second))
@@ -186,7 +284,19 @@ func TestE2EDockerAcceptsButNeverAnswers(t *testing.T) {
 	if h.active() != "active" {
 		t.Errorf("the service is %s", h.active())
 	}
-	h.summary("with a hung Docker: READY %s, doctor %s, install --check %s", time.Since(start).Round(time.Second), r.Elapsed.Round(time.Second), c.Elapsed.Round(time.Second))
+	// An upgrade --reinstall asks the same checks before it touches anything: it refuses before the stop, and the
+	// service keeps its run.
+	inv := h.invocation()
+	u := h.upgrade("--version", relset.New, "--yes", "--reinstall")
+	h.expectCode(u, 1, "upgrade --reinstall with a hung Docker")
+	h.expectText(u, "upgrade --reinstall", "not answering", "Nothing was changed")
+	if u.Elapsed > 90*time.Second {
+		t.Errorf("upgrade --reinstall took %s with a hung Docker", u.Elapsed.Round(time.Second))
+	}
+	if h.active() != "active" || h.invocation() != inv {
+		t.Errorf("upgrade --reinstall stopped or restarted the service (%s): it must refuse before the stop", h.active())
+	}
+	h.summary("with a hung Docker: READY %s, doctor %s, install --check %s, upgrade --reinstall %s", time.Since(start).Round(time.Second), r.Elapsed.Round(time.Second), c.Elapsed.Round(time.Second), u.Elapsed.Round(time.Second))
 }
 
 // `systemctl stop` during a migration stops the service within its limit, rolls the migration back, keeps the backup,
@@ -211,9 +321,9 @@ func TestE2EStopDuringMigration(t *testing.T) {
 	select {
 	case r := <-done:
 		h.logf("the upgrade that was cut by the stop ended with exit %d", r.Code)
-		if r.Code == 0 {
-			t.Error("the upgrade reported success though the service was stopped in the middle of its migration")
-		}
+		h.expectCode(r, 1, "the upgrade that was cut by the stop")
+		h.expectText(r, "the upgrade that was cut by the stop", "ended again before it was ready")
+		h.expectNoText(r, "the upgrade that was cut by the stop", "is upgraded from", "and running")
 	case <-time.After(5 * time.Minute):
 		t.Error("the upgrade command did not end after the stop")
 	}

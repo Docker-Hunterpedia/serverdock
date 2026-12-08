@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +28,8 @@ type restoreRun struct {
 	oldSHA  string
 	printed string
 	acc     *account // the administrator in the copy
+	// newAppID is the container of the app deployed after the copy: a restore must remove it.
+	newAppID string
 }
 
 func (h *host) need(tool string) {
@@ -56,7 +59,11 @@ func (h *host) prepareRestore() *restoreRun {
 	p, _ := h.firstAdmin()
 	run.acc = p.acc
 	h.appWithDomain(p, "oldapp", portOld, "old.e2e.test")
-	h.waitServing("the old app", time.Minute, directGet(portOld))
+	h.waitServing("the old app", time.Minute, publicPortGet(portOld))
+	inCopy := map[string]bool{} // the containers that exist when the copy is made
+	for _, c := range h.managedContainers() {
+		inCopy[c.ID] = true
+	}
 
 	// The printout of an update holds the copy command. No terminal, so nothing is changed.
 	r := h.upgrade("--version", relset.New)
@@ -125,7 +132,18 @@ func (h *host) prepareRestore() *restoreRun {
 	if err := p2.waitDeploy(ref, 5*time.Minute); err != nil {
 		h.t.Fatal(err)
 	}
-	h.waitServing("the new app", time.Minute, directGet(portNew))
+	h.waitServing("the new app", time.Minute, publicPortGet(portNew))
+	for _, c := range h.managedContainers() {
+		if !inCopy[c.ID] {
+			if run.newAppID != "" {
+				h.t.Fatalf("two containers appeared after the copy: %s and %s", run.newAppID, c.ID)
+			}
+			run.newAppID = c.ID
+		}
+	}
+	if run.newAppID == "" {
+		h.t.Fatal("the app deployed after the copy has no container")
+	}
 	return run
 }
 
@@ -139,18 +157,26 @@ func (h *host) dataNames() map[string]bool {
 	return out
 }
 
-// stopLeavingAStrayWAL kills the server the hard way, so its write-ahead log stays, then stops the unit before systemd
-// restarts it (RestartSec is 5 s).
-func (h *host) stopLeavingAStrayWAL() {
+// leaveAStrayWAL makes sure a -wal is on disk when the restore starts, whatever the server does on a clean stop. A
+// sign-in writes to the database; the live write-ahead log is copied while the server runs (it must not be empty),
+// the server is stopped (which removes its -wal and -shm), and the copy is put back: a stray -wal, as a crash leaves.
+func (h *host) leaveAStrayWAL(acc *account) {
 	h.t.Helper()
-	h.sudo("systemctl", "kill", "-s", "KILL", "--kill-whom=main", "serverdock")
-	h.sudo("systemctl", "stop", "serverdock")
-	if !h.exists(dataDir+"/serverdock.db-wal") || strings.TrimSpace(h.run(opts{Silent: true}, "sudo", "-n", "stat", "-c", "%s", dataDir+"/serverdock.db-wal").Out) == "0" {
-		// Not a failure of the product: the kill came too late or the log was empty. The case still runs without the stray.
-		h.logf("no non-empty -wal was left by the kill; this run does not show a stray -wal being removed")
-		return
+	if err := newPanel(acc).login(); err != nil {
+		h.t.Fatalf("a sign-in, to write to the database: %v", err)
 	}
-	h.logf("a stray serverdock.db-wal of %s bytes is on disk before the restore", strings.TrimSpace(h.run(opts{Silent: true}, "sudo", "-n", "stat", "-c", "%s", dataDir+"/serverdock.db-wal").Out))
+	const keep = "/var/tmp/e2e-live-wal"
+	h.must(h.rootSh("cp -p "+dataDir+"/serverdock.db-wal "+keep), "copying the live write-ahead log")
+	size := strings.TrimSpace(h.run(opts{Silent: true}, "sudo", "-n", "stat", "-c", "%s", keep).Out)
+	if size == "" || size == "0" {
+		h.t.Fatalf("the live serverdock.db-wal is empty (%q bytes): the case would not show a stray log", size)
+	}
+	h.must(h.sudo("systemctl", "stop", "serverdock"), "stopping before the restore")
+	h.must(h.rootSh("cp -p "+keep+" "+dataDir+"/serverdock.db-wal && rm -f "+keep), "putting the log back")
+	if back := strings.TrimSpace(h.run(opts{Silent: true}, "sudo", "-n", "stat", "-c", "%s", dataDir+"/serverdock.db-wal").Out); back != size {
+		h.t.Fatalf("the stray serverdock.db-wal is %q bytes, want %s", back, size)
+	}
+	h.logf("a stray serverdock.db-wal of %s bytes is on disk before the restore", size)
 }
 
 // afterRestore checks what both forms must leave: the old release running on the old data, the newer app's container
@@ -172,8 +198,10 @@ func (h *host) afterRestore(run *restoreRun, from string) {
 		h.t.Errorf("%d lifecycle rows to %s from %q, want 1", n, relset.Old, from)
 	}
 	// The container of the app deployed after the copy is removed by the first start; the old app is back.
-	h.waitFor("the newer app's container to be removed", 3*time.Minute, 3*time.Second, func() bool { return directGet(portNew)() != nil })
-	h.waitServing("the old app after the restore", 3*time.Minute, directGet(portOld))
+	h.waitFor("the newer app's container to be removed", 3*time.Minute, 3*time.Second, func() bool {
+		return !strings.Contains(h.run(opts{Silent: true}, "sudo", "-n", "docker", "ps", "-a", "-q", "--no-trunc").Out, run.newAppID)
+	})
+	h.waitServing("the old app after the restore", 3*time.Minute, publicPortGet(portOld))
 	// NEW left /etc/serverdock/floor: OLD is at or above it, so it did not block.
 	if got := strings.TrimSpace(h.readRoot(etcDir + "/floor")); got != "0.1.0" {
 		h.t.Errorf("floor file %q, want 0.1.0", got)
@@ -196,8 +224,7 @@ func (h *host) afterRestore(run *restoreRun, from string) {
 func TestE2ERestoreForm1ThenDowngrade(t *testing.T) {
 	h := newHost(t)
 	run := h.prepareRestore()
-	h.stopLeavingAStrayWAL()
-	h.must(h.sudo("systemctl", "stop", "serverdock"), "stopping before the restore")
+	h.leaveAStrayWAL(run.acc) // and stops the service
 
 	// The documented steps.
 	h.must(h.rootSh("cd "+dataDir+" && rm -f serverdock.db serverdock.db-wal serverdock.db-shm"), "removing the database files")
@@ -298,7 +325,11 @@ func TestE2EFloorLoweredOnlyByAllowBelowFloor(t *testing.T) {
 	}
 	var found bool
 	for _, row := range h.dbQuery(`SELECT args_json FROM audit_log WHERE action='system.lifecycle_recorded' AND phase='outcome' AND result='ok'`) {
-		if strings.Contains(row[0], `"to":"`+relset.New+`"`) && regexp.MustCompile(`"allow_below_floor": ?true`).MatchString(row[0]) {
+		var a struct {
+			To              string `json:"to"`
+			AllowBelowFloor bool   `json:"allow_below_floor"`
+		}
+		if json.Unmarshal([]byte(row[0]), &a) == nil && a.To == relset.New && a.AllowBelowFloor {
 			found = true
 		}
 	}
@@ -323,9 +354,7 @@ func TestE2EMigrationCapReachedExit78(t *testing.T) {
 	start := time.Now()
 	r := h.upgrade("--version", relset.Cap, "--yes")
 	took := time.Since(start)
-	if r.Code == 0 {
-		t.Fatalf("an upgrade whose migration never ends reported success:\n%s", tail(r.All(), 2500))
-	}
+	h.expectCode(r, 1, "an upgrade whose migration never ends")
 	h.expectNoText(r, "the capped upgrade", "is upgraded from", "and running")
 	h.expectText(r, "the capped upgrade", "refused to start")
 	if took < 9*time.Minute || took > 14*time.Minute {
@@ -400,6 +429,7 @@ func TestE2ELostTOTPAdminResetNewSetupToken(t *testing.T) {
 	if err := p2.setup(tok); err != nil {
 		t.Fatalf("setup with the new token: %v", err)
 	}
+	h.registerSecrets(p2, acc2)
 	if err := newPanel(acc2).login(); err != nil {
 		t.Fatalf("sign-in with the new TOTP: %v", err)
 	}
@@ -422,7 +452,10 @@ func TestE2EUninstall(t *testing.T) {
 	if err := p.waitDeploy(ref, 5*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	h.waitServing("the app", time.Minute, directGet(portOld))
+	h.waitServing("the app", time.Minute, publicPortGet(portOld))
+	app := h.onlyManagedContainer()
+	appIP := h.containerIP(app.ID)
+	h.waitServing("the container itself", time.Minute, containerGet(appIP))
 	h.must(h.rootSh("printf '0123456789abcdef\\n' > "+etcDir+"/keys/retired"), "writing a retired-keys list")
 	floor := strings.TrimSpace(h.readRoot(etcDir + "/floor"))
 
@@ -466,9 +499,13 @@ func TestE2EUninstall(t *testing.T) {
 	if r := h.rootSh("ls " + etcDir + "/keys/*.pem"); r.Code == 0 {
 		t.Errorf("release key files remain: %s", r.Out)
 	}
-	// The apps keep running but nothing manages them.
-	if err := directGet(portOld)(); err != nil {
-		t.Errorf("the app stopped with the uninstall: %v", err)
+	// The apps keep running but nothing manages them. The public port is served by ServerDock, so it is gone with it;
+	// the container itself is what is checked.
+	if got := h.inspect(app.ID, "{{.State.Running}}"); got != "true" {
+		t.Errorf("the app's container is not running after the uninstall (State.Running = %s)", got)
+	}
+	if err := containerGet(appIP)(); err != nil {
+		t.Errorf("the app's container stopped answering with the uninstall: %v", err)
 	}
 
 	// A re-run finds nothing to do. The wrapper is gone, so the verified program from the release directory runs it.
@@ -504,5 +541,15 @@ func TestE2EUninstall(t *testing.T) {
 	}
 	if h.run(opts{Silent: true}, "id", "-u", "serverdock").Code == 0 {
 		t.Error("the user is still there after the purge")
+	}
+	// A re-run after the purge finds nothing to do (the verified program from the release directory runs it: the
+	// wrapper is gone), and changes nothing.
+	r = h.sudo(bin, "uninstall", "--yes")
+	h.expectCode(r, 0, "a re-run of uninstall after --purge")
+	h.expectText(r, "the re-run after --purge", "not installed here", "Nothing to do")
+	for _, gone := range []string{dataDir, etcDir, cliDir, wrapper, unitFile} {
+		if h.exists(gone) {
+			t.Errorf("%s came back after the re-run", gone)
+		}
 	}
 }
