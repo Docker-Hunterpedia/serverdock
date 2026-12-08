@@ -325,6 +325,8 @@ test.describe('Settings > Registries', () => {
 			await priv.check();
 			await expect(priv).toHaveAccessibleDescription(/On: this host may resolve to a private address/);
 			await priv.uncheck();
+			// The password hint starts with the least-privilege advice (plan 0009 step 12), and the field's description begins with it.
+			await expect(page.getByLabel('Password or token')).toHaveAccessibleDescription(/^Use a pull-only, least-privilege token, not an account password\. Stored encrypted\. It is never shown again\./);
 			// Errors: a URL as the host, a user name with no password.
 			await page.getByLabel('Registry host').fill('https://ghcr.io/org');
 			await page.getByLabel('User name (optional)').fill('deploy-bot');
