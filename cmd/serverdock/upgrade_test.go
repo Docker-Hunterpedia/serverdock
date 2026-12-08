@@ -174,7 +174,7 @@ func TestVerifyManifestCommandRefusesARetiredKey(t *testing.T) {
 	}
 }
 
-func TestReadRetiredNormalisesLines(t *testing.T) {
+func TestReadRetiredFileNormalisesLines(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "retired")
 	os.WriteFile(p, []byte(" aaaaaaaaaaaaaaaa \r\n\n\t\nbb bbbbbbbbbbbbbb\t\n"), 0o644)
 	got, err := readRetiredFile(p)

@@ -10,7 +10,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION_STAMP) -X main.floor=$(FLOOR)
 DIST ?= dist
 GOVULNCHECK_VERSION := v1.10.0
 
-.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-manifest
+.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-manifest release-install-script
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
 build:
@@ -66,6 +66,14 @@ screens: web build
 # serverdock-linux-arm64, install.sh, docker.asc) at this VERSION (X.Y.Z, no leading v) and the
 # floor from build/FLOOR. It refuses while the committed release keys are placeholders.
 # Sign the result with the hardware key, then check it with `serverdock verify-manifest`
-# (RELEASING.md, step 10b). Stamping install.sh and the wrapper is added with step 7.
-release-manifest:
+# (RELEASING.md, step 10b). It depends on release-install-script: the manifest lists the stamped install.sh.
+release-manifest: release-install-script
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)"
+
+# Write the release copy of install.sh (the security floor and both committed public keys filled in)
+# and docker.asc into $(DIST). It refuses while the committed release keys are placeholders. The wrapper
+# is part of the binary and carries no keys, so there is nothing to stamp in it.
+release-install-script:
+	mkdir -p "$(DIST)"
+	go run ./internal/release/stampscript --floor "$(FLOOR)" --in build/install.sh --out "$(DIST)/install.sh"
+	cp build/docker.asc "$(DIST)/docker.asc"

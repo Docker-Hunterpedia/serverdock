@@ -153,3 +153,16 @@ func ProductionKeys() (*KeySet, error) {
 	}
 	return embedded()
 }
+
+// KeyFiles returns the text of the committed key files (current, then next), exactly as
+// embedded in the binary. The installer script is stamped from these bytes, so what
+// install.sh trusts is what the binary trusts (plan 0009 D3; TestScriptStampedKeysEqualRepositoryKeys).
+func KeyFiles() (current, next []byte, err error) {
+	if current, err = keyFiles.ReadFile("keys/current.pem"); err != nil {
+		return nil, nil, err
+	}
+	if next, err = keyFiles.ReadFile("keys/next.pem"); err != nil {
+		return nil, nil, err
+	}
+	return current, next, nil
+}
