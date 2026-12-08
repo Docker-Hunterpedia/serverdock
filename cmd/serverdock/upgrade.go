@@ -90,6 +90,7 @@ func upgradeMain(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	env.Life = realLifeHooks()
+	installTestHook(env) // nothing in a release build
 	// A dead pipe (a closed `| tee`) must not kill this process while the new program runs.
 	defer holdSIGPIPE()()
 	// The new program runs under this one. A Ctrl-C at the terminal reaches both; this one must

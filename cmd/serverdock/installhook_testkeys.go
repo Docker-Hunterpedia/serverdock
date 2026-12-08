@@ -4,12 +4,15 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"syscall"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
-// killAfterFile names one installer step. When it exists, is owned by root and cannot be written by anyone else,
-// the install and upgrade of THIS build kill their whole process group with SIGKILL right after that step
+// killAfterFile names one installer step. When it exists, is owned by root and cannot be written by anyone else
+// (release.ReadRootOwnedFile judges the open descriptor, never a path that could be swapped), the install and
+// upgrade entry points of THIS build (installTestHook is called from those two only, not from uninstall or the
+// checks) kill their whole process group with SIGKILL right after that step
 // (internal/installsteps has the names). The install end-to-end job (plan 0009 step 11a, "killed after each
 // step") needs a cut that lands exactly at a step and cannot be missed; a watcher outside the process cannot
 // promise that. A build without the releasetestkeys tag has neither the hook nor the path
@@ -37,18 +40,11 @@ func installTestHook(e *installEnv) {
 	}
 }
 
-// readKillAfter returns the step named in the file, or false when the file is missing, not a regular file, not
-// owned by root, or writable by group or others.
+// readKillAfter returns the step named in the file, or false when the file is missing, a symbolic link, not a
+// regular file, not owned by root, writable by group or others, or larger than 64 bytes.
 func readKillAfter(path string) (string, bool) {
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o022 != 0 {
-		return "", false
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 {
-		return "", false
-	}
-	b, err := os.ReadFile(path)
-	if err != nil || len(b) > 64 {
+	b, err := release.ReadRootOwnedFile(path, 64)
+	if err != nil {
 		return "", false
 	}
 	step := string(bytes.TrimSpace(b))

@@ -16,7 +16,9 @@
 // A "scenario" is one TestE2E* function: the workflow gives each its own fresh VM, and the checks that share one
 // install are its subtests. The test build of the installer (-tags releasetestkeys) can be cut after any step by
 // writing the step's name to /etc/serverdock-e2e/kill-after (cmd/serverdock/installhook_testkeys.go); the names come
-// from internal/installsteps.
+// from internal/installsteps. The three scenarios that cut a run after each of them (TestE2EKilledAfterEachStepFresh
+// and the two halves of ...Upgrade) cap each install.sh and upgrade run at 5 minutes, so a hang fails its own
+// point only, write each point's duration to the summary, and write the transcript after each point.
 //
 // Environment:
 //

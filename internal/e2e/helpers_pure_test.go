@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 )
 
 // These tests need no host and always run: the small parsers the scenarios rely on.
@@ -86,5 +88,33 @@ func TestBaselineLookup(t *testing.T) {
 	}
 	if _, ok := b["bogus"]; ok {
 		t.Error("a malformed line was taken")
+	}
+}
+
+// The upgrade scenario is split in two by length, never by name: the halves are consecutive, cover every point of
+// installsteps.All() exactly once, and neither is empty.
+func TestKilledUpgradeHalvesCoverEveryPointOnce(t *testing.T) {
+	first, second := halves()
+	all := installsteps.All()
+	if len(first) == 0 || len(second) == 0 {
+		t.Fatalf("an empty half: %v | %v", first, second)
+	}
+	if got := strings.Join(append(append([]string{}, first...), second...), ","); got != strings.Join(all, ",") {
+		t.Fatalf("the halves %v and %v are not installsteps.All() %v", first, second, all)
+	}
+	if d := len(first) - len(second); d < 0 || d > 1 {
+		t.Errorf("the halves are %d and %d long", len(first), len(second))
+	}
+	if second[len(second)-1] != installsteps.RestartIssued {
+		t.Error("restart-issued is not the last point of the second half")
+	}
+}
+
+// Every point wants exactly one lifecycle row (the reason is in wantLifecycleRows).
+func TestWantLifecycleRowsIsOneAtEveryPoint(t *testing.T) {
+	for _, step := range installsteps.All() {
+		if n := wantLifecycleRows(step); n != 1 {
+			t.Errorf("%s: %d", step, n)
+		}
 	}
 }

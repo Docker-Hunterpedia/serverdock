@@ -93,3 +93,19 @@ func TestWorkflowCanFailAndKeepsTheSigningKeyOut(t *testing.T) {
 		t.Error("the signing key handling changed: check that the key is still not uploaded")
 	}
 }
+
+// The cut scenarios (every point of the install steps, a fresh VM each) run on ubuntu-24.04 amd64 only: each of
+// them is excluded on the other two runners, and the upgrade is two scenarios (halves), not one.
+func TestWorkflowRunsTheCutScenariosOnAmd64Ubuntu2404Only(t *testing.T) {
+	text := workflowText(t)
+	for _, sc := range []string{"TestE2EKilledAfterEachStepFresh", "TestE2EKilledAfterEachStepUpgradeFirstHalf", "TestE2EKilledAfterEachStepUpgradeSecondHalf"} {
+		for _, runner := range []string{"ubuntu-22.04", "ubuntu-24.04-arm"} {
+			if want := "- {runner: " + runner + ", docker: runner, scenario: " + sc + "}"; !strings.Contains(text, want) {
+				t.Errorf("the workflow lacks the exclude %q", want)
+			}
+		}
+	}
+	if strings.Contains(text, "TestE2EKilledAfterEachStepUpgrade\n") || strings.Contains(text, "TestE2EKilledAfterEachStepUpgrade}") {
+		t.Error("the unsplit upgrade scenario is still named in the workflow")
+	}
+}

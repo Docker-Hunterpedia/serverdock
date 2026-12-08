@@ -13,7 +13,10 @@
 # When: every night, on pushes to release branches, and on pull requests labelled `ci:full` (not every pull request;
 # a labelled pull request runs ubuntu-24.04 only). Adding the label `ci:full` starts it; adding any other label
 # starts nothing. While the label stays on, EVERY push to the pull request (event `synchronize`) starts it again and
-# cancels the run before: a full run of about 40 jobs per push. Take the label off to stop that. The step 16 release gate
+# cancels the run before: a full run of 31 jobs per push (the build job and 30 scenario jobs: 24 scenarios, and
+# the 6 Docker cases again with Docker 27). Take the label off to stop that. The nightly run and a push to a release
+# branch are 72 jobs (2 build jobs, and 70 scenario jobs: 3 runners x 24 scenarios less 14 that are not run on
+# every runner, plus 12 Docker cases again with Docker 25 and 27). The step 16 release gate
 # is this workflow green on the release branch.
 #
 # No secret, no pull_request_target, no write permission. Logs and journals are kept 7 days, the release directory 1 day.
@@ -119,7 +122,8 @@ jobs:
           - TestE2ENeverReadyBinaryReportedFailed
           - TestE2ESlowMigrationPastTimeoutStartSec
           - TestE2EKilledAfterEachStepFresh
-          - TestE2EKilledAfterEachStepUpgrade
+          - TestE2EKilledAfterEachStepUpgradeFirstHalf
+          - TestE2EKilledAfterEachStepUpgradeSecondHalf
           - TestE2EParallelRootCommandsLeaveShmemUnchanged
           - TestE2ERootNeverExecsDataBinary
           # 11a, the Docker cases (plan 0009 Revision 3)
@@ -137,14 +141,17 @@ jobs:
           - TestE2ELostTOTPAdminResetNewSetupToken
           - TestE2EUninstall
         exclude:
-          # The longest scenarios (a 10 minute cap; about thirty-four interrupted installs) are not about the
-          # distribution: they run on ubuntu-24.04 amd64 only.
+          # The longest scenarios (a 10 minute cap; the interrupted installs: each cut scenario has its own 5 minute
+          # cap per command and stays under the 50 minute test timeout) are not about the distribution: they run on
+          # ubuntu-24.04 amd64 only.
           - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EMigrationCapReachedExit78}
           - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EMigrationCapReachedExit78}
           - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EKilledAfterEachStepFresh}
           - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EKilledAfterEachStepFresh}
-          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EKilledAfterEachStepUpgrade}
-          - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EKilledAfterEachStepUpgrade}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EKilledAfterEachStepUpgradeFirstHalf}
+          - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EKilledAfterEachStepUpgradeFirstHalf}
+          - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EKilledAfterEachStepUpgradeSecondHalf}
+          - {runner: ubuntu-24.04-arm, docker: runner, scenario: TestE2EKilledAfterEachStepUpgradeSecondHalf}
           # The Docker cases run on ubuntu-22.04 only with Docker pinned to 25 (the include below): that is the
           # oldest engine the product supports, and the one the runner's engine on 22.04 would not be.
           - {runner: ubuntu-22.04, docker: runner, scenario: TestE2EDockerStopWithSocketListening}

@@ -278,9 +278,10 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 	// The step "restart-issued" is reported (to the test hook only) the moment systemd has accepted the request,
 	// before the wait: an install killed there has a start queued that nobody is waiting for.
 	var issuedErr error
-	code, issued := checks.ServiceRestartWaiting(ctx, sig, env, noClaimAfterSignal{w: e.Out, sig: sig, onIssued: func() {
+	code, issued := checks.ServiceRestartWaiting(ctx, sig, env, noClaimAfterSignal{w: e.Out, sig: sig}, func() error {
 		issuedErr = e.done(installsteps.RestartIssued)
-	}})
+		return issuedErr
+	})
 	if issuedErr != nil {
 		e.say("%v.", issuedErr)
 		return 1
@@ -307,17 +308,9 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 type noClaimAfterSignal struct {
 	w   io.Writer
 	sig context.Context
-	// onIssued runs once, when the line that says the restart was requested passes through.
-	onIssued func()
 }
 
-// startRequestedLine is the line checks.ServiceRestartWaiting prints once systemd has accepted the request.
-const startRequestedLine = "Start requested."
-
 func (n noClaimAfterSignal) Write(b []byte) (int, error) {
-	if n.onIssued != nil && bytes.Contains(b, []byte(startRequestedLine)) {
-		n.onIssued()
-	}
 	if n.sig.Err() != nil && (bytes.Contains(b, []byte("was not started")) || bytes.Contains(b, []byte("was not restarted"))) {
 		return len(b), nil
 	}
