@@ -2,7 +2,7 @@
 
 **Status:** **APPROVED (2026-12-06).** `reviewer` and `security` confirmed Revision 2 as a diff (`reviewer` at `df559ca`, `security` at `7655fcb` plus its two clarifications, applied in `df559ca`); `systems` and `footprint` approved round 2 with conditions, all applied. ADRs 0016 and 0017 are Accepted. Step 1 (the real-host gate) is next. Before that: APPROVED WITH CONDITIONS in round 2. All four reviewers (`reviewer`, `security`, `systems`, `footprint`) approved Revision 1 at `032bd57` with conditions. **Revision 2 (2026-12-06)** applies every round 2 condition ([Revision 2](#revision-2-round-2-conditions)); `reviewer` and `security` check it as a diff, with no round 3, and approval is final once they confirm it. Round 1's verdicts and fixes are in [Revision 1](#revision-1-review-fixes). The maintainer answered QM7a-1 to QM7a-15 on 2026-12-06 ([answers](#maintainer-answers-2026-12-06)). ADRs [0016](../decisions/0016-install-shape.md) and [0017](../decisions/0017-release-signing.md) record the accepted decisions and become Accepted when the Revision 2 diff is confirmed. No step may start before then.
 
-**Author:** planner (AI) · **Date:** 2026-12-06, revised 2026-12-06 (Revisions 1, 2 and 3)
+**Author:** planner (AI) · **Date:** 2026-12-06, revised 2026-12-06 (Revisions 1 to 3, and 11)
 
 **Roadmap:** Phase 1, milestone M7a of [plan 0002](0002-phase-1-mvp-solo.md) (run order 6). With M3a, M3b and M4a it completes the **early usable version** (plan 0002 Revision 1). It serves these roadmap items (plan 0002 Part C numbering):
 - **1** "Install script with pre-flight checks": the M7a part (install, pre-flight, server checks).
@@ -24,6 +24,16 @@ This plan is AI-written and not confirmed by the maintainer.
 - **`docs/architecture.md`:** the control-socket section; the `GODEBUG=disablethp=1` sentence for the unit; "downgrades are refused" and the M7b note that **restoring an older database makes the reconciler's orphan rule remove live containers the older database does not know** (Failure-handling rules); Background work.
 - **Code at `main` (`28efb70`):** `cmd/serverdock/main.go` (subcommands; `version` from `-ldflags -X main.version`), `server.go` (flags only; `store.Open` runs migrations **before** the proxy starts, so apps are offline during migrations; `SD_AGENT_TOKEN` from the environment), `admin.go` (refuses root on a `DATA` owned by another uid), `internal/store/readonly.go` (`OpenReadOnly`), `internal/store` (`verifyApplied`, the migration checksum and gap checks), `internal/datadir` (`SecretPaths`), `internal/api` (`GET /healthz`), `Makefile`, `.github/workflows/ci.yml` (Docker's apt key fingerprint `9DC858229FC7DD38854AE2D88D81803C0EBFCD88`), `CONTRIBUTING.md` (release checklist; a release workflow builds `web/build` itself), `site/src/data/status.json`.
 - **The M4a CI bench** (plan 0006 Revision 12, run 46845642337 at `cafc545`), the M7a baseline: **S2 live watcher 57.1 MB, S4 48.0 MB**, idle CPU 0.01 % / 0.00 %, **binary 20.7 MB gzip**.
+
+## Revision 11 (step 12: the mockup review)
+
+2026-12-08. `reviewer`, `security` and `accessibility` reviewed the step 12 mockups (`docs/design/m7a-overview-checks.html`, `m7a-registries-hint.html`) and approved them with conditions. The conditions correct the step 12 text below. **Approved by `reviewer`** (the correction was approved in the mockup review). It is listed first because it is the newest; where it differs from D16a or step 12, it wins.
+
+- **States.** Step 12 shows: none failing; not supervised; low disk on `DATA` (warning below 3 GiB, problem below 1 GiB); clock unknown (a card line only). The clock has two states, Synchronised and Unknown, and never appears in Needs attention; when the clock is Unknown and nothing else needs attention, Needs attention says "The clock status is unknown (see Server)." instead of "Nothing needs attention."
+- **"Clock not synchronised" is dropped.** D16a's file source (`/run/systemd/timesync/synchronized`) cannot tell an unsynchronised clock from a host where another service (chrony, ntpd) keeps time, so the state is unreachable. Asking `NTPSynchronized` over D-Bus, or running `timedatectl`, is deferred and needs its own plan and its own `security`, `systems` and `footprint` review (`NoExecPaths=/` forbids exec).
+- **Shape and wording.** The detail joins the fix server-side (`internal/checks` text, one source); the shape stays `{id, state, title, detail, docs}`. The API state word for a free-space level below 1 GiB is `problem` (the CLI's "refuse"). Not supervised is hedged ("does not look like ServerDock runs under systemd") and shows no environment variable name. No host path and no Docker data root appears in the answer or the screen. A failed read of the checks shows "Status unknown: could not read the server checks" in Needs attention, even with no services.
+- **Docs link.** The `docs` field is a constant in the server: `https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md#server-checks`. The UI draws the link only when it starts with `https://`, with `target="_blank" rel="noopener noreferrer"`. **Step 15 must create a "Server checks" heading (anchor `#server-checks`) in `docs/install.md`** covering supervision, free disk space and the clock.
+- **Step 12's states line** now reads: none failing; not supervised; low disk on `DATA`; clock unknown (card line only).
 
 ## Revision 10 (batch H: steps 11a and 11b)
 
@@ -768,7 +778,7 @@ Have you copied DATA off this server, and do you want to upgrade now? [y/N]
 
 12. **UI: server checks on the Overview; the Registries hint.**
     - Do: mockups and a screenshot review first; `system.checks` (D16a); the attention items and the Server-card clock line; the hint string; screenshots through CI.
-    - States: none failing; not supervised; low disk on `DATA`; clock not synchronised; clock unknown (card line only).
+    - States: none failing; not supervised; low disk on `DATA` (warning below 3 GiB, problem below 1 GiB); clock unknown (card line only). "Clock not synchronised" is dropped (Revision 11).
     - Tests (all 8 projects): zero axe violations; a word and a symbol for each state; the docs link; no new idle request; `TestSystemChecksIsReadScopeAndLazy`; `TestNotSupervisedDetection`; `TestLowDiskUsesSharedThresholds`; `TestNoDockerRootOnOverview`.
     - Reviewers: `reviewer`, `accessibility` (required), `security`.
 
