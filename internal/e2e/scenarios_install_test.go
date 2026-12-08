@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -641,7 +643,8 @@ func (h *host) cutAt(step string, cmd func() result) result {
 
 // assertConverged checks everything an install must hold once a cut run has been finished by its re-run command.
 // keysBefore and envBefore are the hashes taken before the cut (upgrade points; empty for a fresh install).
-func (h *host) assertConverged(label string, upgrade bool, keysBefore, envBefore string) {
+// wantRows is the exact number of lifecycle rows with to=NEW (wantLifecycleRows).
+func (h *host) assertConverged(label string, upgrade bool, keysBefore, envBefore string, wantRows int) {
 	h.t.Helper()
 	t := h.t
 	h.waitReady(3 * time.Minute)
@@ -694,10 +697,9 @@ func (h *host) assertConverged(label string, upgrade bool, keysBefore, envBefore
 			t.Errorf("%s: /etc/serverdock/server.env changed", label)
 		}
 	}
-	// The server records the install in its audit log while it starts. The count is logged; a cut run may leave one
-	// event more than a clean run (the interrupted run wrote its own before the cut).
-	if n := h.lifecycleRows(relset.New, ""); n < 1 {
-		t.Errorf("%s: no lifecycle row with to=%s", label, relset.New)
+	// The server records the install in its audit log while it starts: exactly wantRows rows (wantLifecycleRows says why).
+	if n := h.lifecycleRowsAtLeast(relset.New, "", wantRows); n != wantRows {
+		t.Errorf("%s: %d system.lifecycle_recorded rows with to=%s, want exactly %d", label, n, relset.New, wantRows)
 	} else {
 		h.logf("%s: %d system.lifecycle_recorded rows with to=%s", label, n, relset.New)
 	}
@@ -719,66 +721,145 @@ func sortedStrings(in []string) []string {
 	return out
 }
 
-// A fresh install cut after each step (the product's own list of steps, internal/installsteps, and the moment the
-// restart was issued): the same install.sh command, run again, finishes it.
-func TestE2EKilledAfterEachStepFresh(t *testing.T) {
-	h := newHost(t)
-	for _, step := range installsteps.All() {
+// killedCommandLimit caps each install.sh and upgrade run of the two cut scenarios. A normal run takes about two
+// minutes; a hang fails its own subtest after this and the loop goes on with the next point.
+const killedCommandLimit = 5 * time.Minute
+
+// wantLifecycleRows is the number of system.lifecycle_recorded rows with to=NEW once a run cut after `step` has
+// been finished by its re-run: exactly one, at every point. appendLifecycleEvent (cmd/serverdock/installstate.go)
+// writes the event of a run into DATA/lifecycle.json at the step "lifecycle" and writes nothing when the file
+// already holds an event for the same `to`, so a cut before the step gets its one event from the re-run and a cut
+// at or after it keeps the one it wrote (the re-run adds none). The server records an event in the audit log once
+// per event id (the id is in the database), so the start of the re-run, or the one the restart request queued
+// before a cut at "restart-issued", adds one row and never two. A second row would mean a duplicate event or a
+// replayed record, which is the bug this count exists to catch.
+func wantLifecycleRows(step string) int {
+	_ = step // the same at every point; the argument keeps the call sites honest if a step ever differs
+	return 1
+}
+
+// killedPoints runs fn for each of steps as a subtest of the scenario, with the command cap, the duration of each
+// point in the job summary, the staging directories a cut leaves counted, and the transcript written after each.
+func (h *host) killedPoints(prefix string, steps []string, fn func(step string)) {
+	h.cmdLimit = killedCommandLimit
+	defer func() { h.cmdLimit = 0 }()
+	for _, step := range steps {
 		step := step
-		h.sub("fresh-"+step, func() {
-			h.wipe()
-			h.srv.SetLatest(relset.New)
-			args := []string{"--version", relset.New, "--yes"}
-			h.cutAt(step, func() result { return h.installSh(relset.New, args...) })
-			if step == installsteps.RestartIssued {
-				// The start was already requested, so nothing is left to finish: the service comes up on its own.
-				// The re-run below (in assertConverged) is the same command, and it finds the install complete.
-				h.logf("cut after the restart was issued: no repair run is needed")
-			} else {
-				rr := h.installSh(relset.New, args...)
-				h.logf("re-run: install.sh %s: exit %d", strings.Join(args, " "), rr.Code)
-				if rr.Code != 0 {
-					h.t.Fatalf("install.sh, run again after a cut at %q, failed: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
-				}
-			}
-			h.assertConverged("fresh/"+step, false, "", "")
-		})
+		start := time.Now()
+		h.sub(prefix+step, func() { fn(step) })
+		n, size := h.stageDirs()
+		note := ""
+		if n > 1 {
+			note = " (a cut leaves at most one: more is reported, not failed)"
+		}
+		h.summary("%s%s: %s; %d staging dir(s) /var/lib/.serverdock-install.*, %s%s", prefix, step, time.Since(start).Round(time.Second), n, size, note)
 	}
 }
 
-// An upgrade cut after each step: the same `sudo serverdock upgrade --version NEW --yes`, run again, finishes it. A
-// fall back to install.sh --reinstall is a failure, unless the wrapper refuses with its documented message (which
-// names install.sh --reinstall).
-func TestE2EKilledAfterEachStepUpgrade(t *testing.T) {
-	h := newHost(t)
-	for _, step := range installsteps.All() {
-		step := step
-		h.sub("upgrade-"+step, func() {
-			h.wipe()
-			h.fresh(relset.Old)
-			h.srv.SetLatest(relset.New)
-			keysBefore := h.treeHashExisting("keys", "pki")
-			envBefore := h.sha(serverEnv)
-			if h.schemaNumber() != h.set.Base {
-				h.t.Fatalf("schema %d before the upgrade, want %d", h.schemaNumber(), h.set.Base)
-			}
-			h.cutAt(step, func() result { return h.upgrade("--version", relset.New, "--yes") })
-			rr := h.upgrade("--version", relset.New, "--yes")
-			h.logf("re-run: sudo serverdock upgrade --version %s --yes: exit %d", relset.New, rr.Code)
-			if rr.Code != 0 {
-				if strings.Contains(rr.All(), "does not match a signed manifest") {
-					// The documented refusal of the wrapper: it must name the way out, which is then taken.
-					h.expectText(rr, "the wrapper's refusal after a cut at "+step, "install.sh --reinstall")
-					h.t.Logf("the wrapper refused after a cut at %q; falling back to install.sh --reinstall", step)
-				} else {
-					h.t.Errorf("sudo serverdock upgrade, run again after a cut at %q, failed: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
-				}
-				rr = h.installSh(relset.New, "--version", relset.New, "--yes", "--reinstall")
-				if rr.Code != 0 {
-					h.t.Fatalf("no re-run converged after %q: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
-				}
-			}
-			h.assertConverged("upgrade/"+step, true, keysBefore, envBefore)
-		})
+// stageDirs counts the staging directories a cut run leaves in /var/lib (the installer removes its own when it
+// ends; a killed one cannot) and their size.
+func (h *host) stageDirs() (int, string) {
+	out := strings.TrimSpace(h.run(opts{Silent: true}, "sudo", "-n", "sh", "-c",
+		"ls -d /var/lib/.serverdock-install.* 2>/dev/null | wc -l; du -sch /var/lib/.serverdock-install.* 2>/dev/null | tail -n 1").Out)
+	f := strings.Fields(out)
+	if len(f) == 0 {
+		return 0, "0"
 	}
+	n, _ := strconv.Atoi(f[0])
+	size := "0"
+	if len(f) > 1 {
+		size = f[1]
+	}
+	return n, size
+}
+
+// A fresh install cut after each step (the product's own list of steps, internal/installsteps, and the moment the
+// restart was issued): the same install.sh command, run again at once, finishes it. The cut after restart-issued
+// is re-run too: the start was queued, so the re-run finds the install complete or repairs it, and either way the
+// install converges.
+func TestE2EKilledAfterEachStepFresh(t *testing.T) {
+	h := newHost(t)
+	h.killedPoints("fresh-", installsteps.All(), func(step string) {
+		h.wipe()
+		h.srv.SetLatest(relset.New)
+		args := []string{"--version", relset.New, "--yes"}
+		h.cutAt(step, func() result { return h.installSh(relset.New, args...) })
+		rr := h.installSh(relset.New, args...)
+		h.logf("re-run: install.sh %s: exit %d", strings.Join(args, " "), rr.Code)
+		if rr.Code != 0 {
+			h.t.Fatalf("install.sh, run again after a cut at %q, failed: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
+		}
+		h.assertConverged("fresh/"+step, false, "", "", wantLifecycleRows(step))
+	})
+}
+
+// halves splits the product's list of steps in two, by length (nothing here names a step).
+func halves() (first, second []string) {
+	all := installsteps.All()
+	mid := (len(all) + 1) / 2
+	return all[:mid], all[mid:]
+}
+
+// upgradeRefusalAllowed lists the steps at which the wrapper may refuse the re-run with "does not match a signed
+// manifest" (it names install.sh --reinstall) without that being a failure. It is empty: the re-run of the same
+// command is meant to work at every point, and a refusal is an error everywhere.
+var upgradeRefusalAllowed = map[string]bool{}
+
+// An upgrade cut after each step: the same `sudo serverdock upgrade --version NEW --yes`, run again, finishes it.
+// Any failure of that command is an error at that point, including the wrapper's refusal ("does not match a signed
+// manifest"); install.sh --reinstall is then run only so that the convergence of the host is still reported.
+// Leftovers named .serverdock.new.x are planted in DATA/bin and /etc/systemd/system before the re-run, and must be
+// gone after it. The steps are split in two scenarios (the first and the second half of installsteps.All()), each
+// of which fits the 50 minute test timeout.
+func killedAfterEachStepUpgrade(t *testing.T, steps []string) {
+	h := newHost(t)
+	h.killedPoints("upgrade-", steps, func(step string) {
+		h.wipe()
+		h.fresh(relset.Old)
+		h.srv.SetLatest(relset.New)
+		keysBefore := h.treeHashExisting("keys", "pki")
+		envBefore := h.sha(serverEnv)
+		if h.schemaNumber() != h.set.Base {
+			h.t.Fatalf("schema %d before the upgrade, want %d", h.schemaNumber(), h.set.Base)
+		}
+		h.cutAt(step, func() result { return h.upgrade("--version", relset.New, "--yes") })
+		planted := []string{dataBin[:strings.LastIndex(dataBin, "/")] + "/.serverdock.new.x", filepath.Dir(unitFile) + "/.serverdock.new.x"}
+		for _, p := range planted {
+			h.must(h.rootSh("printf stale > "+shq(p)), "planting "+p)
+		}
+		rr := h.upgrade("--version", relset.New, "--yes")
+		h.logf("re-run: sudo serverdock upgrade --version %s --yes: exit %d", relset.New, rr.Code)
+		if rr.Code != 0 {
+			if refused := strings.Contains(rr.All(), "does not match a signed manifest"); refused && upgradeRefusalAllowed[step] {
+				h.logf("the wrapper refused after a cut at %q, which is allowed at this point", step)
+			} else if refused {
+				h.t.Errorf("the wrapper refused the re-run of the upgrade after a cut at %q (exit %d): the same command must finish the run\n%s", step, rr.Code, tail(rr.All(), 2500))
+			} else {
+				h.t.Errorf("sudo serverdock upgrade, run again after a cut at %q, failed: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
+			}
+			// Only so that the convergence of the host is still reported.
+			rr = h.installSh(relset.New, "--version", relset.New, "--yes", "--reinstall")
+			if rr.Code != 0 {
+				h.t.Fatalf("no re-run converged after %q: exit %d\n%s", step, rr.Code, tail(rr.All(), 2500))
+			}
+		}
+		h.assertConverged("upgrade/"+step, true, keysBefore, envBefore, wantLifecycleRows(step))
+		for _, p := range planted {
+			if h.exists(p) {
+				h.t.Errorf("upgrade/%s: the planted leftover %s is still there after the re-run", step, p)
+			}
+		}
+	})
+}
+
+// The first half of the points of an upgrade cut after each step (see killedAfterEachStepUpgrade).
+func TestE2EKilledAfterEachStepUpgradeFirstHalf(t *testing.T) {
+	first, _ := halves()
+	killedAfterEachStepUpgrade(t, first)
+}
+
+// The second half of the points of an upgrade cut after each step, restart-issued last.
+func TestE2EKilledAfterEachStepUpgradeSecondHalf(t *testing.T) {
+	_, second := halves()
+	killedAfterEachStepUpgrade(t, second)
 }

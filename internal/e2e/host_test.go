@@ -70,6 +70,19 @@ type host struct {
 	transcript bytes.Buffer
 	secrets    map[string]string // what must never appear in anything printed or logged
 	logDir     string
+	root       *testing.T    // the scenario itself (h.t is a subtest while one runs)
+	cmdLimit   time.Duration // the limit of an install.sh or upgrade run; 0 means the default
+}
+
+// defaultInstallLimit is how long one install.sh or `serverdock upgrade` run may take; a scenario that cuts runs
+// short sets a smaller h.cmdLimit, so a hang fails one subtest and not the whole scenario.
+const defaultInstallLimit = 25 * time.Minute
+
+func (h *host) installLimit() time.Duration {
+	if h.cmdLimit > 0 {
+		return h.cmdLimit
+	}
+	return defaultInstallLimit
 }
 
 var (
@@ -153,7 +166,7 @@ func newHost(t *testing.T) *host {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &host{t: t, set: set, user: u.Username, secrets: map[string]string{}}
+	h := &host{t: t, root: t, set: set, user: u.Username, secrets: map[string]string{}}
 	h.logDir = os.Getenv("SERVERDOCK_E2E_LOGS")
 	if h.logDir == "" {
 		h.logDir = t.TempDir()
@@ -193,7 +206,7 @@ func (h *host) finish() {
 	h.srv.Close()
 	jr := h.run(opts{Silent: true, Timeout: time.Minute}, "sudo", "-n", "journalctl", "-u", "serverdock", "--no-pager", "-o", "short-iso", "--since", "-3h")
 	_ = os.WriteFile(filepath.Join(h.logDir, h.t.Name()+".journal.txt"), []byte(jr.Out), 0o644)
-	_ = os.WriteFile(filepath.Join(h.logDir, h.t.Name()+".transcript.txt"), h.transcript.Bytes(), 0o644)
+	h.writeTranscript()
 	// The setup token and the other secrets must be in neither the transcript nor the journal.
 	h.mu.Lock()
 	for name, v := range h.secrets {
@@ -214,6 +227,14 @@ func (h *host) finish() {
 	if os.Getenv("SERVERDOCK_E2E_RESET") == "1" {
 		h.wipe()
 	}
+}
+
+// writeTranscript writes what has been printed so far. A scenario that runs for a long time calls it after each
+// subtest, so a killed job still leaves the transcript of the points that finished.
+func (h *host) writeTranscript() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_ = os.WriteFile(filepath.Join(h.logDir, h.root.Name()+".transcript.txt"), h.transcript.Bytes(), 0o644)
 }
 
 func (h *host) snapshotOnFailure() {
@@ -418,7 +439,7 @@ func (h *host) script(version string) string {
 func (h *host) installSh(of string, args ...string) result {
 	a := append([]string{"-n", "sh", h.script(of), "--base-url", h.srv.URL()}, args...)
 	a = append(a, h.skipFlags()...)
-	return h.run(opts{Timeout: 25 * time.Minute}, "sudo", a...)
+	return h.run(opts{Timeout: h.installLimit()}, "sudo", a...)
 }
 
 // installShCmd is installSh without waiting: the command, for a scenario that kills it part way.
@@ -432,7 +453,7 @@ func (h *host) installShCmd(of string, args ...string) *exec.Cmd {
 
 // upgradeArgs is `serverdock upgrade` with the release server's address.
 func (h *host) upgrade(args ...string) result {
-	return h.run(opts{Timeout: 25 * time.Minute}, "sudo", append([]string{"-n", wrapper, "upgrade", "--base-url", h.srv.URL()}, args...)...)
+	return h.run(opts{Timeout: h.installLimit()}, "sudo", append([]string{"-n", wrapper, "upgrade", "--base-url", h.srv.URL()}, args...)...)
 }
 
 // fresh installs a version on a clean host with install.sh and waits for the service to be ready.
@@ -692,6 +713,7 @@ func (h *host) sub(name string, fn func()) {
 	parent.Run(name, func(t *testing.T) {
 		h.t = t
 		defer func() { h.t = parent }()
+		defer h.writeTranscript()
 		fn()
 	})
 }
