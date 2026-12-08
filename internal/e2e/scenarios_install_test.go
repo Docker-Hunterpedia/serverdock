@@ -2,6 +2,8 @@ package e2e
 
 import (
 	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"strings"
@@ -163,15 +165,17 @@ func TestE2EBundleSentinels(t *testing.T) {
 		}
 	}
 	_ = acc
-	// The files the install holds: every one of them is a secret that must not be in the bundle.
-	for name, path := range map[string]string{"master key": dataDir + "/keys/master.key", "agent token": dataDir + "/agent.token"} {
-		v := strings.TrimSpace(h.readRoot(path))
-		if v == "" {
-			// master.key is binary: register its textual forms through the string, which is enough for a raw match
-			h.t.Logf("%s file is empty or unreadable as text", name)
-			continue
-		}
-		h.addSecret(name, v)
+	// The files the install holds: each is a secret that must not be in the bundle, in every form it could be written in.
+	if tok := strings.TrimSpace(h.readRoot(dataDir + "/agent.token")); tok != "" {
+		h.addSecret("agent token", tok)
+	}
+	if raw := h.readRoot(dataDir + "/keys/master.key"); raw != "" {
+		h.addSecret("master key", raw)
+		h.addSecret("master key (hex)", hex.EncodeToString([]byte(raw)))
+		h.addSecret("master key (base64)", base64.StdEncoding.EncodeToString([]byte(raw)))
+		h.addSecret("master key (base64url)", base64.URLEncoding.EncodeToString([]byte(raw)))
+	} else {
+		t.Error("keys/master.key is empty or unreadable")
 	}
 	out := "/var/tmp/e2e-bundle.tar.gz"
 	h.sudo("rm", "-f", out)
@@ -542,7 +546,7 @@ func TestE2ERootNeverExecsDataBinary(t *testing.T) {
 	}
 
 	// Put the real binary back.
-	h.must(h.rootSh("cp -p /var/tmp/e2e-real-binary "+dataBin+" && chown serverdock:serverdock "+dataBin), "restoring the binary")
+	h.must(h.rootSh("cp -p /var/tmp/e2e-real-binary "+dataBin+".new && chown serverdock:serverdock "+dataBin+".new && mv -f "+dataBin+".new "+dataBin), "restoring the binary")
 	if h.sha(dataBin) != real {
 		t.Error("the real binary was not restored")
 	}
@@ -611,6 +615,10 @@ func TestE2EKilledAfterEachStepThenRerunConverges(t *testing.T) {
 			t.Errorf("%s: no floor file", label)
 		}
 		h.expectCode(h.sd("doctor"), 0, label+": doctor")
+		// The server records the install in its audit log while it starts, and then clears the event from lifecycle.json;
+		// install.sh calls an install complete only when no event is pending.
+		h.lifecycleRows(version, "")
+		time.Sleep(3 * time.Second)
 		h.expectText(h.installSh(version, "--version", version, "--yes"), label+": install.sh on the converged install", "is installed and complete")
 	}
 	for _, kp := range freshKillPoints {
