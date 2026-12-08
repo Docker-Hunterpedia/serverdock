@@ -1,0 +1,231 @@
+# The release build (plan 0009 D21 items 2 and 4, ADR 0017). It runs on a pushed tag v* and builds in the
+# pinned image (build/release.Dockerfile), smoke-tests both binaries to READY, writes the SBOM, attests
+# every artifact and creates a DRAFT release. It holds no signing key and signs nothing: the maintainer
+# rebuilds from their own signed tag, checks the draft with `make release-verify`, and signs their own
+# manifest (RELEASING.md).
+#
+# Dry run: Actions -> release -> Run workflow, with a version such as 0.1.0-rc.1. It runs the build, the
+# smoke tests and the SBOM and then STOPS: the attest and draft jobs run only for a pushed tag, and
+# the `release` environment only accepts tags v*. Until the maintainer commits the real public keys
+# (internal/release/keys), `make release-manifest` refuses and the run fails closed at that step.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Dry run only: the version to build, X.Y.Z or X.Y.Z-rc.N (no v). Nothing is published."
+        required: true
+        type: string
+
+# No job gets more than it names below.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CYCLONEDX_GOMOD_VERSION: v1.9.0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: the version is SemVer and the floor fits it
+        id: ver
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          if [ "$EVENT" = push ]; then tag=$REF_NAME; else tag=v$INPUT_VERSION; fi
+          go run ./internal/release/reltool check-version --tag "$tag" --floor-file build/FLOOR
+          printf 'tag=%s\nversion=%s\n' "$tag" "${tag#v}" >>"$GITHUB_OUTPUT"
+      - name: release notes from CHANGELOG.md (fails when the section is missing)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/out"
+          go run ./internal/release/reltool notes --version "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/out/notes.md"
+      - name: build both binaries in the pinned image
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: make release-build VERSION="$VERSION"
+      - name: stamp install.sh and write the manifest (refuses while the release keys are placeholders)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: make release-manifest VERSION="$VERSION"
+      - name: checksums for people and the commit id for make release-verify
+        run: |
+          set -eu
+          cd dist
+          sha256sum serverdock-linux-amd64 serverdock-linux-arm64 install.sh docker.asc serverdock-release.txt >SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" >source-commit.txt
+          cp "$RUNNER_TEMP/out/notes.md" notes.md
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      - name: version --json, then a start to READY under a transient systemd unit (native ${{ matrix.arch }})
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: sudo sh build/release-smoke.sh "dist/serverdock-linux-$ARCH" "$VERSION" "$GITHUB_SHA"
+
+  sbom:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: install the SBOM tool outside the module, at a pinned version
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP"
+          GOBIN="$RUNNER_TEMP/tools" GOFLAGS='' go install "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@${CYCLONEDX_GOMOD_VERSION}"
+      - name: write the CycloneDX SBOM
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -eu
+          go mod graph >"$RUNNER_TEMP/graph.before"
+          # The tool names the main module by the nearest tag; a dry run has none, so it gets a local one.
+          git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null || git tag "$TAG"
+          GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=linux "$RUNNER_TEMP/tools/cyclonedx-gomod" app -json -main cmd/serverdock -output "$RUNNER_TEMP/sbom.cdx.json" .
+      - name: go.mod, go.sum and go mod graph are unchanged
+        run: |
+          set -eu
+          git diff --exit-code -- go.mod go.sum
+          go mod graph | cmp - "$RUNNER_TEMP/graph.before"
+          echo "go.mod, go.sum and go mod graph are unchanged"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sbom
+          path: ${{ runner.temp }}/sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only for a pushed tag, in the protected `release` environment (tags v*, the maintainer approves).
+  # The only job with id-token and attestations; it can read the code and nothing else.
+  attest:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, smoke, sbom]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sbom
+          path: sbom
+      - name: build provenance for every artifact
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/serverdock-linux-amd64
+            dist/serverdock-linux-arm64
+            dist/install.sh
+            dist/docker.asc
+            dist/serverdock-release.txt
+      - name: the CycloneDX SBOM, attested for both binaries
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/serverdock-linux-amd64
+            dist/serverdock-linux-arm64
+          sbom-path: sbom/sbom.cdx.json
+
+  # Only for a pushed tag. The only job with contents: write. It creates a DRAFT: nothing is public until
+  # the maintainer has rebuilt, verified, signed and run the preflight (RELEASING.md). There is no step
+  # here that publishes, signs or uploads a signature.
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sbom
+          path: sbom
+      - name: create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          set -- --draft --verify-tag
+          case $VERSION in *-*) set -- "$@" --prerelease ;; esac
+          gh release create "$TAG" "$@" \
+            --title "ServerDock $VERSION" --notes-file dist/notes.md \
+            dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 dist/install.sh dist/docker.asc \
+            dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt sbom/sbom.cdx.json

@@ -1,0 +1,44 @@
+# After publishing (plan 0009 D21 item 5): runs the PUBLISHED install.sh, as a user would, on fresh amd64
+# and arm64 runners, and fails loudly. A red run means a published release does not install: mark it
+# broken (RELEASING.md) and say so in the release notes.
+name: release-check
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions: {}
+    steps:
+      - name: "download the published install.sh (the exact release, not latest: a pre-release is not latest)"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "not a release tag: $TAG" >&2; exit 1; }
+          curl --proto '=https' --tlsv1.2 -fsSL -o install.sh "https://github.com/$REPO/releases/download/$TAG/install.sh"
+      - name: install with the published script
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          sudo sh install.sh --version "${TAG#v}" --yes
+      - name: the service is running on that version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          [ "$(systemctl is-active serverdock)" = active ] || { echo "serverdock is not active" >&2; exit 1; }
+          sudo serverdock version --json | grep -q "\"version\": *\"$version\"" || { echo "the installed version is not $version" >&2; exit 1; }
+          sudo serverdock status
+          echo "release-check: $version installs and runs on $(uname -m)"
