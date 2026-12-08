@@ -34,7 +34,7 @@ const (
 	maxShowErrors = 3
 )
 
-var pollProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "InvocationID"}
+var pollProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "InvocationID", "Job"}
 
 // ServiceStart asks systemd to start the service and waits until it is active, failed,
 // or the time is up.
@@ -245,6 +245,12 @@ func waitStarted(ctx context.Context, env Env, out io.Writer, limit time.Duratio
 			// a start-limit refusal counts there.
 			resultMoved := v.Result != beforeResult && (!restart || v.Result == "start-limit-hit")
 			outcome := began || (resultMoved && (v.State == SvcFailed || v.State == SvcStopped))
+			// First attempt: a stopped or failed unit that still has a queued job is waiting for
+			// that job (the start behind an earlier run's stop), not at an outcome. The idle
+			// limit is the backstop.
+			if firstAttempt && v.Job != "" && (v.State == SvcFailed || v.State == SvcStopped) {
+				outcome = false
+			}
 			if oldState && !outcome {
 				if idleSince.IsZero() {
 					idleSince = env.now()

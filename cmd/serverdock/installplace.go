@@ -380,7 +380,7 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			return 1, true
 		}
 		if errors.Is(err, errStartInFlight) {
-			e.say("A start from an earlier run began while this run was preparing (the service is activating), so the service was not stopped. The program, the unit and the service were not changed; only the preparation steps (user, directories, keys, leftovers) ran, and they are safe to repeat. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
+			e.say("A start or stop from an earlier run began while this run was preparing (the service is activating, stopping, or has a queued job), so the service was not stopped. The program, the unit and the service were not changed; only the preparation steps (user, directories, keys, the CLI cache, server.env if it was missing, leftovers) ran, and they are safe to repeat. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
 			return 4, true
 		}
 		if errors.Is(err, errStopUnknown) {

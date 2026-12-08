@@ -391,7 +391,8 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 // startInFlight says whether a start from an earlier run is still on its way, and is the
 // first attempt: the unit is activating or deactivating (the old server is stopping before
 // the start that follows), or has a queued job, and it has not restarted (SubState is not
-// auto-restart, NRestarts is 0, Result is not timeout). The unit is Restart=always with
+// auto-restart, NRestarts is 0). A Result of timeout is not tested: it is redundant with
+// those two and it also reads that way on a stop that timed out. The unit is Restart=always with
 // TimeoutStartSec=120s, so a release that never gets ready reads activating/auto-restart for
 // ever: that is a restart loop, not a start to wait for, and it goes to the normal decision.
 // If systemd cannot be asked while the unit is activating, the start is taken as in flight
@@ -403,10 +404,10 @@ func (e *installEnv) startInFlight(ctx context.Context, act string) bool {
 	out := e.systemctlOut(ctx, "show", "serverdock", "--property=ActiveState,SubState,Result,NRestarts,Job")
 	show := checks.ParseShow([]byte(out))
 	if len(show) == 0 {
-		return act == "activating"
+		return act == "activating" || act == "deactivating"
 	}
 	n, _ := strconv.Atoi(strings.TrimSpace(show["NRestarts"]))
-	if show["SubState"] == "auto-restart" || n != 0 || show["Result"] == "timeout" {
+	if show["SubState"] == "auto-restart" || n != 0 {
 		return false
 	}
 	switch act {
@@ -433,7 +434,7 @@ func (e *installEnv) gatherSettled(ctx context.Context, opts installOpts) (st ho
 	if err != nil || !st.Activating {
 		return st, 0, false, err
 	}
-	e.say("A start from an earlier run is still in progress (the service is activating). Waiting for it to finish before looking at the install.")
+	e.say("A start or stop from an earlier run is still in progress (the service is activating, stopping, or has a queued job). Waiting for it to finish before looking at the install.")
 	env := checks.Env{Run: e.Run, Now: e.Now, Sleep: e.Sleep}
 	if c := checks.WaitInFlightStart(ctx, env, e.Out); c == checks.ExitServiceUnknown {
 		e.say("Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
@@ -441,7 +442,7 @@ func (e *installEnv) gatherSettled(ctx context.Context, opts installOpts) (st ho
 	}
 	st, err = e.gather(ctx, opts)
 	if err == nil && st.Activating {
-		e.say("The service is activating again (a start is still in progress). Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
+		e.say("The service is activating, stopping, or has a queued job again (a start or stop is still in progress). Nothing was changed. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
 		return st, checks.ExitServiceUnknown, true, nil
 	}
 	return st, 0, false, err

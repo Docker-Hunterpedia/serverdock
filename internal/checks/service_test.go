@@ -371,6 +371,17 @@ func TestWaitInFlightStart(t *testing.T) {
 			t.Errorf("it must only read: %v", rn.calls)
 		}
 	})
+	t.Run("an inactive unit with a queued job keeps the wait going", func(t *testing.T) {
+		q := svcShow("inactive", "dead", "success", "Job", "55", "InvocationID", "inv-0")
+		env, rn := svcEnv(newClock(), q, q, q, q, activating, svcShow("active", "running", "success", "MainPID", "7", "InvocationID", "inv-1"))
+		var out strings.Builder
+		if code := waitInFlightStart(context.Background(), env, &out, time.Minute); code != 0 || !strings.Contains(out.String(), "ServerDock is running.") || strings.Contains(out.String(), "ended again") {
+			t.Fatalf("exit %d\n%s", code, out.String())
+		}
+		if rn.did("systemctl start") || rn.did("systemctl restart") || rn.did("systemctl stop") {
+			t.Errorf("it must only read: %v", rn.calls)
+		}
+	})
 	t.Run("the limit is unknown, not success", func(t *testing.T) {
 		env, _ := svcEnv(newClock(), activating)
 		var out strings.Builder
