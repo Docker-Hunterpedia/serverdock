@@ -46,6 +46,20 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      - name: workflows, actionlint (pinned release, checked by SHA-256) and the SHA-pin check
+        # actionlint runs here only and is never part of the module. The ignores are two shellcheck notes about
+        # older scripts in this file (an unused loop variable, separate redirects); new scripts must be clean.
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/actionlint"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/actionlint.tgz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c -
+          tar -C "$RUNNER_TEMP/actionlint" -xzf "$RUNNER_TEMP/actionlint.tgz" actionlint
+          "$RUNNER_TEMP/actionlint/actionlint" -ignore 'SC2034' -ignore 'SC2129'
+          go test -count=1 -run 'TestWorkflow|TestReleaseWorkflows|TestReleaseBuildImagePins' ./internal/release
       - name: install scripts, static checks (shellcheck, POSIX only, size limits, Docker key pin and fingerprint)
         # SERVERDOCK_SCRIPT_TOOLS turns a missing shellcheck, dash or gpg into a failure instead of a skip.
         env:
