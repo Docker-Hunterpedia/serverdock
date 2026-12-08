@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	_ "embed"
 	"encoding/json"
 	"os"
 	"strings"
@@ -52,6 +53,11 @@ func TestE2EFreshInstallReady(t *testing.T) {
 	h.sd("version") // makes sure the cache is filled
 	h.summary("wrapper cache %s: %s", cliDir, strings.TrimSpace(h.run(opts{Silent: true}, "sudo", "-n", "du", "-sh", cliDir).Out))
 }
+
+// analyzeBaseline is compiled in, so the test binary runs anywhere (the job runs it with no checkout).
+//
+//go:embed testdata/analyze-security-baseline.txt
+var analyzeBaseline string
 
 // The install is checked by `doctor`: no problem is reported.
 func TestE2EDoctorClean(t *testing.T) {
@@ -120,12 +126,9 @@ func TestE2EAnalyzeSecurityNotWorse(t *testing.T) {
 	}
 	h.summary("systemd-analyze security serverdock.service: overall exposure %.1f (%s)", score, strings.TrimSpace(h.run(opts{Silent: true}, "systemctl", "--version").Out))
 	_ = os.WriteFile(h.logDir+"/"+t.Name()+".analyze.txt", []byte(r.All()), 0o644)
-	raw, err := os.ReadFile("testdata/analyze-security-baseline.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := analyzeBaseline
 	runner := os.Getenv("SERVERDOCK_E2E_RUNNER")
-	base, known := parseBaseline(string(raw))[runner]
+	base, known := parseBaseline(raw)[runner]
 	if !known {
 		t.Logf("no baseline for runner %q: the value %.1f is recorded in the summary; add it to internal/e2e/testdata/analyze-security-baseline.txt", runner, score)
 		return

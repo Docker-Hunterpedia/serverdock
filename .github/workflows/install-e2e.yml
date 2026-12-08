@@ -1,0 +1,214 @@
+# Install end-to-end on real systemd (plan 0009 steps 11a and 11b).
+#
+# One fresh GitHub runner VM per scenario (a matrix of scenario x runner on ubuntu-22.04, ubuntu-24.04 and ubuntu-24.04-arm):
+# install.sh, `serverdock install`, `upgrade`, `uninstall`, the root wrapper and the real unit, from a release directory
+# that is signed with a THROWAWAY key made in the build job (never committed; it is in the job's artifact for one day).
+# The binaries are built with -tags releasetestkeys, which trusts only that key and exists in no release build; install.sh
+# is stamped with it, served on loopback over plain http (the installers allow http to loopback only) and reached with
+# --base-url. The scenarios are internal/e2e (Go tests behind SERVERDOCK_E2E_SYSTEMD=1); run one with
+# `go test ./internal/e2e -run '^TestE2E...$'` on a throw-away host.
+#
+# When: every night, on pushes to release branches, and on pull requests labelled `ci:full` (not every pull request;
+# a labelled pull request runs ubuntu-24.04 only). The step 16 release gate is this workflow green on the release branch.
+#
+# No secret, no pull_request_target, no write permission. Logs and journals are kept 7 days, the release directory 1 day.
+name: install-e2e
+on:
+  schedule:
+    - cron: "43 2 * * *"
+  push:
+    branches: ["release/**"]
+  pull_request:
+    # labeled: adding `ci:full` starts it. Every job also checks the label, so another label starts nothing.
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: install-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Builds the release set (six versions of this tree, signed with a throwaway key) and the scenario binary once per
+  # architecture. The scenario jobs need no Go and no checkout.
+  build:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"runner":"ubuntu-24.04","arch":"amd64"}]' || '[{"runner":"ubuntu-24.04","arch":"amd64"},{"runner":"ubuntu-24.04-arm","arch":"arm64"}]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: the helpers' own tests (no host needed), and the test-only hooks
+        run: |
+          set -eu
+          go test ./internal/e2e/...
+          go test -tags releasetestkeys ./internal/release -run TestTestKeysFileFallback
+          go test -tags releasetestkeys ./internal/store -run TestE2EMigrationsSlowEndlessAndBad
+      - name: build the release set with a throwaway signing key
+        run: go run ./internal/e2e/mkrelease --out "$RUNNER_TEMP/bundle/release"
+      - name: build the scenario binary
+        run: go test -c -o "$RUNNER_TEMP/bundle/e2e.test" ./internal/e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-bundle-${{ matrix.arch }}
+          path: ${{ runner.temp }}/bundle
+          if-no-files-found: error
+          retention-days: 1
+
+  scenario:
+    needs: build
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-22.04","ubuntu-24.04","ubuntu-24.04-arm"]') }}
+        docker: ["runner"]
+        scenario:
+          # 11a
+          - TestE2EFreshInstallReady
+          - TestE2EUpgradeKeepsEverything
+          - TestE2EInstallShOnCompleteInstallPointsToUpgrade
+          - TestE2EUpgradeReinstallRepairs
+          - TestE2EInstallShReinstallRepairsRemovedBinary
+          - TestE2EUpgradeRefusesOlderAndNewerSchema
+          - TestE2ERerunDuringDeploy
+          - TestE2ENeverReadyBinaryReportedFailed
+          - TestE2ESlowMigrationPastTimeoutStartSec
+          - TestE2EKilledAfterEachStepThenRerunConverges
+          - TestE2ETamperedBinaryRefusedByWrapperAndDoctor
+          - TestE2EParallelRootCommandsLeaveShmemUnchanged
+          - TestE2ERootNeverExecsDataBinary
+          - TestE2EDoctorClean
+          - TestE2EBundleSentinels
+          - TestE2EOnlyPorts80And443
+          - TestE2EAnalyzeSecurityNotWorse
+          - TestE2EDockerStopWithSocketListening
+          - TestE2EDockerDownAtStart
+          - TestE2EDockerRestartDuringDeploy
+          - TestE2EDockerAcceptsButNeverAnswers
+          - TestE2EStopDuringMigration
+          # 11b
+          - TestE2ERestoreForm1ThenDowngrade
+          - TestE2ERestoreForm2ThenInstallShReinstall
+          - TestE2EFloorLoweredOnlyByAllowBelowFloor
+          - TestE2EMigrationCapReachedExit78
+          - TestE2ELostTOTPAdminResetNewSetupToken
+          - TestE2EUninstall
+        exclude:
+          # The two longest scenarios (a 10 minute cap; about thirteen interrupted installs) are not about the
+          # distribution: they run on ubuntu-24.04 amd64 only.
+          - {runner: ubuntu-22.04, scenario: TestE2EMigrationCapReachedExit78}
+          - {runner: ubuntu-24.04-arm, scenario: TestE2EMigrationCapReachedExit78}
+          - {runner: ubuntu-22.04, scenario: TestE2EKilledAfterEachStepThenRerunConverges}
+          - {runner: ubuntu-24.04-arm, scenario: TestE2EKilledAfterEachStepThenRerunConverges}
+        include:
+          # Docker 25 to 27 (plan 0009 Revision 3): the failure cases again with the engine pinned to the ends of the
+          # supported range, on ubuntu-24.04. The other runs use the engine the runner image ships.
+          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerStopWithSocketListening}
+          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerDownAtStart}
+          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerRestartDuringDeploy}
+          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EDockerAcceptsButNeverAnswers}
+          - {runner: ubuntu-24.04, docker: "25", scenario: TestE2EStopDuringMigration}
+          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerStopWithSocketListening}
+          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerDownAtStart}
+          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerRestartDuringDeploy}
+          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EDockerAcceptsButNeverAnswers}
+          - {runner: ubuntu-24.04, docker: "27", scenario: TestE2EStopDuringMigration}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    permissions: {}
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      RUNNER_LABEL: ${{ matrix.runner }}
+      DOCKER_SERIES: ${{ matrix.docker }}
+      BUNDLE_ARCH: ${{ endsWith(matrix.runner, '-arm') && 'arm64' || 'amd64' }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-bundle-${{ endsWith(matrix.runner, '-arm') && 'arm64' || 'amd64' }}
+          path: bundle
+      - name: the artifact keeps no execute bits
+        run: |
+          set -eu
+          chmod +x bundle/e2e.test
+          find bundle/release/site -type f -name 'serverdock-linux-*' -exec chmod +x {} +
+      - name: tools the scenarios use (strace, age, sshd)
+        run: |
+          set -eu
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends strace age openssh-server
+      - name: pin Docker to the series under test
+        if: matrix.docker != 'runner'
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          v=$(apt-cache madison docker-ce | awk -v s="5:${DOCKER_SERIES}." 'index($3, s) == 1 { print $3; exit }')
+          cli=$(apt-cache madison docker-ce-cli | awk -v s="5:${DOCKER_SERIES}." 'index($3, s) == 1 { print $3; exit }')
+          [ -n "$v" ] && [ -n "$cli" ] || { echo "no docker-ce ${DOCKER_SERIES}.x in the apt repository of this runner" >&2; apt-cache madison docker-ce | head -20 >&2; exit 1; }
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "docker-ce=$v" "docker-ce-cli=$cli"
+          sudo systemctl restart docker
+          docker version --format 'engine {{.Server.Version}}'
+      - name: ssh to localhost as root with a key (the documented copy command needs it)
+        if: contains(matrix.scenario, 'Restore')
+        run: |
+          set -eu
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/id_e2e"
+          sudo mkdir -p -m 700 /root/.ssh
+          sudo sh -c "cat '$HOME/.ssh/id_e2e.pub' >> /root/.ssh/authorized_keys"
+          sudo chmod 600 /root/.ssh/authorized_keys
+          printf 'PermitRootLogin prohibit-password\nPasswordAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/00-e2e.conf >/dev/null
+          sudo systemctl restart ssh
+          ssh-keyscan -H localhost >> "$HOME/.ssh/known_hosts" 2>/dev/null
+          printf 'Host localhost\n  IdentityFile %s/.ssh/id_e2e\n  IdentitiesOnly yes\n' "$HOME" >> "$HOME/.ssh/config"
+          ssh -o BatchMode=yes root@localhost true
+      - name: the machine
+        run: |
+          set -eu
+          {
+            echo "### ${SCENARIO} on ${RUNNER_LABEL} (Docker: ${DOCKER_SERIES})"
+            echo
+            echo "- kernel: $(uname -sr), $(uname -m)"
+            echo "- systemd: $(systemctl --version | head -n 1)"
+            echo "- Docker engine: $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown)"
+            echo "- memory: $(awk '/MemTotal/ {print $2}' /proc/meminfo) kB"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: run the scenario
+        run: |
+          set -eu
+          export SERVERDOCK_E2E_SYSTEMD=1
+          export SERVERDOCK_E2E_RELEASE_DIR="$PWD/bundle/release"
+          export SERVERDOCK_E2E_LOGS="$RUNNER_TEMP/e2e-logs"
+          export SERVERDOCK_E2E_RUNNER="$RUNNER_LABEL"
+          export SERVERDOCK_E2E_SUMMARY="$GITHUB_STEP_SUMMARY"
+          mkdir -p "$SERVERDOCK_E2E_LOGS"
+          # An exact name: only this scenario runs. The summary lines the scenario writes (idle RSS, the wrapper's
+          # cache, outage times) are reported, not gated.
+          bundle/e2e.test -test.run "^${SCENARIO}\$" -test.v -test.timeout 50m 2>&1 | tee "$SERVERDOCK_E2E_LOGS/go-test.txt"
+      - name: logs of a failed or finished scenario
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-logs"
+          { sudo journalctl -u serverdock --no-pager -o short-iso 2>&1 || true; } | tee "$RUNNER_TEMP/e2e-logs/journal-final.txt" >/dev/null
+          { sudo journalctl -u docker --no-pager -o short-iso -n 300 2>&1 || true; } | tee "$RUNNER_TEMP/e2e-logs/docker-journal.txt" >/dev/null
+          ls -la "$RUNNER_TEMP/e2e-logs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-logs-${{ matrix.scenario }}-${{ matrix.runner }}-docker-${{ matrix.docker }}
+          path: ${{ runner.temp }}/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 7
