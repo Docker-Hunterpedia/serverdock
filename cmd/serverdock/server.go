@@ -28,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -107,10 +108,13 @@ type serverConfig struct {
 
 	// Test-only (unexported, never set by flags): the service-manager socket, the
 	// start-up durations, step hooks, and the store's injected migrations.
-	notify    *sdnotify.Notifier
-	tune      startTuning
-	hooks     startHooks
-	storeOpts store.Options
+	notify *sdnotify.Notifier
+	// supervised is worked out once at start from NOTIFY_SOCKET and INVOCATION_ID (the values are never kept);
+	// system.checks reports it.
+	supervised bool
+	tune       startTuning
+	hooks      startHooks
+	storeOpts  store.Options
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -248,6 +252,7 @@ func serverMain(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serverdock server:", err)
 		return exitConfig
 	}
+	cfg.supervised = checks.Supervised(os.Getenv)
 	if cfg.notify, err = sdnotify.FromEnv(); err != nil {
 		log.Warn("the service manager's notification socket is not usable; READY is not sent", "err", err.Error())
 	}
@@ -656,6 +661,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if cfg.Proxy {
 		domainCheck = domainChecker(cfg, st, docker)
 	}
+	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: cfg.Data, Supervised: cfg.supervised})
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,

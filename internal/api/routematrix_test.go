@@ -552,6 +552,7 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		{"services.list", `{}`, actions.ScopeRead, 200, ""},
 		{"services.get", `{"service":"p/x"}`, actions.ScopeRead, 200, ""},
 		{"system.exposure", `{}`, actions.ScopeRead, 200, ""},
+		{"system.checks", `{}`, actions.ScopeRead, 200, ""},
 		{"services.create", `{"project":"p","name":"n","image_ref":"169.254.169.254/x:1"}`, actions.ScopeAdmin, 400, "invalid_input"},
 		{"services.update", `{"service":"p/nosuch","strategy":"stop_first"}`, actions.ScopeWrite, 404, "not_found"},
 		{"services.set_source", `{"service":"p/nosuch","image_ref":"nginx"}`, actions.ScopeAdmin, 404, "not_found"},

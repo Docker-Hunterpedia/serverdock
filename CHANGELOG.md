@@ -4,6 +4,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Upgrade notes (M7a step 12, plan 0009)
+- **Server checks on the Overview.** The new read action `system.checks` (read scope, the same answer for every caller, kept for 30 seconds, no timer) returns three checks: whether ServerDock looks supervised by systemd, the free space where `DATA` is kept (warning below 3 GiB, problem below 1 GiB), and the clock (synchronised, or unknown). It reads the environment once at start, makes one `statfs` of `DATA` and one `lstat` of the timesyncd file, and never calls Docker, the agent or a program. Problems appear under "Needs attention"; the clock is a line on the Server card. No path and no Docker data root is shown. The Registries password field's hint now starts with the advice to use a pull-only, least-privilege token.
+- No new dependency; the footprint is unchanged (no new background work).
+
 ### Upgrade notes (M7a steps 10a and 10b, plan 0009)
 - **Release pipeline (maintainer-facing, nothing changes for a running server).** `build/release.Dockerfile` pins the build image (Debian by the digest of its amd64 image, Go and Node by SHA-256, `GOTOOLCHAIN=local`, `-mod=readonly`); `make release-build VERSION=X.Y.Z` builds both binaries in it; `make release-verify VERSION=X.Y.Z` checks a local rebuild against the CI draft (`git verify-tag`, the same commit, a byte-for-byte manifest diff) and says OK only when all pass. The version must be SemVer and `build/FLOOR` must not be above it (a release candidate needs the floor at `0.0.0`). New workflows: `release.yml` (tags `v*`: build, smoke to READY on amd64 and arm64, SBOM, attestations, a **draft** release; no key, no publishing), `release-preflight.yml` (installs from the draft), `release-check.yml` (installs the published release), `reproducible.yml` (two builds compared, weekly). `ci.yml` runs a pinned actionlint and a check that every Action is pinned to a commit. [RELEASING.md](RELEASING.md) is the runbook. The committed release keys are still placeholders, so the release workflow fails closed until the maintainer commits the real public keys.
 
