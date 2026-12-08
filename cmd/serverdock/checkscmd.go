@@ -137,6 +137,7 @@ func installMain(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "serverdock install:", err)
 			return 1
 		}
+		installTestHook(env) // nothing in a release build
 		return runInstall(context.Background(), env, io_)
 	}
 	env, closeDocker := systemEnv(checks.ModeInstall, *data, *group, skip)

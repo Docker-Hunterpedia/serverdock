@@ -182,7 +182,6 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 		Keys: keys, Version: version, SelfPath: self, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Now: time.Now, Out: out,
 	}
-	installTestHook(e) // nothing in a release build
 	return e, nil
 }
 
