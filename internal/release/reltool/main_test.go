@@ -1,0 +1,115 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+)
+
+func runTool(git release.GitRunner, args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(args, &out, &errb, git)
+	return code, out.String(), errb.String()
+}
+
+func TestCheckVersionCommand(t *testing.T) {
+	dir := t.TempDir()
+	floor := filepath.Join(dir, "FLOOR")
+	os.WriteFile(floor, []byte("0.0.0\n"), 0o644)
+	if code, out, errs := runTool(nil, "check-version", "--tag", "v0.1.0-rc.1", "--floor-file", floor); code != 0 || !strings.Contains(out, "acceptable") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	for _, tag := range []string{"0.1.0", "dev", "v0.1.0-dirty", ""} {
+		code, out, _ := runTool(nil, "check-version", "--tag", tag, "--floor-file", floor)
+		if code == 0 || strings.Contains(out, "acceptable") {
+			t.Errorf("%q: code %d, %q", tag, code, out)
+		}
+	}
+	os.WriteFile(floor, []byte("0.1.0\n"), 0o644)
+	if code, out, _ := runTool(nil, "check-version", "--tag", "v0.1.0-rc.1", "--floor-file", floor); code == 0 || out != "" {
+		t.Fatalf("a floor above an RC passed: %d %q", code, out)
+	}
+	if code, _, _ := runTool(nil, "check-version"); code != 2 {
+		t.Fatalf("missing flag: %d", code)
+	}
+	if code, _, _ := runTool(nil, "bogus"); code != 2 {
+		t.Fatal("unknown command")
+	}
+}
+
+func TestNotesCommandWritesOnlyWhenTheSectionExists(t *testing.T) {
+	dir := t.TempDir()
+	cl := filepath.Join(dir, "CHANGELOG.md")
+	os.WriteFile(cl, []byte("## Unreleased\n\nx\n\n## v0.1.0 — d\n\nnotes\n"), 0o644)
+	out := filepath.Join(dir, "notes.md")
+	if code, _, errs := runTool(nil, "notes", "--version", "0.1.0", "--changelog", cl, "--out", out); code != 0 {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if b, _ := os.ReadFile(out); string(b) != "notes\n" {
+		t.Fatalf("%q", b)
+	}
+	out2 := filepath.Join(dir, "none.md")
+	if code, _, _ := runTool(nil, "notes", "--version", "0.2.0", "--changelog", cl, "--out", out2); code == 0 {
+		t.Fatal("a missing section passed")
+	}
+	if _, err := os.Stat(out2); err == nil {
+		t.Fatal("a notes file was written for a missing section")
+	}
+}
+
+func TestVerifyCommandSaysOKOnlyAfterEveryCheck(t *testing.T) {
+	dir := t.TempDir()
+	art := t.TempDir()
+	for i, n := range release.AllowedNames() {
+		os.WriteFile(filepath.Join(art, n), bytes.Repeat([]byte{byte('a' + i)}, 50+i), 0o644)
+	}
+	m, err := release.Generate("0.1.0", "0.0.0", art)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const commit = "3333333333333333333333333333333333333333"
+	draft := filepath.Join(dir, "draft")
+	os.Mkdir(draft, 0o755)
+	os.WriteFile(filepath.Join(draft, "serverdock-release.txt"), m, 0o644)
+	os.WriteFile(filepath.Join(draft, "source-commit.txt"), []byte(commit+"\n"), 0o644)
+	local := filepath.Join(dir, "serverdock-release.txt")
+	os.WriteFile(local, m, 0o644)
+
+	git := func(_ string, args ...string) (string, string, error) {
+		switch args[0] {
+		case "cat-file":
+			return "tag\n", "", nil
+		case "verify-tag":
+			return "", "Good signature\n", nil
+		case "status":
+			return "", "", nil
+		}
+		return commit + "\n", "", nil
+	}
+	args := []string{"verify", "--repo", dir, "--tag", "v0.1.0", "--draft-dir", draft, "--local-manifest", local}
+	if code, out, errs := runTool(git, args...); code != 0 || !strings.Contains(out, "release-verify: OK") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	// One byte different: no OK.
+	changed := append([]byte(nil), m...)
+	changed[len(changed)-3] ^= 1
+	os.WriteFile(local, changed, 0o644)
+	if code, out, _ := runTool(git, args...); code == 0 || strings.Contains(out, "OK") {
+		t.Fatalf("a changed manifest passed: %d %q", code, out)
+	}
+	os.WriteFile(local, m, 0o644)
+	bad := func(string, ...string) (string, string, error) { return "", "", errors.New("no") }
+	if code, out, _ := runTool(bad, args...); code == 0 || strings.Contains(out, "OK") {
+		t.Fatalf("a failing git passed: %d %q", code, out)
+	}
+	// A missing draft file.
+	os.Remove(filepath.Join(draft, "source-commit.txt"))
+	if code, out, _ := runTool(git, args...); code == 0 || strings.Contains(out, "OK") {
+		t.Fatalf("a missing source-commit.txt passed: %d %q", code, out)
+	}
+}

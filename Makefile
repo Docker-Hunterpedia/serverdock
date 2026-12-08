@@ -10,7 +10,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION_STAMP) -X main.floor=$(FLOOR)
 DIST ?= dist
 GOVULNCHECK_VERSION := v1.10.0
 
-.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-manifest release-install-script
+.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-build release-manifest release-install-script release-verify
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
 build:
@@ -62,12 +62,49 @@ screens: web build
 	cd web && npx playwright install chromium && SCREENS_OUT=$(SCREENS_OUT) npm run screens
 	@echo "preview written to $(SCREENS_OUT); commit only the CI artifact (see CONTRIBUTING.md, Refresh screenshots)"
 
+# The release targets need VERSION on the command line (make release-build VERSION=0.1.0 or 0.1.0-rc.1).
+# A value from git describe (a commit, "-dirty") is never a release version.
+define need_release_version
+$(if $(filter command line,$(origin VERSION)),,$(error $@ needs VERSION on the command line, for example: make $@ VERSION=0.1.0))
+endef
+# The SemVer check of the release build (plan 0009 step 10a): the version is X.Y.Z or X.Y.Z-pre.release,
+# and build/FLOOR is a plain X.Y.Z that is not above it. It prints only after the check has passed.
+RELTOOL := go run ./internal/release/reltool
+RELEASE_IMAGE ?= serverdock-release-build
+
+# Build both release binaries (and the single-page app they embed) in the pinned build image
+# build/release.Dockerfile, from this clean checkout, into $(DIST). CI and the maintainer run exactly this;
+# the two results must be bit for bit the same (RELEASING.md). It needs Docker and a network; the image's
+# inputs are pinned by digest and SHA-256, so the network only carries bytes that are checked.
+release-build:
+	$(need_release_version)
+	$(RELTOOL) check-version --tag "v$(VERSION_STAMP)" --floor-file build/FLOOR
+	@test -z "$$(git status --porcelain --untracked-files=no)" || { echo "release-build: the working tree has changes to tracked files; build a release from a clean checkout of the tag" >&2; exit 1; }
+	docker build --platform linux/amd64 -f build/release.Dockerfile -t "$(RELEASE_IMAGE)" build
+	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/src" -w /src \
+		-e VERSION_STAMP="$(VERSION_STAMP)" -e FLOOR="$(FLOOR)" -e DIST="$(DIST)" \
+		-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+		"$(RELEASE_IMAGE)" sh build/release-inner.sh
+
+# Check a local rebuild against the CI draft before signing (RELEASING.md): git verify-tag passes for
+# v$(VERSION_STAMP), the draft was built from the commit that the tag and this clone are at, and the draft's
+# manifest equals $(DIST)/serverdock-release.txt byte for byte. It needs `gh`, signed in as someone who can
+# read the draft. It says OK only when every check has passed.
+DRAFT_DIR ?= $(DIST)/draft
+release-verify:
+	$(need_release_version)
+	mkdir -p "$(DRAFT_DIR)"
+	gh release download "v$(VERSION_STAMP)" --dir "$(DRAFT_DIR)" --clobber --pattern serverdock-release.txt --pattern source-commit.txt
+	$(RELTOOL) verify --repo . --tag "v$(VERSION_STAMP)" --draft-dir "$(DRAFT_DIR)" --local-manifest "$(DIST)/serverdock-release.txt"
+
 # Write the release manifest for the four artifacts in $(DIST) (serverdock-linux-amd64,
 # serverdock-linux-arm64, install.sh, docker.asc) at this VERSION (X.Y.Z, no leading v) and the
 # floor from build/FLOOR. It refuses while the committed release keys are placeholders.
 # Sign the result with the hardware key, then check it with `serverdock verify-manifest`
 # (RELEASING.md, step 10b). It depends on release-install-script: the manifest lists the stamped install.sh.
 release-manifest: release-install-script
+	$(need_release_version)
+	$(RELTOOL) check-version --tag "v$(VERSION_STAMP)" --floor-file build/FLOOR
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)"
 
 # Write the release copy of install.sh (the security floor and both committed public keys filled in)
