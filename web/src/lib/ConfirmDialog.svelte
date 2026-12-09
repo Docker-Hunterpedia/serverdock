@@ -61,8 +61,8 @@
 		max-width: min(32rem, calc(100vw - 2rem));
 		padding: 1.5rem;
 		color: var(--text);
-		background: var(--bg);
-		border: 2px solid var(--border);
+		background: var(--surface);
+		border: 2px solid var(--field);
 		border-radius: 0.75rem;
 		overflow-wrap: anywhere; /* an image reference or target has no spaces to wrap at (320 px reflow) */
 	}

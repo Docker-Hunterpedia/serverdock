@@ -309,7 +309,7 @@
 		margin: 0 0 1.5rem;
 	}
 	.card-s {
-		border: 1px solid var(--border);
+		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		padding: 0.75rem 1rem;
 		background: var(--surface);
@@ -323,7 +323,7 @@
 		font-weight: 600;
 	}
 	.sec6 {
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;
 	}
 	.subnav ul {
@@ -333,7 +333,7 @@
 		list-style: none;
 		margin: 0 0 1rem;
 		padding: 0;
-		border-bottom: 2px solid var(--border);
+		border-bottom: 2px solid var(--field);
 	}
 	.subnav a {
 		display: inline-flex;

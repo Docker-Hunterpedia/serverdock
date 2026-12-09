@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, signIn, tab, expectKeyboardScrollableTable, CUE, test } from './fixtures';
+import { countApiRequests, CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, signIn, tab, test } from './fixtures';
 import { mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
 
 // Plan 0004 step 12: Services list, New service, Overview. The implementer's smoke
@@ -48,10 +48,9 @@ test('Overview lists what needs attention and sends nothing while idle', async (
 
 // ---- plan 0004 step 12, the tester's additions ----------------------------------------
 
-// Widths from the 768 px card-to-table switch up to where the old layout stopped overflowing (the roadmap item).
-const TABLET_WIDTHS = [768, 800, 820, 834, 860, 900];
+// Widths from the 900 px card-to-table switch (plan 0016 D6; it was 768 px) up to a 1040 px window.
+const TABLET_WIDTHS = [900, 920, 960, 1000, 1040];
 const pageOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
 const MOCK_FOUR = () => [
 	serviceFixture({ project: 'shop', name: 'api', state: 'running', public_port: 8081, active_deploy: 2 }),
 	serviceFixture({
@@ -78,7 +77,7 @@ test.describe('Services list screen states', () => {
 		await expect(page.getByRole('heading', { name: 'shop', level: 2 })).toBeVisible();
 		await expect(page.locator('[data-row]:visible')).toHaveCount(3);
 		if (isPhone(page)) {
-			// below 768 px the cards show and the table is hidden
+			// below 900 px the cards show and the table is hidden
 			await expect(page.locator('table:visible')).toHaveCount(0);
 		} else {
 			await expect(page.getByRole('table', { name: 'Services in shop' })).toBeVisible();
@@ -88,14 +87,14 @@ test.describe('Services list screen states', () => {
 		await expectNoAxeViolations(page, 'Services, 3 seeded services');
 	});
 
-	test('the table box is a named, focusable group: ArrowRight scrolls it at 768 and 800 px, the cue shows only while it overflows', async ({ page, server, admin }, testInfo) => {
+	test('the table box is a named, focusable group: ArrowRight scrolls it at 900 and 960 px, the cue shows only while it overflows', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
 			serviceFixture({ project: 'blog', name: 'cache', state: 'running', image_ref: 'redis:7' })
 		]);
 		await signIn(page, server, admin);
-		for (const width of [768, 800]) {
+		for (const width of [900, 960]) {
 			await page.setViewportSize({ width, height: 900 });
 			await page.goto(`${server.baseURL}/services`);
 			const group = page.getByRole('group', { name: 'Services in shop' });
@@ -136,7 +135,7 @@ test.describe('Services list screen states', () => {
 		await expect(page.getByRole('group', { name: 'Services in shop' })).not.toHaveAttribute('aria-describedby', /.+/);
 	});
 
-	test('a 63-character service name does not scroll the page sideways from 768 to 900 px, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
+	test('a 63-character service name does not scroll the page sideways from 900 to 1040 px, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await page.setViewportSize({ width: 900, height: 900 });
 		const name = 'a'.repeat(63);
@@ -176,18 +175,18 @@ test.describe('Services list screen states', () => {
 		expect(box!.height).toBeGreaterThanOrEqual(43.5);
 	});
 
-	test('short service names keep the Name column narrow, and the page does not scroll sideways from 768 to 900 px', async ({ page, server, admin }, testInfo) => {
+	test('short service names keep the Name column narrow, and the page does not scroll sideways from 900 to 1040 px', async ({ page, server, admin }, testInfo) => {
 		// Guards against a minimum width on the row header (a 12ch minimum once added 40 to 100 px to the table's width).
 		// The overflow itself is font-dependent (on CI it was 98, 66, 46, 32 and 6 px at 768, 800, 820, 834 and 860 px, 0 at 900),
 		// so it is removed by design: the table scrolls inside its own box (.table-wrap). The check is that the PAGE
-		// never overflows at any of these widths, whatever the font; the Name column width is checked at 820 px.
+		// never overflows at any of these widths, whatever the font; the Name column width is checked at 920 px.
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
 			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' })
 		]);
 		await signIn(page, server, admin);
-		await page.setViewportSize({ width: 820, height: 900 });
+		await page.setViewportSize({ width: 920, height: 900 });
 		await page.goto(`${server.baseURL}/services`);
 		await expect(page.locator('table:visible [data-row="shop/worker"]')).toBeVisible();
 		const nameColumn = await page.locator('table:visible thead th').first().evaluate((th) => th.getBoundingClientRect().width);

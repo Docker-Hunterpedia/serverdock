@@ -2,6 +2,19 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import { isDockerServer, signInWithRecoveryCode, startServer, totp, type Admin, type TestServer } from './server';
 
+/** The panel's one phone breakpoint (plan 0016 D6, R10): below 900 CSS px the top bar and Menu replace the sidebar. */
+export const PHONE_BELOW = 900;
+export const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < PHONE_BELOW;
+
+/**
+ * What ServerDock itself shows for its own RAM and CPU once a poll worked: a real figure where /proc/self/status
+ * exists (Linux, CI), "RAM ◌ unknown" where it does not (a macOS dev run; plan 0016 D8). The server runs on the
+ * same host as the tests, so the host decides.
+ */
+export const OWN_FIGURES = process.platform === 'linux' ? /\d+ MB RAM/ : /RAM ◌ unknown · /;
+/** The self figures after a failed or paused poll: only "unknown", no RAM or CPU. */
+export const OWN_FIGURES_UNKNOWN = /^ServerDock itself\s*◌ unknown$/;
+
 export const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
 /** Zero axe violations under the A5 tags, with a readable failure message. */

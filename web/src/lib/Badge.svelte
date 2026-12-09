@@ -1,0 +1,32 @@
+<script lang="ts">
+	// The outlined pill of the panel (plan 0016 D4): a glyph and a word. The glyph is decoration; the word
+	// carries the meaning, so a state is never colour alone and never a CSS dot (which forced colours would drop).
+	// A strong state (failed) has a 2 px border, an unknown one a dashed border.
+	type Props = { symbol: string; word: string; tone?: 'normal' | 'strong' | 'dashed'; class?: string };
+	let { symbol, word, tone = 'normal', class: extra = '' }: Props = $props();
+</script>
+
+<span class="badge {tone} {extra}"><span aria-hidden="true">{symbol}</span> {word}</span>
+
+<style>
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		padding: 0.125rem 0.625rem;
+		border: 1px solid var(--text);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font-size: 0.8125rem;
+		font-weight: 600;
+		line-height: 1.4;
+		white-space: nowrap;
+	}
+	.strong {
+		border-width: 2px;
+	}
+	.dashed {
+		border-style: dashed;
+	}
+</style>

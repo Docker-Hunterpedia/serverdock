@@ -208,7 +208,7 @@
 
 <style>
 	.empty {
-		border: 1px dashed var(--border);
+		border: 1px dashed var(--field);
 		border-radius: 0.75rem;
 		padding: 1.5rem;
 		max-width: 40rem;
@@ -227,7 +227,7 @@
 		font-weight: 600;
 	}
 	.delete-result {
-		border: 1px solid var(--border);
+		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		padding: 0.75rem 1rem;
 		margin: 0 0 1rem;

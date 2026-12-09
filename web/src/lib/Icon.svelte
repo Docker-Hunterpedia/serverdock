@@ -1,0 +1,40 @@
+<script lang="ts">
+	// A fixed set of icons for the navigation (plan 0016 D3). Decoration only: hidden from the accessibility
+	// tree, and every item that uses one keeps its visible text. Drawn with currentColor so forced colours
+	// and the dark variant change them too.
+	type Name = 'overview' | 'services' | 'settings' | 'signout' | 'menu' | 'close';
+	let { name }: { name: Name } = $props();
+</script>
+
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+	{#if name === 'overview'}
+		<rect x="3" y="3" width="7" height="7" rx="1.5" />
+		<rect x="14" y="3" width="7" height="7" rx="1.5" />
+		<rect x="3" y="14" width="7" height="7" rx="1.5" />
+		<rect x="14" y="14" width="7" height="7" rx="1.5" />
+	{:else if name === 'services'}
+		<path d="M4 7h16M4 12h16M4 17h16" />
+	{:else if name === 'settings'}
+		<circle cx="12" cy="12" r="3" />
+		<path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" />
+	{:else if name === 'signout'}
+		<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />
+	{:else if name === 'menu'}
+		<path d="M4 7h16M4 12h16M4 17h16" />
+	{:else}
+		<path d="M6 6l12 12M18 6L6 18" />
+	{/if}
+</svg>
+
+<style>
+	.icon {
+		width: 1.125rem;
+		height: 1.125rem;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+</style>

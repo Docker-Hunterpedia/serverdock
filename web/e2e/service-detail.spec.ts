@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test } from './fixtures';
 import { deployFixture, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
 
 // Plan 0004 step 13: the service detail page, its Deploys and Settings sub-pages and
@@ -8,7 +8,6 @@ import { deployFixture, mockActionError, mockServiceDetail, seedHistory, seedSer
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
 
 /** Opens a service's page; `sub` is "" (Deploys) or "/settings". */
 async function open(page: Page, baseURL: string, ref: string, sub = '') {
@@ -319,7 +318,7 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 		await expect(page.locator('[data-row="3"]:visible')).toContainText('▲ Failed · app safe');
 		await expect(page.locator('[data-row="3"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
 		await expect(page.locator('[data-row="7"]:visible').getByRole('button', { name: 'Roll back to #7' })).toBeVisible();
-		// The table shows at 768 px and up, the cards below (A9): never both.
+		// The table shows at 900 px and up, the cards below (A9): never both.
 		if (isPhone(page)) {
 			await expect(page.locator('table:visible')).toHaveCount(0);
 			await expect(page.locator('[data-row]:visible')).toHaveCount(4);

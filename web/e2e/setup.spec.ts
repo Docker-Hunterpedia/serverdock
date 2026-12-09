@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, test } from './fixtures';
+import { expect, expectNoAxeViolations, OWN_FIGURES, test } from './fixtures';
 import { request } from '@playwright/test';
 import { PASSWORD, totp, type TestServer } from './server';
 
@@ -257,7 +257,7 @@ test.describe('first run, over HTTPS, through the screens', () => {
 		await cont.click();
 
 		await expect(h1(page, 'Overview')).toBeVisible();
-		await expect(page.getByRole('contentinfo')).toContainText(/\d+ MB RAM/); // the new session works
+		await expect(page.getByTestId('self-status')).toContainText(OWN_FIGURES); // the new session works
 		await expectNoAxeViolations(page, 'Overview after first run');
 		// Setup is over: /setup sends a signed-in browser home...
 		await page.goto(url(server, '/setup'));
@@ -320,7 +320,7 @@ test.describe('sign in', () => {
 		await code.fill(totp(admin.secret, Date.now() + 30_000));
 		await page.getByRole('button', { name: 'Verify' }).click();
 		await expect(h1(page, 'Overview')).toBeVisible();
-		await expect(page.getByRole('contentinfo')).toContainText(/\d+ MB RAM/);
+		await expect(page.getByTestId('self-status')).toContainText(OWN_FIGURES);
 	});
 
 	test('a recovery code signs in, once', async ({ page, server, admin }) => {

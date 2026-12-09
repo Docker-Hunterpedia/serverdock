@@ -126,8 +126,8 @@
 		max-width: min(28rem, calc(100vw - 2rem));
 		padding: 1.5rem;
 		color: var(--text);
-		background: var(--bg);
-		border: 2px solid var(--border);
+		background: var(--surface);
+		border: 2px solid var(--field);
 		border-radius: 0.75rem;
 	}
 	dialog::backdrop {

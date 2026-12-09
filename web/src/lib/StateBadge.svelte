@@ -1,15 +1,10 @@
 <script lang="ts">
 	// A service state as word plus symbol (the symbol is decoration; the word carries it).
+	import Badge from './Badge.svelte';
 	import { stateInfo } from './services';
 	let { state }: { state: string } = $props();
 	const info = $derived(stateInfo(state));
+	const tone = $derived(state === 'restarting' || state === 'exited' ? 'strong' : state === 'unknown' ? 'dashed' : 'normal');
 </script>
 
-<span class="state state-{state}"><span aria-hidden="true">{info.symbol}</span> {info.word}</span>
-
-<style>
-	.state {
-		white-space: nowrap;
-		font-weight: 600;
-	}
-</style>
+<Badge symbol={info.symbol} word={info.word} {tone} class="state state-{state}" />

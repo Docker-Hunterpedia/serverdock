@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tabToElement, test } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -10,7 +10,6 @@ test.use({ storageState: { cookies: [], origins: [] } });
 const SECRET = 'sentinel-secret-9f3a1c-do-not-show';
 const REF = 'shop/api';
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
 
 /** A deployed service (live deploy #1, no Docker) the page can show. */
 function seedLive(server: TestServer) {

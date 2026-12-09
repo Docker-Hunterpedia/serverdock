@@ -357,7 +357,7 @@
 		margin: 0 0 0.5rem;
 	}
 	.empty-state {
-		border: 1px dashed var(--border);
+		border: 1px dashed var(--field);
 		border-radius: 0.75rem;
 		padding: 1.5rem;
 		margin: 0 0 1rem;
@@ -369,7 +369,7 @@
 		margin: 0 0 0.75rem;
 	}
 	.add {
-		border: 1px solid var(--border);
+		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		padding: 0.75rem 1rem;
 		margin: 0 0 1rem;
@@ -387,7 +387,7 @@
 		margin: 0;
 	}
 	.warn-line {
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;
 		font-weight: 600;
 	}
@@ -427,7 +427,7 @@
 		text-align: left;
 		vertical-align: top;
 		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--field);
 		overflow-wrap: anywhere;
 	}
 	thead th {
@@ -450,7 +450,7 @@
 			clip-path: inset(50%);
 		}
 		tr {
-			border: 1px solid var(--border);
+			border: 1px solid var(--field);
 			border-radius: 0.5rem;
 			padding: 0.75rem 1rem;
 			background: var(--surface);

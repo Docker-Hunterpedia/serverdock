@@ -579,7 +579,7 @@
 		margin: 0 0 2rem;
 	}
 	fieldset {
-		border: 1px solid var(--border);
+		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		margin: 0 0 1rem;
 		padding: 0.75rem 1rem;
@@ -613,7 +613,7 @@
 		margin: 0 0 0 1.75rem;
 	}
 	.sec6 {
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;
 	}
 	.danger {
