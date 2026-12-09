@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/activity.recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A short list of recent activity for the Overview: the last deploys and a fixed set of changes from the audit log (at most 20 items, newest first). It never contains arguments, error text or addresses. Admin only. */
+        post: operations["activity.recent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/audit.verify": {
         parameters: {
             query?: never;
@@ -905,6 +922,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/system.host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The host's name, memory and the disk holding ServerDock's data, for the Overview. Any field that cannot be read is left out. Kept for 30 seconds. */
+        post: operations["system.host"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/system.info": {
         parameters: {
             query?: never;
@@ -1017,7 +1051,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Password step: sets the pending-2FA cookie (never a session). */
-        post: operations["auth.login"];
+        post: operations["auth.login_password"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1168,6 +1202,32 @@ export interface components {
             applied: boolean;
             email_set: boolean;
             notice?: string;
+        };
+        ActivityRecentInput: Record<string, never>;
+        ActivityRecentOutput: {
+            /** @description at most 20, newest first */
+            items: {
+                /** @description deploy only: the number of the deploy that is serving now, absent when none */
+                active_number?: number;
+                /** @description when, RFC 3339 UTC */
+                at: string;
+                /** @description you, api_token, serverdock or anonymous */
+                by: string;
+                /** @description sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted) */
+                count?: number;
+                /** @description deploy only: deploy, redeploy or rollback */
+                deploy_kind?: string;
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged or lifecycle */
+                kind: string;
+                /** @description deploy only: the deploy's number */
+                number?: number;
+                /** @description ok, failed, refused or incomplete */
+                result: string;
+                /** @description deploy only: queued, running, succeeded, failed, cancelled or superseded */
+                status?: string;
+                /** @description the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name) */
+                subject?: string;
+            }[];
         };
         AuditVerifyInput: Record<string, never>;
         AuditVerifyOutput: {
@@ -3852,6 +3912,19 @@ export interface components {
             }[];
             truncated?: boolean;
         };
+        SystemHostInput: Record<string, never>;
+        SystemHostOutput: {
+            /** @description bytes an unprivileged writer may use on that file system */
+            disk_free_bytes?: number | null;
+            /** @description size of the file system holding ServerDock's data, in bytes; present together with disk_free_bytes or not at all */
+            disk_total_bytes?: number | null;
+            /** @description the host's name, cleaned and at most 64 characters; left out when ServerDock runs in a container (the name there is the container's id) */
+            hostname?: string;
+            /** @description memory that can be used without swapping (MemAvailable), in bytes */
+            mem_available_bytes?: number | null;
+            /** @description memory in the host, in bytes; present together with mem_available_bytes or not at all */
+            mem_total_bytes?: number | null;
+        };
         SystemInfoInput: Record<string, never>;
         SystemInfoOutput: {
             audit_head: string;
@@ -4062,6 +4135,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["AcmeSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "activity.recent": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivityRecentInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ActivityRecentOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -10122,6 +10312,123 @@ export interface operations {
             };
         };
     };
+    "system.host": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemHostInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["SystemHostOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "system.info": {
         parameters: {
             query?: never;
@@ -10776,7 +11083,7 @@ export interface operations {
             };
         };
     };
-    "auth.login": {
+    "auth.login_password": {
         parameters: {
             query?: never;
             header?: never;

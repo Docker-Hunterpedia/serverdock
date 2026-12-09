@@ -163,6 +163,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
 		Exposure: stubPorts{}, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
+	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
+	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {

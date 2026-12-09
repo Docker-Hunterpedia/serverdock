@@ -502,3 +502,4 @@ func (noFS) ReadDir(string) ([]string, error)             { return nil, errNoFS 
 func (noFS) Readlink(string) (string, error)              { return "", errNoFS }
 func (noFS) EvalSymlinks(string) (string, error)          { return "", errNoFS }
 func (noFS) FreeSpace(string) (uint64, uint64, error)     { return 0, 0, errNoFS }
+func (noFS) DiskSize(string) (uint64, uint64, error)      { return 0, 0, errNoFS }

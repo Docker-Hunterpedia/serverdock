@@ -852,12 +852,12 @@ func TestFailedLoginAuditRowsAndUsernames(t *testing.T) {
 		f.client("192.0.2.1").do("POST", "/api/v1/auth/login", map[string]string{"username": name, "password": "wrong password!!"})
 		f.clk.Add(time.Minute)
 	}
-	rows := f.auditRows("auth.login", "denied")
+	rows := f.auditRows("auth.login_password", "denied")
 	if len(rows) != 3 {
 		t.Fatalf("%d denied rows", len(rows))
 	}
 	for _, row := range rows {
-		if row["kind"] != "anonymous" || row["actor"] != "anonymous:auth.login" || !strings.Contains(row["args"].(string), `"ip_key":"192.0.2.1"`) {
+		if row["kind"] != "anonymous" || row["actor"] != "anonymous:auth.login_password" || !strings.Contains(row["args"].(string), `"ip_key":"192.0.2.1"`) {
 			t.Errorf("row %v", row)
 		}
 	}
@@ -1043,7 +1043,7 @@ func TestAuthAuditRowsIntentThenOutcome(t *testing.T) {
 	}
 	joined := strings.Join(got, " ")
 	for _, want := range []string{"auth.setup/intent/pending/anonymous:auth.setup", "auth.setup/outcome/ok/anonymous:auth.setup",
-		"auth.logout/intent/pending/user:1", "auth.logout/outcome/ok/user:1", "auth.login/intent/pending/user:1", "auth.login/outcome/ok/user:1"} {
+		"auth.logout/intent/pending/user:1", "auth.logout/outcome/ok/user:1", "auth.login_password/intent/pending/user:1", "auth.login_password/outcome/ok/user:1", "auth.login/intent/pending/user:1", "auth.login/outcome/ok/user:1"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %v", want, got)
 		}

@@ -485,7 +485,7 @@ func TestServerRegistryHasTheServiceActions(t *testing.T) {
 	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t), DockerSocket: sock})
 	defer stop()
 	for _, n := range []string{"projects.list", "services.list", "services.get", "services.create", "services.update", "services.set_source",
-		"services.set_public_port", "services.retry_port", "system.exposure", "system.checks", "services.delete", "services.restart", "services.redeploy", "services.rollback",
+		"services.set_public_port", "services.retry_port", "system.exposure", "system.checks", "system.host", "activity.recent", "services.delete", "services.restart", "services.redeploy", "services.rollback",
 		"services.env_get", "services.env_set", "services.env_reveal", "registries.list", "registries.set", "registries.delete", "deploys.log"} {
 		if _, ok := addrs.reg.Lookup(n); !ok {
 			t.Errorf("%s is not registered", n)

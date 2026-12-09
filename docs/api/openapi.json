@@ -60,6 +60,76 @@
         ],
         "type": "object"
       },
+      "ActivityRecentInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "ActivityRecentOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "at most 20, newest first",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active_number": {
+                  "description": "deploy only: the number of the deploy that is serving now, absent when none",
+                  "type": "integer"
+                },
+                "at": {
+                  "description": "when, RFC 3339 UTC",
+                  "type": "string"
+                },
+                "by": {
+                  "description": "you, api_token, serverdock or anonymous",
+                  "type": "string"
+                },
+                "count": {
+                  "description": "sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted)",
+                  "type": "integer"
+                },
+                "deploy_kind": {
+                  "description": "deploy only: deploy, redeploy or rollback",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged or lifecycle",
+                  "type": "string"
+                },
+                "number": {
+                  "description": "deploy only: the deploy's number",
+                  "type": "integer"
+                },
+                "result": {
+                  "description": "ok, failed, refused or incomplete",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "deploy only: queued, running, succeeded, failed, cancelled or superseded",
+                  "type": "string"
+                },
+                "subject": {
+                  "description": "the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "result",
+                "by"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AuditVerifyInput": {
         "additionalProperties": false,
         "properties": {},
@@ -8410,6 +8480,53 @@
         ],
         "type": "object"
       },
+      "SystemHostInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "SystemHostOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "disk_free_bytes": {
+            "description": "bytes an unprivileged writer may use on that file system",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disk_total_bytes": {
+            "description": "size of the file system holding ServerDock's data, in bytes; present together with disk_free_bytes or not at all",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hostname": {
+            "description": "the host's name, cleaned and at most 64 characters; left out when ServerDock runs in a container (the name there is the container's id)",
+            "type": "string"
+          },
+          "mem_available_bytes": {
+            "description": "memory that can be used without swapping (MemAvailable), in bytes",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mem_total_bytes": {
+            "description": "memory in the host, in bytes; present together with mem_available_bytes or not at all",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "SystemInfoInput": {
         "additionalProperties": false,
         "properties": {},
@@ -8637,7 +8754,7 @@
         "type": "apiKey"
       },
       "pendingAuth": {
-        "description": "The pending-2FA cookie set by auth.login (valid 5 minutes, 5 tries). It is not a session.",
+        "description": "The pending-2FA cookie set by auth.login_password (valid 5 minutes, 5 tries). It is not a session.",
         "in": "cookie",
         "name": "__Host-sd_pending",
         "type": "apiKey"
@@ -9010,6 +9127,188 @@
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/activity.recent": {
+      "post": {
+        "operationId": "activity.recent",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityRecentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ActivityRecentOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A short list of recent activity for the Overview: the last deploys and a fixed set of changes from the audit log (at most 20 items, newest first). It never contains arguments, error text or addresses. Admin only.",
+        "tags": [
+          "activity"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
@@ -18264,6 +18563,188 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/system.host": {
+      "post": {
+        "operationId": "system.host",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemHostInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SystemHostOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The host's name, memory and the disk holding ServerDock's data, for the Overview. Any field that cannot be read is left out. Kept for 30 seconds.",
+        "tags": [
+          "system"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/system.info": {
       "post": {
         "operationId": "system.info",
@@ -19272,7 +19753,7 @@
     },
     "/api/v1/auth/login": {
       "post": {
-        "operationId": "auth.login",
+        "operationId": "auth.login_password",
         "requestBody": {
           "content": {
             "application/json": {
