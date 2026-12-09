@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestReadOnlyNextToALiveWriter(t *testing.T) {
@@ -311,4 +312,170 @@ func TestReadOnlyFallsBackToTheWALWhenTheLockFileIsUnreadable(t *testing.T) {
 		t.Errorf("no lock file: running=%v err=%v", running, err)
 	}
 	os.WriteFile(lock, nil, 0o600)
+}
+
+func TestReadOnlyRefusesLinksAndSpecialFilesWithoutHanging(t *testing.T) {
+	build := func(t *testing.T) string {
+		dir := t.TempDir()
+		s, err := openWithT(t, dir, Options{Migrations: list(mParentChild)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		return dir
+	}
+	open := func(dir string) error {
+		done := make(chan error, 1)
+		go func() {
+			ro, err := openReadOnly(dir, ReadOnlyOptions{}, list(mParentChild))
+			if err == nil {
+				ro.Close()
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("OpenReadOnly hung")
+			return nil
+		}
+	}
+	t.Run("a symlinked database", func(t *testing.T) {
+		dir := build(t)
+		real := filepath.Join(t.TempDir(), "real.db")
+		if err := os.Rename(filepath.Join(dir, fileName), real); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(real, filepath.Join(dir, fileName)); err != nil {
+			t.Fatal(err)
+		}
+		if err := open(dir); err == nil || !strings.Contains(err.Error(), "not a plain file") {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("a symlinked -wal", func(t *testing.T) {
+		dir := build(t)
+		os.Remove(filepath.Join(dir, fileName+"-wal"))
+		if err := os.Symlink("/etc/hostname", filepath.Join(dir, fileName+"-wal")); err != nil {
+			t.Fatal(err)
+		}
+		if err := open(dir); err == nil || !strings.Contains(err.Error(), "not a plain file") {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("a FIFO in place of the lock, with and without a -wal", func(t *testing.T) {
+		for _, withWAL := range []bool{false, true} {
+			dir := build(t)
+			os.Remove(filepath.Join(dir, lockName))
+			if err := syscall.Mkfifo(filepath.Join(dir, lockName), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if withWAL {
+				os.WriteFile(filepath.Join(dir, fileName+"-wal"), []byte("x"), 0o600)
+			}
+			if err := open(dir); err == nil || !strings.Contains(err.Error(), "not a plain file") {
+				t.Fatalf("wal=%v: %v", withWAL, err)
+			}
+			// The lock check itself, as the server-running probe makes it.
+			if _, err := serverRunningWith(dir, 1, ReadOnlyOptions{}); err == nil {
+				t.Errorf("wal=%v: the probe accepted a FIFO", withWAL)
+			}
+		}
+	})
+	t.Run("a FIFO or a symlink at -shm is refused without hanging", func(t *testing.T) {
+		for _, kind := range []string{"fifo", "symlink"} {
+			dir := build(t)
+			shm := filepath.Join(dir, fileName+"-shm")
+			os.Remove(shm)
+			if kind == "fifo" {
+				if err := syscall.Mkfifo(shm, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink("/etc/hostname", shm); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- open(dir) }()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "not a plain file") {
+					t.Fatalf("%s: %v", kind, err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: OpenReadOnly hung", kind)
+			}
+		}
+	})
+	t.Run("a symlinked lock", func(t *testing.T) {
+		dir := build(t)
+		os.Remove(filepath.Join(dir, lockName))
+		os.Symlink("/etc/hostname", filepath.Join(dir, lockName))
+		if err := open(dir); err == nil || !strings.Contains(err.Error(), "not a plain file") {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+func TestReadOnlyRequiresTheNamedOwner(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openWithT(t, dir, Options{Migrations: list(mParentChild)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	me := uint32(os.Getuid())
+	ro, err := openReadOnly(dir, ReadOnlyOptions{RequireOwner: true, OwnerUID: me}, list(mParentChild))
+	if err != nil {
+		t.Fatalf("the right owner: %v", err)
+	}
+	ro.Close()
+	if _, err := openReadOnly(dir, ReadOnlyOptions{RequireOwner: true, OwnerUID: me + 1}, list(mParentChild)); err == nil || !strings.Contains(err.Error(), "not owned by the owner of the data directory") {
+		t.Fatalf("another owner: %v", err)
+	}
+}
+
+func TestReadOnlyDoesNotTrustTheSchema(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openWithT(t, dir, Options{Migrations: list(mParentChild)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	ro, err := openReadOnly(dir, ReadOnlyOptions{}, list(mParentChild))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var trusted int
+	if err := ro.DB.QueryRow(`PRAGMA trusted_schema`).Scan(&trusted); err != nil || trusted != 0 {
+		t.Fatalf("trusted_schema = %d, %v", trusted, err)
+	}
+}
+
+func TestOpenReadOnlyUnmergedWALIsTyped(t *testing.T) {
+	live := t.TempDir()
+	s, err := openWithT(t, live, Options{Migrations: list(mParentChild)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.W.Exec(`INSERT INTO parent VALUES (1,'in the wal')`)
+	scratch := t.TempDir()
+	for _, f := range []string{fileName, fileName + "-wal"} {
+		b, err := os.ReadFile(filepath.Join(live, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(scratch, f), b, 0o644)
+	}
+	if st, _ := os.Stat(filepath.Join(scratch, fileName+"-wal")); st.Size() == 0 {
+		t.Skip("the WAL was already checkpointed")
+	}
+	_, err = openReadOnly(scratch, ReadOnlyOptions{}, list(mParentChild))
+	if !IsUnmergedWAL(err) {
+		t.Fatalf("%v", err)
+	}
+	if err := checkCompatible(scratch, list(mParentChild)); !IsUnmergedWAL(err) || !IsUnknown(err) {
+		t.Fatalf("CheckCompatible keeps it unknown and typed: %v", err)
+	}
 }

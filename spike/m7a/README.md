@@ -105,6 +105,7 @@ Open items from the review of this step. Findings come back as further plan revi
    - A real start-timeout loop past 10 minutes (F4).
    - `systemctl stop` during a migration.
    - A reboot while the unit is `failed`.
+   - A manual `systemctl start --no-block serverdock` after the start limit is hit: record systemctl's exit code, and `systemctl show serverdock` (`ActiveState`, `SubState`, `Result`, `InvocationID`, `NRestarts`) at once and after 5 s, 30 s and 2 minutes. `serverdock start` assumes the exit code may be 0 while the unit stays `failed` with `Result=start-limit-hit`. **needs-maintainer (real host).**
 
 ## How to re-run
 
