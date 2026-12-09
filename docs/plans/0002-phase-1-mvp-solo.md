@@ -92,7 +92,7 @@ A solo developer can replace Coolify or Dokploy with ServerDock on one 1 GB VPS.
    - 0016 install shape (M7a);
    - 0017 release signing (M7a);
    - 0018 self-update handover (M7b);
-   - passkeys (M4b, Revision 1): the next free number when it is written (0019 if no other ADR comes first).
+   - passkeys (M4b, Revision 1): the next free number when it is written (0020 if no other ADR comes first; 0019 is abuse and host protection, plan 0015).
 
    ADR 0011 is the footprint ceiling. Since Revision 1 the ADRs are written in run order, so 0016/0017 (M7a) and 0018 (M7b) come before 0013 (M5) and 0014/0015 (M6); the numbers stay as assigned.
 9. **Remote agents are read-only until Phase 2.**

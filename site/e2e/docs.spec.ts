@@ -7,7 +7,7 @@ import { runsIn, sitePaths } from './pages';
 const docPaths = sitePaths().filter((p) => p.startsWith('/docs/') || p === '/security/' || p === '/contributing/' || p === '/roadmap/');
 
 test('the sitemap lists the generated pages', () => {
-	expect(docPaths).toEqual(expect.arrayContaining(['/docs/', '/docs/vision/', '/docs/security/', '/docs/decisions/0001-license/', '/security/', '/contributing/', '/roadmap/']));
+	expect(docPaths).toEqual(expect.arrayContaining(['/docs/', '/docs/vision/', '/docs/security/', '/docs/security-evidence/', '/docs/decisions/0001-license/', '/security/', '/contributing/', '/roadmap/']));
 });
 
 for (const path of docPaths) {

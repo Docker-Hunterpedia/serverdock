@@ -77,7 +77,7 @@ export function reasonWord(d: Domain): string {
 /** A name still waiting for its first certificate from Let's Encrypt (what the polling watches). An upload that waits for the user does not count. */
 export const isSettingUp = (d: Domain) => d.state === 'setting_up' && d.code !== 'byo_waiting';
 
-export const isPausedName = (d: Domain) => d.code === 'acme_paused' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused';
+export const isPausedName = (d: Domain) => d.code === 'acme_paused' || d.code === 'acme_paused_untried' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused';
 
 /** "Try again now" is offered on a paused name (and on one Let's Encrypt paused), only while it is available. */
 export function retryAvailable(d: Domain, now = Date.now()): boolean {
