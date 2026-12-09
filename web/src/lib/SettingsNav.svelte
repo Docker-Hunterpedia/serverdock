@@ -28,7 +28,7 @@
 		padding: 0 0.75rem;
 		color: var(--text);
 		text-decoration: none;
-		border: 1px solid var(--border);
+		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		font-weight: 400;
 	}

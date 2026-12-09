@@ -627,7 +627,7 @@
 		grid-template-columns: minmax(10rem, 16rem) 1fr;
 		gap: 0.5rem;
 		padding: 0.375rem 0;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--field);
 	}
 	.facts dt {
 		color: var(--muted);
@@ -651,8 +651,8 @@
 		padding: 0.5rem 0.75rem;
 		font: inherit;
 		color: var(--text);
-		background: var(--bg);
-		border: 2px solid var(--border);
+		background: var(--surface);
+		border: 2px solid var(--field);
 		border-radius: 0.5rem;
 	}
 	.check {
@@ -669,7 +669,8 @@
 	.check-row {
 		margin: 0.5rem 0 0;
 	}
-	@media (max-width: 47.99rem) {
+	/* D6: the one phone breakpoint, just under 900 px. */
+	@media (max-width: 56.24rem) {
 		.facts div {
 			grid-template-columns: 1fr;
 		}

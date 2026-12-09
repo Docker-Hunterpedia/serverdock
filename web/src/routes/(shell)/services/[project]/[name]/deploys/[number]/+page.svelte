@@ -485,7 +485,7 @@
 	}
 	.warn {
 		font-weight: 600;
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;
 	}
 	pre.log {
@@ -497,8 +497,8 @@
 		font-family: var(--mono);
 		font-size: 0.875rem;
 		background: var(--surface);
-		border: 1px solid var(--border);
-		border-left: 6px solid var(--border);
+		border: 1px solid var(--field);
+		border-left: 6px solid var(--field);
 		border-radius: 0.375rem;
 	}
 	pre.log.head {
@@ -529,7 +529,7 @@
 		padding: 0 0.75rem;
 		background: var(--bg);
 		color: var(--text);
-		border: 2px solid var(--border);
+		border: 2px solid var(--field);
 		border-radius: 0.5rem;
 	}
 	.label {

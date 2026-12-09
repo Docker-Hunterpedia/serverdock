@@ -3858,7 +3858,7 @@ export interface components {
             audit_rows: number;
             cpu_seconds: number;
             goroutines: number;
-            rss_bytes: number;
+            rss_bytes?: number | null;
             uptime_seconds: number;
             version: string;
         };

@@ -5,22 +5,31 @@
 	import { logout, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
-	import { startStatusPolling, type Status } from '../../lib/status';
+	import Icon from '../../lib/Icon.svelte';
+	import Logo from '../../lib/Logo.svelte';
+	import SelfStatus from '../../lib/SelfStatus.svelte';
 
 	let { children } = $props();
 
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let menuOpen = $state(false);
 	let menuButton: HTMLButtonElement | undefined = $state();
+	let navEl: HTMLElement | undefined = $state();
 	let mainEl: HTMLElement | undefined = $state();
-	let status: Status = $state({ state: 'unknown' });
+	let barEl: HTMLElement | undefined = $state();
 
 	const path = $derived(page.url.pathname);
 	const onOverview = $derived(path === '/');
 	const onServices = $derived(path.startsWith('/services'));
 	const onSettings = $derived(path.startsWith('/settings'));
 
-	// Closing the phone menu with Escape returns focus to its button.
+	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
+	// as before); Escape closes it and returns focus to Menu; a click or tap outside the panel closes it and
+	// leaves focus where the click put it.
+	$effect(() => {
+		void path;
+		menuOpen = false;
+	});
 	async function closeMenu(refocus: boolean) {
 		menuOpen = false;
 		if (refocus) {
@@ -28,11 +37,30 @@
 			menuButton?.focus();
 		}
 	}
+	// Opening the menu brings it into view (the bar is sticky, the panel is in the flow below it); focus stays on Menu.
+	async function toggleMenu() {
+		menuOpen = !menuOpen;
+		if (menuOpen) {
+			await tick();
+			navEl?.scrollIntoView({ block: 'start' });
+		}
+	}
 	function onKeydown(e: KeyboardEvent) {
+		// Escape belongs to an open dialog first.
+		if (e.target instanceof Element && e.target.closest('dialog')) return;
+		if (document.querySelector('dialog[open]')) return;
 		if (e.key === 'Escape' && menuOpen) {
 			e.preventDefault();
 			void closeMenu(true);
 		}
+	}
+	function onWindowClick(e: MouseEvent) {
+		if (!menuOpen) return;
+		const t = e.target as Node | null;
+		if (t && (navEl?.contains(t) || menuButton?.contains(t))) return;
+		// A click inside a dialog (the sign-out confirmation opens from the menu) is not a click outside the menu.
+		if (t instanceof Element && t.closest('dialog')) return;
+		menuOpen = false;
 	}
 	function skip(e: MouseEvent) {
 		e.preventDefault();
@@ -59,157 +87,177 @@
 		await goto('/signed-out?reason=signed_out');
 	}
 
+	// The sticky bar can wrap to two rows (320 px, enlarged text), so the scroll padding that keeps focus out from
+	// under it comes from its real height. CSSOM setProperty is not an inline style attribute: the CSP allows it.
 	onMount(() => {
-		const poller = startStatusPolling(
-			(s) => (status = s),
-			(code) => void goto(`/signed-out?reason=${signedOutReason(code)}`)
-		);
-		return () => poller.stop();
+		const root = document.documentElement;
+		const apply = () => {
+			const h = barEl && barEl.offsetHeight > 0 ? barEl.offsetHeight : 0;
+			if (h > 0) root.style.setProperty('--scroll-padding-top', `${h + 16}px`);
+			else root.style.removeProperty('--scroll-padding-top');
+		};
+		apply();
+		const ro = new ResizeObserver(apply);
+		if (barEl) ro.observe(barEl);
+		// Going to the desktop layout closes the menu, so it is not open when the viewport shrinks again.
+		const mq = matchMedia('(min-width: 56.25rem)');
+		const onChange = () => {
+			if (mq.matches) menuOpen = false;
+			apply();
+		};
+		mq.addEventListener('change', onChange);
+		addEventListener('resize', onChange); // some mobile browsers do not fire the media query's change event
+		return () => {
+			ro.disconnect();
+			mq.removeEventListener('change', onChange);
+			removeEventListener('resize', onChange);
+			root.style.removeProperty('--scroll-padding-top');
+		};
 	});
 
-	</script>
+	const onSignedOut = (code: string) => void goto(`/signed-out?reason=${signedOutReason(code)}`);
+</script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onclick={onWindowClick} />
 
 <a class="skip" href="#main" onclick={skip}>Skip to main content</a>
 
 <ConfirmDialog bind:this={confirmDialog} />
 
 <div class="shell">
-	<header class="bar">
-		<span class="brand">ServerDock</span>
+	<header class="bar" bind:this={barEl}>
+		<span class="brand"><Logo /> ServerDock</span>
 		<button
 			bind:this={menuButton}
 			type="button"
 			class="menu-button"
 			aria-expanded={menuOpen}
 			aria-controls="main-nav"
-			onclick={() => (menuOpen = !menuOpen)}
+			onclick={toggleMenu}
 		>
-			<span aria-hidden="true">{menuOpen ? '✕' : '☰'}</span> Menu
+			<Icon name={menuOpen ? 'close' : 'menu'} /> Menu
 		</button>
 	</header>
 
-	<nav id="main-nav" class="nav" class:open={menuOpen} aria-label="Main">
-		<span class="brand side-brand">ServerDock</span>
+	<div id="main-nav" class="side" class:open={menuOpen} bind:this={navEl}>
+	<nav aria-label="Main">
+		<span class="brand side-brand"><Logo /> ServerDock</span>
 		<ul>
-			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}>Overview</a></li>
-			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}>Services</a></li>
+			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
+			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="services" />Services</a></li>
 			<li>
-				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}>Settings</a>
+				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
 			</li>
-			<li><button type="button" class="signout" onclick={signOut}>Sign out</button></li>
+			<li class="sep"><button type="button" class="signout" onclick={signOut}><Icon name="signout" />Sign out</button></li>
 		</ul>
 	</nav>
+		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
+	</div>
 
 	<main id="main" tabindex="-1" bind:this={mainEl}>
 		{@render children()}
 	</main>
-
-	<footer class="foot">
-		<!-- Not a live region: it updates every 15 s and must not interrupt anyone. -->
-		<p>
-			ServerDock itself ·
-			{#if status.state === 'ok'}
-				{status.rssMB.toFixed(0)} MB RAM ·
-				{#if status.cpuPercent === null}CPU <span aria-hidden="true">◌</span> measuring{:else}{status.cpuPercent.toFixed(1)}% CPU{/if} · {status.version}
-			{:else}
-				<span class="unknown"><span aria-hidden="true">◌</span> unknown</span>
-			{/if}
-		</p>
-	</footer>
 </div>
 
 <style>
 	.shell {
 		display: grid;
-		grid-template-columns: 15rem 1fr;
-		grid-template-rows: 1fr auto;
-		grid-template-areas:
-			'nav main'
-			'nav foot';
+		grid-template-columns: 14.5rem minmax(0, 1fr);
+		grid-template-areas: 'nav main';
 		min-height: 100vh;
 		min-height: 100dvh;
 	}
 	.bar {
 		display: none;
 	}
-	.nav {
+	/* The sidebar keeps ServerDock's own figures on screen on every page: sticky, its own scroll (D7). */
+	.side {
 		grid-area: nav;
-		background: var(--surface);
-		border-right: 1px solid var(--border);
-		padding: 1rem;
+		position: sticky;
+		top: 0;
+		height: 100vh;
+		height: 100dvh;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		background: var(--surface-soft);
+		border-right: 1px solid var(--line);
+		padding: 1.25rem 0.875rem;
+	}
+	.status {
+		margin-top: auto;
 	}
 	.brand {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
 		font-weight: 700;
+		font-size: 1.0625rem;
 	}
 	.side-brand {
-		display: block;
-		margin-bottom: 1rem;
+		padding: 0.25rem 0.5rem 1.25rem;
 		min-height: var(--target);
-		line-height: var(--target);
 	}
 	ul {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
-		gap: 0.25rem;
+		gap: 0.125rem;
 	}
-	.nav a {
+	nav a,
+	.signout {
 		display: flex;
 		align-items: center;
-		min-height: var(--target);
-		padding: 0 0.75rem;
-		border-radius: 0.5rem;
-		color: var(--text);
-		text-decoration: none;
-	}
-	.signout {
+		gap: 0.625rem;
 		width: 100%;
-		text-align: left;
-		background: none;
-		border: 0;
-		padding: 0 0.75rem;
 		min-height: var(--target);
+		padding: 0 0.625rem;
+		border: 0;
+		border-radius: 0.5625rem;
+		background: none;
+		color: var(--muted);
+		font: inherit;
+		font-weight: 500;
+		text-align: left;
+		text-decoration: none;
+		cursor: pointer;
 	}
-	.nav a:hover,
+	nav a:hover,
 	.signout:hover {
-		text-decoration: underline;
+		background: var(--surface-2);
+		color: var(--text);
 	}
-	.nav a[aria-current='page'] {
+	nav a[aria-current='page'] {
+		background: var(--surface-2);
+		color: var(--text);
 		font-weight: 700;
-		border: 1px solid var(--border);
-		background: var(--bg);
+		/* The background alone is faint (about 1.15:1); a 3 px bar in the text colour marks the current item. */
+		box-shadow: inset 3px 0 0 var(--text);
+	}
+	/* The separator before Sign out is the border of its list item (a role=presentation item would break the list). */
+	.sep {
+		border-top: 1px solid var(--line);
+		margin-top: 0.5rem;
+		padding-top: 0.375rem;
 	}
 	main {
 		grid-area: main;
-		padding: 1.5rem;
+		padding: 1.75rem 2rem 3rem;
 		min-width: 0;
 	}
 	main:focus {
 		outline: none;
-	}
-	.foot {
-		grid-area: foot;
-		border-top: 1px solid var(--border);
-		background: var(--surface);
-		color: var(--muted);
-		padding: 0.75rem 1.5rem;
-		font-size: 0.875rem;
-	}
-	.foot p {
-		margin: 0;
 	}
 	.skip {
 		position: absolute;
 		left: 0.5rem;
 		top: -4rem;
 		z-index: 20;
-		background: var(--bg);
+		background: var(--surface);
 		color: var(--text);
-		border: 2px solid var(--border);
-		border-radius: 0.5rem;
+		border: 2px solid var(--text);
+		border-radius: 0.625rem;
 		padding: 0.75rem 1rem;
 		min-height: var(--target);
 	}
@@ -217,45 +265,67 @@
 		top: 0.5rem;
 	}
 
-	@media (max-width: 47.99rem) {
+	/* Forced colours: the current item gets an outline (the background is dropped), and focus keeps its own ring. */
+	@media (forced-colors: active) {
+		nav a[aria-current='page'] {
+			outline: 2px solid CanvasText;
+			outline-offset: -2px;
+		}
+		nav a:focus-visible,
+		.signout:focus-visible {
+			outline: var(--focus-width) solid Highlight;
+			outline-offset: 2px;
+		}
+	}
+
+	/* D6: the one phone breakpoint, just under 900 px (custom properties cannot be used in media queries). */
+	@media (max-width: 56.24rem) {
 		.shell {
-			grid-template-columns: 1fr;
-			grid-template-rows: auto auto 1fr auto;
+			grid-template-columns: minmax(0, 1fr);
 			grid-template-areas:
 				'bar'
 				'nav'
-				'main'
-				'foot';
+				'main';
+			grid-template-rows: auto auto 1fr;
 		}
+		/* The bar wraps when the text is enlarged (a 200 % root font at 320 px), so Menu is never pushed off screen. */
 		.bar {
 			grid-area: bar;
 			display: flex;
+			flex-wrap: wrap;
 			align-items: center;
 			justify-content: space-between;
+			gap: 0.25rem 0.75rem;
 			position: sticky;
 			top: 0;
 			z-index: 10;
 			min-height: var(--bar-height);
-			padding: 0 0.75rem 0 1rem;
+			padding: 0.25rem 0.75rem 0.25rem 1rem;
 			background: var(--surface);
-			border-bottom: 1px solid var(--border);
+			border-bottom: 1px solid var(--line);
 		}
 		.menu-button {
-			background: var(--bg);
+			gap: 0.5rem;
+			background: var(--surface);
 		}
-		.nav {
+		/* The menu: the same sidebar element, in the flow under the bar. Closed it is display:none, so its links
+		   are not in the tab order or the accessibility tree. Open, the page scrolls to reach all of it. */
+		.side {
 			display: none;
+			position: static;
+			height: auto;
+			overflow: visible;
 			border-right: 0;
-			border-bottom: 1px solid var(--border);
+			border-bottom: 1px solid var(--field);
 		}
-		.nav.open {
-			display: block;
+		.side.open {
+			display: flex;
 		}
 		.side-brand {
 			display: none;
 		}
 		main {
-			padding: 1rem;
+			padding: 1.125rem 1rem 2.5rem;
 		}
 	}
 </style>

@@ -1,17 +1,17 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { expect, expectNoAxeViolations, tab, test } from './fixtures';
+import { expect, expectNoAxeViolations, isPhone, OWN_FIGURES, OWN_FIGURES_UNKNOWN, tab, test } from './fixtures';
 import { signInWithRecoveryCode, type TestServer } from './server';
 
 const INFO = '**/api/v1/actions/system.info';
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
 
 async function openOverview(page: Page) {
 	await page.goto('/');
 	await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
 	await expect(page).toHaveTitle('Overview · ServerDock');
 }
-const footer = (page: Page) => page.getByRole('contentinfo');
+// ServerDock's own figures: the root of SelfStatus (plan 0016 D7, R14). No landmark role: it is part of the nav.
+const footer = (page: Page) => page.getByTestId('self-status');
 
 test.describe('shell states', () => {
 	test('Overview: empty state, landmarks and no axe violations', async ({ page }) => {
@@ -108,24 +108,24 @@ test.describe('footer status (A12)', () => {
 		allow5xx();
 		await page.clock.install();
 		await openOverview(page);
-		await expect(footer(page)).toContainText(/\d+ MB RAM/);
+		await expect(footer(page)).toContainText(OWN_FIGURES);
 		await expect(footer(page)).toContainText('ServerDock itself');
 		// Not a live region: no aria-live, no status/alert role at or inside the footer.
 		expect(await page.evaluate(() => {
-			const f = document.querySelector('footer')!;
+			const f = document.querySelector('[data-testid="self-status"]')!;
 			return [f, ...f.querySelectorAll('*')].some((e) => e.hasAttribute('aria-live') || ['status', 'alert', 'log'].includes(e.getAttribute('role') ?? ''));
 		})).toBe(false);
 		await expectNoAxeViolations(page, 'footer with numbers');
 
 		await page.route(INFO, (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x","request_id":"r"}}' }));
 		await page.clock.runFor(15_000);
-		await expect(footer(page)).toContainText('unknown');
+		await expect(footer(page)).toHaveText(OWN_FIGURES_UNKNOWN);
 		await expect(footer(page)).not.toContainText('MB RAM'); // never stale numbers
 		await expectNoAxeViolations(page, 'footer unknown');
 
 		await page.unroute(INFO);
 		await page.clock.runFor(15_000);
-		await expect(footer(page)).toContainText(/\d+ MB RAM/);
+		await expect(footer(page)).toContainText(OWN_FIGURES);
 		// The browser logs the mocked 500 itself; that is the one expected console error.
 		problems.splice(0, problems.length, ...problems.filter((p) => !p.includes('status of 500')));
 	});
@@ -133,19 +133,19 @@ test.describe('footer status (A12)', () => {
 	test('a request that never answers ends as unknown', async ({ page }) => {
 		await page.clock.install();
 		await openOverview(page);
-		await expect(footer(page)).toContainText(/\d+ MB RAM/);
+		await expect(footer(page)).toContainText(OWN_FIGURES);
 		await page.route(INFO, () => {
 			/* never answered */
 		});
 		await page.clock.runFor(15_000); // the poll starts and hangs
 		await page.clock.runFor(11_000); // its 10 s limit passes
-		await expect(footer(page)).toContainText('unknown');
+		await expect(footer(page)).toHaveText(OWN_FIGURES_UNKNOWN);
 	});
 
 	test('polling stops while hidden; unknown until the first fresh poll', async ({ page }) => {
 		await page.clock.install();
 		await openOverview(page);
-		await expect(footer(page)).toContainText(/\d+ MB RAM/);
+		await expect(footer(page)).toContainText(OWN_FIGURES);
 		let polls = 0;
 		page.on('request', (r) => r.url().endsWith('/system.info') && polls++);
 		const setVisibility = (v: 'hidden' | 'visible') =>
@@ -155,13 +155,13 @@ test.describe('footer status (A12)', () => {
 			}, v);
 
 		await setVisibility('hidden');
-		await expect(footer(page)).toContainText('unknown');
+		await expect(footer(page)).toHaveText(OWN_FIGURES_UNKNOWN);
 		await page.clock.runFor(60_000);
 		expect(polls, 'no polls while hidden').toBe(0);
-		await expect(footer(page)).toContainText('unknown');
+		await expect(footer(page)).toHaveText(OWN_FIGURES_UNKNOWN);
 
 		await setVisibility('visible');
-		await expect(footer(page)).toContainText(/\d+ MB RAM/); // the first fresh poll
+		await expect(footer(page)).toContainText(OWN_FIGURES); // the first fresh poll
 		expect(polls).toBe(1);
 		await page.clock.runFor(15_000);
 		await expect.poll(() => polls).toBe(2);
@@ -283,7 +283,7 @@ test.describe('presentation preferences', () => {
 		expect(prefs.scheme).toContain('dark');
 		if (info.project.name === 'dark') {
 			expect(prefs.dark).toBe(true);
-			expect(prefs.bg).toBe('rgb(20, 23, 28)');
+			expect(prefs.bg).toBe('rgb(18, 18, 18)'); // --bg of the dark variant (plan 0016 QPV-1)
 		}
 		if (prefs.reduce) expect(prefs.scroll).toBe('auto');
 		if (info.project.name === 'forced-colors') expect(prefs.forced).toBe(true);
@@ -453,7 +453,8 @@ test.describe('targets, zoom and reflow', () => {
 		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' })).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 		const overflow = await page.evaluate(() =>
-			[...document.querySelectorAll('header, nav, main, footer')].filter((e) => e.scrollHeight > e.clientHeight + 1).map((e) => e.tagName)
+			// The sidebar and the open menu scroll inside themselves by design (D7, R8); nothing else may clip.
+			[...document.querySelectorAll('header, nav, main, footer')].filter((e) => getComputedStyle(e).overflowY !== 'auto' && e.scrollHeight > e.clientHeight + 1).map((e) => e.tagName)
 		);
 		expect(overflow).toEqual([]);
 		await expectNoAxeViolations(page, 'root font size 200%');
@@ -466,5 +467,245 @@ test.describe('targets, zoom and reflow', () => {
 		await page.getByRole('button', { name: 'Menu' }).click();
 		await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 		await expectNoAxeViolations(page, '320 x 256');
+	});
+});
+
+// ---- the shell of plan 0016 step 2: sidebar, phone menu, self figures --------------------------------
+const mainNav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu' });
+
+test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', () => {
+	test('nav icons and the logo are hidden from the accessibility tree; every item keeps its text', async ({ page }) => {
+		await openOverview(page);
+		if (isPhone(page)) await menuButton(page).click();
+		const svgs = page.locator('nav svg, header svg');
+		expect(await svgs.count()).toBeGreaterThan(4);
+		expect(await svgs.evaluateAll((els) => els.every((e) => e.getAttribute('aria-hidden') === 'true' && e.getAttribute('focusable') === 'false'))).toBe(true);
+		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Settings']);
+		await expect(mainNav(page).getByRole('button', { name: 'Sign out' })).toBeVisible();
+	});
+
+	test('the top bar shows below 900 px and the sidebar from 900 px up', async ({ page }) => {
+		await openOverview(page);
+		await page.setViewportSize({ width: 899, height: 800 });
+		await expect(page.getByRole('banner')).toBeVisible();
+		await expect(menuButton(page)).toBeVisible();
+		await expect(mainNav(page)).toBeHidden();
+		await page.setViewportSize({ width: 900, height: 800 });
+		await expect(page.getByRole('banner')).toHaveCount(0);
+		await expect(menuButton(page)).toBeHidden();
+		await expect(mainNav(page)).toBeVisible();
+	});
+
+	test('desktop: ServerDock itself is in the viewport on the Overview without scrolling (B2)', async ({ page }) => {
+		test.skip(isPhone(page), 'the sidebar layout');
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await openOverview(page);
+		await expect(footer(page)).toContainText(OWN_FIGURES);
+		await expect(footer(page)).toBeInViewport({ ratio: 1 });
+		// still there after scrolling a tall page
+		await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+		await expect(footer(page)).toBeInViewport({ ratio: 1 });
+	});
+
+	test('RSS not read: the figures say "RAM unknown", never 0 MB', async ({ page }) => {
+		await page.route(INFO, (r) =>
+			r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { version: 'v-test', uptime_seconds: 5, cpu_seconds: 1, goroutines: 4, audit_head: '', audit_rows: 0 } }) })
+		);
+		await openOverview(page);
+		await expect(footer(page)).toContainText('RAM ◌ unknown');
+		await expect(footer(page)).not.toContainText('0 MB');
+		await expect(footer(page)).toContainText('v-test');
+		await expectNoAxeViolations(page, 'self figures with RSS unknown');
+	});
+
+	test('exactly one SelfStatus is in the DOM, desktop and phone, menu open or closed', async ({ page }) => {
+		await openOverview(page);
+		await expect(page.getByTestId('self-status')).toHaveCount(1);
+		if (isPhone(page)) {
+			await menuButton(page).click();
+			await expect(page.getByTestId('self-status')).toHaveCount(1);
+			await expect(page.getByTestId('self-status')).toBeVisible(); // the last item of the open menu
+		}
+	});
+
+	test('the sidebar is not a live region and has no landmark of its own around the figures', async ({ page }) => {
+		await openOverview(page);
+		await expect(page.getByRole('contentinfo')).toHaveCount(0);
+		expect(await page.evaluate(() => !!document.querySelector('nav [aria-live], nav [role="status"], nav [role="alert"], nav [role="log"]'))).toBe(false);
+	});
+
+	test('wide: every sidebar link is reachable by Tab at about 1000 x 400 and the focused one scrolls into view', async ({ page }) => {
+		test.skip(isPhone(page), 'the sidebar layout');
+		await page.setViewportSize({ width: 1000, height: 400 });
+		await openOverview(page);
+		for (const name of ['Overview', 'Services', 'Settings']) {
+			await mainNav(page).getByRole('link', { name }).focus();
+			await expect(mainNav(page).getByRole('link', { name })).toBeInViewport();
+		}
+		await mainNav(page).getByRole('button', { name: 'Sign out' }).focus();
+		await expect(mainNav(page).getByRole('button', { name: 'Sign out' })).toBeInViewport();
+		await expectNoAxeViolations(page, 'sidebar at 1000 x 400');
+	});
+
+	test('keyboard walk, wide: skip link, Overview, Services, Settings, Sign out, then main; the logo is not a stop', async ({ page }) => {
+		test.skip(isPhone(page), 'the sidebar layout');
+		await openOverview(page);
+		await tab(page);
+		await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
+		for (const name of ['Overview', 'Services', 'Settings']) {
+			await tab(page);
+			await expect(page.getByRole('link', { name })).toBeFocused();
+		}
+		await tab(page);
+		await expect(page.getByRole('button', { name: 'Sign out' })).toBeFocused();
+		await tab(page);
+		expect(await page.evaluate(() => document.activeElement?.closest('nav') === null)).toBe(true); // out of the sidebar, into the page
+	});
+
+	test('the phone menu: opening keeps focus on Menu; closed links are not focusable; the keyboard walk and Escape', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		const button = menuButton(page);
+		await expect(button).not.toHaveAttribute('aria-label', /.+/); // the visible text is the name
+		await expect(page.getByRole('link', { name: 'Overview' })).toHaveCount(0); // display:none: not in the accessibility tree
+		await tab(page); // skip link
+		await tab(page);
+		await expect(button).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(button).toHaveAttribute('aria-expanded', 'true');
+		await expect(button).toBeFocused(); // opening keeps focus on Menu
+		for (const name of ['Overview', 'Services', 'Settings']) {
+			await tab(page);
+			await expect(page.getByRole('link', { name })).toBeFocused();
+		}
+		await tab(page);
+		await expect(page.getByRole('button', { name: 'Sign out' })).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(button).toBeFocused();
+		await expect(button).toHaveAttribute('aria-expanded', 'false');
+		await expect(mainNav(page)).toBeHidden();
+	});
+
+	test('the phone menu closes on a route change and on a click outside, and the top bar has no heading', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		expect(await page.getByRole('banner').getByRole('heading').count()).toBe(0);
+		await menuButton(page).click();
+		await mainNav(page).getByRole('link', { name: 'Settings' }).click();
+		await expect(page).toHaveURL(/\/settings\/security$/);
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+
+		await menuButton(page).click();
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+		await page.getByRole('heading', { level: 1 }).click({ position: { x: 5, y: 5 }, force: true });
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+		await expect(mainNav(page)).toBeHidden();
+	});
+
+	test('the phone menu is usable at a short viewport: every item reachable, and the figures at the end', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await page.setViewportSize({ width: 640, height: 300 }); // the 200 % zoom window, shorter
+		await openOverview(page);
+		await menuButton(page).click();
+		await mainNav(page).getByRole('button', { name: 'Sign out' }).focus();
+		await expect(mainNav(page).getByRole('button', { name: 'Sign out' })).toBeInViewport();
+		await page.getByTestId('self-status').scrollIntoViewIfNeeded();
+		await expect(page.getByTestId('self-status')).toBeInViewport();
+		await expectNoAxeViolations(page, 'phone menu at a short viewport');
+		await page.keyboard.press('Escape');
+		await expect(mainNav(page)).toBeHidden();
+	});
+});
+
+test.describe('phone menu placement and dialogs (plan 0016 review fixes)', () => {
+	test('scrolled down, opening Menu brings the panel into view and focus stays on Menu', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		// A tall page, with the height set through the CSSOM (an inline style attribute or a style tag would break the CSP).
+		await page.evaluate(() => {
+			const d = document.createElement('div');
+			d.style.height = '3000px';
+			document.querySelector('main')!.appendChild(d);
+		});
+		await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' }));
+		await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
+		await menuButton(page).click();
+		await expect(mainNav(page).getByRole('link', { name: 'Overview' })).toBeInViewport();
+		await expect(menuButton(page)).toBeFocused();
+	});
+
+	test('Escape with a dialog open closes the dialog and leaves the menu alone', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		await menuButton(page).click();
+		await page.evaluate(() => {
+			const d = document.createElement('dialog');
+			d.id = 'probe';
+			d.textContent = 'probe';
+			document.body.appendChild(d);
+			d.showModal();
+		});
+		await page.keyboard.press('Escape');
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+	});
+
+	test('the menu is closed when the viewport goes wide and narrow again', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		await menuButton(page).click();
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await expect(page.getByRole('banner')).toHaveCount(0); // the wide layout has really applied
+		// Let the page see the wide layout for two frames before going narrow again: resize events are asynchronous
+		// and two back-to-back size changes can be merged into none.
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 100)))));
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+		await expect(mainNav(page)).toBeHidden();
+	});
+
+	test('the scroll padding follows the real height of the sticky bar', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		const r = await page.evaluate(() => ({ pad: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop), bar: document.querySelector('header')!.getBoundingClientRect().height }));
+		expect(r.pad).toBeGreaterThanOrEqual(r.bar);
+	});
+});
+
+test.describe('colour preferences of the shell (plan 0016 D1)', () => {
+	test('increased contrast: black text, a 4 px focus ring, and axe passes', async ({ page }) => {
+		await page.emulateMedia({ contrast: 'more' });
+		await openOverview(page);
+		const look = await page.evaluate(() => ({ text: getComputedStyle(document.body).color, width: getComputedStyle(document.documentElement).getPropertyValue('--focus-width').trim() }));
+		expect(look.width).toBe('4px');
+		expect(['rgb(0, 0, 0)', 'rgb(255, 255, 255)']).toContain(look.text); // black on light, white on dark
+		await expectNoAxeViolations(page, 'increased contrast');
+	});
+
+	test('forced colours: the current nav item has an outline, not only a background, and focus is visible', async ({ page }, info) => {
+		test.skip(info.project.name !== 'forced-colors', 'forced-colors project only');
+		await openOverview(page);
+		const current = mainNav(page).getByRole('link', { name: 'Overview' });
+		expect(await current.evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('solid');
+		expect(parseFloat(await current.evaluate((e) => getComputedStyle(e).outlineWidth))).toBeGreaterThanOrEqual(2);
+		await mainNav(page).getByRole('link', { name: 'Services' }).focus();
+		await page.keyboard.press('Shift+Tab');
+		await page.keyboard.press('Tab');
+		expect(parseFloat(await mainNav(page).getByRole('link', { name: 'Services' }).evaluate((e) => getComputedStyle(e).outlineWidth))).toBeGreaterThanOrEqual(3);
+	});
+
+	test('dark: the page, the sidebar and the primary button use the dark tokens', async ({ page }, info) => {
+		test.skip(info.project.name !== 'dark', 'dark project only');
+		await openOverview(page);
+		const c = await page.evaluate(() => {
+			const bg = (e: Element) => getComputedStyle(e).backgroundColor;
+			return { body: bg(document.body), nav: bg(document.querySelector('#main-nav')!), primary: bg(document.querySelector('a.primary')!), primaryText: getComputedStyle(document.querySelector('a.primary')!).color };
+		});
+		expect(c.body).toBe('rgb(18, 18, 18)');
+		expect(c.nav).toBe('rgb(24, 24, 24)');
+		expect(c.primary).toBe('rgb(242, 242, 240)'); // a light primary button on the dark page
+		expect(c.primaryText).toBe('rgb(18, 18, 18)');
 	});
 });

@@ -431,7 +431,7 @@
 		font-weight: 400;
 	}
 	.danger {
-		border-top: 2px solid var(--border);
+		border-top: 2px solid var(--field);
 		padding-top: 1rem;
 	}
 </style>

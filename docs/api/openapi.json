@@ -8432,7 +8432,10 @@
           },
           "rss_bytes": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "uptime_seconds": {
             "type": "integer"
@@ -8444,7 +8447,6 @@
         "required": [
           "version",
           "uptime_seconds",
-          "rss_bytes",
           "cpu_seconds",
           "goroutines",
           "audit_head",

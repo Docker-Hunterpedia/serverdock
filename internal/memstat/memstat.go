@@ -19,6 +19,9 @@ type Proc struct {
 	VmHWM   uint64
 	RssAnon uint64
 	RssFile uint64
+	// HasVmRSS is true when the status file had a VmRSS line, so a value of zero can be
+	// told from "not read" (plan 0016 D8). It is not part of any JSON output.
+	HasVmRSS bool `json:"-"`
 }
 
 // Snapshot combines /proc values (zero off Linux) with Go runtime stats.
@@ -64,6 +67,9 @@ func ParseStatus(r io.Reader) (Proc, error) {
 			return Proc{}, fmt.Errorf("memstat: %s: %w", key, err)
 		}
 		*dst = v
+		if key == "VmRSS" {
+			p.HasVmRSS = true
+		}
 	}
 	return p, sc.Err()
 }

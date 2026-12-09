@@ -15,7 +15,7 @@
 
 <style>
 	.msg {
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding: 0.25rem 0 0.25rem 0.75rem;
 		margin: 0 0 0.75rem;
 		max-width: 48rem;

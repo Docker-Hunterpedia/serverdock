@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite dev --host 127.0.0.1 --port 5173",
     "build": "vite build && node scripts/compress.mjs && node scripts/size-check.mjs",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && node scripts/contrast-check.mjs && node --test \"scripts/*.test.mjs\"",
     "types": "openapi-typescript ../docs/api/openapi.json -o src/lib/api-types.ts",
     "size": "node scripts/size-check.mjs",
     "e2e": "playwright test",

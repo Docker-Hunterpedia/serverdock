@@ -256,7 +256,7 @@
 		text-align: left;
 		vertical-align: top;
 		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--field);
 		overflow-wrap: break-word;
 	}
 	thead th {
@@ -276,7 +276,7 @@
 		font: inherit;
 		color: var(--text);
 		background: var(--bg);
-		border: 2px solid var(--border);
+		border: 2px solid var(--field);
 		border-radius: 0.5rem;
 	}
 	input.mono,
@@ -371,7 +371,7 @@
 			clip-path: inset(50%);
 		}
 		tr {
-			border: 1px solid var(--border);
+			border: 1px solid var(--field);
 			border-radius: 0.5rem;
 			padding: 0.75rem 1rem;
 			background: var(--surface);

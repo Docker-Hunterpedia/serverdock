@@ -1,12 +1,11 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { expect, CUE, expectKeyboardScrollableTable, expectNoAxeViolations, tab, test } from './fixtures';
+import { CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, tab, test } from './fixtures';
 import { PASSWORD, signInWithRecoveryCode, totp, type Admin, type TestServer } from './server';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const url = (s: TestServer, path: string) => s.baseURL + path;
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
 const h1 = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
 const status = (page: Page) => page.locator('.alerts [role="status"]'); // the page's one status region (the certificate has its own)
 const alert = (page: Page) => page.getByRole('alert');
@@ -50,7 +49,8 @@ test.describe('Settings > Security: the page', () => {
 	test('the Sessions table has no link in column 1, so its box is a focusable group that ArrowRight scrolls', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await signIn(page, server, admin);
-		for (const width of [768, 800]) {
+		// D6: the table shows from 900 px up (cards below), so the narrowest table layouts are 900 and 960 px.
+		for (const width of [900, 960]) {
 			await page.setViewportSize({ width, height: 900 });
 			await openSecurity(page, server);
 			await expectKeyboardScrollableTable(page, page.getByRole('group', { name: 'Signed-in sessions' }), `Sessions at ${width} px`);
@@ -181,7 +181,7 @@ test.describe('API tokens', () => {
 	test('the token table box gets its scroll cue when the first row appears, and again after the rows went to zero and back', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await signIn(page, server, admin);
-		await page.setViewportSize({ width: 768, height: 900 });
+		await page.setViewportSize({ width: 900, height: 900 });
 		await openSecurity(page, server);
 		await expect(page.getByText('No API tokens yet.')).toBeVisible(); // 0 rows: no table, no box
 		const group = page.getByRole('group', { name: 'API tokens' });

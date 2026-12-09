@@ -19,7 +19,7 @@ func TestParseStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Proc{VmRSS: 25000 * 1024, VmHWM: 30000 * 1024, RssAnon: 15000 * 1024, RssFile: 10000 * 1024}
+	want := Proc{VmRSS: 25000 * 1024, VmHWM: 30000 * 1024, RssAnon: 15000 * 1024, RssFile: 10000 * 1024, HasVmRSS: true}
 	if p != want {
 		t.Fatalf("got %+v want %+v", p, want)
 	}
@@ -48,5 +48,17 @@ func TestRead(t *testing.T) {
 	// The idle-memory check reads these two; idle and released are parts of the heap.
 	if s.HeapIdle == 0 || s.HeapReleased > s.HeapIdle {
 		t.Fatalf("heap idle %d released %d", s.HeapIdle, s.HeapReleased)
+	}
+}
+
+// A status file with no VmRSS line (not Linux, or /proc hidden) is "not read", not zero.
+func TestParseStatusHasVmRSS(t *testing.T) {
+	p, _ := ParseStatus(strings.NewReader("VmHWM: 5 kB\n"))
+	if p.HasVmRSS || p.VmRSS != 0 {
+		t.Fatalf("no VmRSS line: %+v", p)
+	}
+	p, _ = ParseStatus(strings.NewReader("VmRSS: 0 kB\n"))
+	if !p.HasVmRSS {
+		t.Fatalf("a VmRSS line of zero is still read: %+v", p)
 	}
 }

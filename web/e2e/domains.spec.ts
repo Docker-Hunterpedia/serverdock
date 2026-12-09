@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test } from './fixtures';
 import { dom, makeCert, mockAction, mockDomains, msg, PANEL_IDLE, refusal, type FakeDomain } from './domains-helpers';
 import { seedService } from './seed';
 
@@ -23,7 +23,6 @@ const NOT_PUBLIC = { name: 'intranet.example.com', state: 'not_public', code: 'n
 const UNICODE = { name: 'xn--bcher-kva.example', unicode: 'bücher.example', state: 'secure' };
 
 const seedApi = (server: Parameters<typeof seedService>[0]) => seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
 const status = (page: Page) => page.getByRole('status').filter({ visible: true }).first();
 
 async function expectTargets(loc: Locator, what: string) {

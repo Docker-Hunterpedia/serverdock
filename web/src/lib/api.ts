@@ -6,7 +6,7 @@
 export type SystemInfo = {
 	version: string;
 	uptime_seconds: number;
-	rss_bytes: number;
+	rss_bytes?: number; // left out when the server could not read it (plan 0016 D8)
 	cpu_seconds: number;
 	goroutines: number;
 	audit_head: string;

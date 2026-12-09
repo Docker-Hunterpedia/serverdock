@@ -1,5 +1,5 @@
 <script lang="ts" generics="Row">
-	// Tables (A9): above 768 px a real <table> with a caption and <th scope>; below,
+	// Tables (A9): from 900 px up a real <table> with a caption and <th scope>; below,
 	// the same rows as stacked cards (each card a list of labelled values). Both are
 	// in the DOM; CSS shows one, so each is exposed with the right semantics.
 	import type { Snippet } from 'svelte';
@@ -81,7 +81,7 @@
 {/if}
 
 <style>
-	/* The table's minimum content width can be wider than the content area just above the 768 px switch (the side
+	/* The table's minimum content width can be wider than the content area just above the 900 px switch (the side
 	   nav takes 15rem), and that width depends on the system font. The table scrolls inside this box, so the page
 	   never scrolls sideways at any width. The box is focusable (tabindex 0), so the arrow keys scroll it; focusing a
 	   link inside does not scroll it sideways by itself in every browser. */
@@ -115,7 +115,7 @@
 		text-align: left;
 		vertical-align: top;
 		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--line);
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
 	}
@@ -127,6 +127,7 @@
 	}
 	thead th {
 		background: var(--surface);
+		border-bottom-color: var(--line-2);
 	}
 	.cards {
 		display: none;
@@ -136,8 +137,8 @@
 		gap: 0.75rem;
 	}
 	.cards li {
-		border: 1px solid var(--border);
-		border-radius: 0.5rem;
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
 		padding: 0.75rem 1rem;
 		background: var(--surface);
 	}
@@ -174,7 +175,8 @@
 		margin: 0 0 1rem;
 		color: var(--muted);
 	}
-	@media (max-width: 47.99rem) {
+	/* D6: the one phone breakpoint, just under 900 px (custom properties cannot be used in media queries). */
+	@media (max-width: 56.24rem) {
 		.table-wrap,
 		.scroll-cue {
 			display: none;

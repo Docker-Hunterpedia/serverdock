@@ -37,7 +37,7 @@
 		max-width: 28rem;
 		margin: 3rem auto;
 		padding: 1.5rem;
-		border: 1px solid var(--border);
+		border: 1px solid var(--field);
 		border-radius: 0.75rem;
 		background: var(--surface);
 	}
@@ -48,7 +48,7 @@
 		padding: 0.5rem 1rem;
 		border-radius: 0.5rem;
 		background: var(--accent);
-		color: var(--accent-text);
+		color: var(--on-accent);
 		text-decoration: none;
 		font-weight: 600;
 	}

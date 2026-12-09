@@ -165,7 +165,7 @@
 		margin: 0;
 	}
 	.empty {
-		border: 1px dashed var(--border);
+		border: 1px dashed var(--field);
 		border-radius: 0.75rem;
 		padding: 1.5rem;
 		max-width: 40rem;

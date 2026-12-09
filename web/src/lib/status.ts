@@ -1,4 +1,4 @@
-// The footer status: system.info polled every 15 s while the page is visible. It is
+// The sidebar status (SelfStatus): system.info polled every 15 s while the page is visible. It is
 // never a live region. When a poll fails, or the last good one is older than 45 s,
 // or the page was hidden (the poll paused), it reads "unknown" until the first
 // fresh poll (A12): stale numbers are never shown as current.
@@ -10,7 +10,7 @@ const TIMEOUT_MS = 10_000;
 
 export type Status =
 	| { state: 'unknown' }
-	| { state: 'ok'; version: string; rssMB: number; cpuPercent: number | null };
+	| { state: 'ok'; version: string; rssMB: number | null; cpuPercent: number | null };
 
 export type StatusPoller = { stop: () => void };
 
@@ -40,7 +40,7 @@ export function startStatusPolling(set: (s: Status) => void, onSignedOut: (code:
 				cpu = Math.max(0, ((info.cpu_seconds - prev.cpu) / ((now - prev.at) / 1000)) * 100);
 			}
 			prev = { cpu: info.cpu_seconds, at: now };
-			set({ state: 'ok', version: info.version, rssMB: info.rss_bytes / 1048576, cpuPercent: cpu });
+			set({ state: 'ok', version: info.version, rssMB: info.rss_bytes == null ? null : info.rss_bytes / 1048576, cpuPercent: cpu });
 			clearTimeout(staleTimer);
 			staleTimer = setTimeout(unknown, STALE_MS);
 		} catch (e) {

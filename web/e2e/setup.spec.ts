@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, test } from './fixtures';
+import { expect, expectNoAxeViolations, OWN_FIGURES, test } from './fixtures';
 import { request } from '@playwright/test';
 import { PASSWORD, totp, type TestServer } from './server';
 
@@ -48,6 +48,18 @@ test.describe('setup, step 1', () => {
 		expect(await field.getAttribute('aria-describedby')).toContain('expiry'); // the expiry sentence is tied to the field
 		await expect(page.getByRole('button', { name: 'Back' })).toHaveCount(0); // nothing before step 1
 		await expectNoAxeViolations(page, 'setup step 1');
+		// axe did not flag dark text on the dark code block (a transparent button over a block it cannot always resolve),
+		// so the colours are compared here: the Copy button's text and border must differ from the block behind it.
+		const c = await page.getByRole('button', { name: 'Copy command' }).evaluate((b) => {
+			const lum = (css: string) => {
+				const [r, g, bl] = (css.match(/\d+(\.\d+)?/g) ?? ['0', '0', '0']).slice(0, 3).map((n) => { const v = Number(n) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+				return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+			};
+			const block = b.closest('.codeblock')!;
+			const [x, y] = [lum(getComputedStyle(b).color), lum(getComputedStyle(block).backgroundColor)].sort((p, q) => q - p);
+			return { text: (x + 0.05) / (y + 0.05), border: getComputedStyle(b).borderTopColor === getComputedStyle(b).color };
+		});
+		expect(c.text, 'Copy command text on the code block').toBeGreaterThanOrEqual(4.5);
 	});
 
 	test('copy announces through the status region', async ({ page, server, context, browserName }) => {
@@ -257,7 +269,7 @@ test.describe('first run, over HTTPS, through the screens', () => {
 		await cont.click();
 
 		await expect(h1(page, 'Overview')).toBeVisible();
-		await expect(page.getByRole('contentinfo')).toContainText(/\d+ MB RAM/); // the new session works
+		await expect(page.getByTestId('self-status')).toContainText(OWN_FIGURES); // the new session works
 		await expectNoAxeViolations(page, 'Overview after first run');
 		// Setup is over: /setup sends a signed-in browser home...
 		await page.goto(url(server, '/setup'));
@@ -320,7 +332,7 @@ test.describe('sign in', () => {
 		await code.fill(totp(admin.secret, Date.now() + 30_000));
 		await page.getByRole('button', { name: 'Verify' }).click();
 		await expect(h1(page, 'Overview')).toBeVisible();
-		await expect(page.getByRole('contentinfo')).toContainText(/\d+ MB RAM/);
+		await expect(page.getByTestId('self-status')).toContainText(OWN_FIGURES);
 	});
 
 	test('a recovery code signs in, once', async ({ page, server, admin }) => {

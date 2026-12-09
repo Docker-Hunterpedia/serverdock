@@ -1,12 +1,15 @@
-// The JS budget: the gzip size of everything under build/_app/immutable must stay
-// within 250 KB (plan 0003). Prints the first-load JS (the files index.html
-// preloads) and the total JS. Exits 1 over budget.
+// The size gates (plans 0003 and 0016). The gzip size of everything under build/_app/immutable:
+//  - JS must stay within 250 KB (plan 0003) and within the baseline plus 12 KB (plan 0016 R5);
+//  - CSS must stay within its baseline plus 8 KB (plan 0016 R5).
+// Prints the first-load JS (the files index.html preloads), the total JS and the total CSS.
+// Exits 1 over any limit. The limits are in size-limits.mjs. SIZE_ROOT points the check at another
+// build directory (the tests use it).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync, constants } from 'node:zlib';
 import { join, relative } from 'node:path';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE } from './size-limits.mjs';
 
-const BUDGET = 250 * 1000; // 250 KB of gzip, 1 KB = 1000 bytes like the bench
-const root = new URL('../build', import.meta.url).pathname;
+const root = process.env.SIZE_ROOT ?? new URL('../build', import.meta.url).pathname;
 
 function walk(dir) {
 	return readdirSync(dir).flatMap((name) => {
@@ -16,16 +19,31 @@ function walk(dir) {
 }
 const gz = (file) => gzipSync(readFileSync(file), { level: constants.Z_BEST_COMPRESSION }).length;
 
-const js = walk(join(root, '_app', 'immutable')).filter((f) => f.endsWith('.js'));
+const files = walk(join(root, '_app', 'immutable'));
+const js = files.filter((f) => f.endsWith('.js'));
+const css = files.filter((f) => f.endsWith('.css'));
 const total = js.reduce((sum, f) => sum + gz(f), 0);
+const cssTotal = css.reduce((sum, f) => sum + gz(f), 0);
 
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 const preloaded = new Set([...index.matchAll(/href="\/(_app\/immutable\/[^"]+\.js)"/g)].map((m) => m[1]));
 const firstLoad = js.filter((f) => preloaded.has(relative(root, f))).reduce((sum, f) => sum + gz(f), 0);
 
 const kb = (n) => (n / 1000).toFixed(1) + ' KB';
-console.log(`js size: ${js.length} files, first load ${kb(firstLoad)} gzip, total ${kb(total)} gzip (budget ${kb(BUDGET)})`);
+console.log(`js size: ${js.length} files, first load ${kb(firstLoad)} gzip, total ${kb(total)} gzip (budget ${kb(BUDGET)}, baseline ${kb(JS_BASELINE)} + ${kb(JS_ALLOWANCE)})`);
+console.log(`css size: ${css.length} files, total ${kb(cssTotal)} gzip (baseline ${kb(CSS_BASELINE)} + ${kb(CSS_ALLOWANCE)})`);
+
+let failed = false;
 if (total > BUDGET) {
 	console.error(`js size: over the budget by ${kb(total - BUDGET)}`);
-	process.exit(1);
+	failed = true;
 }
+if (total > JS_BASELINE + JS_ALLOWANCE) {
+	console.error(`js size: over the baseline allowance by ${kb(total - JS_BASELINE - JS_ALLOWANCE)}`);
+	failed = true;
+}
+if (cssTotal > CSS_BASELINE + CSS_ALLOWANCE) {
+	console.error(`css size: over the baseline allowance by ${kb(cssTotal - CSS_BASELINE - CSS_ALLOWANCE)}`);
+	failed = true;
+}
+if (failed) process.exit(1);

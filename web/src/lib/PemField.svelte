@@ -81,8 +81,8 @@
 		font-family: var(--mono);
 		font-size: 0.9375rem;
 		color: var(--text);
-		background: var(--bg);
-		border: 2px solid var(--border);
+		background: var(--surface);
+		border: 2px solid var(--field);
 		border-radius: 0.5rem;
 		resize: vertical;
 	}

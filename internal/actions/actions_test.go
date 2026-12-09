@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/memstat"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -489,6 +490,36 @@ func TestNestedSentinelSecretsNeverReachTheDatabaseBytes(t *testing.T) {
 	}
 	if !strings.Contains(string(all), `"key":"A"`) || !strings.Contains(string(all), "[redacted]") {
 		t.Error("the non-secret parts of the arguments should still be recorded")
+	}
+}
+
+// system.info leaves rss_bytes out when VmRSS was not read, and returns it when it was
+// (plan 0016 D8).
+func TestSystemInfoRSSOnlyWhenRead(t *testing.T) {
+	e := newEnv(t)
+	for _, tc := range []struct {
+		name string
+		snap memstat.Snapshot
+		want bool
+	}{
+		{"not read", memstat.Snapshot{Goroutines: 3}, false},
+		{"read", memstat.Snapshot{Goroutines: 3, Proc: memstat.Proc{VmRSS: 52 << 20, HasVmRSS: true}}, true},
+	} {
+		reg := New(e.log, quiet)
+		snap := tc.snap
+		RegisterBuiltins(reg, Deps{Version: "v", Started: time.Now(), Audit: e.log, DB: e.st.R, Docker: fakeDocker{}, ReadMem: func() memstat.Snapshot { return snap }})
+		res, err := reg.Invoke(ctx, MCPActor("m"), "system.info", nil, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(res.Out)
+		has := strings.Contains(string(raw), `"rss_bytes"`)
+		if has != tc.want {
+			t.Errorf("%s: rss_bytes present = %v in %s", tc.name, has, raw)
+		}
+		if tc.want && !strings.Contains(string(raw), `"rss_bytes":54525952`) {
+			t.Errorf("%s: wrong value in %s", tc.name, raw)
+		}
 	}
 }
 

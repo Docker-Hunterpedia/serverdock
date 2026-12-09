@@ -128,7 +128,7 @@
 		margin: 0 0 2rem;
 	}
 	.warn-line {
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;
 	}
 	.chk {

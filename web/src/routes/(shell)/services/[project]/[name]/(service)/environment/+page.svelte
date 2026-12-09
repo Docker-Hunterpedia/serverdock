@@ -377,7 +377,7 @@
 		margin: 0 0 0.5rem;
 	}
 	.empty-state {
-		border: 1px dashed var(--border);
+		border: 1px dashed var(--field);
 		border-radius: 0.75rem;
 		padding: 1.5rem;
 		max-width: 40rem;

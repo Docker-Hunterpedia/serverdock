@@ -33,6 +33,8 @@ type Deps struct {
 	// runs without the HTTPS panel (--proxy=false), in which case system.panel_cert
 	// is not registered.
 	PanelCert func() PanelCert
+	// ReadMem returns the process memory snapshot; nil uses memstat.Read. Tests set it.
+	ReadMem func() memstat.Snapshot
 }
 
 // PanelCert is the output of system.panel_cert: public data only.
@@ -60,11 +62,13 @@ func (None) Validate() error { return nil }
 
 // SystemInfo is the output of system.info.
 type SystemInfo struct {
-	Version       string  `json:"version"`
-	UptimeSeconds int64   `json:"uptime_seconds"`
-	RSSBytes      uint64  `json:"rss_bytes"`
-	CPUSeconds    float64 `json:"cpu_seconds"`
-	Goroutines    int     `json:"goroutines"`
+	Version       string `json:"version"`
+	UptimeSeconds int64  `json:"uptime_seconds"`
+	// RSSBytes is left out when /proc/self/status gave no VmRSS line (not Linux, or /proc
+	// hidden), so the panel says "unknown" instead of 0 MB (plan 0016 D8).
+	RSSBytes   *uint64 `json:"rss_bytes,omitempty"`
+	CPUSeconds float64 `json:"cpu_seconds"`
+	Goroutines int     `json:"goroutines"`
 	// AuditHead and AuditRows let an operator (and M7b's state backups) notice a
 	// truncated audit log by comparing against an older copy.
 	AuditHead string `json:"audit_head"`
@@ -156,8 +160,16 @@ func RegisterBuiltins(r *Registry, d Deps) {
 		Risk: RiskRead, Scope: ScopeRead,
 		Execute: func(ctx context.Context, _ Call, _ None) (SystemInfo, error) {
 			out := SystemInfo{Version: d.Version, UptimeSeconds: int64(time.Since(d.Started).Seconds())}
-			snap := memstat.Read()
-			out.RSSBytes, out.Goroutines = snap.Proc.VmRSS, snap.Goroutines
+			read := d.ReadMem
+			if read == nil {
+				read = memstat.Read
+			}
+			snap := read()
+			out.Goroutines = snap.Goroutines
+			if snap.Proc.HasVmRSS {
+				rss := snap.Proc.VmRSS
+				out.RSSBytes = &rss
+			}
 			var ru syscall.Rusage
 			if syscall.Getrusage(syscall.RUSAGE_SELF, &ru) == nil {
 				out.CPUSeconds = float64(ru.Utime.Sec) + float64(ru.Utime.Usec)/1e6 + float64(ru.Stime.Sec) + float64(ru.Stime.Usec)/1e6

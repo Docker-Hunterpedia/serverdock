@@ -522,7 +522,7 @@
 
 <style>
 	.empty {
-		border: 1px dashed var(--border);
+		border: 1px dashed var(--field);
 		border-radius: 0.75rem;
 		padding: 1.5rem;
 		max-width: 40rem;
@@ -583,7 +583,7 @@
 		grid-template-columns: minmax(8rem, 12rem) 1fr;
 		gap: 0.5rem;
 		padding: 0.375rem 0;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--field);
 	}
 	.facts dt {
 		color: var(--muted);
@@ -593,7 +593,7 @@
 		overflow-wrap: anywhere;
 	}
 	.bindwarn {
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;
 		font-weight: 600;
 		margin: 0 0 0.75rem;
@@ -602,7 +602,7 @@
 		margin: 0 0 0.25rem;
 	}
 	.pre28 {
-		border-left: 4px solid var(--border);
+		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;
 		font-weight: 600;
 	}
