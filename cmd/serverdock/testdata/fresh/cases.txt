@@ -1,0 +1,16 @@
+# Shared fixture of plan 0009 TestScriptAndGoAgreeOnFresh (step 6a: the Go half; step 7: the shell half).
+# One conservative rule (RV-L2): a host is FRESH only when it has no unit file, no
+# /var/lib/serverdock and no serverdock user. Anything else is not-fresh.
+# Columns, separated by single spaces: name unit data user expect
+#   unit = yes when /etc/systemd/system/serverdock.service exists (any kind of entry)
+#   data = yes when /var/lib/serverdock exists (any kind of entry)
+#   user = yes when the user "serverdock" exists
+#   expect = fresh | not-fresh
+none no no no fresh
+user-only no no yes not-fresh
+data-only no yes no not-fresh
+data-and-user no yes yes not-fresh
+unit-only yes no no not-fresh
+unit-and-user yes no yes not-fresh
+unit-and-data yes yes no not-fresh
+all yes yes yes not-fresh
