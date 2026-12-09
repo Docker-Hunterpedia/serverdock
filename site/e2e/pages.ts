@@ -10,9 +10,9 @@ export function sitePaths(): string[] {
 
 // The generated doc pages share one template, so most run in a subset of projects (the CI job
 // time ceiling, plan 0014 section 7). Hand-written pages and these doc pages run in all projects:
-// /docs/ (the index), /docs/security/ (wide tables), /docs/architecture/ and one ADR.
+// /docs/ (the index), /docs/security/ and /docs/security-evidence/ (wide tables), /docs/architecture/ and one ADR.
 const GENERATED = (p: string) => p.startsWith('/docs/') || p === '/security/' || p === '/contributing/';
-const FULL_DOCS = new Set(['/docs/', '/docs/security/', '/docs/architecture/', '/docs/decisions/0001-license/']);
+const FULL_DOCS = new Set(['/docs/', '/docs/security/', '/docs/security-evidence/', '/docs/architecture/', '/docs/decisions/0001-license/']);
 export const SUBSET_PROJECTS = ['desktop', 'phone-320', 'zoom-400', 'webkit'];
 export function runsIn(path: string, project: string): boolean {
 	return !GENERATED(path) || FULL_DOCS.has(path) || SUBSET_PROJECTS.includes(project);

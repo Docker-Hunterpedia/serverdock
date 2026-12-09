@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Fixed
+- **A domain paused before any check ran now says so (M4a Y4).** When several setting changes in a short time used up a name's restart budget before any certificate check had run or failed, the name was shown as "Paused" with "Several attempts failed recently", which was untrue. It now shows a reason of its own, `acme_paused_untried`: "Paused before a check could run: several setting changes in a short time restarted it. It retries by itself at <time>." The budget and the retry times are unchanged, and a name paused after recorded failures keeps the old reason and wording.
+
 ### Upgrade notes (M7a step 12, plan 0009)
 - **Server checks on the Overview.** The new read action `system.checks` (read scope, the same answer for every caller, kept for 30 seconds, no timer) returns three checks: whether ServerDock looks supervised by systemd, the free space where `DATA` is kept (warning below 3 GiB, problem below 1 GiB), and the clock (synchronised, or unknown). It reads the environment once at start, makes one `statfs` of `DATA` and one `lstat` of the timesyncd file, and never calls Docker, the agent or a program. Problems appear under "Needs attention"; the clock is a line on the Server card. No path and no Docker data root is shown. The Registries password field's hint now starts with the advice to use a pull-only, least-privilege token.
 - No new dependency; the footprint is unchanged (no new background work).

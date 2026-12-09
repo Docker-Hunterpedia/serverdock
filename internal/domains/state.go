@@ -22,6 +22,7 @@ const (
 	CodeNotPublic     = "not_public"
 	CodeNoRoots       = "no_roots"
 	CodePaused        = "acme_paused"
+	CodePausedUntried = "acme_paused_untried" // paused by the restart budget before any failure was recorded (M4a Y4)
 	CodeNoResult      = "acme_no_result"
 	CodeConfigFailed  = "proxy_config_failed"
 	CodeBYOWaiting    = "byo_waiting"
@@ -52,6 +53,7 @@ type Facts struct {
 	ObtainedAt      time.Time
 	Paused          bool // acme_paused in the database
 	LEPaused        bool
+	Untried         bool // no failure time is recorded for the name (cert_fail_times is empty); false is the safe default
 	PausedUntil     time.Time
 	KeyLost         bool
 	PutRefused      bool
@@ -129,10 +131,15 @@ func Derive(f Facts) State {
 	return State{Kind: StateSettingUp}
 }
 
-// pauseCode is acme_rate_limited for a name paused by a rate limit, else acme_paused.
+// pauseCode is acme_rate_limited for a name paused by a rate limit, acme_paused_untried for
+// a name paused before any failure was recorded or any error was seen (the restart budget
+// ran out first, so no check ran), else acme_paused.
 func pauseCode(f Facts) string {
 	if f.ErrCode == CodeRateLimited && f.RetryAfter.After(f.Now) {
 		return CodeRateLimited
+	}
+	if f.ErrCode == "" && f.Untried {
+		return CodePausedUntried
 	}
 	return CodePaused
 }

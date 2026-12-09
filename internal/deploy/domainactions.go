@@ -365,7 +365,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		if n, err := domains.ParseName(r.Name); err == nil && n.Differs() {
 			o.Unicode = n.Unicode
 		}
-		f := domains.Facts{Now: now, Upload: r.CertSource == domainstore.SourceUpload, Test: r.TestCerts, StartedAt: r.StartedAt(), ErrCode: r.CertErrorCode,
+		f := domains.Facts{Now: now, Upload: r.CertSource == domainstore.SourceUpload, Test: r.TestCerts, StartedAt: r.StartedAt(), ErrCode: r.CertErrorCode, Untried: !hadFailures(r.CertFailTimes),
 			ErrAt: r.ErrAt(), RetryAfter: r.RetryAfter(), ObtainedAt: r.ObtainedAt(), Paused: r.AcmePaused, LEPaused: r.AcmeLEPaused,
 			PausedUntil: r.PausedUntilT(), KeyLost: r.CertKeyLost, PutRefused: r.CertPutRefused,
 			AppliedPaused: stat.Paused[r.Name], InApplied: stat.Applied[r.Name], ConfigFailed: stat.ConfigError != "", NoRoots: noRoots}
@@ -1117,4 +1117,14 @@ func appRowsOnly(rows []domainstore.Domain) []domainstore.Domain {
 		}
 	}
 	return out
+}
+
+// hadFailures reports whether the row's cert_fail_times array holds any entry. Anything
+// that does not parse as an array counts as a recorded failure, so the old copy is kept.
+func hadFailures(js string) bool {
+	var raw []string
+	if json.Unmarshal([]byte(js), &raw) != nil {
+		return true
+	}
+	return len(raw) > 0
 }

@@ -1004,7 +1004,13 @@ func TestM4aSystemOnlyActionsAreConsoleOnlyAndListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	i := strings.Index(string(doc), "## Unattended destructive actions")
-	j := strings.Index(string(doc), "## M1 close-out status")
+	j := -1
+	if i >= 0 {
+		// The section ends at the next "## " heading.
+		if k := strings.Index(string(doc)[i+3:], "\n## "); k >= 0 {
+			j = i + 3 + k
+		}
+	}
 	if i < 0 || j < i {
 		t.Fatal("the unattended section was not found in docs/security.md")
 	}

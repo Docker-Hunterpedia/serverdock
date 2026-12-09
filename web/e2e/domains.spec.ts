@@ -155,6 +155,25 @@ test.describe('Service > Domains', () => {
 		await expectNoAxeViolations(page, 'Domains, every state');
 	});
 
+	test('a name paused before any check ran says so, in words, in the list and on its details page', async ({ page, server, admin }) => {
+		seedApi(server);
+		await signIn(page, server, admin);
+		const UNTRIED = { name: 'fresh.example.com', state: 'paused', code: 'acme_paused_untried', paused_until: '2026-12-02T14:20:00Z', message: msg('acme_paused_untried', '⏸ Paused', 'Paused before a check could run: several setting changes in a short time restarted it.', 'It retries by itself at 2026-12-02 14:20 UTC.') };
+		await mockDomains(page, [UNTRIED, PAUSED]);
+		await page.goto(`${server.baseURL}/services/shop/api/domains`);
+		const row = page.locator('[data-row="fresh.example.com"]:visible');
+		await expect(row).toContainText('Paused');
+		// The symbol is decoration: a screen reader hears the word only.
+		await expect(row.locator('[aria-hidden="true"]', { hasText: '⏸' }).first()).toBeAttached();
+		await expect(row.getByRole('button', { name: 'Try again now for fresh.example.com' })).toBeVisible();
+		await expectNoAxeViolations(page, 'Domains, paused before a check');
+		await page.goto(`${server.baseURL}/services/shop/api/domains/fresh.example.com`);
+		await expect(page.getByText('Paused before a check could run: several setting changes in a short time restarted it.').first()).toBeVisible();
+		await expect(page.getByText('It retries by itself at 2026-12-02 14:20 UTC.').first()).toBeVisible();
+		await expect(page.getByText('Several attempts failed recently')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'Domain details, paused before a check');
+	});
+
 	test('Try again now on a paused row says what it did, once, and moves no focus', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);

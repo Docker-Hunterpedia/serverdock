@@ -27,7 +27,7 @@
 - Development and the bench reach the control plane through the socket, and `--internal` is gone.
 - Idle cost: Caddy's TLS server on `:443`. No new timers or goroutines.
 
-**Acceptance (2026-11-21).** `security` reviewed the design before M2 and each implementation step (1 to 13) against it, and approved the result; the maintainer's answers (QM2-1 to QM2-3) are in plan 0003. The decisions above stand as written. What changed while building them, all recorded in [plan 0003](../plans/0003-m2-auth-first-run-spa.md) and [security.md](../security.md#m2-close-out-status):
+**Acceptance (2026-11-21).** `security` reviewed the design before M2 and each implementation step (1 to 13) against it, and approved the result; the maintainer's answers (QM2-1 to QM2-3) are in plan 0003. The decisions above stand as written. What changed while building them, all recorded in [plan 0003](../plans/0003-m2-auth-first-run-spa.md) and [security evidence](../security-evidence.md#m2-close-out-status):
 - Decision 1: the fingerprint is on Settings › Security and in the log, never on an unauthenticated page; the setup page shows the token's real path and the SSH-tunnel hint instead.
 - Decision 5: the 401 reason codes (`idle_expired`, `absolute_expired`, `revoked`) reach the Signed-out screen, and a shown-once token or recovery-code list stays on screen until the user hides it or leaves (accepted by the maintainer, over `security`'s suggestion of an automatic clear, so that switching apps to paste it on a phone cannot destroy it).
 - Decision 8: the `<unknown>` bucket's multi-IP enumeration is accepted and pinned by a test (`TestUnknownBucketRevealsExistenceToAMultiIPAttacker`).
