@@ -406,9 +406,27 @@ code,
 	color: var(--code-text);
 	overflow-wrap: anywhere;
 }
+/* Buttons on the dark block (Copy command, Copy key): outlined in the block's own text colour, like the
+   mockups' .btn.inv. The global button colours would be dark on dark here. */
+.codeblock button {
+	color: var(--code-text);
+	border-color: var(--code-text);
+	background: transparent;
+}
+.codeblock button:hover {
+	background: transparent;
+	text-decoration: underline;
+}
+.codeblock button:focus-visible {
+	outline-color: var(--code-text);
+}
 @media (forced-colors: active) {
 	.codeblock {
 		border-color: CanvasText;
+	}
+	.codeblock button {
+		color: ButtonText;
+		border-color: ButtonText;
 	}
 }
 .sr {

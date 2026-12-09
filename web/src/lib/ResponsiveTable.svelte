@@ -1,5 +1,5 @@
 <script lang="ts" generics="Row">
-	// Tables (A9): above 768 px a real <table> with a caption and <th scope>; below,
+	// Tables (A9): from 900 px up a real <table> with a caption and <th scope>; below,
 	// the same rows as stacked cards (each card a list of labelled values). Both are
 	// in the DOM; CSS shows one, so each is exposed with the right semantics.
 	import type { Snippet } from 'svelte';
@@ -81,7 +81,7 @@
 {/if}
 
 <style>
-	/* The table's minimum content width can be wider than the content area just above the 768 px switch (the side
+	/* The table's minimum content width can be wider than the content area just above the 900 px switch (the side
 	   nav takes 15rem), and that width depends on the system font. The table scrolls inside this box, so the page
 	   never scrolls sideways at any width. The box is focusable (tabindex 0), so the arrow keys scroll it; focusing a
 	   link inside does not scroll it sideways by itself in every browser. */

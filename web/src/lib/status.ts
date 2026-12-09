@@ -40,7 +40,7 @@ export function startStatusPolling(set: (s: Status) => void, onSignedOut: (code:
 				cpu = Math.max(0, ((info.cpu_seconds - prev.cpu) / ((now - prev.at) / 1000)) * 100);
 			}
 			prev = { cpu: info.cpu_seconds, at: now };
-			set({ state: 'ok', version: info.version, rssMB: info.rss_bytes === undefined ? null : info.rss_bytes / 1048576, cpuPercent: cpu });
+			set({ state: 'ok', version: info.version, rssMB: info.rss_bytes == null ? null : info.rss_bytes / 1048576, cpuPercent: cpu });
 			clearTimeout(staleTimer);
 			staleTimer = setTimeout(unknown, STALE_MS);
 		} catch (e) {

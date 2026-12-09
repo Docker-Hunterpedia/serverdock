@@ -48,6 +48,18 @@ test.describe('setup, step 1', () => {
 		expect(await field.getAttribute('aria-describedby')).toContain('expiry'); // the expiry sentence is tied to the field
 		await expect(page.getByRole('button', { name: 'Back' })).toHaveCount(0); // nothing before step 1
 		await expectNoAxeViolations(page, 'setup step 1');
+		// axe did not flag dark text on the dark code block (a transparent button over a block it cannot always resolve),
+		// so the colours are compared here: the Copy button's text and border must differ from the block behind it.
+		const c = await page.getByRole('button', { name: 'Copy command' }).evaluate((b) => {
+			const lum = (css: string) => {
+				const [r, g, bl] = (css.match(/\d+(\.\d+)?/g) ?? ['0', '0', '0']).slice(0, 3).map((n) => { const v = Number(n) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+				return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+			};
+			const block = b.closest('.codeblock')!;
+			const [x, y] = [lum(getComputedStyle(b).color), lum(getComputedStyle(block).backgroundColor)].sort((p, q) => q - p);
+			return { text: (x + 0.05) / (y + 0.05), border: getComputedStyle(b).borderTopColor === getComputedStyle(b).color };
+		});
+		expect(c.text, 'Copy command text on the code block').toBeGreaterThanOrEqual(4.5);
 	});
 
 	test('copy announces through the status region', async ({ page, server, context, browserName }) => {

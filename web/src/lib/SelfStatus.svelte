@@ -29,7 +29,6 @@
 
 <style>
 	.self {
-		margin-top: auto;
 		border-top: 1px solid var(--line);
 		padding: 0.875rem 0.5rem 0.125rem;
 		font-size: 0.8125rem;

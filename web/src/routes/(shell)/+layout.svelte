@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { logout, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
@@ -16,6 +16,7 @@
 	let menuButton: HTMLButtonElement | undefined = $state();
 	let navEl: HTMLElement | undefined = $state();
 	let mainEl: HTMLElement | undefined = $state();
+	let barEl: HTMLElement | undefined = $state();
 
 	const path = $derived(page.url.pathname);
 	const onOverview = $derived(path === '/');
@@ -36,7 +37,18 @@
 			menuButton?.focus();
 		}
 	}
+	// Opening the menu brings it into view (the bar is sticky, the panel is in the flow below it); focus stays on Menu.
+	async function toggleMenu() {
+		menuOpen = !menuOpen;
+		if (menuOpen) {
+			await tick();
+			navEl?.scrollIntoView({ block: 'start' });
+		}
+	}
 	function onKeydown(e: KeyboardEvent) {
+		// Escape belongs to an open dialog first.
+		if (e.target instanceof Element && e.target.closest('dialog')) return;
+		if (document.querySelector('dialog[open]')) return;
 		if (e.key === 'Escape' && menuOpen) {
 			e.preventDefault();
 			void closeMenu(true);
@@ -75,6 +87,34 @@
 		await goto('/signed-out?reason=signed_out');
 	}
 
+	// The sticky bar can wrap to two rows (320 px, enlarged text), so the scroll padding that keeps focus out from
+	// under it comes from its real height. CSSOM setProperty is not an inline style attribute: the CSP allows it.
+	onMount(() => {
+		const root = document.documentElement;
+		const apply = () => {
+			const h = barEl && barEl.offsetHeight > 0 ? barEl.offsetHeight : 0;
+			if (h > 0) root.style.setProperty('--scroll-padding-top', `${h + 16}px`);
+			else root.style.removeProperty('--scroll-padding-top');
+		};
+		apply();
+		const ro = new ResizeObserver(apply);
+		if (barEl) ro.observe(barEl);
+		// Going to the desktop layout closes the menu, so it is not open when the viewport shrinks again.
+		const mq = matchMedia('(min-width: 56.25rem)');
+		const onChange = () => {
+			if (mq.matches) menuOpen = false;
+			apply();
+		};
+		mq.addEventListener('change', onChange);
+		addEventListener('resize', onChange); // some mobile browsers do not fire the media query's change event
+		return () => {
+			ro.disconnect();
+			mq.removeEventListener('change', onChange);
+			removeEventListener('resize', onChange);
+			root.style.removeProperty('--scroll-padding-top');
+		};
+	});
+
 	const onSignedOut = (code: string) => void goto(`/signed-out?reason=${signedOutReason(code)}`);
 </script>
 
@@ -85,7 +125,7 @@
 <ConfirmDialog bind:this={confirmDialog} />
 
 <div class="shell">
-	<header class="bar">
+	<header class="bar" bind:this={barEl}>
 		<span class="brand"><Logo /> ServerDock</span>
 		<button
 			bind:this={menuButton}
@@ -93,13 +133,14 @@
 			class="menu-button"
 			aria-expanded={menuOpen}
 			aria-controls="main-nav"
-			onclick={() => (menuOpen = !menuOpen)}
+			onclick={toggleMenu}
 		>
 			<Icon name={menuOpen ? 'close' : 'menu'} /> Menu
 		</button>
 	</header>
 
-	<nav id="main-nav" class="nav" class:open={menuOpen} aria-label="Main" bind:this={navEl}>
+	<div id="main-nav" class="side" class:open={menuOpen} bind:this={navEl}>
+	<nav aria-label="Main">
 		<span class="brand side-brand"><Logo /> ServerDock</span>
 		<ul>
 			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
@@ -109,8 +150,9 @@
 			</li>
 			<li class="sep"><button type="button" class="signout" onclick={signOut}><Icon name="signout" />Sign out</button></li>
 		</ul>
-		<SelfStatus {onSignedOut} />
 	</nav>
+		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
+	</div>
 
 	<main id="main" tabindex="-1" bind:this={mainEl}>
 		{@render children()}
@@ -129,7 +171,7 @@
 		display: none;
 	}
 	/* The sidebar keeps ServerDock's own figures on screen on every page: sticky, its own scroll (D7). */
-	.nav {
+	.side {
 		grid-area: nav;
 		position: sticky;
 		top: 0;
@@ -141,6 +183,9 @@
 		background: var(--surface-soft);
 		border-right: 1px solid var(--line);
 		padding: 1.25rem 0.875rem;
+	}
+	.status {
+		margin-top: auto;
 	}
 	.brand {
 		display: flex;
@@ -160,7 +205,7 @@
 		display: grid;
 		gap: 0.125rem;
 	}
-	.nav a,
+	nav a,
 	.signout {
 		display: flex;
 		align-items: center;
@@ -178,15 +223,17 @@
 		text-decoration: none;
 		cursor: pointer;
 	}
-	.nav a:hover,
+	nav a:hover,
 	.signout:hover {
 		background: var(--surface-2);
 		color: var(--text);
 	}
-	.nav a[aria-current='page'] {
+	nav a[aria-current='page'] {
 		background: var(--surface-2);
 		color: var(--text);
 		font-weight: 700;
+		/* The background alone is faint (about 1.15:1); a 3 px bar in the text colour marks the current item. */
+		box-shadow: inset 3px 0 0 var(--text);
 	}
 	/* The separator before Sign out is the border of its list item (a role=presentation item would break the list). */
 	.sep {
@@ -220,11 +267,11 @@
 
 	/* Forced colours: the current item gets an outline (the background is dropped), and focus keeps its own ring. */
 	@media (forced-colors: active) {
-		.nav a[aria-current='page'] {
+		nav a[aria-current='page'] {
 			outline: 2px solid CanvasText;
 			outline-offset: -2px;
 		}
-		.nav a:focus-visible,
+		nav a:focus-visible,
 		.signout:focus-visible {
 			outline: var(--focus-width) solid Highlight;
 			outline-offset: 2px;
@@ -263,7 +310,7 @@
 		}
 		/* The menu: the same sidebar element, in the flow under the bar. Closed it is display:none, so its links
 		   are not in the tab order or the accessibility tree. Open, the page scrolls to reach all of it. */
-		.nav {
+		.side {
 			display: none;
 			position: static;
 			height: auto;
@@ -271,7 +318,7 @@
 			border-right: 0;
 			border-bottom: 1px solid var(--field);
 		}
-		.nav.open {
+		.side.open {
 			display: flex;
 		}
 		.side-brand {

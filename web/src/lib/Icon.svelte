@@ -13,7 +13,9 @@
 		<rect x="3" y="14" width="7" height="7" rx="1.5" />
 		<rect x="14" y="14" width="7" height="7" rx="1.5" />
 	{:else if name === 'services'}
-		<path d="M4 7h16M4 12h16M4 17h16" />
+		<rect x="3" y="4" width="18" height="6" rx="1.5" />
+		<rect x="3" y="14" width="18" height="6" rx="1.5" />
+		<path d="M7 7h.01M7 17h.01" />
 	{:else if name === 'settings'}
 		<circle cx="12" cy="12" r="3" />
 		<path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" />

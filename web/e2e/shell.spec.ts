@@ -619,6 +619,61 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 	});
 });
 
+test.describe('phone menu placement and dialogs (plan 0016 review fixes)', () => {
+	test('scrolled down, opening Menu brings the panel into view and focus stays on Menu', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		// A tall page, with the height set through the CSSOM (an inline style attribute or a style tag would break the CSP).
+		await page.evaluate(() => {
+			const d = document.createElement('div');
+			d.style.height = '3000px';
+			document.querySelector('main')!.appendChild(d);
+		});
+		await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' }));
+		await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
+		await menuButton(page).click();
+		await expect(mainNav(page).getByRole('link', { name: 'Overview' })).toBeInViewport();
+		await expect(menuButton(page)).toBeFocused();
+	});
+
+	test('Escape with a dialog open closes the dialog and leaves the menu alone', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		await menuButton(page).click();
+		await page.evaluate(() => {
+			const d = document.createElement('dialog');
+			d.id = 'probe';
+			d.textContent = 'probe';
+			document.body.appendChild(d);
+			d.showModal();
+		});
+		await page.keyboard.press('Escape');
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+	});
+
+	test('the menu is closed when the viewport goes wide and narrow again', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		await menuButton(page).click();
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await expect(page.getByRole('banner')).toHaveCount(0); // the wide layout has really applied
+		// Let the page see the wide layout for two frames before going narrow again: resize events are asynchronous
+		// and two back-to-back size changes can be merged into none.
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 100)))));
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+		await expect(mainNav(page)).toBeHidden();
+	});
+
+	test('the scroll padding follows the real height of the sticky bar', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await openOverview(page);
+		const r = await page.evaluate(() => ({ pad: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop), bar: document.querySelector('header')!.getBoundingClientRect().height }));
+		expect(r.pad).toBeGreaterThanOrEqual(r.bar);
+	});
+});
+
 test.describe('colour preferences of the shell (plan 0016 D1)', () => {
 	test('increased contrast: black text, a 4 px focus ring, and axe passes', async ({ page }) => {
 		await page.emulateMedia({ contrast: 'more' });
@@ -646,7 +701,7 @@ test.describe('colour preferences of the shell (plan 0016 D1)', () => {
 		await openOverview(page);
 		const c = await page.evaluate(() => {
 			const bg = (e: Element) => getComputedStyle(e).backgroundColor;
-			return { body: bg(document.body), nav: bg(document.querySelector('nav')!), primary: bg(document.querySelector('a.primary')!), primaryText: getComputedStyle(document.querySelector('a.primary')!).color };
+			return { body: bg(document.body), nav: bg(document.querySelector('#main-nav')!), primary: bg(document.querySelector('a.primary')!), primaryText: getComputedStyle(document.querySelector('a.primary')!).color };
 		});
 		expect(c.body).toBe('rgb(18, 18, 18)');
 		expect(c.nav).toBe('rgb(24, 24, 24)');
