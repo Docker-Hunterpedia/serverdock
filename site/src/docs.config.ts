@@ -16,6 +16,7 @@ export const DOC_PATTERNS = [
 	'docs/architecture.md',
 	'docs/roadmap.md',
 	'docs/security.md',
+	'docs/security-evidence.md',
 	'docs/ui.md',
 	'docs/decisions/*.md', // every ADR is public, on purpose
 	'SECURITY.md',

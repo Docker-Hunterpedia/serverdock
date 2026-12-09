@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Fixed
+- **A domain paused before any check ran now says so (M4a Y4).** When several setting changes in a short time used up a name's restart budget before any certificate check had run or failed, the name was shown as "Paused" with "Several attempts failed recently", which was untrue. It now shows a reason of its own, `acme_paused_untried`: "Paused before a check could run: several setting changes in a short time restarted it. It retries by itself at <time>." The budget and the retry times are unchanged, and a name paused after recorded failures keeps the old reason and wording.
+
 ### Upgrade notes (M7a step 3, plan 0009)
 - **`serverdock verify-manifest`** checks a release manifest and its signature with the keys built into the binary (ECDSA P-256, the same check `openssl dgst -sha256 -verify` makes), then the version, the security floor, the OS and architecture, and optionally one file's SHA-256. It prints the id of the key that verified. The committed release keys are **placeholders** until the maintainer adds the real public keys, so every check fails closed and `make release-manifest` refuses to run.
 - **`build/FLOOR`** is the one source of the security floor: the build stamps it into the binary and the manifest generator writes it as the manifest's `floor` line. `version --json` now shows `floor`.
