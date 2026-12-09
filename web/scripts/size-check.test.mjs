@@ -1,0 +1,55 @@
+// Tests for size-check.mjs: it must fail on a build over the JS allowance and over the CSS allowance,
+// and pass on one inside both (plan 0016 step 1). Run by `npm run check` (node --test).
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE } from './size-limits.mjs';
+
+const script = new URL('./size-check.mjs', import.meta.url).pathname;
+
+// Random bytes do not compress, so n bytes of file are about n bytes of gzip.
+function fixtureBuild(jsBytes, cssBytes) {
+	const dir = mkdtempSync(join(tmpdir(), 'size-check-'));
+	const imm = join(dir, '_app', 'immutable');
+	mkdirSync(imm, { recursive: true });
+	writeFileSync(join(dir, 'index.html'), '<!doctype html>');
+	writeFileSync(join(imm, 'a.js'), randomBytes(jsBytes));
+	writeFileSync(join(imm, 'a.css'), randomBytes(cssBytes));
+	return dir;
+}
+function run(jsBytes, cssBytes) {
+	const dir = fixtureBuild(jsBytes, cssBytes);
+	try {
+		const r = spawnSync(process.execPath, [script], { env: { ...process.env, SIZE_ROOT: dir }, encoding: 'utf8' });
+		return { code: r.status, out: r.stdout + r.stderr };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test('a build inside both allowances passes', () => {
+	const r = run(JS_BASELINE, CSS_BASELINE);
+	assert.equal(r.code, 0, r.out);
+});
+
+test('a build over the JS baseline allowance fails', () => {
+	const r = run(JS_BASELINE + JS_ALLOWANCE + 2000, CSS_BASELINE);
+	assert.equal(r.code, 1, r.out);
+	assert.match(r.out, /js size: over the baseline allowance/);
+});
+
+test('a build over the CSS baseline allowance fails', () => {
+	const r = run(JS_BASELINE, CSS_BASELINE + CSS_ALLOWANCE + 2000);
+	assert.equal(r.code, 1, r.out);
+	assert.match(r.out, /css size: over the baseline allowance/);
+});
+
+test('a build over the 250 KB JS budget fails', () => {
+	const r = run(251 * 1000, CSS_BASELINE);
+	assert.equal(r.code, 1, r.out);
+	assert.match(r.out, /over the budget/);
+});

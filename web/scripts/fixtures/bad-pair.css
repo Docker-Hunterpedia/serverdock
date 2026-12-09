@@ -1,0 +1,15 @@
+:root {
+	--bg: #ffffff;
+	--surface: #ffffff;
+	--surface-soft: #ffffff;
+	--surface-2: #ffffff;
+	--text: #141414;
+	--muted: #3a3a3a;
+	--faint: #bbbbbb; /* too light on white: a deliberately bad pair */
+	--accent: #141414;
+	--on-accent: #ffffff;
+	--field: #85857f;
+	--focus: var(--text);
+	--code-bg: #141414;
+	--code-text: #f4f4f2;
+}
