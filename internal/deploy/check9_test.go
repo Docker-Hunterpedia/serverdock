@@ -275,3 +275,11 @@ func TestPausedMessageUsesPausedUntilNotRetryAfter(t *testing.T) {
 		t.Errorf("the rate-limit row does not show the CA's time: %+v", m)
 	}
 }
+
+func TestHadFailuresReadsTheFailTimesArray(t *testing.T) {
+	for js, want := range map[string]bool{"[]": false, `["2026-12-02T12:00:00.000Z"]`: true, "": true, "garbage": true} {
+		if got := hadFailures(js); got != want {
+			t.Errorf("%q: %v", js, got)
+		}
+	}
+}
