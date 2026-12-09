@@ -1,0 +1,156 @@
+# The check before publishing (plan 0009 D21 item 4, RV-M4). The maintainer runs it by hand after uploading
+# the signature to the draft: Actions -> release-preflight -> Run workflow, with the tag. It downloads the
+# draft's assets, serves them on loopback and, on fresh amd64 and arm64 runners, runs two legs:
+#   fresh    the draft's own install.sh against them (--base-url);
+#   upgrade  the newest published release installed with its own install.sh, then `serverdock upgrade` to
+#            the draft (--base-url, the same loopback server). With no earlier release the leg says so
+#            and passes: there is nothing to upgrade from.
+# RELEASING.md makes publishing depend on a green run of all four.
+name: release-preflight
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag of the draft, for example v0.1.0-rc.1"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  # The only job with contents: write, and it does nothing else. GitHub shows draft releases (and their
+  # assets) only to people with push access, so the job token needs contents: write to read them; no lower
+  # permission can. The job runs no repository code (no checkout), holds no other permission, passes on
+  # the files as an artifact and never writes to the release: its commands are `gh release view` and
+  # `gh release download`.
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: download the draft's assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "not a release tag: $TAG" >&2; exit 1; }
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "$TAG is not a draft release: the preflight is for a draft" >&2; exit 1; }
+          mkdir assets
+          gh release download "$TAG" --dir assets
+          for f in serverdock-linux-amd64 serverdock-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-release.txt.sig; do
+            [ -f "assets/$f" ] || { echo "the draft has no $f (upload the signature first: RELEASING.md)" >&2; exit 1; }
+          done
+          ls -l assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preflight-assets
+          path: assets
+          if-no-files-found: error
+          retention-days: 1
+
+  install:
+    needs: fetch
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        leg: [fresh, upgrade]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preflight-assets
+          path: assets
+      - name: serve the assets on loopback, laid out like a release
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/site/download/$TAG"
+          cp assets/* "$RUNNER_TEMP/site/download/$TAG/"
+          python3 -I -m http.server 18999 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" >"$RUNNER_TEMP/http.log" 2>&1 &
+          echo $! >"$RUNNER_TEMP/http.pid"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS -o /dev/null "http://127.0.0.1:18999/download/$TAG/serverdock-release.txt" && exit 0
+            sleep 1
+          done
+          echo "the loopback server did not start" >&2
+          exit 1
+      # Reading the list of published releases of a public repository needs no permission, so the job keeps
+      # `permissions: {}`; the default token is passed only because gh refuses to run without one. If the
+      # repository were private this would fail (a failure, never a skip).
+      - name: upgrade leg, find the newest published release
+        id: prev
+        if: matrix.leg == 'upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          prev=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [ -z "$prev" ]; then
+            echo "no earlier release: upgrade leg skipped"
+            echo "tag=" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$prev" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "the newest release is not a release tag: $prev" >&2; exit 1; }
+          echo "upgrading from $prev"
+          echo "tag=$prev" >>"$GITHUB_OUTPUT"
+      - name: fresh install from the draft with its own install.sh
+        if: matrix.leg == 'fresh'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          sudo sh assets/install.sh --version "$version" --base-url http://127.0.0.1:18999 --yes
+      - name: upgrade leg, install the earlier release with its own published install.sh
+        if: matrix.leg == 'upgrade' && steps.prev.outputs.tag != ''
+        env:
+          PREV: ${{ steps.prev.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          curl --proto '=https' --tlsv1.2 -fsSL -o prev-install.sh "https://github.com/$REPO/releases/download/$PREV/install.sh"
+          sudo sh prev-install.sh --version "${PREV#v}" --yes
+          [ "$(systemctl is-active serverdock)" = active ] || { echo "the earlier release is not active" >&2; exit 1; }
+          sudo serverdock version --json | grep -q "\"version\": *\"${PREV#v}\"" || { echo "the installed version is not ${PREV#v}" >&2; exit 1; }
+          echo "installed the earlier release ${PREV#v}"
+      - name: upgrade leg, serverdock upgrade to the draft
+        if: matrix.leg == 'upgrade' && steps.prev.outputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          sudo serverdock upgrade --version "$version" --base-url http://127.0.0.1:18999 --yes
+      - name: the service is up on the draft's version and holds only TCP 80 and 443
+        if: matrix.leg == 'fresh' || steps.prev.outputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          LEG: ${{ matrix.leg }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          [ "$(systemctl is-active serverdock)" = active ] || { echo "serverdock is not active" >&2; exit 1; }
+          sudo serverdock version --json | grep -q "\"version\": *\"$version\"" || { echo "the installed version is not $version" >&2; exit 1; }
+          sudo serverdock status
+          # One row per socket: "<netid> <local address:port>". Both TCP ports must be there, nothing else may be.
+          sockets=$(sudo ss -H -ltnup | awk '/serverdock/ {print $1, $5}' | sort -u)
+          echo "sockets of serverdock:"
+          echo "$sockets"
+          if printf '%s\n' "$sockets" | grep -q '^udp'; then echo "serverdock holds a UDP socket" >&2; exit 1; fi
+          for want in 80 443; do
+            printf '%s\n' "$sockets" | awk -v p="$want" '$1 == "tcp" && $2 ~ (":" p "$") {found = 1} END {exit !found}' || { echo "serverdock is not listening on TCP $want" >&2; exit 1; }
+          done
+          printf '%s\n' "$sockets" | awk '$1 != "tcp" || ($2 !~ /:80$/ && $2 !~ /:443$/) {bad = 1; print "unexpected socket: " $0 > "/dev/stderr"} END {exit bad}'
+          echo "preflight ($LEG): serverdock $version from the draft's assets is running on $(uname -m)"
+      - name: stop the loopback server
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/http.pid" ]; then kill "$(cat "$RUNNER_TEMP/http.pid")" 2>/dev/null || true; fi

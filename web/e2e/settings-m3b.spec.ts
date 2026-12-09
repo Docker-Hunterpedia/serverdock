@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, test } from './fixtures';
-import { deployFixture, deployGetFixture, mockAction, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
+import { deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
 // Plan 0005 step 14: Settings (Resources, Storage, Network, Strategy), the delete dialog with volumes, Registries,
@@ -325,6 +325,8 @@ test.describe('Settings > Registries', () => {
 			await priv.check();
 			await expect(priv).toHaveAccessibleDescription(/On: this host may resolve to a private address/);
 			await priv.uncheck();
+			// The password hint starts with the least-privilege advice (plan 0009 step 12), and the field's description begins with it.
+			await expect(page.getByLabel('Password or token')).toHaveAccessibleDescription(/^Use a pull-only, least-privilege token, not an account password\. Stored encrypted\. It is never shown again\./);
 			// Errors: a URL as the host, a user name with no password.
 			await page.getByLabel('Registry host').fill('https://ghcr.io/org');
 			await page.getByLabel('User name (optional)').fill('deploy-bot');
@@ -597,6 +599,7 @@ test.describe('Review fixes', () => {
 	});
 
 	test('acknowledging with no services: the entry goes and focus lands on the status', async ({ page, server, admin }) => {
+		await mockChecks(page, 'ok'); // the clock is fine, so the whole section goes with the entry
 		await mockAction(page, 'system.docker', { ...DOCKER, engine: '28.0.1', changed: true, acknowledged: '27.5.1' });
 		await mockAction(page, 'system.docker_ack', { acknowledged: '28.0.1' });
 		await signIn(page, server, admin);

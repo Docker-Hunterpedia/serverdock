@@ -1,0 +1,52 @@
+//go:build releasetestkeys
+
+package main
+
+import (
+	"bytes"
+	"syscall"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+)
+
+// killAfterFile names one installer step. When it exists, is owned by root and cannot be written by anyone else
+// (release.ReadRootOwnedFile judges the open descriptor, never a path that could be swapped), the install and
+// upgrade entry points of THIS build (installTestHook is called from those two only, not from uninstall or the
+// checks) kill their whole process group with SIGKILL right after that step
+// (internal/installsteps has the names). The install end-to-end job (plan 0009 step 11a, "killed after each
+// step") needs a cut that lands exactly at a step and cannot be missed; a watcher outside the process cannot
+// promise that. A build without the releasetestkeys tag has neither the hook nor the path
+// (TestReleaseBuildEmbedsOnlyProductionKeyIDs).
+var killAfterFile = "/etc/serverdock-e2e/kill-after"
+
+func installTestHook(e *installEnv) {
+	step, ok := readKillAfter(killAfterFile)
+	if !ok {
+		return
+	}
+	prev := e.Hook
+	e.Hook = func(s string) error {
+		if prev != nil {
+			if err := prev(s); err != nil {
+				return err
+			}
+		}
+		if s == step {
+			// Signal 0 targets the caller's process group: the installer, the script or the wrapper that runs
+			// it, and sudo. What is left on the host is exactly what an interrupted install leaves.
+			_ = syscall.Kill(0, syscall.SIGKILL)
+		}
+		return nil
+	}
+}
+
+// readKillAfter returns the step named in the file, or false when the file is missing, a symbolic link, not a
+// regular file, not owned by root, writable by group or others, or larger than 64 bytes.
+func readKillAfter(path string) (string, bool) {
+	b, err := release.ReadRootOwnedFile(path, 64)
+	if err != nil {
+		return "", false
+	}
+	step := string(bytes.TrimSpace(b))
+	return step, step != ""
+}

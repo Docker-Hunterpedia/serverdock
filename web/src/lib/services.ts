@@ -27,6 +27,30 @@ export const listServices = (signal?: AbortSignal) => runAction<{ services: Serv
 export const listProjects = (signal?: AbortSignal) => runAction<{ projects: { name: string }[] }>('projects.list', {}, signal).then((r) => r.projects.map((p) => p.name));
 export const getExposure = (signal?: AbortSignal) => runAction<Exposure>('system.exposure', {}, signal);
 
+// The server checks (system.checks, plan 0009 D16a): supervision, free disk space for DATA and the clock.
+export type SystemChecks = Schemas['SystemChecksOutput'];
+export type SystemCheck = SystemChecks['checks'][number];
+export const getChecks = (signal?: AbortSignal) => runAction<SystemChecks>('system.checks', {}, signal);
+
+const CHECK_WORDS: Record<string, { symbol: string; word: string }> = {
+	warning: { symbol: '▲', word: 'Warning' },
+	problem: { symbol: '✕', word: 'Problem' },
+	unknown: { symbol: '◌', word: 'Unknown' }
+};
+/** A word and a symbol for a check state (never colour alone). */
+export const checkWord = (state: string) => CHECK_WORDS[state] ?? CHECK_WORDS.unknown;
+/** What "Read about ..." says for each check. */
+const CHECK_TOPICS: Record<string, string> = { supervised: 'running ServerDock as a service', 'disk-data': 'free disk space' };
+export const checkTopic = (id: string) => CHECK_TOPICS[id] ?? 'server checks';
+/** The checks that go under Needs attention: anything not ok except the clock, which is a Server card line only. */
+export const attentionChecks = (c: SystemChecks | undefined): SystemCheck[] => (c?.checks ?? []).filter((x) => x.id !== 'clock' && x.state !== 'ok');
+export const clockCheck = (c: SystemChecks | undefined): SystemCheck | undefined => c?.checks.find((x) => x.id === 'clock');
+/** The link is drawn only for an https address. */
+export const safeDocs = (u: string | undefined): string | undefined => (u && u.startsWith('https://') ? u : undefined);
+const COMMANDS = /(sudo serverdock status|docker image prune|timedatectl)/;
+/** A check's text in pieces: the commands in it are shown as code. Everything is text, never HTML. */
+export const withCommands = (text: string): { text: string; code: boolean }[] => text.split(COMMANDS).map((t, i) => ({ text: t, code: i % 2 === 1 })).filter((p) => p.text !== '');
+
 const STATES: Record<ServiceState, { symbol: string; word: string }> = {
 	running: { symbol: '●', word: 'Running' },
 	restarting: { symbol: '▲', word: 'Restarting' },

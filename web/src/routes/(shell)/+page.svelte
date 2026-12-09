@@ -14,17 +14,25 @@
 		SEC6_DOCS_URL,
 		STATE_ORDER,
 		ackDocker,
+		attentionChecks,
 		attentionOf,
+		checkTopic,
+		checkWord,
+		clockCheck,
 		dockerVersionLine,
 		deployPath,
 		deployStatusInfo,
 		getDocker,
+		getChecks,
 		getExposure,
 		listServices,
 		loadErrorMessage,
+		safeDocs,
 		servicePath,
+		withCommands,
 		type DockerInfo,
 		type Exposure,
+		type SystemChecks,
 		type Service
 	} from '../../lib/services';
 	import { DOCKER_N13_URL } from '../../lib/services';
@@ -53,6 +61,9 @@
 	// The Docker card and its version-change entry: a courtesy like the exposure check, and acknowledged by an admin.
 	let docker: DockerInfo | undefined = $state();
 	let dockerFailed = $state(false);
+	// The server checks (system.checks): a courtesy like the exposure check; the rest of the page shows without them.
+	let checks: SystemChecks | undefined = $state();
+	let checksFailed = $state(false);
 	let ackBusy = $state(false);
 	let ackError: string | null = $state(null);
 	let error: string | null = $state(null);
@@ -72,7 +83,7 @@
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
 			// The exposure check is a courtesy: when Docker cannot answer, the rest still shows.
-			const [list, exp, dock, dl, pn] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn] = await Promise.all([
 				listServices(c.signal),
 				getExposure(c.signal).then(
 					(x) => ({ ok: true as const, x }),
@@ -82,6 +93,13 @@
 					}
 				),
 				getDocker(c.signal).then(
+					(x) => ({ ok: true as const, x }),
+					(e) => {
+						if (e instanceof DOMException && e.name === 'AbortError') throw e;
+						return { ok: false as const, x: undefined };
+					}
+				),
+				getChecks(c.signal).then(
 					(x) => ({ ok: true as const, x }),
 					(e) => {
 						if (e instanceof DOMException && e.name === 'AbortError') throw e;
@@ -105,12 +123,16 @@
 			exposureFailed = !exp.ok;
 			docker = dock.x;
 			dockerFailed = !dock.ok;
+			checks = chk.x;
+			checksFailed = !chk.ok;
 			loadedAt = new Date().toISOString();
 			if (announce) {
-				const needing = list.filter((s) => attentionOf(s).length > 0).length;
+				// The server checks that need attention count with the services that do.
+				const needing = list.filter((s) => attentionOf(s).length > 0).length + attentionChecks(chk.x).length;
 				status =
 					`Updated. ${list.length} ${list.length === 1 ? 'service' : 'services'}, ${needing} ${needing === 1 ? 'needs' : 'need'} attention.` +
-					(exp.ok ? '' : ' Could not check which other containers publish ports.');
+					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
+					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ' The clock status is unknown.' : '') : ' Could not read the server checks.');
 				clearLater();
 			} else status = '';
 		} catch (e) {
@@ -120,6 +142,7 @@
 			services = undefined;
 			exposure = undefined;
 			docker = undefined;
+			checks = undefined;
 			status = '';
 			error = msg;
 			await tick();
@@ -211,7 +234,10 @@
 		if (p.domain && p.trusted && p.keep_ip) out.push({ key: 'keepip', symbol: '◇', text: 'Panel on the IP address: The IP address still opens the panel, because "Keep the panel working on the IP address" is on. Turn it off to send it to the domain.', href: '/settings/panel', hrefText: 'Open Panel address' });
 		return out;
 	});
-	const anyExtra = $derived(domainEntries.length > 0 || !!proxyProblem || panelEntries.length > 0);
+	const serverItems = $derived(attentionChecks(checks));
+	const clock = $derived(clockCheck(checks));
+	const clockUnknown = $derived(!!clock && clock.state !== 'ok');
+	const anyExtra = $derived(serverItems.length > 0 || checksFailed || domainEntries.length > 0 || !!proxyProblem || panelEntries.length > 0);
 
 	let retryBusy = $state(false);
 	async function retryNow(d: Domain) {
@@ -246,6 +272,7 @@
 		retryBusy = false;
 	}
 
+	const dockerShown = $derived(!!docker && (docker.available || !!docker.engine));
 	const shownContainers = $derived((exposure?.containers ?? []).slice(0, 10));
 	const exposed = $derived(exposure?.containers.length ?? 0);
 	// The port a container publishes on this server is its host port. The same port on
@@ -312,7 +339,25 @@
 		<p class="note"><span aria-hidden="true">◌</span> Could not check which other containers publish ports on this server.</p>
 	{/if}
 
+	{#snippet cmdText(text: string)}{#each withCommands(text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}{/snippet}
+
 	{#snippet extras()}
+		{#if checksFailed}
+			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>
+		{/if}
+		{#if serverItems.length}
+			<h3>Server checks</h3>
+			<ul class="attention" data-testid="server-attention">
+				{#each serverItems as c (c.id)}
+					{@const w = checkWord(c.state)}
+					<li>
+						<span aria-hidden="true">{w.symbol}</span> <strong>{w.word}: {c.title}.</strong>
+						{@render cmdText(c.detail)}
+						{#if safeDocs(c.docs)}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(c.id)} (opens GitHub)</a>{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
 		{#if domainEntries.length}
 			<h3>Domains</h3>
 			<ul class="attention" data-testid="domain-attention">
@@ -358,11 +403,15 @@
 		</section>
 	{/if}
 
-	{#if services.length > 0 || dockerChanged || anyExtra}
+	{#if services.length > 0 || dockerChanged || anyExtra || clockUnknown}
 		<section aria-labelledby="attention-title" class="block">
 			<h2 id="attention-title" tabindex="-1" bind:this={attentionHeading}>Needs attention</h2>
 			{#if attention.length === 0 && !dockerChanged && !anyExtra}
-				<p class="note">Nothing needs attention.</p>
+				{#if clockUnknown}
+					<p class="note">The clock status is unknown (see Server).</p>
+				{:else}
+					<p class="note">Nothing needs attention.</p>
+				{/if}
 			{/if}
 			{#if attention.length > 0 || dockerChanged}
 				<ul class="attention" data-testid="needs-attention">
@@ -429,12 +478,26 @@
 
 	<section aria-labelledby="server-title" class="block" data-testid="server-card">
 		<h2 id="server-title">Server</h2>
-		{#if docker && (docker.available || docker.engine)}
+		{#if dockerShown || clock || checksFailed}
 			<dl class="facts">
-				<div><dt>Docker engine</dt><dd>{dockerVersionLine(docker)}{#if !docker.available} <span class="muted">(last read; Docker does not answer now)</span>{/if}</dd></div>
-				{#if docker.mem_total_mb}<div><dt>Memory</dt><dd>{docker.mem_total_mb.toLocaleString('en-US')} MB in total</dd></div>{/if}
-				{#if docker.ncpu}<div><dt>CPUs</dt><dd>{docker.ncpu}</dd></div>{/if}
+				{#if dockerShown && docker}
+					<div><dt>Docker engine</dt><dd>{dockerVersionLine(docker)}{#if !docker.available} <span class="muted">(last read; Docker does not answer now)</span>{/if}</dd></div>
+					{#if docker.mem_total_mb}<div><dt>Memory</dt><dd>{docker.mem_total_mb.toLocaleString('en-US')} MB in total</dd></div>{/if}
+					{#if docker.ncpu}<div><dt>CPUs</dt><dd>{docker.ncpu}</dd></div>{/if}
+				{/if}
+				{#if clock}
+					<div>
+						<dt>Clock</dt>
+						<dd>
+							{#if clock.state === 'ok'}<span aria-hidden="true">●</span> Synchronised (systemd-timesyncd){:else}{@const w = checkWord(clock.state)}<span aria-hidden="true">{w.symbol}</span> {w.word}. {@render cmdText(clock.detail)}{/if}
+						</dd>
+					</div>
+				{:else if checksFailed}
+					<div><dt>Clock</dt><dd><span aria-hidden="true">◌</span> Unknown. The server checks could not be read. Use Refresh to ask again.</dd></div>
+				{/if}
 			</dl>
+		{/if}
+		{#if dockerShown && docker}
 			{#if docker.binds_enabled && docker.bind_warnings?.length}
 				<div class="bindwarn" data-testid="bind-warnings">
 					<p><span aria-hidden="true">▲</span> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>

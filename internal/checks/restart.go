@@ -25,18 +25,22 @@ import (
 
 // ServiceRestart restarts the service and waits (at most 13 minutes) for this start's outcome.
 func ServiceRestart(ctx context.Context, env Env, out io.Writer) (code int, issued bool) {
-	return serviceRestart(ctx, ctx, env, out, startLimit)
+	return serviceRestart(ctx, ctx, env, out, startLimit, nil)
 }
 
 // ServiceRestartWaiting is ServiceRestart with two contexts: reqCtx carries the read
 // before the request and the request itself (so whether it was issued is always known;
 // the request has its own time cap), and waitCtx ends the wait (a signal). When waitCtx
 // ends, the wait says that the start continues in the background.
-func ServiceRestartWaiting(reqCtx, waitCtx context.Context, env Env, out io.Writer) (code int, issued bool) {
-	return serviceRestart(reqCtx, waitCtx, env, out, startLimit)
+//
+// onIssued (may be nil) is called once, after systemctl has accepted the request and before the wait. When it
+// returns an error the wait is not started: the result is (ExitServiceUnknown, true), because the request was
+// issued and nobody is waiting for it; the caller reports the error.
+func ServiceRestartWaiting(reqCtx, waitCtx context.Context, env Env, out io.Writer, onIssued func() error) (code int, issued bool) {
+	return serviceRestart(reqCtx, waitCtx, env, out, startLimit, onIssued)
 }
 
-func serviceRestart(ctx, waitCtx context.Context, env Env, out io.Writer, limit time.Duration) (int, bool) {
+func serviceRestart(ctx, waitCtx context.Context, env Env, out io.Writer, limit time.Duration, onIssued func() error) (int, bool) {
 	show, err := showService(ctx, env, pollProps...)
 	if err != nil {
 		fmt.Fprintln(out, "Could not ask systemd about the service (systemctl show failed), so it was not restarted. Check: sudo serverdock status")
@@ -67,6 +71,11 @@ func serviceRestart(ctx, waitCtx context.Context, env Env, out io.Writer, limit 
 		fmt.Fprintf(out, "systemd did not accept the restart request (%s). ServerDock was not started.\n", actionErr(err))
 		return ExitServiceFailed, false
 	}
+	if onIssued != nil {
+		if err := onIssued(); err != nil {
+			return ExitServiceUnknown, true
+		}
+	}
 	fmt.Fprintln(out, "Start requested. Waiting for ServerDock to say that it is ready.")
-	return waitStarted(waitCtx, env, out, limit, prev, true), true
+	return waitStarted(waitCtx, env, out, limit, prev, true, false), true
 }

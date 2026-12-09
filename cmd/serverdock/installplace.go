@@ -213,10 +213,13 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	defer unlock()
 
 	tgt := e.verifyTarget(o)
-	st, err := e.gather(ctx, o)
+	st, endCode, ended, err := e.gatherSettled(ctx, o)
 	if err != nil {
 		e.say("serverdock install: could not look at this host: %v. Nothing was changed.", err)
 		return 1
+	}
+	if ended {
+		return endCode
 	}
 	pl, ref := decide(st, o, tgt)
 	if ref != nil {
@@ -224,6 +227,11 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		return ref.Exit
 	}
 	if st.complete(tgt) && pl.Case == caseRepair && !o.Reinstall {
+		// Leftovers of an interrupted run are removed here too, under the lock held above, before
+		// the run says that it is done.
+		if err := e.sweep(); err != nil {
+			e.say("Note: the leftovers of an earlier run could not be removed (%v); the install itself is complete.", err)
+		}
 		e.say("ServerDock %s is installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place; the installed program answered through the wrapper). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", tgt.Version)
 		e.completeFirstRunPointer()
 		return 0
@@ -266,6 +274,24 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	return e.start(ctx, sig, pl, tgt)
 }
 
+// verifySigned is the signature check both `install` and `upgrade` use: the signature
+// against this binary's keys, the strict manifest, and a refusal of a manifest signed by
+// a key on the retired list.
+func (e *installEnv) verifySigned(mb, sb []byte) (*release.Manifest, error) {
+	m, keyID, err := release.Check(mb, sb, e.Keys)
+	if err != nil {
+		return nil, err
+	}
+	retired, err := e.readRetired()
+	if err != nil {
+		return nil, fmt.Errorf("the list of retired release keys could not be read: %v", err)
+	}
+	if retired[keyID] {
+		return nil, fmt.Errorf("the manifest was signed by release key %s, which is listed in %s as retired", keyID, instRetired)
+	}
+	return m, nil
+}
+
 // verifyTarget checks this release: the signature with this binary's keys (the second
 // check, after the outer verifier's), the strict manifest, the version, and the bytes
 // of the binary that is about to be placed.
@@ -286,16 +312,9 @@ func (e *installEnv) verifyTarget(o installOpts) target {
 	if err != nil {
 		return fail("%v", err)
 	}
-	m, keyID, err := release.Check(mb, sb, e.Keys)
+	m, err := e.verifySigned(mb, sb)
 	if err != nil {
 		return fail("%v", err)
-	}
-	retired, err := e.readRetired()
-	if err != nil {
-		return fail("the list of retired release keys could not be read: %v", err)
-	}
-	if retired[keyID] {
-		return fail("the manifest was signed by release key %s, which is listed in %s as retired", keyID, instRetired)
 	}
 	if m.Version != e.Version {
 		return fail("the manifest is for version %s but this program is version %s", m.Version, e.Version)
@@ -335,6 +354,9 @@ func hashFileCapped(path string, limit int64) (string, int64, error) {
 // the service stopped.
 var errStopUnknown = errors.New("the stop did not finish in time")
 
+// errStartInFlight: just before the stop, a start from an earlier run turned out to be on its way.
+var errStartInFlight = errors.New("a start from an earlier run is in progress")
+
 // preStopNote is what a signal before the stop says. "Still running" is said only when the
 // unit is active: a service that was not running is not described as running.
 func preStopNote(st hostState) string {
@@ -356,6 +378,10 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 		if errors.As(err, &k) {
 			e.say("%v.", err)
 			return 1, true
+		}
+		if errors.Is(err, errStartInFlight) {
+			e.say("A start or stop from an earlier run began while this run was preparing (the service is activating, stopping, or has a queued job), so the service was not stopped. The program, the unit and the service were not changed; only the preparation steps (user, directories, keys, the CLI cache, server.env if it was missing, leftovers) ran, and they are safe to repeat. Run the same command again once ServerDock has finished starting; check: sudo serverdock status. " + inFlightAdvice)
+			return 4, true
 		}
 		if errors.Is(err, errStopUnknown) {
 			e.say("serverdock install: the stop did not finish within %s. It is not known whether the service stopped; it may still be stopping. Check: sudo serverdock status, then re-run the same command.", e.stopLimit().Round(time.Second))
@@ -408,6 +434,12 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 				return errPreStopSignal
 			}
 			if st.UnitOurs {
+				// A start from an earlier run may have begun since the host was looked at (the
+				// old server was still stopping then). Stopping it would end that start half
+				// done and write a second lifecycle event, so it is left alone.
+				if act := strings.TrimSpace(e.systemctlOut(ctx, "is-active", "serverdock")); e.startInFlight(ctx, act) {
+					return errStartInFlight
+				}
 				e.logf("systemctl stop serverdock")
 				e.say("Stopping ServerDock (this can take up to about 2 minutes; Ctrl-C now waits until the files are in place).")
 				if out, err := e.run(ctx, e.stopLimit(), "systemctl", "stop", "serverdock"); err != nil {
@@ -592,8 +624,14 @@ var retiredStrip = strings.NewReplacer(" ", "", "\t", "", "\r", "")
 // readRetired reads /etc/serverdock/keys/retired: one key id per line, with spaces, tabs and CRs
 // removed and empty lines ignored. A missing file is an empty list.
 func (e *installEnv) readRetired() (map[string]bool, error) {
+	return readRetiredFile(e.p(instRetired))
+}
+
+// readRetiredFile reads a retired-keys list. Every line is normalised the same way
+// everywhere: spaces, tabs and CRs are stripped, and empty lines are ignored.
+func readRetiredFile(path string) (map[string]bool, error) {
 	retired := map[string]bool{}
-	f, err := os.Open(e.p(instRetired))
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return retired, nil
 	}

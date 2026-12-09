@@ -137,6 +137,7 @@ func installMain(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "serverdock install:", err)
 			return 1
 		}
+		installTestHook(env) // nothing in a release build
 		return runInstall(context.Background(), env, io_)
 	}
 	env, closeDocker := systemEnv(checks.ModeInstall, *data, *group, skip)
@@ -153,6 +154,7 @@ func doctorMain(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	data := fs.String("data", "/var/lib/serverdock", "data directory")
 	group := fs.String("docker-group", "", "the group the Docker socket belongs to, when it is not docker (default: the service's own setting)")
+	bundlePath := fs.String("bundle", "", "also write a redacted support bundle (tar.gz) to this new file")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -165,7 +167,14 @@ func doctorMain(args []string, stdout, stderr io.Writer) int {
 	}
 	env, closeDocker := systemEnv(checks.ModeDoctor, *data, *group, nil)
 	defer closeDocker()
-	return printReport(checks.Run(context.Background(), env), *asJSON, stdout, stderr)
+	rep := checks.Run(context.Background(), env)
+	code := printReport(rep, *asJSON, stdout, stderr)
+	if *bundlePath != "" {
+		if bcode := writeSupportBundle(*bundlePath, *data, rep, stdout, stderr); bcode != 0 {
+			return bcode
+		}
+	}
+	return code
 }
 
 func printReport(rep *checks.Report, asJSON bool, stdout, stderr io.Writer) int {

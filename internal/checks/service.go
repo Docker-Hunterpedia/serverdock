@@ -34,7 +34,7 @@ const (
 	maxShowErrors = 3
 )
 
-var pollProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "InvocationID"}
+var pollProps = []string{"LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "MainPID", "NRestarts", "StatusText", "InvocationID", "Job"}
 
 // ServiceStart asks systemd to start the service and waits until it is active, failed,
 // or the time is up.
@@ -73,7 +73,33 @@ func serviceStart(ctx context.Context, env Env, out io.Writer, limit time.Durati
 		return ExitServiceFailed
 	}
 	fmt.Fprintln(out, "Start requested. Waiting for ServerDock to say that it is ready.")
-	return waitStarted(ctx, env, out, limit, v, false)
+	return waitStarted(ctx, env, out, limit, v, false, false)
+}
+
+// WaitInFlightStart waits for a start that an earlier run queued (the unit is activating, or
+// deactivating or has a queued job on its way to a start) to end, with the same limit and
+// the same wording as `serverdock start`. It asks for nothing: it only reads the unit and
+// polls. The first start that is seen is the one watched, so any end of it (running, failed,
+// stopped) is its outcome. It is for a first attempt only: the wait ends as failed (exit 1)
+// as soon as the unit goes to auto-restart, or the activating invocation's id changes (the
+// start timed out or died and systemd began another), so a release that never gets ready
+// does not hold the caller for the whole limit. Exit codes are those of start: 0 running,
+// 1 failed, 4 unknown (limit, or systemd could not be asked).
+func WaitInFlightStart(ctx context.Context, env Env, out io.Writer) int {
+	return waitInFlightStart(ctx, env, out, startLimit)
+}
+
+func waitInFlightStart(ctx context.Context, env Env, out io.Writer, limit time.Duration) int {
+	show, err := showService(ctx, env, pollProps...)
+	if err != nil {
+		fmt.Fprintln(out, "Unknown: systemd could not be asked about the service, so it is not known whether ServerDock started. Check: sudo serverdock status")
+		return ExitServiceUnknown
+	}
+	prev := interpretService(show)
+	// A Result that has no value yet counts as "moved" once the start ends, so a start that
+	// ends failed or stopped is its outcome and is not mistaken for the old state.
+	prev.Result = ""
+	return waitStarted(ctx, env, out, limit, prev, false, true)
 }
 
 // ServiceStop asks systemd to stop the service and waits until it is stopped.
@@ -192,13 +218,14 @@ func actionErr(err error) string {
 // restart, "active" with the old invocation is the old run, not success. A unit that has
 // never run has an empty InvocationID: its start has begun only once a non-empty id
 // appears (it is never judged by state alone); the idle limit ends a start that never begins.
-func waitStarted(ctx context.Context, env Env, out io.Writer, limit time.Duration, prev ServiceView, restart bool) int {
+func waitStarted(ctx context.Context, env Env, out io.Writer, limit time.Duration, prev ServiceView, restart, firstAttempt bool) int {
 	deadline := env.now().Add(limit)
 	var lastState, lastText string
 	errs := 0
 	before, beforeResult := prev.InvocationID, prev.Result
 	var idleSince time.Time
 	queuedSaid := false
+	watched := "" // firstAttempt: the id of the activating invocation being watched
 	for {
 		show, err := showService(ctx, env, pollProps...)
 		if err != nil {
@@ -218,12 +245,27 @@ func waitStarted(ctx context.Context, env Env, out io.Writer, limit time.Duratio
 			// a start-limit refusal counts there.
 			resultMoved := v.Result != beforeResult && (!restart || v.Result == "start-limit-hit")
 			outcome := began || (resultMoved && (v.State == SvcFailed || v.State == SvcStopped))
+			// First attempt: a stopped or failed unit that still has a queued job is waiting for
+			// that job (the start behind an earlier run's stop), not at an outcome. The idle
+			// limit is the backstop.
+			if firstAttempt && v.Job != "" && (v.State == SvcFailed || v.State == SvcStopped) {
+				outcome = false
+			}
 			if oldState && !outcome {
 				if idleSince.IsZero() {
 					idleSince = env.now()
 				}
 			} else {
 				idleSince = time.Time{}
+			}
+			if firstAttempt && v.State != SvcRunning && v.State != SvcFailed {
+				if v.SubState == "auto-restart" || (watched != "" && v.InvocationID != "" && v.InvocationID != watched) {
+					fmt.Fprintln(out, "ServerDock did not finish starting: systemd gave up on the start and is starting it again (a restart loop). This is treated as a failed start. See why: sudo journalctl -u serverdock -n 50 --no-pager")
+					return ExitServiceFailed
+				}
+				if watched == "" && v.ActiveState == "activating" {
+					watched = v.InvocationID
+				}
 			}
 			switch {
 			case v.State == SvcNotInstalled, v.State == SvcMasked, v.State == SvcBadSetting, v.State == SvcLoadError:

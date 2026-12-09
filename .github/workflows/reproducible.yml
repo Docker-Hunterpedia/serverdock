@@ -1,0 +1,98 @@
+# Reproducibility check (plan 0009 D21 item 6). Builds both release binaries twice in the pinned image
+# (build/release.Dockerfile, through the same `make release-build` that the release and the maintainer use)
+# and compares them byte for byte. Weekly, and when a build input changes. Nothing is published, nothing is
+# signed, no secret is used. A difference means the release build is not reproducible and a release must
+# not go out until it is fixed (RELEASING.md).
+name: reproducible
+on:
+  schedule:
+    - cron: "41 4 * * 1" # Mondays
+  push:
+    branches: [main]
+    paths:
+      - "build/release.Dockerfile"
+      - "build/release-inner.sh"
+      - "Makefile"
+      - "go.mod"
+      - "go.sum"
+      - "web/package.json"
+      - "web/package-lock.json"
+      - "web/.nvmrc"
+      - "web/vite.config.ts"
+      - ".github/workflows/reproducible.yml"
+  # On a pull request only the files that define the build image and the build script (and this file) start
+  # it: it is the most expensive workflow here. A change to the other inputs is checked after it merges
+  # (the push trigger above) and by the weekly run.
+  pull_request:
+    paths:
+      - "build/release.Dockerfile"
+      - "build/release-inner.sh"
+      - ".github/workflows/reproducible.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reproducible-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  twice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The version is only stamped into the binary; the same value both times. It is build/FLOOR itself, which
+      # is never above itself, so `reltool check-version` (run by make release-build) always accepts it.
+      - name: the version to stamp, from build/FLOOR
+        id: ver
+        run: |
+          set -eu
+          v=$(tr -d ' \t\r\n' < build/FLOOR)
+          go run ./internal/release/reltool check-version --tag "v$v" --floor-file build/FLOOR
+          printf 'version=%s\n' "$v" >>"$GITHUB_OUTPUT"
+      - name: first build
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -eu
+          make release-build VERSION="$VERSION"
+          mkdir -p "$RUNNER_TEMP/one"
+          cp dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 "$RUNNER_TEMP/one/"
+      - name: second build, from scratch
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -eu
+          make release-build VERSION="$VERSION"
+          mkdir -p "$RUNNER_TEMP/two"
+          cp dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 "$RUNNER_TEMP/two/"
+      - name: the two builds are identical
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          mkdir -p evidence
+          (cd one && sha256sum serverdock-linux-*) | tee evidence/sums-one.txt
+          (cd two && sha256sum serverdock-linux-*) | tee evidence/sums-two.txt
+          if ! cmp evidence/sums-one.txt evidence/sums-two.txt; then
+            cp -r one evidence/one
+            cp -r two evidence/two
+            for a in amd64 arm64; do cmp "one/serverdock-linux-$a" "two/serverdock-linux-$a" || true; done
+            echo "the two builds differ: the release build is not reproducible" >&2
+            exit 1
+          fi
+          echo "reproducible: both builds are byte for byte the same"
+      - name: keep the sums (and the binaries, when they differ) for three days
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproducible-evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+          retention-days: 3

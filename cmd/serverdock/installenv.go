@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -97,6 +98,8 @@ type installEnv struct {
 	// StopLimit bounds the blocking `systemctl stop` (0: 150 seconds; the unit has TimeoutStopSec=60s).
 	StopLimit time.Duration
 	Out       io.Writer
+	// Life holds what upgrade and uninstall need beyond the installer (step 8).
+	Life lifeHooks
 
 	// Step 6b. Ask puts one question to the person at the terminal (/dev/tty) and returns
 	// the answer; ok is false when there is no terminal. Sleep and Now drive the wait for
@@ -107,6 +110,8 @@ type installEnv struct {
 	Sleep      func(ctx context.Context, d time.Duration) error
 	NotifyCtx  func(parent context.Context) (context.Context, context.CancelFunc)
 	LocalAddrs func() ([]netip.Addr, error)
+	// Mounts lists the mount points of the host (nil: /proc/self/mountinfo). A test fakes it.
+	Mounts func() ([]string, error)
 
 	// Test hooks. Hook runs after each step; an error stops the run there ("killed").
 	// AfterCopy runs between the copy of the binary and its hash. Log records effects in order.
@@ -130,14 +135,13 @@ func (e *installEnv) now() time.Time {
 	return time.Now()
 }
 
-func (e *installEnv) say(format string, a ...any) { fmt.Fprintf(e.Out, format+"\n", a...) }
+// say prints one line. A write error (a closed pipe, a full disk) is ignored on purpose: the
+// work goes on, and a lost line must never end a run between the stop and the restart.
+func (e *installEnv) say(format string, a ...any) { _, _ = fmt.Fprintf(e.Out, format+"\n", a...) }
 
-// The steps of the write order (D5a), in order. A step's name is passed to Hook after it ran.
-var installSteps = []string{
-	"user", "data-dirs", "etc-dirs", "keys", "cli-cache", "server-env",
-	"sweep", "stop", "lifecycle", "floor-lowered", "manifest-pair", "binary", "old-pair-removed",
-	"unit", "wrapper", "floor",
-}
+// The steps of the write order (D5a), in order. A step's name is passed to Hook after it ran. The list lives in
+// internal/installsteps so the install end-to-end scenarios cut the run at the product's own step names.
+var installSteps = installsteps.Place
 
 type killedError struct{ step string }
 
@@ -164,7 +168,7 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 	// The runner's own timeout is only a backstop above the longest limit a caller gives
 	// (the stop's 150 seconds); every call site sets its own limit through installEnv.run.
 	run := checks.ExecRunner{Timeout: 160 * time.Second, OwnGroup: true}
-	return &installEnv{
+	e := &installEnv{
 		EUID: os.Geteuid(), RootUID: 0, Run: run, Exec: execFile,
 		Detached: checks.ExecRunner{Timeout: limitBinary, NewSession: true},
 		Ask:      askTTY, LocalAddrs: interfaceAddrs,
@@ -177,7 +181,8 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 		Compat: store.CheckCompatible, Schema: readSchemaNumber,
 		Keys: keys, Version: version, SelfPath: self, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Now: time.Now, Out: out,
-	}, nil
+	}
+	return e, nil
 }
 
 func lookupOSUser(name string) (userInfo, bool, error) {

@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
 
@@ -234,7 +235,10 @@ func (e *installEnv) notify(parent context.Context) (context.Context, context.Ca
 	if e.NotifyCtx != nil {
 		return e.NotifyCtx(parent)
 	}
-	return signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	// A dead pipe on stdout (`| tee`) must not end the run between the stop and the restart.
+	release := holdSIGPIPE()
+	ctx, cancel := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	return ctx, func() { cancel(); release() }
 }
 
 const rerunNote = "The service is stopped and was not started again. Re-run the same command to finish (it is safe to repeat)."
@@ -271,7 +275,17 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 	e.logf("restart")
 	// The request itself runs on ctx (a signal cannot cut it short, so whether it was issued is
 	// known, and it has its own time cap); only the wait ends with the signal.
-	code, issued := checks.ServiceRestartWaiting(ctx, sig, env, noClaimAfterSignal{w: e.Out, sig: sig})
+	// The step "restart-issued" is reported (to the test hook only) the moment systemd has accepted the request,
+	// before the wait: an install killed there has a start queued that nobody is waiting for.
+	var issuedErr error
+	code, issued := checks.ServiceRestartWaiting(ctx, sig, env, noClaimAfterSignal{w: e.Out, sig: sig}, func() error {
+		issuedErr = e.done(installsteps.RestartIssued)
+		return issuedErr
+	})
+	if issuedErr != nil {
+		e.say("%v.", issuedErr)
+		return 1
+	}
 	if !issued {
 		if sig.Err() != nil {
 			e.say("A signal arrived during the restart request, so it is not known whether the start was queued. Check: sudo serverdock status, then re-run the same command.")

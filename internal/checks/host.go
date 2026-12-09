@@ -397,20 +397,7 @@ func inPortSpec(part string, port int) bool {
 	return a <= port && port <= b
 }
 
-func (r *runner) checkClock() []Result {
-	res := Result{ID: IDClock, Title: titleOf(IDClock)}
-	_, err := r.env.fs().Lstat("/run/systemd/timesync/synchronized")
-	if err == nil {
-		res.State, res.Detail = Ok, "systemd-timesyncd reports that the clock is synchronised."
-		return []Result{res}
-	}
-	// No file means "not synchronised", or that another service (chrony, ntpd) keeps time and
-	// ServerDock does not read it. It cannot tell the two apart, so it says so.
-	res.State = Unknown
-	res.Detail = "systemd-timesyncd does not report a synchronised clock. Either the clock is not synchronised, or another time service is used, which ServerDock does not read."
-	res.Fix = "A wrong clock breaks HTTPS certificates and sign-in codes. Check with: timedatectl"
-	return []Result{res}
-}
+func (r *runner) checkClock() []Result { return []Result{ClockResult(r.env.fs())} }
 
 func (r *runner) checkRoute() []Result {
 	res := Result{ID: IDRoute, Title: titleOf(IDRoute)}
