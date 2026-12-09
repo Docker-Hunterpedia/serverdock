@@ -105,7 +105,7 @@ Recorded at the end of M1 (2026-11-20). Evidence is the tests named in [plan 000
 - Limits: per-IP auth-failure limiter before the token compare, session cap, per-IP connection caps in `Accept`, header and body limits; limiters never evict a blocked key (G3, M1 part).
 - The debug socket (0600 in a 0700 directory) replaces the TCP debug listener.
 - Store: forward-only migrations with a pre-migrate backup, foreign-key-safe table rebuilds, the one-server lock (a 0600 file), and a read-only open that works next to a live server as another user.
-- The audit log: a hash chain with boot ids, `audit verify`, redacted rows, rate-limited denied rows. `audit verify` runs as root on a service-owned data dir (production, `TestAuditVerifyAsRootOnServiceOwnedData`) and as a non-owner uid on a test-built permissive tree (`TestAuditVerifyAsAnotherUser`); it creates no files.
+- The audit log: a hash chain with boot ids, `audit verify`, redacted rows, rate-limited denied rows. `audit verify` runs as the owner of a service-owned data dir (production: `sudo -u serverdock serverdock audit verify --data /var/lib/serverdock`; root is refused with that command, plan 0009 D14a, `TestAuditVerifyAsRootOnServiceOwnedData`) and as a non-owner uid on a test-built permissive tree (`TestAuditVerifyAsAnotherUser`); it creates no files.
 - The action registry: risk tiers, the per-actor policy table, the one-time `SystemInvoker`, and the three built-in read actions. No HTTP route reaches it yet.
 
 **Still open, with an owner:**

@@ -68,6 +68,21 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 	return openWith(ctx, dir, Options{})
 }
 
+// OpenWith is Open with options: a status callback for the service manager, and
+// (in tests) an injected migration list or free-space probe. Cancelling ctx during
+// a migration interrupts SQLite, rolls the transaction back and removes the
+// unfinished backup.
+func OpenWith(ctx context.Context, dir string, opts Options) (*Store, error) {
+	return openWith(ctx, dir, opts)
+}
+
+// BuiltinMigrations returns a copy of the embedded migration list. Tests that
+// inject an extra migration through Options.Migrations start from it.
+func BuiltinMigrations() []Migration { return append([]Migration(nil), builtin...) }
+
+// KnownSchema is the highest migration this binary knows.
+func KnownSchema() int { return len(builtin) }
+
 func openWith(ctx context.Context, dir string, opts Options) (*Store, error) {
 	opts.defaults()
 	path, err := filepath.Abs(filepath.Join(dir, fileName))
@@ -102,7 +117,13 @@ func openWith(ctx context.Context, dir string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("store: open reader: %w", err)
 	}
 	r.SetMaxOpenConns(readerConns)
-	if err := r.PingContext(ctx); err != nil {
+	// The ping is not part of the migration: if ctx (the cap) ended just as the last
+	// migration committed, the database is migrated and must not be reported as cut
+	// short. It drops the caller's deadline and its stop request alike, and is
+	// bounded by its own 10 s instead.
+	pingCtx, cancelPing := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelPing()
+	if err := r.PingContext(pingCtx); err != nil {
 		w.Close()
 		r.Close()
 		return nil, fmt.Errorf("store: ping reader: %w", err)

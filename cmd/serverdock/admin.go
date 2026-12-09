@@ -10,11 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -76,13 +73,7 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		fmt.Fprintf(stderr, "serverdock admin reset: no data directory at %s: %v\n", *data, err)
 		return 1
 	}
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok && euid == 0 && sys.Uid != 0 {
-		owner := strconv.Itoa(int(sys.Uid))
-		who := "'#" + owner + "'"
-		if u, err := user.LookupId(owner); err == nil {
-			who = u.Username
-		}
-		fmt.Fprintf(stderr, "serverdock admin reset: %s is owned by %s; run: sudo -u %s serverdock admin reset --data %s\n", *data, who, who, *data)
+	if refuseRootOnForeignData("admin reset", *data, st, euid, stderr) {
 		return 1
 	}
 	if err := datadir.Prepare(*data); err != nil {

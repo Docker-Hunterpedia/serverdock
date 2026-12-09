@@ -248,9 +248,11 @@ func copyDB(t *testing.T, from, to string) {
 }
 
 // The production case: the server runs as the service user on a real 0700 DATA,
-// and an operator runs `audit verify` with sudo (root). Verify must succeed and
-// must not leave a root-owned file (a -shm, say) that would later stop the
-// service user's server from opening its own database.
+// and an operator runs `audit verify` with sudo (root). Plan 0009 D14a: root against
+// a DATA owned by another user is refused, with the command to run as that user
+// (`sudo -u NAME serverdock audit verify --data DIR`); the refusal creates nothing,
+// and the same command as the owner succeeds without leaving a root-owned file (a
+// -shm, say) that would later stop the service user's server from opening its database.
 func TestAuditVerifyAsRootOnServiceOwnedData(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary")
@@ -278,8 +280,12 @@ func TestAuditVerifyAsRootOnServiceOwnedData(t *testing.T) {
 	}
 	before := listDir(t, data)
 	res := testbin.Run(t, testbin.Options{Args: []string{"audit", "verify", "--data", data}})
-	if res.Code != 0 || !strings.HasPrefix(res.Stdout, "ok:") {
-		t.Fatalf("verify as root: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+	if res.Code != 2 || !strings.Contains(res.Stderr, "sudo -u") || !strings.Contains(res.Stderr, "serverdock audit verify --data "+data) {
+		t.Fatalf("verify as root must print the command to run as the owner: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+	}
+	own := testbin.Run(t, testbin.Options{Uid: svc, Args: []string{"audit", "verify", "--data", data}})
+	if own.Code != 0 || !strings.HasPrefix(own.Stdout, "ok:") {
+		t.Fatalf("verify as the owner: exit %d\n%s%s", own.Code, own.Stdout, own.Stderr)
 	}
 	if after := listDir(t, data); !reflect.DeepEqual(before, after) {
 		t.Errorf("verify created files: %v -> %v", before, after)

@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/web"
@@ -74,10 +75,13 @@ type serverConfig struct {
 	AgentSANs   []string
 	// AgentMaxSessions caps remote agent sessions; 0 means hub.DefaultMaxSessions.
 	AgentMaxSessions int
-	// AgentToken is the shared agent token (SD_AGENT_TOKEN), at least 43
-	// characters. If empty and AgentListen is set, one is generated into
-	// DATA/agent.token. It is never logged.
+	// AgentToken is the shared agent token (--agent-token-file, or SD_AGENT_TOKEN
+	// with a warning), at least 43 characters. If empty and AgentListen is set, one
+	// is generated into DATA/agent.token. It is never logged.
 	AgentToken string
+	// AgentTokenFile is --agent-token-file: a file holding the agent token, owned by the
+	// running user with no group or other permission (plan 0009 D20).
+	AgentTokenFile string
 	// DockerSocket is used by the in-process local agent for its Docker ops.
 	DockerSocket string
 	// AppSubnet is --app-subnet: the app network's subnet (/24 to /20), applied
@@ -100,6 +104,13 @@ type serverConfig struct {
 	// PanelKeepIP is --panel-keep-ip: the panel keeps working on the IP address even
 	// when the panel domain has a trusted certificate (plan 0006 D14, break-glass).
 	PanelKeepIP bool
+
+	// Test-only (unexported, never set by flags): the service-manager socket, the
+	// start-up durations, step hooks, and the store's injected migrations.
+	notify    *sdnotify.Notifier
+	tune      startTuning
+	hooks     startHooks
+	storeOpts store.Options
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -157,6 +168,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
 	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
+	fs.StringVar(&c.AgentTokenFile, "agent-token-file", "", "a file that holds the agent token (43 or more base64url characters), owned by the user ServerDock runs as with no group or other permission; the unit uses this instead of the SD_AGENT_TOKEN environment variable")
 	fs.BoolVar(&c.PanelKeepIP, "panel-keep-ip", false, "keep the panel working on the IP address: no redirect to the panel domain and no refused sign-in there, even when the domain has a trusted certificate (break-glass; the change is audited at start)")
 	fs.Usage = func() { printUsage(fs, stderr) }
 	if err := fs.Parse(args); err != nil {
@@ -217,6 +229,10 @@ func applyMemLimit(limit int64) {
 	}
 }
 
+// serverMain runs `serverdock server`. Exit codes: 0 stopped cleanly, 78 refused to
+// start for a reason a restart cannot fix (a bad flag, a bad token file, a
+// refused data directory, a database this binary cannot use, the migration
+// cap), 1 any other failure (systemd may retry).
 func serverMain(args []string, stderr io.Writer) int {
 	restrictUmask() // before any file is created: new files are 0600, new directories 0700
 	cfg, err := parseServerFlags(args, stderr)
@@ -225,18 +241,30 @@ func serverMain(args []string, stderr io.Writer) int {
 			return 0
 		}
 		fmt.Fprintln(stderr, "serverdock server:", err)
-		return 2
+		return exitConfig
 	}
-	cfg.AgentToken = os.Getenv("SD_AGENT_TOKEN")
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if cfg.AgentToken, err = resolveAgentToken(cfg.AgentTokenFile, os.Getenv("SD_AGENT_TOKEN"), os.Geteuid(), func(m string) { log.Warn(m) }); err != nil {
+		fmt.Fprintln(stderr, "serverdock server:", err)
+		return exitConfig
+	}
+	if cfg.notify, err = sdnotify.FromEnv(); err != nil {
+		log.Warn("the service manager's notification socket is not usable; READY is not sent", "err", err.Error())
+	}
 	applyMemLimit(serverMemLimit)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if err := runServer(ctx, cfg, log, nil); err != nil {
+	err = runServer(ctx, cfg, log, nil)
+	switch code := serverExitCode(err); code {
+	case 0:
+		return 0
+	case exitConfig:
+		log.Error("server refused to start; a restart will not help, fix the cause first", "err", err)
+		return code
+	default:
 		log.Error("server stopped", "err", err)
-		return 1
+		return code
 	}
-	return 0
 }
 
 // serverAddrs are the bound addresses, reported through the ready callback so
@@ -325,27 +353,83 @@ func (c serverConfig) validate() error {
 	return nil
 }
 
+// capMessage says exactly what the migration cap left behind. Each migration
+// commits on its own, so the ones before the interrupted one stay; it names a
+// backup only when the file exists.
+func capMessage(limit time.Duration, mc *store.MigrationCanceled) string {
+	var b strings.Builder
+	if mc.Version == 0 {
+		fmt.Fprintf(&b, "the migration did not finish within %s: it was still preparing (reading or backing up) and no migration had started; the schema is unchanged", limit)
+	} else {
+		kept := mc.Applied
+		fmt.Fprintf(&b, "the migration did not finish within %s: migration %d of %d (%s) was rolled back; %d earlier %s in this start %s kept", limit, mc.Applied+1, mc.Total, mc.Name, kept, plural(kept, "migration", "migrations"), plural(kept, "was", "were"))
+	}
+	fmt.Fprintf(&b, "; the database is at schema %d", mc.Schema)
+	if mc.Backup != "" {
+		if _, err := os.Stat(mc.Backup); err == nil {
+			fmt.Fprintf(&b, "; a backup from before this start is at %s", mc.Backup)
+		}
+	}
+	b.WriteString("; see docs/install.md")
+	return b.String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
 // runServer runs the control plane until ctx is cancelled. Shutdown order:
 // the local agent (and with it Caddy) stops first, then the control plane.
 func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready func(serverAddrs)) (retErr error) {
 	if err := cfg.withDefaults(); err != nil {
-		return err
+		return refuse(err)
 	}
 	if err := cfg.validate(); err != nil {
-		return err
+		return refuse(err)
 	}
+	tune := cfg.tune.withDefaults()
+	// The service manager's start-time protocol (plan 0009 D7, D8): a heartbeat that
+	// keeps systemd waiting while migrations run, up to the cap, then READY once
+	// the server answers a health request. Without NOTIFY_SOCKET none of it sends.
+	notify := cfg.notify
+	_ = notify.Status("starting")
+	hb := sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: notify, Interval: tune.Interval, Window: tune.Window, Cap: tune.MigrationCap, Tail: tune.Tail, AfterRunner: tune.Window + tune.HealthDeadline})
+	defer hb.Stop()
 	// Startup order (plan 0003): Prepare, then the data-directory lock inside
 	// store.Open, then keys, certificates and the agent token, then every
 	// listener. Nothing writes under DATA before the lock, so a second server on
 	// the same DATA fails here without touching the first one's files.
 	if err := datadir.Prepare(cfg.Data); err != nil {
-		return err
+		return refuseUnlessIO(err)
 	}
-	st, err := store.Open(ctx, cfg.Data)
+	// The migration runs under its own deadline, the cap: at the cap SQLite is
+	// interrupted, the transaction rolls back, the backup's temporary file goes, and
+	// the server exits 78 (systemd must not restart it into the same wall). A stop
+	// request (SIGTERM) ends it the same way, cleanly.
+	storeOpts := cfg.storeOpts
+	storeOpts.Status = func(s string) { _ = notify.Status(s) }
+	migCtx, migCancel := context.WithTimeout(ctx, tune.MigrationCap)
+	st, err := store.OpenWith(migCtx, cfg.Data, storeOpts)
+	migCancel()
+	hb.RunnerReturned()
 	if err != nil {
+		var mc *store.MigrationCanceled
+		switch {
+		case ctx.Err() != nil:
+			log.Info("stopped while the database was starting; a migration in progress was rolled back", "err", err.Error())
+			return nil
+		case errors.As(err, &mc) && errors.Is(err, context.DeadlineExceeded):
+			msg := capMessage(tune.MigrationCap, mc)
+			log.Error(msg)
+			return refuse(errors.New(msg))
+		}
 		return err
 	}
 	defer st.Close()
+	cfg.hooks.event("migrated")
 	installID, err := loadInstallID(ctx, st)
 	if err != nil {
 		return err
@@ -382,7 +466,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			var path string
 			var err error
 			if token, path, err = hub.LoadOrCreateToken(cfg.Data); err != nil {
-				return err
+				return refuseUnlessIO(err)
 			}
 			log.Info("agent token is in a file (the token is not logged)", "path", path)
 		}
@@ -533,6 +617,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	} else if n > 0 {
 		log.Warn("jobs interrupted by the last stop were settled", "jobs", n)
 	}
+	cfg.hooks.event("resolved")
 	// panelUp is closed once the local agent has loaded the panel: the Booter does
 	// not start (or join) a run before that, whether it is the start-up run or a
 	// lazy one from an action that arrives early on the control socket.
@@ -559,6 +644,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun})
+	registerLifecycleAction(reg, st)
 	// Environment variables and registry credentials (plan 0005 steps 5 to 7): the
 	// actions, the resolver the runner asks for each pull, and the redactor of every
 	// text a deploy records. All of them decrypt per call and cache nothing.
@@ -580,6 +666,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
+	recordLifecycle(ctx, cfg.Data, version, st, inv, log)
 	locks := &deploy.ServiceLocks{}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
@@ -703,6 +791,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			log.Warn("app network and routes are not ready yet; they are retried when a service action needs them", "err", err.Error())
 		}
 	})
+	// The health request (D7) goes through the real path: the proxy on the loopback
+	// HTTPS listener, or the control socket when the proxy is off.
+	healthCheck, healthClose, err := healthChecker(cfg, panel)
+	if err != nil {
+		return refuse(err)
+	}
+	defer healthClose()
+	startFail := make(chan error, 1)
+	_ = notify.Status("starting the proxy")
 	agentDone := make(chan error, 1)
 	go func() {
 		agentDone <- agent.RunLocal(agentCtx, agent.LocalOptions{
@@ -718,6 +815,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				bootLoaded(applier, routes, log)
 			}
 			close(panelUp)
+			cfg.hooks.event("panel-up")
+			// READY=1 only now: interrupted jobs settled and migrations done (above), the
+			// panel loaded by the proxy, a database ping and one health request answered.
+			// Docker being down does not hold it back. The call is made inline on the
+			// local agent's goroutine, so no goroutine is added.
+			if err := signalReady(agentCtx, notify, tune, cfg.hooks, st.R.PingContext, healthCheck); err != nil {
+				startFail <- err
+				return
+			}
+			healthClose()
+			hb.Stop() // nothing runs in the background after READY
 			if ready != nil {
 				ready(addrs)
 			}
@@ -733,7 +841,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	case err := <-cpErr:
 		cpRunning--
 		first = err
+	case err := <-startFail:
+		if ctx.Err() == nil {
+			log.Error("the server did not become ready", "err", err.Error())
+			first = err
+		}
 	}
+	_ = notify.Stopping()
 	schedCancel()
 	select {
 	case <-schedDone:

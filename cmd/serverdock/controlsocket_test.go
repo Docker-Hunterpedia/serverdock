@@ -255,7 +255,7 @@ func TestNoTCPControlListener(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary")
 	}
-	if res := testbin.Run(t, testbin.Options{Args: []string{"server", "--internal", "127.0.0.1:7070"}}); res.Code != 2 || !strings.Contains(res.Stderr, "not defined") {
+	if res := testbin.Run(t, testbin.Options{Args: []string{"server", "--internal", "127.0.0.1:7070"}}); res.Code != 78 || !strings.Contains(res.Stderr, "not defined") {
 		t.Fatalf("--internal still exists: exit %d\n%s", res.Code, res.Stderr)
 	}
 

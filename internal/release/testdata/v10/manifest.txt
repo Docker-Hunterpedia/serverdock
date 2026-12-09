@@ -1,0 +1,5 @@
+serverdock-release-manifest 1
+version 0.0.0-spike
+floor 0.0.0
+file serverdock-linux-amd64 linux amd64 56664224 2dc9e58454a2134275c7f12f9c708e44d5081b7a20681e51bae2037e0eb8c84a
+file install.sh any any 1 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881

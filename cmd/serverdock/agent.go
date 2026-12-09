@@ -28,7 +28,8 @@ type agentConfig struct {
 	Data          string
 	ProxyListen   string // optional: run an embedded Caddy (bench scenario 4 footprint preview)
 	ProxyUpstream string
-	Token         string // from SD_AGENT_TOKEN; never logged
+	Token         string // from --agent-token-file or SD_AGENT_TOKEN; never logged
+	TokenFile     string // --agent-token-file
 }
 
 func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
@@ -42,6 +43,7 @@ func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
 	fs.StringVar(&c.Data, "data", "/data", "data directory (Caddy storage when the proxy is enabled)")
 	fs.StringVar(&c.ProxyListen, "proxy-listen", "", "optional: run an embedded Caddy on this address")
 	fs.StringVar(&c.ProxyUpstream, "proxy-upstream", "", "upstream host:port for the optional proxy")
+	fs.StringVar(&c.TokenFile, "agent-token-file", "", "a file that holds the agent token, owned by the user the agent runs as with no group or other permission (instead of the SD_AGENT_TOKEN environment variable)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -69,9 +71,16 @@ func agentMain(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serverdock agent:", err)
 		return 2
 	}
-	cfg.Token = os.Getenv("SD_AGENT_TOKEN")
+	var warnings []string
+	if cfg.Token, err = resolveAgentToken(cfg.TokenFile, os.Getenv("SD_AGENT_TOKEN"), os.Geteuid(), func(m string) { warnings = append(warnings, m) }); err != nil {
+		fmt.Fprintln(stderr, "serverdock agent:", err)
+		return exitConfig
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(stderr, "serverdock agent: warning:", w)
+	}
 	if cfg.Token == "" {
-		fmt.Fprintln(stderr, "serverdock agent: SD_AGENT_TOKEN is required")
+		fmt.Fprintln(stderr, "serverdock agent: --agent-token-file or SD_AGENT_TOKEN is required")
 		return 2
 	}
 	if err := hub.ValidateToken(cfg.Token); err != nil {
