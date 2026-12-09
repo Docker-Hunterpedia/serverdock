@@ -138,6 +138,75 @@ test('rendering rules: one h1 first, source and edit links, tables in labelled r
 	assert.match(read(pageOf('docs/security.md')), /<div class="table-region"/);
 });
 
+// Plan 0009 step 14: /docs/security/ was split into a model page and an evidence page. These are
+// the heading ids of docs/security.md as it was on main before the split (frozen: do not edit this
+// list to make the test pass). Every old link must still land somewhere useful.
+const OLD_SECURITY_ANCHORS = [
+	'serverdock--threat-model',
+	'what-we-protect',
+	'deployed-shape-and-trust-boundaries-as-built-on-phase-1-m3a',
+	'attackers',
+	'threats-and-mitigations-by-attacker',
+	'a1--internet-unauthenticated',
+	'a2--on-path-network-attacker',
+	'a3--shared-token-holder--compromised-remote-agent',
+	'a4--compromised-app-container--malicious-image',
+	'a5--local-unprivileged-user-on-the-host',
+	'a6--stolen-session-or-api-token-m2',
+	'a7--hostile-web-page-in-the-admins-browser',
+	'a8--malicious-repo-or-pr-author-m5-m6',
+	'a9--prompt-injection-m9-and-later',
+	'a10--supply-chain-and-ci',
+	'a11--console-operator-recovery-paths',
+	'm2-surface-as-built-with-the-tests-that-pin-it',
+	'm3a-surface-as-built-with-the-tests-that-pin-it',
+	'm3b-surface-as-built-with-the-tests-that-pin-it',
+	'm4a-surface-as-built-with-the-tests-that-pin-it',
+	'rules-non-negotiable',
+	'gaps',
+	'accepted-risks-phase-1',
+	'lessons-from-competitors-see-research',
+	'disclosure',
+	'open-items-from-the-phase-0-review',
+	'unattended-destructive-actions',
+	'm1-close-out-status',
+	'm2-close-out-status',
+	'm3a-close-out-status',
+	'm3b-close-out-status',
+	'm4a-close-out-status',
+	'debug-access',
+];
+// The sections that moved to docs/security-evidence.md. The model page keeps a stub heading with
+// the old id and a link to the new location.
+const MOVED_TO_EVIDENCE = OLD_SECURITY_ANCHORS.filter((id) => /^m\d[ab]?-(surface|close-out)/.test(id));
+
+test('every old /docs/security/ anchor resolves: on the model page, or as a stub that links to a real id on the evidence page', () => {
+	const model = read(pageOf('docs/security.md'));
+	const evidence = read(pageOf('docs/security-evidence.md'));
+	const ids = (html) => new Set([...html.matchAll(/<h[1-6] id="([^"]+)"/g)].map((m) => m[1]));
+	const modelIds = ids(model);
+	const evidenceIds = ids(evidence);
+	assert.equal(MOVED_TO_EVIDENCE.length, 9, 'four surface sections and five close-out statuses moved');
+	for (const id of OLD_SECURITY_ANCHORS) {
+		assert.ok(modelIds.has(id), `the old anchor #${id} is missing from /docs/security/`);
+		if (!MOVED_TO_EVIDENCE.includes(id)) {
+			assert.ok(!evidenceIds.has(id), `#${id} did not move, but the evidence page has it too`);
+			continue;
+		}
+		assert.ok(evidenceIds.has(id), `#${id} moved, but the evidence page has no such id`);
+		assert.ok(model.includes(`href="/docs/security-evidence/#${id}"`), `the stub for #${id} does not link to the evidence page`);
+	}
+	// The stub is short: a heading and a one-line pointer, not a copy of the section.
+	const stub = /<h2 id="m2-surface-as-built-with-the-tests-that-pin-it">[\s\S]*?<\/p>/.exec(model)?.[0] ?? '';
+	assert.ok(stub.length < 600, 'the stub for the M2 surface is a short pointer');
+	// One h1 each, headings in order, and the pages point at each other.
+	for (const html of [model, evidence]) assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+	assert.ok(evidence.includes('href="/docs/security/"'), 'the evidence page links to the threat model');
+	assert.ok(!/<h[1-6]\b[^>]*>\s*<\/h/.test(evidence), 'no empty heading');
+	// The in-page link the moved text carried (to the unattended list) now points at the model page.
+	assert.ok(!evidence.includes('href="#unattended-destructive-actions"'));
+});
+
 test('links: no relative file link survives, GitHub links carry the hidden text, and there is no target=_blank', () => {
 	for (const f of files) {
 		const html = read(pageOf(f));

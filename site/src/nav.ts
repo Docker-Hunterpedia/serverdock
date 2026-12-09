@@ -15,6 +15,7 @@ export const DOCS_NAV = [
 	{ href: '/docs/architecture/', label: 'Architecture' },
 	{ href: '/docs/roadmap/', label: 'Roadmap (full text)' },
 	{ href: '/docs/security/', label: 'Threat model' },
+	{ href: '/docs/security-evidence/', label: 'Security evidence' },
 	{ href: '/docs/ui/', label: 'UI guide' },
 	{ href: '/docs/#decisions', label: 'Decisions (ADRs)' },
 ] as const;
