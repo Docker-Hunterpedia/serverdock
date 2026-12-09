@@ -307,7 +307,7 @@ func (r *runner) rootKeys() (*release.KeySet, []string, error) {
 	retired := map[string]bool{}
 	if b, rerr := fsys.ReadFile(keysDir+"/retired", 16<<10); rerr == nil {
 		for _, l := range strings.Split(string(b), "\n") {
-			if l = strings.TrimSpace(l); l != "" {
+			if l = strings.NewReplacer(" ", "", "\t", "", "\r", "").Replace(l); l != "" {
 				retired[l] = true
 			}
 		}

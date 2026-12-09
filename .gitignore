@@ -52,7 +52,5 @@ bench/results/*-quick.*
 # Release public keys (placeholders until the maintainer commits real ones; public, never private)
 !internal/release/keys/*.pem
 !internal/release/testdata/**/*.pem
-
-# Local build output of `go build ./cmd/serverdock` at the repository root
 /serverdock
 /cmd/serverdock/serverdock

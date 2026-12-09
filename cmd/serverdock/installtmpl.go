@@ -87,7 +87,7 @@ SERVERDOCK_FLAGS=
 // wrapperScript is /usr/local/bin/serverdock (plan 0009 D4b): POSIX sh, at most 80 lines.
 // It is the only way root runs the installed binary (SEC C4). For root it copies every
 // signed manifest and signature once into a root-only temp directory under the cache,
-// verifies the copies against /etc/serverdock/keys (minus keys/retired) and takes the
+// verifies the copies (at most 4 candidates) against /etc/serverdock/keys (minus keys/retired) and takes the
 // version and this arch's hash from the same copies, ignores manifests below the floor,
 // then runs cache/<sha256> when exactly one manifest verifies and the cache has it, and
 // otherwise copies the binary, hashes the copy and caches it. Step 7 tests its behaviour.
@@ -109,19 +109,20 @@ vlt() { awk -v a="$1" -v b="$2" 'function c(s, r) { sub(/-.*/, "", s); split(s, 
 bad() { die "the installed binary does not match a signed manifest; repair with install.sh --reinstall (verify it first: docs/install.md)"; }
 [ -d "$CLI" ] && [ ! -L "$CLI" ] && [ "$(stat -c %u:%a "$CLI")" = 0:700 ] || die "$CLI is not a root-only directory"
 find "$CLI" -maxdepth 1 -name 'tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
-T=$(mktemp -d "$CLI/tmp.XXXXXX"); trap 'rm -rf "$T"' EXIT INT TERM
+T=$(mktemp -d "$CLI/tmp.XXXXXX"); trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT TERM
 floor=0.0.0; [ ! -f /etc/serverdock/floor ] || floor=$(head -c 64 /etc/serverdock/floor | tr -d ' \n')
 hashes=; sizes=; cnt=0; n=0
 for m in "$DATA"/bin/serverdock-release-*.txt; do
-  [ -f "$m" ] && [ ! -L "$m" ] && [ -f "$m.sig" ] && [ ! -L "$m.sig" ] || continue
   n=$((n + 1))
-  head -c 16385 <"$m" >"$T/$n.txt"; head -c 81 <"$m.sig" >"$T/$n.sig"
+  [ "$n" -le 4 ] || die "more than 4 manifest files in $DATA/bin; remove the old ones, or repair with install.sh --reinstall (docs/install.md)"
+  [ -f "$m" ] && [ ! -L "$m" ] && [ -f "$m.sig" ] && [ ! -L "$m.sig" ] || continue
+  { timeout --foreground 5 head -c 16385 "$m" >"$T/$n.txt" && timeout --foreground 5 head -c 81 "$m.sig" >"$T/$n.sig"; } || continue
   [ "$(wc -c <"$T/$n.txt")" -le 16384 ] && [ "$(wc -c <"$T/$n.sig")" -le 80 ] || continue
   for k in "$KEYS"/*.pem; do
     [ -f "$k" ] && [ ! -L "$k" ] || continue
     id=${k##*/}; id=${id%.pem}
     printf %s "$id" | grep -qx '[0-9a-f]\{16\}' || continue
-    ! grep -qxF "$id" "$KEYS/retired" 2>/dev/null || continue
+    ! tr -d ' \t\r' 2>/dev/null <"$KEYS/retired" | grep -qxF "$id" || continue
     out=$(openssl dgst -sha256 -verify "$k" -signature "$T/$n.sig" "$T/$n.txt" 2>&1) && [ "$out" = "Verified OK" ] || continue
     v=$(sed -n 's/^version \(.*\)$/\1/p' "$T/$n.txt" | head -n 1)
     ! vlt "$v" "$floor" || break
@@ -137,12 +138,14 @@ if [ "$cnt" -eq 1 ] && [ -f "$CLI/cache/$first" ] && [ ! -L "$CLI/cache/$first" 
 fi
 [ -f "$BIN" ] && [ ! -L "$BIN" ] || die "no installed binary"
 cap=0; for s in $sizes; do [ "$s" -le "$cap" ] || cap=$s; done
-head -c $((2 * cap + 1)) <"$BIN" >"$T/bin"
+timeout --foreground 30 head -c $((2 * cap + 1)) "$BIN" >"$T/bin" || bad
 [ "$(wc -c <"$T/bin")" -le $((2 * cap)) ] || bad
 chmod 0700 "$T/bin"
 g=$(sha256sum "$T/bin" | cut -d' ' -f1)
+case $g in *[!0-9a-f]*) bad ;; esac
+[ "${#g}" -eq 64 ] || bad
 case "$hashes " in *" $g "*) ;; *) bad ;; esac
-mkdir -p -m 0700 "$CLI/cache"
+mkdir -m 0700 "$CLI/cache" 2>/dev/null || [ -d "$CLI/cache" ] || die "cannot create the cache"
 mv "$T/bin" "$CLI/cache/$g"
 find "$CLI/cache" -type f ! -name "$g" -delete
 rm -rf "$T"; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"

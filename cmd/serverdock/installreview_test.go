@@ -625,3 +625,29 @@ func TestCGNATAddressIsNotOffered(t *testing.T) {
 		t.Fatalf("%s", urls)
 	}
 }
+
+// readRetired must read the file as install.sh and the root wrapper do: spaces, tabs and CRs are
+// removed from every line, and empty lines are ignored (SECURITY.md, "keys/retired").
+func TestReadRetiredNormalisesLines(t *testing.T) {
+	h := newHost(t)
+	a, b, c, d := "0123456789abcdef", "fedcba9876543210", "1111111111111111", "2222222222222222"
+	if err := os.MkdirAll(h.p(instKeys), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := a + "\r\n" + "  " + b + "\n\n" + "\t" + c + " \t\r\n" + "\r\n" + d[:8] + " " + d[8:] + "\n"
+	if err := os.WriteFile(h.p(instRetired), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.env.readRetired()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{a, b, c, d} {
+		if !got[id] {
+			t.Errorf("%q was not read as retired (got %v)", id, got)
+		}
+	}
+	if len(got) != 4 || got[""] {
+		t.Errorf("unexpected entries: %v", got)
+	}
+}
