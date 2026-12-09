@@ -1211,7 +1211,7 @@ export interface components {
                 active_number?: number;
                 /** @description when, RFC 3339 UTC */
                 at: string;
-                /** @description you, api_token, serverdock or anonymous */
+                /** @description you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record) */
                 by: string;
                 /** @description sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted) */
                 count?: number;
@@ -1221,6 +1221,8 @@ export interface components {
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
+                /** @description deploy only: the fixed code a failed deploy ended with (for example health_timeout or pull_failed), never free text */
+                reason_code?: string;
                 /** @description ok, failed, refused or incomplete */
                 result: string;
                 /** @description deploy only: queued, running, succeeded, failed, cancelled or superseded */

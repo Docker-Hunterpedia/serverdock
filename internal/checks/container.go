@@ -17,7 +17,7 @@ func RunningInContainer(fsys FS) bool {
 		return false
 	}
 	s := string(b)
-	for _, m := range []string{"/docker/", "/docker-", "/kubepods", "/libpod-", "/lxc/", "containerd"} {
+	for _, m := range []string{"/docker", "/kubepods", "/libpod-"} {
 		if strings.Contains(s, m) {
 			return true
 		}

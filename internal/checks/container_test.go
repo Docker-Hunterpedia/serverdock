@@ -38,6 +38,9 @@ func TestRunningInContainer(t *testing.T) {
 		{"containerenv", ctrFS{present: map[string]bool{"/run/.containerenv": true}}, true},
 		{"cgroup v1 docker", ctrFS{cgroup: "12:cpu:/docker/0123abcd\n"}, true},
 		{"cgroup kubepods", ctrFS{cgroup: "0::/kubepods/besteffort/pod1\n"}, true},
+		{"cgroup podman", ctrFS{cgroup: "0::/machine.slice/libpod-abc.scope\n"}, true},
+		{"lxc is not a marker", ctrFS{cgroup: "0::/lxc/web\n"}, false},
+		{"containerd on the host is not a marker", ctrFS{cgroup: "0::/system.slice/containerd.service\n"}, false},
 	} {
 		if got := RunningInContainer(c.fs); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)

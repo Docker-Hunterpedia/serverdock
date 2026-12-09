@@ -277,7 +277,7 @@ func TestActivityAPasswordThenAWrongCodeIsNotASignIn(t *testing.T) {
 			inc = &out.Items[i]
 		}
 	}
-	if inc == nil || inc.Result != "incomplete" || inc.By != "you" || inc.Subject != "" {
+	if inc == nil || inc.Result != "incomplete" || inc.By != "password_only" || inc.Subject != "" {
 		t.Fatalf("%s", raw)
 	}
 }
@@ -301,7 +301,7 @@ func TestActivityAFinishedSignInIsOneSignedInAndNoIncompleteItem(t *testing.T) {
 	g.clk.Add(auth.PendingTTL + time.Minute)
 	g.row("auth.login", "user", "user:1", "admin", audit.ResultOK, `{}`, "")
 	out, _ = g.items()
-	if !has(out, "sign_in_incomplete") {
+	if !has(out, "sign_in_incomplete") || has(out, "signed_in") || !has(out, "sign_in_step_old") {
 		t.Fatalf("%v", kinds(out))
 	}
 }
@@ -334,6 +334,7 @@ func TestActivityRowsBeforeTheLoginSplitAreOlderRecords(t *testing.T) {
 	var head int64
 	g.st.R.QueryRow(`SELECT max(id) FROM audit_log`).Scan(&head)
 	g.setSplit(head + 1)
+	g.ok("auth.login_password", "admin")
 	g.ok("auth.login", "admin")
 	out, raw := g.items()
 	n, old := 0, 0
@@ -417,8 +418,8 @@ func TestActivitySubjectsAreCleanedOrDropped(t *testing.T) {
 	if got["domain_removed"] != "" || strings.Contains(raw, "script") {
 		t.Errorf("a target that is not a plain name was shown: %s", raw)
 	}
-	if len(got["service_restarted"]) != subjectMax {
-		t.Errorf("not capped: %d", len(got["service_restarted"]))
+	if got["service_restarted"] != "" {
+		t.Errorf("a subject over %d characters must be dropped, not cut: %q", subjectMax, got["service_restarted"])
 	}
 	if got["token_revoked"] != "" || got["panel_domain_changed"] != "" {
 		t.Errorf("a fixed or numeric target was shown: %s", raw)
@@ -432,6 +433,8 @@ func TestActivityDeploysAndMerge(t *testing.T) {
 	g := newActRig(t)
 	g.seedService("succeeded", "failed")
 	// Two deploys exist; the service serves #1.
+	g.st.W.Exec(`UPDATE deploys SET reason_code = 'health_timeout' WHERE number = 2`)
+	g.st.W.Exec(`UPDATE deploys SET reason_code = 'Free text: password=hunter2' WHERE number = 1`)
 	g.st.W.Exec(`UPDATE services SET active_deploy_id = (SELECT id FROM deploys WHERE number = 1) WHERE id = 1`)
 	g.clk.Add(time.Minute)
 	g.ok("services.restart", "shop/web")
@@ -444,6 +447,9 @@ func TestActivityDeploysAndMerge(t *testing.T) {
 		if it.Kind == "deploy" && it.Number == 2 {
 			failed = it
 		}
+	}
+	if failed.By != "you" || failed.ReasonCode != "health_timeout" {
+		t.Fatalf("by/reason: %+v", failed)
 	}
 	if failed.Result != "failed" || failed.Status != "failed" || failed.ActiveNumber != 1 || failed.Subject != "shop/web" || failed.DeployKind != "deploy" {
 		t.Fatalf("%+v", failed)
@@ -520,5 +526,80 @@ func TestActivityNoGoroutineLeft(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if after := runtime.NumGoroutine(); after > before {
 		t.Fatalf("goroutines: %d before, %d after 100 calls", before, after)
+	}
+}
+
+func TestActivityReasonCodeIsOnlyAFixedLookingCode(t *testing.T) {
+	for in, want := range map[string]string{"health_timeout": "health_timeout", "": "", "Has Space": "", "password=hunter2": "", "UPPER": "", strings.Repeat("a", 33): ""} {
+		if got := reasonCode(in); got != want {
+			t.Errorf("reasonCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestActivityActionListMatchesTheAllowlist(t *testing.T) {
+	want := map[string]bool{actLogin: true, actLoginPassword: true}
+	for a := range activityAudit {
+		want[a] = true
+	}
+	got := map[string]bool{}
+	for _, a := range strings.Split(activityActionList, ",") {
+		got[strings.Trim(a, "'")] = true
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%d in the SQL list, %d in the allowlist", len(got), len(want))
+	}
+	for a := range want {
+		if !got[a] {
+			t.Errorf("%s is missing from the SQL list", a)
+		}
+	}
+}
+
+// An auth.login with no password step before it is never "signed in", even above the
+// split (a downgrade to a binary that wrote auth.login for both steps).
+func TestActivityUnpairedLoginAboveTheSplitIsAnOlderRecord(t *testing.T) {
+	g := newActRig(t)
+	g.setSplit(1)
+	g.ok("auth.login", "admin")
+	out, raw := g.items()
+	if len(out.Items) != 1 || out.Items[0].Kind != "sign_in_step_old" || out.Items[0].By != "unknown" {
+		t.Fatalf("%s", raw)
+	}
+}
+
+// An attacker's password step at T and the admin's password and code at T+1 min: one
+// signed in (the admin's pair) and one incomplete (the attacker's), once the lifetime is over.
+func TestActivityAttackerPasswordStepStaysIncomplete(t *testing.T) {
+	g := newActRig(t)
+	g.setSplit(1)
+	g.row("auth.login_password", "user", "user:1", "admin", audit.ResultOK, `{}`, "") // attacker
+	g.clk.Add(time.Minute)
+	g.row("auth.login_password", "user", "user:1", "admin", audit.ResultOK, `{}`, "") // admin
+	g.clk.Add(10 * time.Second)
+	g.row("auth.login", "user", "user:1", "admin", audit.ResultOK, `{}`, "")
+	g.clk.Add(auth.PendingTTL)
+	out, raw := g.items()
+	n := map[string]int{}
+	for _, it := range out.Items {
+		n[it.Kind]++
+	}
+	if n["signed_in"] != 1 || n["sign_in_incomplete"] != 1 || len(out.Items) != 2 {
+		t.Fatalf("%s", raw)
+	}
+}
+
+// The clock stepping backwards between the two steps still gives exactly one signed in:
+// pairing is by id, and time only bounds the lifetime from above.
+func TestActivityClockStepBackwardsBetweenStepsStillPairs(t *testing.T) {
+	g := newActRig(t)
+	g.setSplit(1)
+	g.row("auth.login_password", "user", "user:1", "admin", audit.ResultOK, `{}`, "")
+	g.clk.Add(-time.Hour)
+	g.row("auth.login", "user", "user:1", "admin", audit.ResultOK, `{}`, "")
+	g.clk.Add(time.Hour + auth.PendingTTL + time.Minute)
+	out, raw := g.items()
+	if len(out.Items) != 1 || out.Items[0].Kind != "signed_in" {
+		t.Fatalf("%s", raw)
 	}
 }

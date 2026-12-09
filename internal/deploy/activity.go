@@ -50,6 +50,14 @@ import (
 //	system.lifecycle_recorded             "<kind> <version>" (validated by the installer's own patterns)
 //
 // Deploy-job audit rows are not read (the deploys table is the source for deploys).
+// activityActionList is the allowlist as an SQL list (a cheap cut in the window query).
+// It is written out, not built at load; a test checks it equals activityAudit plus the
+// two sign-in actions.
+const activityActionList = `'auth.login','auth.login_password','auth.logout','auth.password_change','auth.totp_reenroll_confirm','auth.recovery_regenerate','auth.sessions_revoke',` +
+	`'tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.set_resources','services.set_volumes','services.set_source',` +
+	`'services.set_public_port','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','domains.record_cert_event',` +
+	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded'`
+
 const (
 	activityMax     = 20
 	activityDeploys = 10
@@ -60,8 +68,8 @@ const (
 	// EXPLAIN QUERY PLAN on both. Both are by primary key.
 	activityHeadSQL   = `SELECT COALESCE(MAX(id), 0) FROM audit_log`
 	activityWindowSQL = `SELECT id, ts, actor_kind, actor_id, action, target, phase, result
-		FROM audit_log WHERE id > ? AND phase IN ('outcome', 'denied') ORDER BY id DESC`
-	activityDeploysSQL = `SELECT p.name, s.name, d.number, d.kind, d.status, COALESCE(d.finished_at, d.created_at), a.number
+		FROM audit_log WHERE id > ? AND phase IN ('outcome', 'denied') AND action IN (` + activityActionList + `) ORDER BY id DESC`
+	activityDeploysSQL = `SELECT p.name, s.name, d.number, d.kind, d.status, COALESCE(d.finished_at, d.created_at), a.number, d.actor_kind, d.reason_code
 		FROM deploys d
 		JOIN services s ON s.id = d.service_id
 		JOIN projects p ON p.id = s.project_id
@@ -91,11 +99,12 @@ type ActivityItem struct {
 	At           string `json:"at" doc:"when, RFC 3339 UTC"`
 	Subject      string `json:"subject,omitempty" doc:"the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)"`
 	Result       string `json:"result" doc:"ok, failed, refused or incomplete"`
-	By           string `json:"by" doc:"you, api_token, serverdock or anonymous"`
+	By           string `json:"by" doc:"you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record)"`
 	Count        int    `json:"count,omitempty" doc:"sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted)"`
 	Number       int    `json:"number,omitempty" doc:"deploy only: the deploy's number"`
 	DeployKind   string `json:"deploy_kind,omitempty" doc:"deploy only: deploy, redeploy or rollback"`
 	Status       string `json:"status,omitempty" doc:"deploy only: queued, running, succeeded, failed, cancelled or superseded"`
+	ReasonCode   string `json:"reason_code,omitempty" doc:"deploy only: the fixed code a failed deploy ended with (for example health_timeout or pull_failed), never free text"`
 	ActiveNumber int    `json:"active_number,omitempty" doc:"deploy only: the number of the deploy that is serving now, absent when none"`
 }
 
@@ -276,9 +285,25 @@ func resultOf(r auditRow) string {
 
 // subject cleans a target and keeps it only if it is a plain name.
 func subject(s string) string {
-	s = agent.CleanText(s, subjectMax)
-	if !plainName(s) {
+	s = agent.CleanText(s, subjectMax+1)
+	if len(s) > subjectMax || !plainName(s) { // too long: dropped, never cut
 		return ""
+	}
+	return s
+}
+
+// reasonCode passes a deploy's reason code only if it looks like one of the fixed codes
+// (lower-case letters, digits and underscores, at most 32): the column is written from
+// constants, and this keeps free text out whatever it holds.
+func reasonCode(s string) string {
+	if s == "" || len(s) > 32 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return ""
+		}
 	}
 	return s
 }
@@ -315,29 +340,42 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 			items = append(items, timedItem{it, r.t, r.id})
 		}
 	}
-	for _, r := range logins {
-		kind := "sign_in_step_old"
-		if r.id >= split {
-			kind = "signed_in"
-		}
-		items = append(items, timedItem{ActivityItem{Kind: kind, At: at(r.t), Result: "ok", By: by(r.actorKind)}, r.t, r.id})
+	// Pair each finished-looking auth.login with the password step before it (plan 0016
+	// R1, review round 2). Oldest first, by id (ids are ordered even when the clock
+	// steps); the time is used only for the pending-2FA lifetime bound. One password row
+	// is consumed by one auth.login: the newest earlier unmatched one of the same actor.
+	// An auth.login with none (an older record, or a downgrade) never counts as signed in.
+	type pw struct {
+		row  auditRow
+		used bool
 	}
-	// A password step with no finished sign-in of the same user inside the pending-2FA
-	// lifetime, once that lifetime is over. Only the actor and time columns are read.
-	for _, p := range passwords {
-		end := p.t.Add(auth.PendingTTL)
-		if now.Before(end) {
-			continue // the admin may still be typing the code
-		}
-		done := false
-		for _, l := range logins {
-			if l.actorID == p.actorID && l.id > p.id && !l.t.Before(p.t) && !l.t.After(end) {
-				done = true
-				break
+	var steps []pw
+	for i := len(passwords) - 1; i >= 0; i-- { // passwords are newest first
+		steps = append(steps, pw{row: passwords[i]})
+	}
+	for i := len(logins) - 1; i >= 0; i-- { // oldest first
+		l := logins[i]
+		kind, byWho := "sign_in_step_old", "unknown"
+		if l.id >= split {
+			for k := len(steps) - 1; k >= 0; k-- {
+				p := &steps[k]
+				if p.used || p.row.actorID != l.actorID || p.row.id >= l.id {
+					continue
+				}
+				if l.t.Sub(p.row.t) <= auth.PendingTTL {
+					p.used = true
+					kind, byWho = "signed_in", by(l.actorKind)
+				}
+				break // only the newest earlier unmatched row can pair
 			}
 		}
-		if !done {
-			items = append(items, timedItem{ActivityItem{Kind: "sign_in_incomplete", At: at(p.t), Result: "incomplete", By: by(p.actorKind)}, p.t, p.id})
+		items = append(items, timedItem{ActivityItem{Kind: kind, At: at(l.t), Result: "ok", By: byWho}, l.t, l.id})
+	}
+	// A password step nothing paired with, once the pending-2FA lifetime is over (the
+	// admin may still be typing the code before that). Only id, actor and time are read.
+	for _, p := range steps {
+		if !p.used && !now.Before(p.row.t.Add(auth.PendingTTL)) {
+			items = append(items, timedItem{ActivityItem{Kind: "sign_in_incomplete", At: at(p.row.t), Result: "incomplete", By: "password_only"}, p.row.t, p.row.id})
 		}
 	}
 	if refused > 0 {
@@ -354,10 +392,11 @@ func (a *activity) deployItems(ctx context.Context) ([]timedItem, error) {
 	defer q.Close()
 	var out []timedItem
 	for q.Next() {
-		var proj, svc, kind, status, ts string
+		var proj, svc, kind, status, ts, actor string
 		var num int
 		var active sql.NullInt64
-		if err := q.Scan(&proj, &svc, &num, &kind, &status, &ts, &active); err != nil {
+		var reason sql.NullString
+		if err := q.Scan(&proj, &svc, &num, &kind, &status, &ts, &active, &actor, &reason); err != nil {
 			return nil, err
 		}
 		t, err := time.Parse(time.RFC3339Nano, ts)
@@ -371,8 +410,8 @@ func (a *activity) deployItems(ctx context.Context) ([]timedItem, error) {
 		case "failed":
 			res = "failed"
 		}
-		it := ActivityItem{Kind: "deploy", At: at(t), Subject: subject(proj + "/" + svc), Result: res, By: "serverdock",
-			Number: num, DeployKind: kind, Status: status}
+		it := ActivityItem{Kind: "deploy", At: at(t), Subject: subject(proj + "/" + svc), Result: res, By: by(actor),
+			Number: num, DeployKind: kind, Status: status, ReasonCode: reasonCode(reason.String)}
 		if active.Valid {
 			it.ActiveNumber = int(active.Int64)
 		}
