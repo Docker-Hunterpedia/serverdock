@@ -50,7 +50,7 @@ func TestEveryCopyRowIsComplete(t *testing.T) {
 	// Every code the read rules and the classifier produce has a row (status_unavailable
 	// is the one state that says nothing on purpose).
 	for _, c := range []string{CodeConnection, CodeUnauthorized, CodeDNS, CodeRateLimited, CodeRejected, CodeContactDefault, CodeIdentifierPause, CodeOther,
-		CodeTestCert, CodeNotPublic, CodeNoRoots, CodePaused, CodeNoResult, CodeConfigFailed, CodeBYOWaiting, CodeBYOExpiring, CodeBYOExpired, CodeKeyLost, CodePutRefused,
+		CodeTestCert, CodeNotPublic, CodeNoRoots, CodePaused, CodePausedUntried, CodeNoResult, CodeConfigFailed, CodeBYOWaiting, CodeBYOExpiring, CodeBYOExpired, CodeKeyLost, CodePutRefused,
 		"dns_ok", "dns_private", "dns_reaches", "dns_none", "dns_nxdomain", "dns_elsewhere", "dns_aaaa_elsewhere", "dns_cloudflare", "dns_unknown", "reach_unknown", "caa_blocks",
 		"byo_origin_not_proxied", "served_mismatch"} {
 		if _, ok := CopyFor(c, nil); !ok {

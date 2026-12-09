@@ -190,3 +190,38 @@ func TestLetsEncryptStagingPauseIsAnOrdinaryRateLimitToday(t *testing.T) {
 		t.Errorf("the token survived: %q", p.Detail)
 	}
 }
+
+// A name the restart budget paused before any failure was recorded gets its own reason
+// and copy (M4a Y4): nothing was tried, so "attempts failed" would be untrue.
+func TestPausedUntriedHasItsOwnReasonAndCopy(t *testing.T) {
+	f := facts(Facts{Paused: true, AppliedPaused: true, Untried: true})
+	s := Derive(f)
+	if s.Kind != StatePaused || s.Code != CodePausedUntried || CodePausedUntried != "acme_paused_untried" {
+		t.Fatalf("%+v", s)
+	}
+	m, ok := CopyFor(s.Code, Args{"time": "14:20 UTC"})
+	if !ok || m.Heading != "⏸ Paused" ||
+		m.Happened+" "+m.ToDo != "Paused before a check could run: several setting changes in a short time restarted it. It retries by itself at 14:20 UTC." {
+		t.Errorf("%+v", m)
+	}
+	if strings.Contains(m.Happened+m.ToDo, "failed") || strings.Contains(m.Happened+m.ToDo, "<") {
+		t.Errorf("%+v", m)
+	}
+}
+
+// A name paused after a recorded failure (or with an error on the row) keeps the old code.
+func TestPausedAfterFailuresKeepsTheOldCopy(t *testing.T) {
+	for _, f := range []Facts{
+		{Paused: true, AppliedPaused: true, Untried: false},
+		{Paused: true, AppliedPaused: true, Untried: true, ErrCode: CodeConnection},
+	} {
+		s := Derive(facts(f))
+		if s.Kind != StatePaused || s.Code != CodePaused {
+			t.Errorf("%+v: %+v", f, s)
+		}
+	}
+	m, _ := CopyFor(CodePaused, Args{"time": "14:20 UTC"})
+	if !strings.Contains(m.Happened, "Several attempts failed recently") {
+		t.Errorf("%+v", m)
+	}
+}
