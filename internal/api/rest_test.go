@@ -23,6 +23,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
@@ -32,6 +33,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
@@ -195,6 +197,20 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
 }
 
+// registerM8Actions adds the plan 0011 (M8) actions for the OpenAPI document: metrics,
+// notification channels, alerts, housekeeping and logs.
+func registerM8Actions(reg *actions.Registry, st *store.Store) {
+	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		panic(err)
+	}
+	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
+	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
+	alerts.Register(reg, st)
+	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
+	deploy.RegisterLogActions(reg, &deploy.LiveLogs{DB: st})
+}
+
 // ---- helpers --------------------------------------------------------------------------------
 
 type restResp struct {
@@ -287,8 +303,10 @@ func validInput(name string) string {
 		return `{"all_others":true}`
 	case "tokens.create":
 		return `{"name":"n","scope":"read"}`
-	case "tokens.revoke":
+	case "tokens.revoke", "auth.passkey_remove":
 		return `{"id":1}`
+	case "auth.passkey_register":
+		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
 	case "services.get", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
 		return `{"service":"p/x"}`
@@ -806,6 +824,7 @@ func TestOpenAPIGolden(t *testing.T) {
 	actions.RegisterBuiltins(reg, actions.Deps{PanelCert: func() actions.PanelCert { return actions.PanelCert{} }, Engine: stubEngine{}, BindFacts: func() actions.BindFacts { return actions.BindFacts{} }})
 	auth.RegisterAuthActions(reg, f.as, auth.ActionDeps{})
 	registerServiceActions(reg, f.st, f.clk.Now)
+	registerM8Actions(reg, f.st)
 	doc, err := BuildOpenAPI(reg.List())
 	if err != nil {
 		t.Fatal(err)

@@ -71,7 +71,7 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, actions.ScopeAdmin, p.Session.MFAFreshUntil)
 		a = a.WithHostKind(hostKind(r.Host)) // host_kind comes from r.Host, never from the body
 		if h, ok := domains.NormaliseHost(r.Host); ok {
-			a = a.WithHost(h)
+			a = a.WithHost(h).WithRequestHost(r.Host)
 		}
 		if peer, ok := limits.PeerAddr(r); ok {
 			a = a.WithPeer(peer)
@@ -276,7 +276,20 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 		send(http.StatusConflict, "enrollment_replaced", "This enrolment was replaced; scan the new code.", nil)
 	case errors.Is(err, auth.ErrPendingInvalid):
 		send(http.StatusConflict, "enrollment_expired", "This enrolment expired or ran out of tries; start again.", nil)
-	case errors.Is(err, auth.ErrNoSuchToken), errors.Is(err, auth.ErrNoSuchSession):
+	case errors.Is(err, auth.ErrPasskeyUnavailable):
+		send(http.StatusConflict, "passkey_unavailable", "Passkeys work only on the panel's domain. Open the panel at its domain to add one.", nil)
+	case errors.Is(err, auth.ErrPasskeyChallenge):
+		send(http.StatusConflict, "passkey_expired", "The passkey request expired or was already used. Try again.", nil)
+	case errors.Is(err, auth.ErrPasskeyDuplicate):
+		send(http.StatusConflict, "passkey_duplicate", "That passkey is already registered.", nil)
+	case errors.Is(err, auth.ErrTooManyPasskeys):
+		send(http.StatusConflict, "conflict", "An account can have at most 20 passkeys. Remove one first.", nil)
+	case errors.Is(err, auth.ErrPasskeyInvalid):
+		send(http.StatusBadRequest, "passkey_invalid", "The passkey was not accepted. Try again, or use another passkey.", nil)
+	case errors.Is(err, auth.ErrPasskeyBusy):
+		w.Header().Set("Retry-After", "5")
+		send(http.StatusServiceUnavailable, "busy", "Too many passkey requests are in progress. Try again in a moment.", nil)
+	case errors.Is(err, auth.ErrNoSuchToken), errors.Is(err, auth.ErrNoSuchSession), errors.Is(err, auth.ErrNoSuchPasskey):
 		send(http.StatusNotFound, "not_found", "no such item", nil)
 	case errors.Is(err, auth.ErrRevokeNotApplied):
 		s.log.Error("session revoke not applied", "request_id", reqID)

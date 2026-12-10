@@ -31,6 +31,7 @@ type Actor struct {
 	hostKind      string     // how the panel was reached: ip, localhost or name ("" when unknown)
 	host          string     // the normalised Host the request named ("" when unknown); never in a job blob
 	peer          netip.Addr // the request's direct TCP peer as the proxy saw it (invalid when unknown); never in a job blob
+	requestHost   string     // the Host header as sent, port included (passkey origins, plan 0013); never in a job blob
 }
 
 // UserActor is a signed-in user session; mfaFreshUntil is when its fresh-2FA
@@ -65,6 +66,14 @@ func (a Actor) WithPeer(p netip.Addr) Actor { a.peer = p; return a }
 
 // Peer is the request's direct peer (invalid when unknown).
 func (a Actor) Peer() netip.Addr { return a.peer }
+
+// WithRequestHost returns the actor with the request's Host header exactly as sent
+// (already allowlisted), port included. The passkey actions build the expected
+// WebAuthn origin from it (plan 0013 D4). Server state, never client input.
+func (a Actor) WithRequestHost(h string) Actor { a.requestHost = h; return a }
+
+// RequestHost is the request's Host header as sent ("" when unknown).
+func (a Actor) RequestHost() string { return a.requestHost }
 
 // Host is the normalised Host of the request ("" when unknown).
 func (a Actor) Host() string { return a.host }

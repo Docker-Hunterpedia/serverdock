@@ -126,6 +126,8 @@ export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('syste
 
 export type SetupStatus = {
 	setup_required: boolean;
+	/** True only on the panel domain: passkey sign-in can be offered there (plan 0013). */
+	passkey_sign_in?: boolean;
 	server_time: string;
 	token_file?: string;
 	token_expires_at?: string;
@@ -148,8 +150,18 @@ export async function setupComplete(body: { token: string; enrollment_id: string
 export const login = (username: string, password: string) =>
 	call<{ two_factor_required: boolean; expires_in: number }>('POST', '/api/v1/auth/login', { body: { username, password } });
 
-export async function twoFactor(body: { code: string } | { recovery_code: string }) {
+export async function twoFactor(body: { code: string } | { recovery_code: string } | { passkey: import('./passkey').PasskeyAssertion }) {
 	const r = await call<SignedIn>('POST', '/api/v1/auth/2fa', { body });
+	csrf = r.csrf;
+	return r;
+}
+
+// ---- passkeys (plan 0013): the panel domain only ---------------------------------
+
+export const passkeyBegin = () => call<import('./passkey').PasskeyRequest>('POST', '/api/v1/auth/passkey/begin', { body: {} });
+export const twoFactorPasskeyBegin = () => call<import('./passkey').PasskeyRequest>('POST', '/api/v1/auth/2fa/passkey/begin', { body: {} });
+export async function passkeyLogin(assertion: import('./passkey').PasskeyAssertion) {
+	const r = await call<SignedIn>('POST', '/api/v1/auth/passkey/login', { body: { assertion } });
 	csrf = r.csrf;
 	return r;
 }

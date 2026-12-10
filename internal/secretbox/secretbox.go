@@ -392,6 +392,7 @@ func AppColumns() []Column {
 		{"github_app", "webhook_secret"},
 		{"github_app", "client_secret"},
 		{"backup_target", "secret"},
+		{"notify_channels", "secret"}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
 	}
 }
 

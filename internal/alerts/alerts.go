@@ -1,0 +1,643 @@
+// Package alerts turns facts ServerDock already sees into notifications (plan 0011
+// step 2, M8): a failed deploy, a service that stopped or keeps restarting outside a
+// deploy, high memory or CPU over a 10-minute average, low disk space and a
+// certificate close to expiry.
+//
+// No timer and no idle goroutine: the facts arrive where they are already known (the
+// runner's end of a deploy, the reconciler's container events, the metrics rollup
+// every 10 minutes, the daily housekeeping run). Each one is queued and a single
+// short-lived worker goroutine drains the queue and exits; it exists only while there
+// is work.
+//
+// Dedupe: one notification per alert key per hour (the alerts table, so a restart does
+// not send again). Rate limit: at most HourlyCap notifications an hour in all; the
+// rest are counted as suppressed and shown in the panel.
+package alerts
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// Alert kinds.
+const (
+	KindDeployFailed    = "deploy_failed"
+	KindUnhealthy       = "service_unhealthy"
+	KindHighMemory      = "high_memory"
+	KindHighCPU         = "high_cpu"
+	KindDiskLow         = "disk_low"
+	KindCertExpiring    = "cert_expiring"
+	KindCleanupFailed   = "cleanup_failed"
+	KindUpdateAvailable = "update_available"
+)
+
+// Thresholds (plan 0011 decisions D9, D10).
+const (
+	DedupeWindow = time.Hour
+	HourlyCap    = 30
+	// High usage: the 10-minute average at or above 90 % of the service's limit (or of
+	// the host when it has none); cleared below 80 %.
+	HighPct  = 90.0
+	ClearPct = 80.0
+	// Disk: low under 10 % free or under 2 GiB free; cleared at 15 % and 3 GiB.
+	DiskLowPct     = 10.0
+	DiskLowBytes   = 2 << 30
+	DiskClearPct   = 15.0
+	DiskClearBytes = 3 << 30
+	// CertDays: an automatic certificate renews at 30 days left, so 14 days left means
+	// renewal has been failing for two weeks; an uploaded one is the operator's to renew.
+	CertDays = 14
+	// maxQueue bounds the queued facts; beyond it a fact is dropped (and logged).
+	maxQueue = 512
+	// keepRows: an alert row untouched for 30 days is pruned by housekeeping.
+	keepRows = 30 * 24 * time.Hour
+)
+
+// Alert is one occurrence. Title and Detail are text ServerDock writes: fixed words
+// and names, never app output or a secret.
+type Alert struct {
+	Key        string
+	Kind       string
+	Service    int64  // 0: not about one service
+	ServiceRef string // "<project>/<service>"
+	Title      string
+	Detail     string
+}
+
+// Sender is what delivers: *notify.Store.
+type Sender interface {
+	Enabled(ctx context.Context) ([]notify.Channel, error)
+	SendTo(ctx context.Context, c notify.Channel, m notify.Message) error
+}
+
+// HostTotals gives the Docker host's memory and CPUs (deploy.Engine.Facts).
+type HostTotals func(ctx context.Context) (memBytes int64, ncpu int, ok bool)
+
+// Engine raises and resolves alerts.
+type Engine struct {
+	DB     *store.Store
+	Sender Sender
+	Log    *slog.Logger
+	Now    func() time.Time
+	// Host, if set, is the fallback limit for a service with no memory or CPU limit.
+	Host HostTotals
+
+	mu      sync.Mutex
+	queue   []func(context.Context)
+	running bool
+	closed  bool
+	idle    *sync.Cond
+	sent    []time.Time // send times in the last hour (the hourly cap)
+	open    map[string]bool
+	loaded  bool
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func (e *Engine) log() *slog.Logger {
+	if e.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return e.Log
+}
+
+// enqueue adds work and starts the worker if it is not running. It never blocks.
+func (e *Engine) enqueue(fn func(context.Context)) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	if len(e.queue) >= maxQueue {
+		e.log().Warn("alerts: queue full, an alert fact was dropped")
+		return
+	}
+	e.queue = append(e.queue, fn)
+	if !e.running {
+		e.running = true
+		go e.work()
+	}
+}
+
+func (e *Engine) work() {
+	for {
+		e.mu.Lock()
+		if len(e.queue) == 0 {
+			e.running = false
+			if e.idle != nil {
+				e.idle.Broadcast()
+			}
+			e.mu.Unlock()
+			return
+		}
+		fn := e.queue[0]
+		e.queue[0] = nil
+		e.queue = e.queue[1:]
+		if len(e.queue) == 0 {
+			e.queue = nil
+		}
+		e.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					e.log().Error("alerts: a panic while handling an alert", "panic", p)
+				}
+			}()
+			fn(ctx)
+		}()
+		cancel()
+	}
+}
+
+// Close stops accepting facts and waits for the worker to finish what is queued.
+func (e *Engine) Close() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.closed = true
+	if e.idle == nil {
+		e.idle = sync.NewCond(&e.mu)
+	}
+	for e.running {
+		e.idle.Wait()
+	}
+	e.mu.Unlock()
+}
+
+// Wait blocks until the queue is empty (tests).
+func (e *Engine) Wait() {
+	e.mu.Lock()
+	if e.idle == nil {
+		e.idle = sync.NewCond(&e.mu)
+	}
+	for e.running {
+		e.idle.Wait()
+	}
+	e.mu.Unlock()
+}
+
+// Raise queues an occurrence.
+func (e *Engine) Raise(a Alert) { e.enqueue(func(ctx context.Context) { e.raise(ctx, a) }) }
+
+// Resolve queues the end of a condition (nothing is sent).
+func (e *Engine) Resolve(key string) { e.enqueue(func(ctx context.Context) { e.resolve(ctx, key) }) }
+
+func (e *Engine) loadOpen(ctx context.Context) {
+	if e.loaded {
+		return
+	}
+	e.open = map[string]bool{}
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT key FROM alerts WHERE resolved_at IS NULL`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		if rows.Scan(&k) == nil {
+			e.open[k] = true
+		}
+	}
+	e.loaded = rows.Err() == nil
+}
+
+// resolve runs on the worker. A key that is not open costs nothing (no write).
+func (e *Engine) resolve(ctx context.Context, key string) {
+	e.loadOpen(ctx)
+	if !e.open[key] {
+		return
+	}
+	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE key = ? AND resolved_at IS NULL`, e.now().Unix(), key)
+		return err
+	})
+	if err == nil {
+		delete(e.open, key)
+	}
+}
+
+// takeSlot applies the hourly cap.
+func (e *Engine) takeSlot(now time.Time) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cut := now.Add(-time.Hour)
+	i := 0
+	for i < len(e.sent) && !e.sent[i].After(cut) {
+		i++
+	}
+	e.sent = e.sent[i:]
+	if len(e.sent) >= HourlyCap {
+		return false
+	}
+	e.sent = append(e.sent, now)
+	return true
+}
+
+// raise runs on the worker: record, dedupe, cap, send.
+func (e *Engine) raise(ctx context.Context, a Alert) {
+	now := e.now()
+	e.loadOpen(ctx)
+	var lastSent sql.NullInt64
+	var svc any
+	if a.Service > 0 {
+		svc = a.Service
+	}
+	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT last_sent_at FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			_, err = tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count) VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+				a.Key, a.Kind, svc, a.Title, a.Detail, now.Unix(), now.Unix())
+			return err
+		case err != nil:
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE alerts SET kind = ?, service_id = ?, title = ?, detail = ?, last_at = ?, count = count + 1, resolved_at = NULL WHERE key = ?`,
+			a.Kind, svc, a.Title, a.Detail, now.Unix(), a.Key)
+		return err
+	})
+	if err != nil {
+		e.log().Warn("alerts: an alert was not recorded", "kind", a.Kind, "err", err.Error())
+		return
+	}
+	e.open[a.Key] = true
+	if lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
+		e.suppress(ctx, a.Key)
+		return
+	}
+	chans, err := e.Sender.Enabled(ctx)
+	if err != nil {
+		e.log().Warn("alerts: the channels could not be read", "err", err.Error())
+		return
+	}
+	if len(chans) == 0 {
+		return // recorded and shown in the panel; nothing to send to
+	}
+	if !e.takeSlot(now) {
+		e.suppress(ctx, a.Key)
+		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
+		return
+	}
+	m := notify.Message{Kind: a.Kind, Title: a.Title, Text: a.Detail, Service: a.ServiceRef, At: now}
+	delivered := false
+	for _, c := range chans {
+		if err := e.Sender.SendTo(ctx, c, m); err == nil {
+			delivered = true
+		} else {
+			e.log().Warn("alerts: a notification was not delivered", "channel", c.Name, "kind", a.Kind, "err", err.Error()) // a fixed text
+		}
+	}
+	if !delivered {
+		return // the next occurrence tries again
+	}
+	_ = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE alerts SET last_sent_at = ? WHERE key = ?`, now.Unix(), a.Key)
+		return err
+	})
+}
+
+func (e *Engine) suppress(ctx context.Context, key string) {
+	_ = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE alerts SET suppressed = suppressed + 1 WHERE key = ?`, key)
+		return err
+	})
+}
+
+// Prune queues the deletion of alert rows untouched for 30 days (the daily
+// housekeeping run).
+func (e *Engine) Prune() {
+	e.enqueue(func(ctx context.Context) {
+		err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM alerts WHERE last_at < ?`, e.now().Add(-keepRows).Unix())
+			return err
+		})
+		if err != nil {
+			e.log().Warn("alerts: old alerts were not pruned", "err", err.Error())
+		}
+		e.loaded = false // the open set is read again on next use (only the worker touches it)
+	})
+}
+
+// ---- the facts ----
+
+// serviceRef reads "<project>/<service>" and the active deploy of a service.
+func (e *Engine) serviceRef(ctx context.Context, service int64) (ref string, active int64, ok bool) {
+	var p, n string
+	var act sql.NullInt64
+	err := e.DB.R.QueryRowContext(ctx, `SELECT p.name, s.name, s.active_deploy_id FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&p, &n, &act)
+	if err != nil {
+		return "", 0, false
+	}
+	return p + "/" + n, act.Int64, true
+}
+
+// DeployFinished is the runner's hook: a deploy ended. Only a final failure alerts
+// (not one the scheduler will retry); a success clears the service's failure alert.
+// code is the failure's fixed reason code (never the reason text, which can quote app
+// output).
+func (e *Engine) DeployFinished(service int64, number int, status, stage, code string, final bool) {
+	if e == nil || service < 1 {
+		return
+	}
+	key := fmt.Sprintf("%s:%d", KindDeployFailed, service)
+	switch {
+	case status == "succeeded":
+		e.Resolve(key)
+	case status == "failed" && final:
+		e.enqueue(func(ctx context.Context) {
+			ref, _, ok := e.serviceRef(ctx, service)
+			if !ok {
+				return
+			}
+			d := fmt.Sprintf("Deploy #%d of %s failed", number, ref)
+			if stage != "" {
+				d += " at the " + stage + " stage"
+			}
+			if code != "" {
+				d += " (" + code + ")"
+			}
+			d += ". The previous version, if any, was kept. Open the deploy in the panel for its log."
+			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d})
+		})
+	}
+}
+
+// ContainerChanged is the reconciler's hook, called after it updated its state map for
+// a container event (it must not block: it only queues). state is Docker's word
+// (running, restarting, exited, created, dead, ...).
+func (e *Engine) ContainerChanged(service, deploy int64, state string) {
+	if e == nil || service < 1 || deploy < 1 {
+		return
+	}
+	e.enqueue(func(ctx context.Context) { e.containerChanged(ctx, service, deploy, state) })
+}
+
+func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, state string) {
+	key := fmt.Sprintf("%s:%d", KindUnhealthy, service)
+	ref, active, ok := e.serviceRef(ctx, service)
+	if !ok || active != deploy {
+		return // not the live version (a candidate, an old version being stopped)
+	}
+	if state == "running" {
+		e.resolve(ctx, key)
+		return
+	}
+	// Outside a job only: a deploy, restart or delete stops containers on purpose.
+	var busy int
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('running', 'queued')`, fmt.Sprintf("service:%d", service)).Scan(&busy); err != nil || busy > 0 {
+		return
+	}
+	var title, d string
+	switch state {
+	case "restarting":
+		title = "Service restarting: " + ref
+		d = "The live version of " + ref + " exited and Docker is restarting it. If this repeats, the app is crashing; its logs are in the panel."
+	default:
+		title = "Service stopped: " + ref
+		d = "The live version of " + ref + " is " + state + " and was not stopped by ServerDock. Its logs are in the panel."
+	}
+	e.raise(ctx, Alert{Key: key, Kind: KindUnhealthy, Service: service, ServiceRef: ref, Title: title, Detail: d})
+}
+
+// Usage is one service's 10-minute average. CPU is % of one core (NaN: unknown); Mem
+// is bytes (-1: unknown).
+type Usage struct {
+	Service int64
+	CPU     float64
+	Mem     int64
+}
+
+// Rollup is the metrics collector's hook, every 10 minutes: high memory and CPU.
+func (e *Engine) Rollup(us []Usage) {
+	if e == nil || len(us) == 0 {
+		return
+	}
+	cp := append([]Usage(nil), us...)
+	e.enqueue(func(ctx context.Context) { e.rollup(ctx, cp) })
+}
+
+func (e *Engine) rollup(ctx context.Context, us []Usage) {
+	var hostMem int64
+	var ncpu int
+	hostOK := false
+	if e.Host != nil {
+		hostMem, ncpu, hostOK = e.Host(ctx)
+	}
+	for _, u := range us {
+		var memMB, cpusMilli sql.NullInt64
+		var p, n string
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT p.name, s.name, s.memory_mb, s.cpus_milli FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, u.Service).
+			Scan(&p, &n, &memMB, &cpusMilli); err != nil {
+			continue
+		}
+		ref := p + "/" + n
+		if u.Mem >= 0 {
+			limit, of := int64(0), ""
+			switch {
+			case memMB.Valid:
+				limit, of = memMB.Int64<<20, "its memory limit"
+			case hostOK && hostMem > 0:
+				limit, of = hostMem, "the host's memory (it has no limit)"
+			}
+			if limit > 0 {
+				pct := float64(u.Mem) * 100 / float64(limit)
+				key := fmt.Sprintf("%s:%d", KindHighMemory, u.Service)
+				switch {
+				case pct >= HighPct:
+					e.raise(ctx, Alert{Key: key, Kind: KindHighMemory, Service: u.Service, ServiceRef: ref, Title: "High memory: " + ref,
+						Detail: fmt.Sprintf("%s used %.0f %% of %s on average over the last 10 minutes (%d MiB of %d MiB).", ref, pct, of, u.Mem>>20, limit>>20)})
+				case pct < ClearPct:
+					e.resolve(ctx, key)
+				}
+			}
+		}
+		if !math.IsNaN(u.CPU) {
+			cores, of := 0.0, ""
+			switch {
+			case cpusMilli.Valid:
+				cores, of = float64(cpusMilli.Int64)/1000, "its CPU limit"
+			case hostOK && ncpu > 0:
+				cores, of = float64(ncpu), "the host's CPUs (it has no limit)"
+			}
+			if cores > 0 {
+				pct := u.CPU / cores
+				key := fmt.Sprintf("%s:%d", KindHighCPU, u.Service)
+				switch {
+				case pct >= HighPct:
+					e.raise(ctx, Alert{Key: key, Kind: KindHighCPU, Service: u.Service, ServiceRef: ref, Title: "High CPU: " + ref,
+						Detail: fmt.Sprintf("%s used %.0f %% of %s (%.2g cores) on average over the last 10 minutes.", ref, pct, of, cores)})
+				case pct < ClearPct:
+					e.resolve(ctx, key)
+				}
+			}
+		}
+	}
+}
+
+// Disk is one file system's space. Total 0 means it could not be read (no alert, and
+// never "0 free").
+type Disk struct {
+	Name  string // "data" or "docker"
+	Label string // "ServerDock's data directory", "Docker's data directory"
+	Free  uint64
+	Total uint64
+}
+
+// Disks is the rollup's disk check.
+func (e *Engine) Disks(ds []Disk) {
+	if e == nil {
+		return
+	}
+	cp := append([]Disk(nil), ds...)
+	e.enqueue(func(ctx context.Context) {
+		for _, d := range cp {
+			if d.Total == 0 {
+				continue
+			}
+			key := KindDiskLow + ":" + d.Name
+			pct := float64(d.Free) * 100 / float64(d.Total)
+			switch {
+			case pct < DiskLowPct || d.Free < DiskLowBytes:
+				e.raise(ctx, Alert{Key: key, Kind: KindDiskLow, Title: "Disk space low: " + d.Label,
+					Detail: fmt.Sprintf("%s has %s free of %s (%.0f %%). Disk cleanup in Settings › Housekeeping shows what can be removed.", d.Label, bytesText(d.Free), bytesText(d.Total), pct)})
+			case pct >= DiskClearPct && d.Free >= DiskClearBytes:
+				e.resolve(ctx, key)
+			}
+		}
+	})
+}
+
+func bytesText(b uint64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.0f MiB", float64(b)/(1<<20))
+	}
+	return fmt.Sprintf("%d bytes", b)
+}
+
+// Cert is one domain's certificate as housekeeping sees it.
+type Cert struct {
+	Domain   string
+	Service  int64
+	Upload   bool
+	NotAfter time.Time // zero: unknown (no alert)
+}
+
+// Certs is the daily certificate check.
+func (e *Engine) Certs(cs []Cert) {
+	if e == nil {
+		return
+	}
+	cp := append([]Cert(nil), cs...)
+	e.enqueue(func(ctx context.Context) {
+		now := e.now()
+		for _, c := range cp {
+			if c.NotAfter.IsZero() {
+				continue
+			}
+			key := KindCertExpiring + ":" + c.Domain
+			left := c.NotAfter.Sub(now)
+			if left >= CertDays*24*time.Hour {
+				e.resolve(ctx, key)
+				continue
+			}
+			days := int(left.Hours() / 24)
+			var title, d string
+			if left <= 0 {
+				title = "Certificate expired: " + c.Domain
+				d = "The certificate of " + c.Domain + " expired on " + c.NotAfter.UTC().Format("2006-01-02") + ". Browsers refuse the site."
+			} else {
+				title = fmt.Sprintf("Certificate expires in %d days: %s", days, c.Domain)
+				d = "The certificate of " + c.Domain + " expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."
+			}
+			if c.Upload {
+				d += " It is an uploaded certificate: upload a new one in the panel."
+			} else {
+				d += " Automatic renewal has not succeeded: the domain's page in the panel says why."
+			}
+			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: title, Detail: d})
+		}
+	})
+}
+
+// Notice raises a one-off alert from housekeeping (a failed cleanup, updates found).
+func (e *Engine) Notice(a Alert) { e.Raise(a) }
+
+// ---- the alerts.recent action ----
+
+// AlertOut is one alert row.
+type AlertOut struct {
+	Kind       string `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
+	Service    string `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
+	Title      string `json:"title"`
+	Detail     string `json:"detail,omitempty"`
+	FirstAt    string `json:"first_at"`
+	LastAt     string `json:"last_at"`
+	Count      int    `json:"count" doc:"how many times it happened"`
+	LastSentAt string `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
+	Suppressed int    `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`
+	ResolvedAt string `json:"resolved_at,omitempty" doc:"when the condition cleared; absent: still open (or it has no clear condition)"`
+}
+
+// RecentOut is the output of alerts.recent.
+type RecentOut struct {
+	Alerts []AlertOut `json:"alerts"`
+}
+
+func unixText(v sql.NullInt64) string {
+	if !v.Valid {
+		return ""
+	}
+	return time.Unix(v.Int64, 0).UTC().Format(time.RFC3339)
+}
+
+// Register adds alerts.recent.
+func Register(r *actions.Registry, db *store.Store) {
+	actions.Register(r, actions.Def[actions.None, RecentOut]{
+		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (RecentOut, error) {
+			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at
+				FROM alerts a LEFT JOIN services s ON s.id = a.service_id LEFT JOIN projects p ON p.id = s.project_id ORDER BY a.last_at DESC LIMIT 50`)
+			if err != nil {
+				return RecentOut{}, err
+			}
+			defer rows.Close()
+			out := RecentOut{Alerts: []AlertOut{}}
+			for rows.Next() {
+				var a AlertOut
+				var first, last int64
+				var sent, resolved sql.NullInt64
+				if err := rows.Scan(&a.Kind, &a.Service, &a.Title, &a.Detail, &first, &last, &a.Count, &sent, &a.Suppressed, &resolved); err != nil {
+					return RecentOut{}, err
+				}
+				a.FirstAt, a.LastAt = time.Unix(first, 0).UTC().Format(time.RFC3339), time.Unix(last, 0).UTC().Format(time.RFC3339)
+				a.LastSentAt, a.ResolvedAt = unixText(sent), unixText(resolved)
+				out.Alerts = append(out.Alerts, a)
+			}
+			return out, rows.Err()
+		},
+	})
+}

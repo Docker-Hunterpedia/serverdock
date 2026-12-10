@@ -64,6 +64,22 @@ func BuildOpenAPI(list []actions.Info) (map[string]any, error) {
 	for k, v := range preSessionPaths() {
 		paths[k] = v
 	}
+	// The live log WebSocket (plan 0011): a session only, Origin exactly https://<Host>.
+	paths["/api/v1/services/{project}/{name}/logs/live"] = map[string]any{"get": map[string]any{
+		"operationId": "logs.live_stream", "tags": []any{"logs"},
+		"summary":  "WebSocket: a service's output, the last lines (tail, default 200, at most 1000) then new ones, as text messages of whole lines (cleaned, the app's secret values removed). A signed-in session only (no token), with Origin equal to https://<Host>; it runs the logs.live action first (policy and audit). At most 4 streams at once, each at most one hour; nothing is read when no one is watching.",
+		"security": []any{map[string]any{"cookieAuth": []any{}}},
+		"parameters": []any{
+			map[string]any{"name": "project", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
+			map[string]any{"name": "name", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
+			map[string]any{"name": "tail", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}},
+		},
+		"responses": map[string]any{
+			"101": map[string]any{"description": "Switching to the WebSocket protocol."},
+			"400": errRef("invalid_input"), "401": errRef("unauthenticated"), "403": errRef("denied or origin"), "404": errRef("not_found"),
+			"409": errRef("no_container"), "503": errRef("busy, unavailable or audit_unavailable"),
+		},
+	}}
 	paths["/api/v1/openapi.json"] = map[string]any{"get": map[string]any{
 		"operationId": "openapi", "summary": "This document.", "tags": []any{"api"},
 		"security":  []any{map[string]any{"cookieAuth": []any{}}, map[string]any{"bearerAuth": []any{}}},
@@ -158,12 +174,37 @@ func str() map[string]any { return map[string]any{"type": "string"} }
 func preSessionPaths() map[string]any {
 	none := []any{}
 	pw := map[string]any{"type": "string", "writeOnly": true, "format": "password"}
+	passkeyAssertion := obj(map[string]any{"credential_id": str(), "client_data_json": str(), "authenticator_data": str(), "signature": str(), "user_handle": str()},
+		"credential_id", "client_data_json", "authenticator_data", "signature")
+	passkeyReq := obj(map[string]any{"challenge": str(), "rp_id": str(), "allow_credentials": map[string]any{"type": "array", "items": str()}, "timeout_ms": map[string]any{"type": "integer"}},
+		"challenge", "rp_id", "allow_credentials", "timeout_ms")
+	signedIn := obj(map[string]any{"username": str(), "csrf": str(), "notice": map[string]any{"type": "object"}, "mfa_fresh_until": map[string]any{"type": "string", "format": "date-time"}, "audit": str()}, "username", "csrf")
 	return map[string]any{
+		"/api/v1/auth/passkey/begin": map[string]any{"post": map[string]any{
+			"operationId": "auth.passkey_begin", "summary": "A challenge for a passkey-only sign-in (panel domain only; 2 minutes, single use).", "tags": []any{"auth"}, "security": none,
+			"requestBody": body(obj(map[string]any{})),
+			"responses":   map[string]any{"200": okJSON("WebAuthn request options (base64url).", passkeyReq), "404": errRef("not_found"), "409": errRef("passkey_unavailable"), "429": errRef("rate_limited"), "503": errRef("busy")}}},
+		"/api/v1/auth/passkey/login": map[string]any{"post": map[string]any{
+			"operationId": "auth.passkey_login", "summary": "Passkey-only sign-in (user verification required); sets the session cookie.", "tags": []any{"auth"}, "security": none,
+			"requestBody": body(obj(map[string]any{"assertion": passkeyAssertion}, "assertion")),
+			"responses": map[string]any{"200": okJSON("Signed in.", signedIn), "401": errRef("passkey_invalid or passkey_counter"), "409": errRef("passkey_unavailable or passkey_expired"),
+				"429": errRef("rate_limited"), "503": errRef("audit_unavailable")}}},
+		"/api/v1/auth/2fa/passkey/begin": map[string]any{"post": map[string]any{
+			"operationId": "auth.2fa_passkey_begin", "summary": "A challenge for the pending user's passkeys, as the second factor (panel domain only).", "tags": []any{"auth"}, "security": []any{map[string]any{"pendingAuth": []any{}}},
+			"requestBody": body(obj(map[string]any{})),
+			"responses":   map[string]any{"200": okJSON("WebAuthn request options (base64url).", passkeyReq), "401": errRef("unauthenticated"), "409": errRef("passkey_unavailable or no_passkey"), "503": errRef("busy")}}},
+		"/mcp": map[string]any{"post": map[string]any{
+			"operationId": "mcp", "summary": "Read-only MCP endpoint (Streamable HTTP, JSON-RPC 2.0, JSON responses). Only a bearer token with read scope.", "tags": []any{"mcp"},
+			"security":    []any{map[string]any{"bearerAuth": []any{}}},
+			"requestBody": body(map[string]any{"type": "object", "description": "One JSON-RPC 2.0 message: initialize, ping, tools/list, tools/call or a notification."}),
+			"responses": map[string]any{"200": okJSON("A JSON-RPC response.", map[string]any{"type": "object"}), "202": map[string]any{"description": "A notification was accepted."},
+				"400": errRef("a bad JSON-RPC message or MCP-Protocol-Version"), "401": errRef("mcp_token_required"), "403": errRef("mcp_read_token_only"), "429": errRef("rate limited"), "503": errRef("audit unavailable")}}},
 		"/api/v1/setup/status": map[string]any{"get": map[string]any{
 			"operationId": "setup.status", "summary": "Whether first-run setup is open, and until when.", "tags": []any{"setup"}, "security": none,
 			"responses": map[string]any{"200": okJSON("Setup state. Once an admin exists only setup_required (false) and server_time are returned.", obj(map[string]any{
 				"setup_required": map[string]any{"type": "boolean"}, "token_expires_at": map[string]any{"type": "string", "format": "date-time"},
-				"token_file": str(), "server_time": map[string]any{"type": "string", "format": "date-time"}}, "setup_required", "server_time"))}}},
+				"token_file": str(), "server_time": map[string]any{"type": "string", "format": "date-time"},
+				"passkey_sign_in": map[string]any{"type": "boolean", "description": "true only on the panel domain once an admin exists: passkey sign-in can be offered (plan 0013)"}}, "setup_required", "server_time"))}}},
 		"/api/v1/setup/enroll": map[string]any{"post": map[string]any{
 			"operationId": "setup.enroll", "summary": "Check the setup token and start the authenticator enrolment (404 once an admin exists).", "tags": []any{"setup"}, "security": none,
 			"requestBody": body(obj(map[string]any{"token": map[string]any{"type": "string", "writeOnly": true, "format": "password"}, "username": str()}, "token", "username")),
@@ -183,7 +224,7 @@ func preSessionPaths() map[string]any {
 				"401": errRef("invalid_credentials"), "429": errRef("rate_limited"), "503": errRef("audit_unavailable or busy")}}},
 		"/api/v1/auth/2fa": map[string]any{"post": map[string]any{
 			"operationId": "auth.2fa", "summary": "Second factor: a TOTP code or a recovery code; sets the session cookie.", "tags": []any{"auth"}, "security": []any{map[string]any{"pendingAuth": []any{}}},
-			"requestBody": body(obj(map[string]any{"code": str(), "recovery_code": str()})),
+			"requestBody": body(obj(map[string]any{"code": str(), "recovery_code": str(), "passkey": passkeyAssertion})),
 			"responses": map[string]any{"200": okJSON("Signed in.", obj(map[string]any{"username": str(), "csrf": str(), "notice": map[string]any{"type": "object"}, "mfa_fresh_until": map[string]any{"type": "string", "format": "date-time"}}, "username", "csrf")),
 				"400": errRef("invalid_input"), "401": errRef("invalid_code, code_reused or unauthenticated"), "429": errRef("rate_limited"), "503": errRef("audit_unavailable")}}},
 		"/api/v1/auth/session": map[string]any{"get": map[string]any{

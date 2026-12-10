@@ -23,11 +23,11 @@ func (ResetArgs) Validate() error { return nil }
 
 // ErrAppSecretsAtRisk is returned when app ciphertexts exist and the master key is
 // missing or does not match, and --forget-app-secrets was not given.
-var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials or the backup target secret exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
+var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials, the backup target secret or notification channel secrets exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
 
 // ErrKeyUnusable is returned when app ciphertexts exist and the key file is
 // damaged, the wrong size or too open: nothing is changed.
-var ErrKeyUnusable = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials or the backup target secret exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
+var ErrKeyUnusable = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials, the backup target secret or notification channel secrets exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
 
 // LostService is one service whose environment versions the master key protected.
 type LostService struct {
@@ -48,6 +48,9 @@ type AppSecretsReport struct {
 	Certificates []string
 	// BackupTarget: the S3 backup target holds a secret key sealed under the master key (plan 0008).
 	BackupTarget bool
+	// Channels are the notification channels whose secret (webhook URL and key, bot
+	// token, SMTP password) the master key protects (plan 0011).
+	Channels []string
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -117,7 +120,19 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 		return rep, err
 	}
 	rep.BackupTarget = targets > 0
-	return rep, nil
+	nr, err := s.st.R.QueryContext(ctx, `SELECT name FROM notify_channels WHERE secret IS NOT NULL ORDER BY name`)
+	if err != nil {
+		return rep, err
+	}
+	defer nr.Close()
+	for nr.Next() {
+		var n string
+		if err := nr.Scan(&n); err != nil {
+			return rep, err
+		}
+		rep.Channels = append(rep.Channels, n)
+	}
+	return rep, nr.Err()
 }
 
 // ResetResult says what `serverdock admin reset` changed (counts only, never a secret).
@@ -125,6 +140,8 @@ type ResetResult struct {
 	SessionsDeleted int64 `json:"sessions_deleted"`
 	PendingDeleted  int64 `json:"pending_deleted"`
 	TokensRevoked   int64 `json:"tokens_revoked"`
+	// PasskeysDeleted: every passkey goes with the reset (plan 0013).
+	PasskeysDeleted int64 `json:"passkeys_deleted"`
 	KeyCreated      bool  `json:"key_created"`
 	// AppSecretsKept: app ciphertexts exist and the key matched, so they were not touched.
 	AppSecretsKept bool `json:"app_secrets_kept,omitempty"`
@@ -141,6 +158,8 @@ type ResetResult struct {
 	GitHubAppDeleted int64 `json:"github_app_deleted,omitempty"`
 	// Backups (plan 0008): the S3 target deleted (its secret key is sealed); it is set again in Settings.
 	BackupTargetDeleted int64 `json:"backup_target_deleted,omitempty"`
+	// Notification channels (plan 0011) whose sealed secret was cleared; they are disabled.
+	ChannelsCleared int64 `json:"channels_cleared,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -217,7 +236,7 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 		for _, t := range []struct {
 			name string
 			out  *int64
-		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}} {
+		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"passkeys", &res.PasskeysDeleted}} {
 			if err := del(t.name, t.out); err != nil {
 				return err
 			}
@@ -282,6 +301,11 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.BackupTargetDeleted, _ = r.RowsAffected()
+			// Notification channels: the secret goes and the channel is disabled until saved again.
+			if r, err = tx.ExecContext(ctx, `UPDATE notify_channels SET secret = NULL, enabled = 0 WHERE secret IS NOT NULL`); err != nil {
+				return err
+			}
+			res.ChannelsCleared, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.

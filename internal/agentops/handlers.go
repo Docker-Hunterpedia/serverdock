@@ -159,6 +159,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpTLSCertDrop: h.certDrop,
 		agent.OpTLSCertList: h.certList,
 		agent.OpCertStatus:  h.certStatus,
+
+		agent.OpImageList:         h.imageList,
+		agent.OpImageRemove:       h.imageRemove,
+		agent.OpBuildCache:        h.buildCache,
+		agent.OpImageDistribution: h.imageDistribution,
 	}, nil
 }
 

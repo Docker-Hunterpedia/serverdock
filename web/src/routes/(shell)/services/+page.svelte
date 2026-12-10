@@ -163,7 +163,7 @@
 		<div class="cardtext">
 			<p>A service is one app that ServerDock runs from a Docker image, keeps healthy and updates without taking it offline.</p>
 			<p><a class="primary" href="/services/new">Deploy an image</a></p>
-			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the documentation (opens GitHub)</a></p>
+			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
 		</div>
 	</Card>
 {:else}

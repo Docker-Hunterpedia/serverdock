@@ -18,7 +18,7 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		await expect(page.getByRole('heading', { level: 2, name: 'No services yet' })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Deploy an image' })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Read the documentation (opens GitHub)' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Read the first-deploy guide (opens GitHub)' })).toBeVisible();
 		await expect(page.locator('main')).toHaveCount(1);
 		await expect(page.locator('h1')).toHaveCount(1);
 		await expect(page.locator('html')).toHaveAttribute('lang', 'en');
@@ -222,8 +222,8 @@ test.describe('keyboard, focus and targets', () => {
 		const barBottom = (await page.getByRole('banner').boundingBox())!.y + (await page.getByRole('banner').boundingBox())!.height;
 		const pad = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
 		expect(pad).toBeGreaterThanOrEqual(barBottom);
-		await page.getByRole('link', { name: /Read the documentation/ }).focus();
-		const top = (await page.getByRole('link', { name: /Read the documentation/ }).boundingBox())!.y;
+		await page.getByRole('link', { name: /Read the first-deploy guide/ }).focus();
+		const top = (await page.getByRole('link', { name: /Read the first-deploy guide/ }).boundingBox())!.y;
 		expect(top).toBeGreaterThanOrEqual(barBottom);
 	});
 
@@ -440,7 +440,7 @@ test.describe('targets, zoom and reflow', () => {
 			document.querySelector('main')!.insertBefore(spacer, document.querySelector('.empty'));
 		});
 		await page.evaluate(() => scrollTo(0, 0));
-		const link = page.getByRole('link', { name: /Read the documentation/ });
+		const link = page.getByRole('link', { name: /Read the first-deploy guide/ });
 		await link.focus();
 		await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100); // it really scrolled (smooth scrolling takes a moment)
 		await expect.poll(async () => (await link.boundingBox())!.y).toBeGreaterThanOrEqual(0);

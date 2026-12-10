@@ -35,6 +35,28 @@ type ActionDeps struct {
 	// OnReenrollBegun, if set, is called after auth.totp_reenroll_begin succeeded, with the
 	// request's normalised Host: the enrolment started there is the one the checklist counts.
 	OnReenrollBegun func(ctx context.Context, host string)
+	// PanelDomain is the committed panel domain ("" when there is none): the passkey
+	// RP ID (plan 0013 D4). Nil means passkeys are never available.
+	PanelDomain func() string
+}
+
+// passkeyRP is the RP ID and origin the actor's request allows, or ErrPasskeyUnavailable.
+func (d ActionDeps) passkeyRP(c actions.Call) (rpID, origin string, err error) {
+	if d.PanelDomain == nil {
+		return "", "", ErrPasskeyUnavailable
+	}
+	rpID, origin, ok := PasskeyOrigin(c.Actor.RequestHost(), d.PanelDomain())
+	if !ok {
+		return "", "", ErrPasskeyUnavailable
+	}
+	return rpID, origin, nil
+}
+
+func (d ActionDeps) panelDomain() string {
+	if d.PanelDomain == nil {
+		return ""
+	}
+	return d.PanelDomain()
 }
 
 // Errors of the auth actions.
@@ -207,6 +229,45 @@ func (i SessionsRevokeIn) Validate() error {
 }
 
 // RegisterAuthActions registers the token and account actions. Every one of them
+// PasskeysOut is the output of auth.passkeys_list.
+type PasskeysOut struct {
+	Passkeys []PasskeyInfo `json:"passkeys"`
+	// Available is true when this request came to the panel domain, so a passkey can be added here.
+	Available bool `json:"available"`
+	// PanelDomain is the current panel domain ("" when there is none).
+	PanelDomain string `json:"panel_domain"`
+}
+
+// PasskeyRegisterIn is the input of auth.passkey_register.
+type PasskeyRegisterIn struct {
+	Name string `json:"name" doc:"a name for the passkey, 1 to 64 characters" sd:"audit"`
+	// Response is not secret (a public key and signed-over client data), but it is
+	// kept out of the audit row: it is large and says nothing an auditor needs.
+	Response PasskeyRegistration `json:"response" doc:"the browser's registration response, base64url fields" sd:"secret"`
+}
+
+// Validate checks the name.
+func (i PasskeyRegisterIn) Validate() error { return ValidatePasskeyName(i.Name) }
+
+// PasskeyRemoveIn is the input of auth.passkey_remove.
+type PasskeyRemoveIn struct {
+	ID int64 `json:"id"`
+}
+
+// Validate checks the id.
+func (i PasskeyRemoveIn) Validate() error {
+	if i.ID <= 0 {
+		return errors.New("id must be a passkey id")
+	}
+	return nil
+}
+
+// PasskeyRemovedOut is the output of auth.passkey_remove.
+type PasskeyRemovedOut struct {
+	Removed int64  `json:"removed"`
+	Name    string `json:"name"`
+}
+
 // is SessionOnly: no API token, at any scope, can create, list or revoke tokens,
 // change the password or the authenticator, or look at sessions. The ones that
 // change a credential are Sensitive (fresh two-factor, audited intent first), and
@@ -396,6 +457,8 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 		},
 	})
 
+	registerPasskeyActions(r, s, d)
+
 	actions.Register(r, actions.Def[TokenCreateIn, TokenCreateOut]{
 		Name: "tokens.create", Summary: "Create an API token. The token is shown once.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
@@ -445,6 +508,83 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 				return RevokedOut{}, err
 			}
 			return RevokedOut{Revoked: 1}, nil
+		},
+	})
+}
+
+// registerPasskeyActions adds the Settings › Security passkey actions (plan 0013).
+// Adding and removing are Sensitive (fresh two-factor, audited intent first) and
+// SessionOnly; neither revokes anything else.
+func registerPasskeyActions(r *actions.Registry, s *Store, d ActionDeps) {
+	actions.Register(r, actions.Def[none, PasskeysOut]{
+		Name: "auth.passkeys_list", Summary: "The signed-in user's passkeys (never a key), and whether one can be added on this address.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Execute: func(ctx context.Context, c actions.Call, _ none) (PasskeysOut, error) {
+			uid, err := userID(c)
+			if err != nil {
+				return PasskeysOut{}, err
+			}
+			pd := d.panelDomain()
+			list, err := s.ListPasskeys(ctx, uid, pd)
+			_, _, rpErr := d.passkeyRP(c)
+			return PasskeysOut{Passkeys: list, Available: rpErr == nil, PanelDomain: pd}, err
+		},
+	})
+
+	actions.Register(r, actions.Def[none, PasskeyCreation]{
+		Name: "auth.passkey_register_begin", Summary: "Start adding a passkey on the panel domain: returns the challenge for the browser (valid 2 minutes, single use).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(none) string { return "passkeys" },
+		Execute: func(ctx context.Context, c actions.Call, _ none) (PasskeyCreation, error) {
+			uid, err := userID(c)
+			if err != nil {
+				return PasskeyCreation{}, err
+			}
+			rpID, _, err := d.passkeyRP(c)
+			if err != nil {
+				return PasskeyCreation{}, err
+			}
+			return s.PasskeyBeginRegister(ctx, uid, rpID)
+		},
+	})
+
+	actions.Register(r, actions.Def[PasskeyRegisterIn, PasskeyInfo]{
+		Name: "auth.passkey_register", Summary: "Finish adding a passkey with the browser's response. Revokes nothing.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(i PasskeyRegisterIn) string { return "passkey:" + strings.TrimSpace(i.Name) },
+		AuditActor: func(a actions.Actor) map[string]any {
+			if a.Host() == "" {
+				return nil
+			}
+			return map[string]any{"host": a.Host()}
+		},
+		Execute: func(ctx context.Context, c actions.Call, in PasskeyRegisterIn) (PasskeyInfo, error) {
+			uid, err := userID(c)
+			if err != nil {
+				return PasskeyInfo{}, err
+			}
+			rpID, origin, err := d.passkeyRP(c)
+			if err != nil {
+				return PasskeyInfo{}, err
+			}
+			return s.RegisterPasskey(ctx, uid, rpID, origin, in.Name, in.Response)
+		},
+	})
+
+	actions.Register(r, actions.Def[PasskeyRemoveIn, PasskeyRemovedOut]{
+		Name: "auth.passkey_remove", Summary: "Remove a passkey. Works on any address, including passkeys of an old panel domain. Revokes nothing else.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(i PasskeyRemoveIn) string { return "passkey:" + strconv.FormatInt(i.ID, 10) },
+		Execute: func(ctx context.Context, c actions.Call, in PasskeyRemoveIn) (PasskeyRemovedOut, error) {
+			uid, err := userID(c)
+			if err != nil {
+				return PasskeyRemovedOut{}, err
+			}
+			name, err := s.RemovePasskey(ctx, uid, in.ID)
+			if err != nil {
+				return PasskeyRemovedOut{}, err
+			}
+			return PasskeyRemovedOut{Removed: 1, Name: name}, nil
 		},
 	})
 }

@@ -3,6 +3,8 @@
 	import Card from '../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import ResponsiveTable from '../../../../../../lib/ResponsiveTable.svelte';
+	import UsageCard from '../../../../../../lib/UsageCard.svelte';
+	import UpdateCard from '../../../../../../lib/UpdateCard.svelte';
 	import { runAction } from '../../../../../../lib/api';
 	import { queuedMessage, useService } from '../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../lib/rollback';
@@ -93,3 +95,5 @@
 		<p class="note">Loading the deploys…</p>
 	{/if}
 </Card>
+
+{#key ctx.ref}<UsageCard service={ctx.ref} />{#if ctx.live}<UpdateCard service={ctx.ref} />{/if}{/key}

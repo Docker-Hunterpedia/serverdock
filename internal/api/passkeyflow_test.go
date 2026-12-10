@@ -1,0 +1,125 @@
+package api
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth/webauthntest"
+)
+
+const pkHost = "panel.example.com"
+
+// passkeyFlow is a set-up admin with one passkey registered on the panel domain.
+func passkeyFlow(t *testing.T) (*flow, *webauthntest.Key) {
+	f := newFlow(t)
+	f.setup()
+	f.panel = pkHost
+	k := webauthntest.NewES256()
+	ctx := context.Background()
+	opts, err := f.as.PasskeyBeginRegister(ctx, f.userID, pkHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := k.Register(opts.Challenge, webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost})
+	if _, err := f.as.RegisterPasskey(ctx, f.userID, pkHost, "https://"+pkHost, "laptop", auth.PasskeyRegistration{CredentialID: r.CredentialID,
+		ClientDataJSON: r.ClientDataJSON, AuthenticatorData: r.AuthenticatorData, PublicKey: r.PublicKey, Algorithm: r.Algorithm}); err != nil {
+		t.Fatal(err)
+	}
+	return f, k
+}
+
+func (c *client) passkeyLogin(k *webauthntest.Key, o webauthntest.Opts) resp {
+	c.f.t.Helper()
+	b := c.do("POST", "/api/v1/auth/passkey/begin", map[string]any{})
+	if b.Code != 200 {
+		c.f.t.Fatalf("begin: %d %s", b.Code, b.Raw)
+	}
+	return c.do("POST", "/api/v1/auth/passkey/login", map[string]any{"assertion": k.Assert(b.Body["challenge"].(string), o)})
+}
+
+func TestPasskeyOnlySignInOverHTTP(t *testing.T) {
+	f, k := passkeyFlow(t)
+	good := webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost}
+	c := f.client("198.51.100.9")
+	c.host = pkHost
+	if st := c.do("GET", "/api/v1/setup/status", nil); st.Body["passkey_sign_in"] != true {
+		t.Fatalf("not offered on the panel domain: %s", st.Raw)
+	}
+	r := c.passkeyLogin(k, good)
+	if r.Code != 200 || c.cookies[SessionCookie] == "" || r.Body["username"] != "admin" {
+		t.Fatalf("passkey sign-in: %d %s", r.Code, r.Raw)
+	}
+	if s := c.do("GET", "/api/v1/auth/session", nil); s.Code != 200 {
+		t.Fatalf("the new session does not work: %d", s.Code)
+	}
+	rows := f.auditRows("auth.login", "ok")
+	if len(rows) == 0 || !strings.Contains(rows[len(rows)-1]["args"].(string), `"passkey_only"`) {
+		t.Errorf("audit rows %v", rows)
+	}
+	// Wrong origin: refused, counted and recorded as a denial.
+	c2 := f.client("198.51.100.10")
+	c2.host = pkHost
+	if r := c2.passkeyLogin(k, webauthntest.Opts{Origin: "https://evil.example.com", RPID: pkHost}); r.Code != 401 || r.code() != "passkey_invalid" || c2.cookies[SessionCookie] != "" {
+		t.Errorf("wrong origin: %d %s", r.Code, r.Raw)
+	}
+	if n := len(f.auditRows("auth.login", "denied")); n == 0 {
+		t.Error("no denied row for a refused passkey")
+	}
+	// Unknown credential: the shared <unknown> bucket, a denial with <unknown>.
+	if r := c2.passkeyLogin(webauthntest.NewES256(), good); r.Code != 401 || r.code() != "passkey_invalid" {
+		t.Errorf("unknown credential: %d %s", r.Code, r.Raw)
+	}
+}
+
+func TestPasskeyNotOfferedOrAcceptedOffThePanelDomain(t *testing.T) {
+	f, k := passkeyFlow(t)
+	for _, host := range []string{"127.0.0.1:8443", "localhost", "[2001:db8::1]"} {
+		c := f.client("198.51.100.9")
+		c.host = host
+		if st := c.do("GET", "/api/v1/setup/status", nil); st.Body["passkey_sign_in"] != false {
+			t.Errorf("%s: offered: %s", host, st.Raw)
+		}
+		for _, path := range []string{"/api/v1/auth/passkey/begin", "/api/v1/auth/passkey/login"} {
+			if r := c.do("POST", path, map[string]any{}); r.Code != 409 || r.code() != "passkey_unavailable" {
+				t.Errorf("%s %s: %d %s", host, path, r.Code, r.Raw)
+			}
+		}
+	}
+	// An assertion made for the panel domain but sent to the IP is refused before any check.
+	c := f.client("198.51.100.9")
+	c.host = pkHost
+	b := c.do("POST", "/api/v1/auth/passkey/begin", map[string]any{})
+	ip := f.client("198.51.100.9")
+	a := k.Assert(b.Body["challenge"].(string), webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost})
+	if r := ip.do("POST", "/api/v1/auth/passkey/login", map[string]any{"assertion": a}); r.Code != 409 {
+		t.Errorf("on the IP: %d %s", r.Code, r.Raw)
+	}
+}
+
+func TestPasskeyAsSecondFactorOverHTTP(t *testing.T) {
+	f, k := passkeyFlow(t)
+	c := f.client("198.51.100.9")
+	c.host = pkHost
+	if l := c.do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": testPassword}); l.Code != 200 {
+		t.Fatalf("login: %d %s", l.Code, l.Raw)
+	}
+	b := c.do("POST", "/api/v1/auth/2fa/passkey/begin", map[string]any{})
+	if b.Code != 200 || len(b.Body["allow_credentials"].([]any)) != 1 {
+		t.Fatalf("2fa begin: %d %s", b.Code, b.Raw)
+	}
+	a := k.Assert(b.Body["challenge"].(string), webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost, Flags: webauthntest.UP})
+	if r := c.do("POST", "/api/v1/auth/2fa", map[string]any{"passkey": a, "code": "123456"}); r.Code != 400 {
+		t.Errorf("two second factors at once: %d", r.Code)
+	}
+	r := c.do("POST", "/api/v1/auth/2fa", map[string]any{"passkey": a})
+	if r.Code != 200 || c.cookies[SessionCookie] == "" {
+		t.Fatalf("2fa passkey: %d %s", r.Code, r.Raw)
+	}
+	// TOTP on the IP still works for the same account.
+	ip, res := f.signIn("198.51.100.20")
+	if res.Code != 200 || ip.cookies[SessionCookie] == "" {
+		t.Errorf("TOTP fallback: %d %s", res.Code, res.Raw)
+	}
+}

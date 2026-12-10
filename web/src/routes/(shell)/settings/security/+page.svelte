@@ -27,8 +27,10 @@
 	import Qr from '../../../../lib/Qr.svelte';
 	import RecoveryCodes from '../../../../lib/RecoveryCodes.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import PasskeysSection from '../../../../lib/PasskeysSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { panelStatus, type PanelStatus } from '../../../../lib/domains';
+	import { MCP_DOCS_URL } from '../../../../lib/services';
 
 	let info: SessionInfo | undefined = $state();
 	let sessions: SessionRow[] = $state([]);
@@ -475,6 +477,7 @@
 	<section aria-labelledby="tokens-heading" data-table="tokens">
 		<h2 id="tokens-heading" tabindex="-1">API tokens</h2>
 		<p class="hint">A token lets a script or an AI client call ServerDock without your password. It can never change credentials or run destructive actions.</p>
+		<p class="hint">For an AI client, create a Read token and use the read-only MCP endpoint at <code>/mcp</code>. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How to connect an AI client (opens GitHub)</a></p>
 		<ResponsiveTable
 			caption="API tokens"
 			hideCaption
@@ -532,6 +535,8 @@
 			<div class="actions"><button type="submit" class="primary" aria-disabled={busyToken}>Create token</button></div>
 		</form>
 	</section>
+
+	<PasskeysSection onstatus={(m) => (status = m)} onerror={(e) => (begin(), handle(e))} />
 
 	<section aria-labelledby="password-heading">
 		<h2 id="password-heading" tabindex="-1">Password</h2>
