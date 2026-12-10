@@ -31,6 +31,7 @@ type Docker interface {
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
 	ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error)
+	LogsFollow(ctx context.Context, id string, tail int, follow bool, w io.Writer) error
 }
 
 // Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
@@ -211,7 +212,7 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 		if err := d.ContainerStart(ctx, info.ID); err != nil && !errors.Is(err, dockerapi.ErrNotModified) {
 			return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be started: " + agent.CleanText(err.Error(), 200)}
 		}
-		return b.readyLocked(ctx, info.ID)
+		return b.readyLocked(ctx, info.ID, log)
 	case !errors.Is(err, dockerapi.ErrNotFound):
 		return "", &Failure{Code: CodeBuilder, Msg: "Docker could not be asked about the BuildKit container: " + agent.CleanText(err.Error(), 200)}
 	}
@@ -249,7 +250,7 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 	if err := d.ContainerStart(ctx, id); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be started: " + agent.CleanText(err.Error(), 200)}
 	}
-	return b.readyLocked(ctx, id)
+	return b.readyLocked(ctx, id, log)
 }
 
 // imageMatches reports whether the container runs the pinned image (by id).
@@ -259,8 +260,11 @@ func imageMatches(ctx context.Context, d Docker, imageID string) bool {
 }
 
 // readyLocked waits until buildkitd answers (half-second steps, only while a build
-// waits for it).
-func (b *Builder) readyLocked(ctx context.Context, id string) (string, error) {
+// waits for it). When it does not (the container exited, or the wait ran out), the
+// failure carries the container's last output lines, and the build log gets more of
+// them: that output is the only place that says why (a user namespace the host
+// refuses, for example).
+func (b *Builder) readyLocked(ctx context.Context, id string, log *LogBuffer) (string, error) {
 	deadline := time.Now().Add(b.cfg.readyWait)
 	for {
 		code, err := b.exec(ctx, id, readyArgv(), nil, io.Discard, io.Discard)
@@ -271,8 +275,23 @@ func (b *Builder) readyLocked(ctx context.Context, id string) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		if time.Now().After(deadline) {
-			return "", &Failure{Code: CodeBuilder, Msg: "BuildKit did not become ready in time"}
+		exited := false
+		if info, ierr := b.cfg.Docker.ContainerInspect(ctx, id); ierr == nil && !info.State.Running {
+			exited = true
+		}
+		if exited || time.Now().After(deadline) {
+			msg := "BuildKit did not become ready in time"
+			if exited {
+				msg = "the BuildKit container exited before it became ready"
+			}
+			tail := b.containerTail(ctx, id, readyLogLines)
+			for _, l := range tail {
+				log.Line("buildkitd: " + l)
+			}
+			if short := lastBytes(tail, readyMsgBytes); short != "" {
+				msg += "; its last output: " + short
+			}
+			return "", &Failure{Code: CodeBuilder, Msg: msg}
 		}
 		t := time.NewTimer(500 * time.Millisecond)
 		select {
@@ -282,6 +301,65 @@ func (b *Builder) readyLocked(ctx context.Context, id string) (string, error) {
 		case <-t.C:
 		}
 	}
+}
+
+// What a readiness failure shows of the BuildKit container's output: lines in the
+// build log, and bytes (the last lines, joined) in the failure message.
+const (
+	readyLogLines = 30
+	readyMsgBytes = 600
+)
+
+// containerTail returns the container's last n output lines, cleaned (G13), or
+// nothing when Docker cannot give them. It is bounded by its own short deadline.
+func (b *Builder) containerTail(ctx context.Context, id string, n int) []string {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	var buf limitedBuffer
+	buf.max = 64 << 10
+	_ = b.cfg.Docker.LogsFollow(lctx, id, n, false, &buf)
+	var out []string
+	for _, l := range strings.Split(agent.CleanLogText(buf.b.String(), 64<<10), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, agent.CleanText(l, 400))
+		}
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
+}
+
+// lastBytes joins the last lines with " | ", keeping at most max bytes from the end.
+func lastBytes(lines []string, max int) string {
+	s := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		next := lines[i]
+		if s != "" {
+			next += " | " + s
+		}
+		if len(next) > max {
+			if s == "" {
+				return agent.CleanText(lines[i][len(lines[i])-max:], max)
+			}
+			break
+		}
+		s = next
+	}
+	return s
+}
+
+// limitedBuffer keeps at most max bytes and drops the rest without failing.
+type limitedBuffer struct {
+	b   strings.Builder
+	max int
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if room := l.max - l.b.Len(); room > 0 {
+		l.b.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
 }
 
 func (b *Builder) exec(ctx context.Context, id string, argv, env []string, stdout, stderr io.Writer) (int, error) {

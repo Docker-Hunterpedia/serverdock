@@ -158,6 +158,9 @@ type fakeDocker struct {
 	loadedBytes int
 	hasReserved bool
 	created     dockerapi.BuilderSpec
+	notReady    bool   // buildctl debug never answers
+	exitOnStart bool   // the container stops right after it starts
+	logs        string // the container's output
 	blockBuild  chan struct{}
 }
 
@@ -180,6 +183,12 @@ func (f *fakeDocker) BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec)
 	f.exists, f.config, f.imageID, f.created = true, s.Labels[LabelBuilderConfig], "sha256:bk", s
 	return fakeBuilderID, nil
 }
+func (f *fakeDocker) LogsFollow(ctx context.Context, id string, tail int, follow bool, w io.Writer) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, err := io.WriteString(w, f.logs)
+	return err
+}
 func (f *fakeDocker) BuilderRemove(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -191,7 +200,7 @@ func (f *fakeDocker) ContainerStart(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts++
-	f.running = true
+	f.running = !f.exitOnStart
 	return nil
 }
 func (f *fakeDocker) Stop(ctx context.Context, id string, g int) error {
@@ -236,6 +245,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 	}
 	switch argv[3] {
 	case "debug":
+		if f.notReady {
+			return 1, nil
+		}
 		return 0, nil
 	case "prune":
 		return 0, nil
@@ -588,6 +600,33 @@ func TestLogBufferSecretAcrossALongLineCut(t *testing.T) {
 		text, _ := b.Text()
 		if strings.Contains(text, "STRADDLING") || strings.Contains(text, "0123456789y") {
 			t.Fatalf("at %d: a piece of the secret survived", at)
+		}
+	}
+}
+
+// A BuildKit container that never answers: the failure and the build log carry its
+// last output lines (cleaned), whether it exited or the wait ran out.
+func TestBuilderNotReadyShowsTheContainersLastOutput(t *testing.T) {
+	for _, exit := range []bool{true, false} {
+		f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", notReady: true, exitOnStart: exit}
+		f.logs = "starting\n\x1b[31m[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap: write to uid_map failed: Operation not permitted\x1b[0m\n"
+		b := newTestBuilder(f, netpolicy.Policy{})
+		b.cfg.readyWait = 600 * time.Millisecond
+		log := NewLogBuffer(nil)
+		_, err := b.Run(context.Background(), req(t), log, nil)
+		var fl *Failure
+		if !errors.As(err, &fl) || fl.Code != CodeBuilder {
+			t.Fatalf("exit=%v: %v", exit, err)
+		}
+		want := "the BuildKit container exited before it became ready"
+		if !exit {
+			want = "BuildKit did not become ready in time"
+		}
+		if !strings.HasPrefix(fl.Msg, want) || !strings.Contains(fl.Msg, "uid_map failed: Operation not permitted") || strings.Contains(fl.Msg, "\x1b") {
+			t.Errorf("exit=%v: message %q", exit, fl.Msg)
+		}
+		if !log.Contains("buildkitd: starting") {
+			t.Errorf("exit=%v: build log lacks the container output", exit)
 		}
 	}
 }
