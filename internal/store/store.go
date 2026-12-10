@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -243,6 +244,9 @@ func (s *Store) Close() error {
 		}
 		for deadline := time.Now().Add(CloseWait); inUse() > 0 && time.Now().Before(deadline); {
 			time.Sleep(5 * time.Millisecond)
+		}
+		if n := inUse(); n > 0 {
+			slog.Warn("store: closing with connections still in use after the wait; the write-ahead log may stay unmerged until the next start", "in_use", n, "waited", CloseWait.String())
 		}
 	}
 	rerr := s.R.Close()

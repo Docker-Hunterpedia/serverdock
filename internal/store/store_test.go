@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -234,4 +236,28 @@ func TestCloseWaitsForConnectionsInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2.Close()
+}
+
+// When the wait runs out, Close says how many connections were still in use.
+func TestCloseWarnsWhenTheWaitRunsOut(t *testing.T) {
+	s, err := Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+	old := CloseWait
+	CloseWait = 50 * time.Millisecond
+	defer func() { CloseWait = old }()
+	rows, err := s.R.Query(`SELECT 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	rows.Close()
+	if !strings.Contains(buf.String(), "connections still in use") || !strings.Contains(buf.String(), "in_use=1") {
+		t.Fatalf("log: %q", buf.String())
+	}
 }
