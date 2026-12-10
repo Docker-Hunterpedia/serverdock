@@ -16,6 +16,51 @@ async function open(page: Page, baseURL: string, ref: string, sub = '') {
 }
 
 test.describe('Service detail: seeded history', () => {
+	test('the section tabs are links in a navigation, not tab roles; the heading outline is h1 then four h2', async ({ page, server, admin }) => {
+		seedHistory(server);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const nav = page.getByRole('navigation', { name: 'Service sections' });
+		await expect(nav.getByRole('link')).toHaveText(['Deploys', 'Environment', 'Domains', 'Settings']);
+		await expect(page.getByRole('tab')).toHaveCount(0);
+		await expect(page.getByRole('tablist')).toHaveCount(0);
+		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys']);
+	});
+
+	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
+		seedHistory(server);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const nav = page.getByRole('navigation', { name: 'Service sections' });
+		for (const name of ['Deploys', 'Environment', 'Domains', 'Settings']) {
+			const link = nav.getByRole('link', { name, exact: true });
+			// Focusing a tab brings it fully into the strip (WebKit on macOS does not tab to links, so focus() is used).
+			await link.focus();
+			await expect(link).toBeFocused();
+			const measure = () =>
+				link.evaluate((a) => {
+					const cs = getComputedStyle(a);
+					const reach = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+					const box = a.getBoundingClientRect();
+					const strip = a.closest('nav')!.getBoundingClientRect();
+					return { top: box.top - reach - strip.top, bottom: strip.bottom - (box.bottom + reach), left: box.left - reach - strip.left, right: strip.right - (box.right + reach), height: box.height };
+				});
+			await expect.poll(async () => Math.min(...Object.values(await measure()).slice(0, 4)), { message: `${name}: the outline lies inside the tab strip` }).toBeGreaterThanOrEqual(0);
+			const r = await measure();
+			expect(r.height, `${name}: 44 px target`).toBeGreaterThanOrEqual(44);
+		}
+		const cur = nav.getByRole('link', { name: 'Deploys', exact: true });
+		const line = await cur.evaluate((a) => {
+			const cs = getComputedStyle(a);
+			return { width: parseFloat(cs.borderBottomWidth), color: cs.borderBottomColor, bg: getComputedStyle(document.body).backgroundColor, forced: matchMedia('(forced-colors: active)').matches };
+		});
+		expect(line.width).toBeGreaterThanOrEqual(2);
+		expect(line.color).not.toBe('rgba(0, 0, 0, 0)');
+		if (line.forced) expect(line.color, 'the underline is not the canvas colour').not.toBe(line.bg);
+	});
+
 	test('shows the header, the three cards, the sub-navigation and every result kind', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);

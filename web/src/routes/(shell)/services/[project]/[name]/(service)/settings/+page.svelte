@@ -467,7 +467,7 @@
 <StepUpDialog bind:this={stepUp} />
 
 <div class="settings">
-	<section aria-labelledby="h-fields" class="block">
+	<section aria-labelledby="h-fields">
 		<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
 		<p class="note">Changes are saved now and used by the next deploy.</p>
 		<Alerts error={fSummary} links={fLinks} status={fStatus} bind:this={fAlerts} />
@@ -510,13 +510,13 @@
 
 	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
 
-	<section aria-labelledby="h-network" class="block">
+	<section aria-labelledby="h-network">
 		<h2 id="h-network" tabindex="-1">Network</h2>
 		<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
 		<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
 	</section>
 
-	<section aria-labelledby="h-source" class="block">
+	<section aria-labelledby="h-source">
 		<h2 id="h-source">Image repository</h2>
 		<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
 		<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
@@ -526,7 +526,7 @@
 		</form>
 	</section>
 
-	<section aria-labelledby="h-port" class="block" id="port">
+	<section aria-labelledby="h-port" id="port">
 		<h2 id="h-port" tabindex="-1">Public port</h2>
 		<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
 		{#if svc.route_error}
@@ -562,7 +562,7 @@
 		</form>
 	</section>
 
-	<section aria-labelledby="h-danger" class="block danger">
+	<section aria-labelledby="h-danger" class="danger">
 		<h2 id="h-danger">Danger zone</h2>
 		{#if svc.needs_attention === 'delete_confirm_again'}<p><span aria-hidden="true">▲</span> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
 		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
@@ -572,12 +572,6 @@
 </div>
 
 <style>
-	.settings {
-		max-width: 40rem;
-	}
-	.block {
-		margin: 0 0 2rem;
-	}
 	fieldset {
 		border: 1px solid var(--field);
 		border-radius: 0.5rem;
@@ -611,15 +605,6 @@
 	}
 	.choice .hint {
 		margin: 0 0 0 1.75rem;
-	}
-	.sec6 {
-		border-left: 4px solid var(--field);
-		padding-left: 0.75rem;
-	}
-	.danger {
-		border: 2px solid var(--danger);
-		border-radius: 0.5rem;
-		padding: 0.75rem 1rem;
 	}
 	.inline {
 		align-self: center;

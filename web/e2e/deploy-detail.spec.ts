@@ -36,6 +36,35 @@ test.describe('Deploy detail: screen states', () => {
 	}
 });
 
+test.describe('Deploy detail: stage grid', () => {
+	test('every stage says its state in words; the failed one has a solid border and a skipped one is dashed and says Skipped', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'api', deploys: [{ number: 3, status: 'queued' }] });
+		await mockAction(page, 'deploys.get', deployStates.failedAppSafe());
+		await mockDeployLog(page, { message: "No log yet: a deploy's log is kept when its container is removed" });
+		await signIn(page, server, admin);
+		await page.goto(url(server.baseURL));
+		const stages = page.getByTestId('stages');
+		await expect(stages).toHaveAttribute('role', 'list');
+		const items = stages.locator('li');
+		const n = await items.count();
+		expect(n).toBeGreaterThanOrEqual(4);
+		const seen: { text: string; style: string; width: number }[] = [];
+		for (let i = 0; i < n; i++) {
+			seen.push(await items.nth(i).evaluate((li) => ({ text: li.textContent ?? '', style: getComputedStyle(li).borderTopStyle, width: parseFloat(getComputedStyle(li).borderTopWidth) })));
+		}
+		for (const s of seen) {
+			expect(s.text).toMatch(/Done|Failed|Skipped|Running|Waiting/);
+			expect(s.width).toBeGreaterThanOrEqual(2);
+		}
+		const failed = seen.filter((s) => /Failed/.test(s.text));
+		expect(failed.length).toBeGreaterThan(0);
+		for (const s of failed) expect(s.style).toBe('solid');
+		for (const s of seen.filter((x) => /Skipped/.test(x.text))) expect(s.style).toBe('dashed');
+		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['What happened', 'This deploy', 'Stages', 'Container log (last 40 lines)']);
+	});
+});
+
 test.describe('Deploy detail: live updates', () => {
 	test('announces each stage change once, nothing for progress ticks, and the failure once through the alert', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', deploys: [{ number: 3, status: 'queued' }] });

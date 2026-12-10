@@ -97,7 +97,7 @@
 	}
 </script>
 
-<section aria-labelledby="h-resources" class="block">
+<section aria-labelledby="h-resources">
 	<h2 id="h-resources" tabindex="-1">Resources</h2>
 	<p class="note">Changes are saved now and used by the next deploy.</p>
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
@@ -124,9 +124,6 @@
 </section>
 
 <style>
-	.block {
-		margin: 0 0 2rem;
-	}
 	.warn-line {
 		border-left: 4px solid var(--field);
 		padding-left: 0.75rem;

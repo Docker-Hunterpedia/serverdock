@@ -2,6 +2,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
+	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import DomainState from '../../../lib/DomainState.svelte';
@@ -122,27 +123,34 @@
 	<title>Services · ServerDock</title>
 </svelte:head>
 
-<PageHeading>Services</PageHeading>
-
-<div class="toolbar">
-	<a class="primary" href="/services/new">New service</a>
-	<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+<div class="head">
+	<div>
+		<PageHeading>Services</PageHeading>
+		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · times are UTC</p>{/if}
+	</div>
+	<div class="actions">
+		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+		<a class="primary" href="/services/new">New service</a>
+	</div>
 </div>
 
 <Alerts {error} {status} bind:this={alerts} />
 
 {#if deleteState === 'done'}
-	<section class="delete-result" aria-labelledby="delete-result-h" data-testid="delete-result">
-		<h2 id="delete-result-h" class="sr">Result of the delete</h2>
-		<p>{deleteLead}</p>
-		{#if deleteLines.length}
-			<p>Volumes:</p>
-			<ul>
-				{#each deleteLines as l, i (i)}<li>{l}</li>{/each}
-			</ul>
-			{#if deleteLines.some((l) => /kept/i.test(l))}<p class="hint">A kept volume stays on this server with its data until you remove it yourself with Docker.</p>{/if}
-		{/if}
-	</section>
+	<div class="stack">
+		<Card id="delete-result" title="Result of the delete" testid="delete-result">
+			<div class="cardtext">
+				<p>{deleteLead}</p>
+				{#if deleteLines.length}
+					<p>Volumes:</p>
+					<ul>
+						{#each deleteLines as l, i (i)}<li>{l}</li>{/each}
+					</ul>
+					{#if deleteLines.some((l) => /kept/i.test(l))}<p class="hint">A kept volume stays on this server with its data until you remove it yourself with Docker.</p>{/if}
+				{/if}
+			</div>
+		</Card>
+	</div>
 {/if}
 
 {#if error}
@@ -150,17 +158,19 @@
 {:else if services === undefined}
 	<p class="note">Loading the services…</p>
 {:else if services.length === 0}
-	<section class="empty" aria-labelledby="empty-title">
-		<h2 id="empty-title">No services yet</h2>
-		<p>A service is one app that ServerDock runs from a Docker image, keeps healthy and updates without taking it offline.</p>
-		<p><a class="primary" href="/services/new">Deploy an image</a></p>
-		<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the documentation (opens GitHub)</a></p>
-	</section>
+	<Card id="empty" title="No services yet">
+		<div class="cardtext">
+			<p>A service is one app that ServerDock runs from a Docker image, keeps healthy and updates without taking it offline.</p>
+			<p><a class="primary" href="/services/new">Deploy an image</a></p>
+			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the documentation (opens GitHub)</a></p>
+		</div>
+	</Card>
 {:else}
 	{#each groups as [project, rows] (project)}
-		<section class="group">
-			<h2><span class="sr">Project</span> {project}</h2>
+		<div class="stack">
+			<Card id="project-{project}" srTitle="Project" title={project} landmark={false}>
 			<ResponsiveTable
+				hideCaption
 				caption="Services in {project}"
 				{columns}
 				{rows}
@@ -186,7 +196,7 @@
 						<code>{r.image_ref}</code>
 					{:else if key === 'memory'}
 						{memoryText(r.memory_mb)}
-						{#if r.last_oom_at}<span class="oom"><span aria-hidden="true">▲</span> ran out of memory {oomWhen(r)}</span>{/if}
+						{#if r.last_oom_at}<span class="small warn"><span aria-hidden="true">▲</span> ran out of memory {oomWhen(r)}</span>{/if}
 					{:else if key === 'live'}
 						{r.active_deploy ? `#${r.active_deploy}` : 'None yet'}
 					{:else if key === 'address'}
@@ -194,7 +204,7 @@
 					{:else if key === 'last'}
 						{#if r.last_deploy}
 							{@const st = deployStatusInfo(r.last_deploy.status)}
-							#{r.last_deploy.number} <span class="nowrap"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>,
+							#{r.last_deploy.number} <span class="nw"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>,
 							{r.last_deploy.finished_at ? `finished ${absolute(r.last_deploy.finished_at)}` : `${r.last_deploy.status === 'queued' ? 'queued' : 'started'} ${absolute(r.last_deploy.created_at)}`}
 						{:else}
 							Never deployed
@@ -202,40 +212,7 @@
 					{/if}
 				{/snippet}
 			</ResponsiveTable>
-		</section>
+			</Card>
+		</div>
 	{/each}
 {/if}
-
-<style>
-	.empty {
-		border: 1px dashed var(--field);
-		border-radius: 0.75rem;
-		padding: 1.5rem;
-		max-width: 40rem;
-	}
-	.empty p {
-		margin: 0 0 0.75rem;
-	}
-	.group {
-		margin: 0 0 1.5rem;
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	.oom {
-		display: block;
-		font-weight: 600;
-	}
-	.delete-result {
-		border: 1px solid var(--field);
-		border-radius: 0.5rem;
-		padding: 0.75rem 1rem;
-		margin: 0 0 1rem;
-		max-width: 40rem;
-		background: var(--surface);
-	}
-	.delete-result p,
-	.delete-result ul {
-		margin: 0 0 0.5rem;
-	}
-</style>

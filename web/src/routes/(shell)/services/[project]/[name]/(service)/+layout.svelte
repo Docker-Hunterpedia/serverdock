@@ -5,6 +5,7 @@
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
+	import Card from '../../../../../../lib/Card.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import { ApiError, runAction } from '../../../../../../lib/api';
@@ -71,6 +72,11 @@
 		const target = wantPort ? document.getElementById('h-port') : document.querySelector<HTMLElement>('main [data-subpage]');
 		target?.focus();
 	});
+
+	/** A tab focused by keyboard is brought fully into the scrolling tab strip, with room for its focus ring (R7). */
+	function showTab(e: FocusEvent) {
+		(e.target as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	}
 
 	const svc = $derived(ctx.service);
 	const live = $derived(ctx.live);
@@ -190,18 +196,22 @@
 	<p>There is no service called <code>{ctx.ref}</code>. It may have been deleted.</p>
 	<p><a class="button" href="/services">Back to Services</a></p>
 {:else}
-	<PageHeading>{ctx.name} {#if svc}<span class="state"><StateBadge state={svc.state} /></span>{/if}</PageHeading>
-	<p class="note"><a href="/services">Services</a> / {ctx.project} / {ctx.name}</p>
-
-	<div class="toolbar">
-		<button type="button" class="primary" onclick={deploy} aria-disabled={!svc || ctx.busy ? 'true' : undefined}>Deploy</button>
-		<button type="button" onclick={() => (!live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Redeploy</button>
-		<button type="button" onclick={() => (!live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Restart</button>
-		<button type="button" onclick={() => {
-			if (ctx.loading) return;
-			void ctx.load(true);
-			ctx.extraRefresh?.();
-		}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
+	<p class="crumbs"><a href="/services">Services</a> / {ctx.project} / <strong aria-current="page">{ctx.name}</strong></p>
+	<div class="head">
+		<div>
+			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} />{/if}</PageHeading>
+			{#if svc}<p class="sub">Docker image · {strategyWord(svc.strategy)}</p>{/if}
+		</div>
+		<div class="actions">
+			<button type="button" onclick={() => {
+				if (ctx.loading) return;
+				void ctx.load(true);
+				ctx.extraRefresh?.();
+			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
+			<button type="button" onclick={() => (!live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Restart</button>
+			<button type="button" onclick={() => (!live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Redeploy</button>
+			<button type="button" class="primary" onclick={deploy} aria-disabled={!svc || ctx.busy ? 'true' : undefined}>Deploy</button>
+		</div>
 	</div>
 	{#if svc && !live}<p id="no-live" class="hint">Redeploy and Restart need a live version. {noLive}</p>{/if}
 
@@ -229,63 +239,76 @@
 			<div class="banner" data-testid="needs-attention"><p><span aria-hidden="true">▲</span> A delete of this service did not finish. Open Settings and delete it again to finish it.</p></div>
 		{/if}
 
-		<div class="cards">
-			<section class="card-s" aria-labelledby="c-running" data-testid="card-running">
-				<h2 id="c-running">Running now</h2>
+		<div class="row three">
+			<Card id="c-running" title="Running now" testid="card-running">
 				{#if live}
-					<p><StateBadge state={svc.state} /> · live deploy <strong>#{live.number}</strong></p>
-					<p>Image <code>{live.image_ref}</code></p>
-					{#if live.repo_digest}<p class="hint">Digest <code>{live.repo_digest}</code></p>{/if}
-					<p class="hint">Deployed {absolute(live.finished_at || live.created_at)}</p>
-					{#if svc.state === 'missing'}
-						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> ServerDock cannot find the container of the live version. Redeploy to create it again.</p>
-					{:else if svc.state === 'exited'}
-						<p class="warn"><span aria-hidden="true">▲</span> The live version has exited. Restart it, or Redeploy.</p>
-					{:else if svc.state === 'restarting'}
-						<p class="warn"><span aria-hidden="true">▲</span> The live version keeps restarting. Check its health settings, or roll back.</p>
-					{:else if svc.state === 'unknown'}
-						<p class="warn"><span aria-hidden="true">◌</span> ServerDock cannot confirm the state with Docker right now. Use Refresh to ask again.</p>
-					{/if}
+					<dl class="kv">
+						<dt>Live deploy</dt>
+						<dd><strong>#{live.number}</strong> · <StateBadge state={svc.state} /></dd>
+						<dt>Image</dt>
+						<dd><code>{live.image_ref}</code></dd>
+						{#if live.repo_digest}<dt>Digest</dt><dd><code>{live.repo_digest}</code></dd>{/if}
+						<dt>Deployed</dt>
+						<dd>{absolute(live.finished_at || live.created_at)}</dd>
+					</dl>
+					<div class="cardtext">
+						{#if svc.state === 'missing'}
+							<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> ServerDock cannot find the container of the live version. Redeploy to create it again.</p>
+						{:else if svc.state === 'exited'}
+							<p class="warn"><span aria-hidden="true">▲</span> The live version has exited. Restart it, or Redeploy.</p>
+						{:else if svc.state === 'restarting'}
+							<p class="warn"><span aria-hidden="true">▲</span> The live version keeps restarting. Check its health settings, or roll back.</p>
+						{:else if svc.state === 'unknown'}
+							<p class="warn"><span aria-hidden="true">◌</span> ServerDock cannot confirm the state with Docker right now. Use Refresh to ask again.</p>
+						{/if}
+					</div>
 				{:else}
-					<p>Nothing is running: this service has no live version yet.</p>
-					<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>
+					<div class="cardtext">
+						<p>Nothing is running: this service has no live version yet.</p>
+						<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>
+					</div>
 				{/if}
 				{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
-			</section>
+			</Card>
 
-			<section class="card-s" aria-labelledby="c-traffic" data-testid="card-traffic">
-				<h2 id="c-traffic">Traffic</h2>
-				{#if svc.public_port}
-					<p>Address <code>{appAddress(svc.public_port)}</code> (plain HTTP)</p>
-				{:else}
-					<p>Not exposed: the app has no public port{svc.container_port ? '' : ' and listens on no port'}.</p>
-				{/if}
-				{#if svc.route_error}
-					<p class="warn" data-testid="route-error"><span aria-hidden="true">▲</span> Route problem: {svc.route_error} <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
-				{:else if svc.public_port && svc.routes_stale}
-					<p class="warn"><span aria-hidden="true">▲</span> The proxy may not match the saved route. <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
-				{:else if svc.public_port && !svc.routes_ready}
-					<p class="hint"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
-				{/if}
-				{#if sec6}
-					<p class="sec6" data-testid="sec6"><span aria-hidden="true">▲</span> {sharesPanelText(sec6.message, svc.public_port ?? null)} <a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></p>
-				{/if}
-				<p>Health check: {healthText(svc)}</p>
-			</section>
+			<Card id="c-traffic" title="Traffic" testid="card-traffic">
+				<dl class="kv">
+					<dt>Address</dt>
+					<dd>
+						{#if svc.public_port}<code>{appAddress(svc.public_port)}</code> (plain HTTP){:else}Not exposed: the app has no public port{svc.container_port ? '' : ' and listens on no port'}.{/if}
+					</dd>
+					<dt>Health check</dt>
+					<dd>{healthText(svc)}</dd>
+				</dl>
+				<div class="cardtext">
+					{#if svc.route_error}
+						<p class="warn" data-testid="route-error"><span aria-hidden="true">▲</span> Route problem: {svc.route_error} <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
+					{:else if svc.public_port && svc.routes_stale}
+						<p class="warn"><span aria-hidden="true">▲</span> The proxy may not match the saved route. <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
+					{:else if svc.public_port && !svc.routes_ready}
+						<p class="hint"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
+					{/if}
+					{#if sec6}
+						<p class="sec6" data-testid="sec6"><span aria-hidden="true">▲</span> {sharesPanelText(sec6.message, svc.public_port ?? null)} <a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></p>
+					{/if}
+				</div>
+			</Card>
 
-			<section class="card-s" aria-labelledby="c-strategy" data-testid="card-strategy">
-				<h2 id="c-strategy">Strategy</h2>
-				<p><strong>{strategyWord(svc.strategy)}</strong></p>
-				<p class="hint">{strategyConsequence(svc.strategy)}</p>
+			<Card id="c-strategy" title="Strategy" testid="card-strategy">
+				<div class="cardtext">
+					<p><strong>{strategyWord(svc.strategy)}</strong></p>
+					<p class="hint">{strategyConsequence(svc.strategy)}</p>
 					{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> The next deploy runs stop-first: a writable mount forces it.</p>{/if}
-				<p class="hint">Drain {svc.drain_s} s · stop grace {svc.stop_grace_s} s</p>
-			</section>
+					<p class="hint">Drain {svc.drain_s} s · stop grace {svc.stop_grace_s} s</p>
+				</div>
+			</Card>
 		</div>
 
 		{/if}
 
-		<nav aria-label="Service sections" class="subnav">
-			<ul>
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (only keeps the focused tab inside the strip; the links are the controls) -->
+		<nav aria-label="Service sections" class="tabs" onfocusin={showTab}>
+			<ul role="list">
 				<li><a href={servicePath(svc)} aria-current={section === 'deploys' ? 'page' : undefined}>Deploys</a></li>
 				<li><a href="{servicePath(svc)}/environment" aria-current={section === 'environment' ? 'page' : undefined}>Environment</a></li>
 				<li><a href="{servicePath(svc)}/domains" aria-current={section === 'domains' ? 'page' : undefined}>Domains</a></li>
@@ -298,56 +321,50 @@
 {/if}
 
 <style>
-	.state {
-		font-size: 1rem;
-		margin-left: 0.5rem;
+	/* The tab strip (plan 0016 D22, R7): its own horizontal scroller. The padding keeps the 3 px focus ring and
+	   its 2 px offset inside the scroller's box; the negative margin keeps the rule aligned with the page. */
+	.tabs {
+		overflow-x: auto;
+		padding-block: 6px;
+		scroll-padding-inline: 6px; /* room for the focus ring when a tab is scrolled into view */
+		margin: 0 0 0.75rem;
 	}
-	.cards {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-		gap: 1rem;
-		margin: 0 0 1.5rem;
-	}
-	.card-s {
-		border: 1px solid var(--field);
-		border-radius: 0.5rem;
-		padding: 0.75rem 1rem;
-		background: var(--surface);
-		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-	.card-s p {
-		margin: 0 0 0.5rem;
-	}
-	.warn {
-		font-weight: 600;
-	}
-	.sec6 {
-		border-left: 4px solid var(--field);
-		padding-left: 0.75rem;
-	}
-	.subnav ul {
+	.tabs ul {
 		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem;
+		gap: 0.125rem;
 		list-style: none;
-		margin: 0 0 1rem;
-		padding: 0;
-		border-bottom: 2px solid var(--field);
+		margin: 0;
+		padding: 0 6px;
+		width: max-content;
+		min-width: 100%;
+		border-bottom: 1px solid var(--line-2);
 	}
-	.subnav a {
-		display: inline-flex;
+	.tabs a {
+		display: flex;
 		align-items: center;
 		min-height: var(--target);
-		min-width: var(--target);
-		padding: 0.5rem 1rem;
-		color: var(--text);
+		padding: 0.5rem 0.875rem;
+		color: var(--muted);
+		font-weight: 500;
 		text-decoration: none;
-		border-bottom: 4px solid transparent;
-		margin-bottom: -2px;
+		white-space: nowrap;
+		border-bottom: 2px solid transparent;
+		margin-bottom: -1px;
 	}
-	.subnav a[aria-current='page'] {
-		font-weight: 700;
+	.tabs a:hover {
+		color: var(--text);
+	}
+	.tabs a[aria-current='page'] {
+		color: var(--text);
+		font-weight: 600;
 		border-bottom-color: var(--text);
+	}
+	@media (forced-colors: active) {
+		.tabs a {
+			border-bottom-color: Canvas;
+		}
+		.tabs a[aria-current='page'] {
+			border-bottom-color: CanvasText;
+		}
 	}
 </style>
