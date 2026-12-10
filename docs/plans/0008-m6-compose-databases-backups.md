@@ -1,6 +1,6 @@
 # Plan 0008 — M6: Compose, databases and backups
 
-**Status:** IMPLEMENTED on branch `p1-m6` (Phase 1 completion track; self-reviewed, not yet reviewed by `reviewer`, `security`, `systems`, `footprint` or `accessibility`).
+**Status:** IMPLEMENTED on branch `p1-m6`; Revision 1 (as built) is at the end. Self-reviewed; not yet reviewed by `reviewer`, `security`, `systems`, `footprint` or `accessibility`.
 
 **Author:** M6 track agent (AI) · **Date:** 2026-12-10
 
@@ -101,5 +101,51 @@
 
 - MinIO and database round-trip integration tests on a machine with Docker.
 - VPS bench re-run (plan 0002 M6 exit) and the full S4 run.
-- Screen-reader pass of the three new screens.
+- Screen-reader pass of the new screens.
 - Reviews: `security` (required), `systems`, `footprint`, `accessibility`.
+
+## Revision 1 (as built, 2026-12-10)
+
+### Changes from the plan above
+
+| ID | Change | Why |
+|---|---|---|
+| B1 | D7: with a directory source, only the path rule runs today; `include` and `extends` are still refused as "not supported yet" after it (a remote one is refused first, with its own reason). `env_file` is read by `DirSource.Open` only once M5 wires a checkout. | Keeps M6 small; the hook and the path rule are tested. |
+| B2 | Compose `security_opt: ["no-new-privileges:true"]` is accepted (it maps to the service's no-new-privileges switch); every other `security_opt` is refused. | It only removes rights. |
+| B3 | A secret variable reaches a Compose `command` only through `$$(NAME)` in the file (a `$(NAME)` reference after Compose interpolation), never as its value. | The command is stored in the clear. |
+| B4 | `backups.list` is read scope (sizes and digests only); `backups.run` and `backups.schedule_set` are admin. Scheduled backups run through the ConsoleOnly system action `backups.run_scheduled` (a mutate with a written System reason). | Same tiers as the other actions. |
+| B5 | The JS size allowance gains `M6_SCREENS` (15 KB; measured 13.9 KB gzip for the four new screens) in `web/scripts/size-limits.mjs`. The 250 KB budget is unchanged (201.7 KB). | `main` was already within 3 KB of the plan 0016 allowance; `footprint` must confirm. |
+| B6 | A failed restore (not only an interrupted one) also sets `restore_interrupted`, and the restore's error names the pre-restore backup. | The database may be partly restored in both cases. |
+
+### Footprint (macOS arm64, stripped `-s -w` builds, 2026-12-10)
+
+| Figure | `main` (8321899) | `p1-m6` | Delta |
+|---|---|---|---|
+| Binary, raw | 54,808,050 B | 55,474,770 B | +666,720 B |
+| Binary, gzip -9 | 19,448,453 B | 19,658,750 B | **+210,297 B (205 KiB)** |
+| Package `init` (`GODEBUG=inittrace=1`, `version`) | 457 inits, 4,267,552 B, 30,441 allocs | 460 inits, 4,271,544 B, 30,511 allocs | +3 inits (compose, databases, backup; `archive/tar` is new), **+3,992 B, +70 allocs**, about 0 ms |
+| Idle goroutines and timers | — | — | **none added** (scheduled backups are rows on the existing scheduler timer) |
+| Peak during a backup | — | one 8 MiB part plus about 2 MiB of gzip and chunk state | about 10 MiB by construction (not measured on a real dump) |
+| Panel JS (gzip) | about 187.8 KB | 201.7 KB | +13.9 KB (four lazily loaded routes; first load unchanged at 45.2 KB) |
+
+The S4 QUICK and full runs and the S2 idle figure need the bench on Linux with Docker: **maintainer item**.
+
+### Tests run
+
+- Go: `go test ./...` passes except the known macOS-only failures (`TestCreateRefusesBindPropagationOtherThanRprivate` and eight `cmd/serverdock` uninstall, purge and bundle tests). New tests: `internal/compose` (deny-list fixtures, resolved model, process environment, remote and file references, path escapes, alias bomb, the actions), `internal/databases`, `internal/backup` (cron, target, schedule on the scheduler, run, verify failure, restore, failed pre-restore backup, failed and interrupted restore, ensure schedules), `internal/backup/stream` (format tampering, the SigV4 documented vector, multipart round trip, errors, redirects), `internal/agentops` backup ops end to end against the fake Docker and an in-memory S3, `internal/agent/dockerapi` exec demux, `cmd/serverdock` S3 dialer rules, `internal/deploy` command expansion and freeze, `internal/policy` command and `Cmd` checks.
+- Playwright: `web/e2e/m6.spec.ts`, 4 tests in 8 projects, 32 passed, axe clean, no horizontal scroll at 320 px. Updated and re-run: `shell.spec.ts`, `security.spec.ts`, `domains-settings.spec.ts`, `services.spec.ts` (desktop and phone-390).
+- Not run: MinIO and real Postgres, MySQL and Redis round trips (Docker is not running on this machine). Maintainer item below.
+
+### Merge notes for the orchestrator
+
+- Store migration `0009_databases_backups.sql` (renumber at merge). `internal/store/domains_migration_test.go` now globs the backup name (`v0005-v*`), since any later migration changes the target version.
+- Shared files touched: `cmd/serverdock/server.go` (compose, databases and backup registration; the scheduler's dispatch of `backup`, `restore`, `backup_scheduled`; `localOps` takes the S3 dialer), `internal/api/rest_test.go` (registry and matrix inputs), `internal/agent/protocol.go` (three ops), `internal/jobs` (three kinds), `internal/deploy/interrupted.go` (one hook), `internal/secretbox` (`AppColumns` +1), `web/src/lib/SettingsNav.svelte`, the shell nav, `web/scripts/size-limits.mjs`, and the e2e specs that list the nav items.
+- M7b: add the self-update deferral tests for a running `backup` and `restore` job, point the state-archive S3 target at `stream.S3` and the saved target, and move retention into the housekeeping job if wanted.
+- M5: wire a checkout to `compose.DirSource` and lift B1.
+
+### Maintainer items (as built)
+
+- MinIO plus real database round trips (backup, verify, restore for each engine, a corrupted object refused, and a state archive to the target once M7b lands) on a machine with Docker.
+- VPS bench re-run at the M6 exit and the full S4 run (rule 4).
+- Screen-reader pass of Databases, a database, Settings › Backups and Compose stack.
+- Reviews: `security` (required), `systems`, `footprint` (also B5), `accessibility`.

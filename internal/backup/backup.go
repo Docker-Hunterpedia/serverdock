@@ -764,6 +764,12 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 		}
 	}
 	key := objectKey(p, kind, now)
+	// Rows of failed and retention-deleted backups have no object; they are kept 90 days
+	// as history (a schedule that keeps failing must not grow the table without end).
+	// A row a restore points at is kept.
+	_, _ = d.DB.W.ExecContext(ctx, `DELETE FROM backups WHERE service_id = ? AND state IN ('failed', 'deleted') AND started_at < ?
+		AND id NOT IN (SELECT backup_id FROM restores) AND id NOT IN (SELECT pre_backup_id FROM restores WHERE pre_backup_id IS NOT NULL)`,
+		service, now.Add(-90*24*time.Hour).UTC().Format(timeLayout))
 	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
 		service, ref, engine, kind, key, job, now.UTC().Format(timeLayout))
 	if err != nil {
