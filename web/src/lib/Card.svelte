@@ -1,11 +1,11 @@
 <script lang="ts">
 	// A card: a section named by its h2, with an optional actions slot beside the heading (plan 0016 D9).
 	import type { Snippet } from 'svelte';
-	type Props = { id: string; title: string; actions?: Snippet; children: Snippet };
-	let { id, title, actions, children }: Props = $props();
+	type Props = { id: string; title: string; testid?: string; strong?: boolean; actions?: Snippet; children: Snippet };
+	let { id, title, testid, strong, actions, children }: Props = $props();
 </script>
 
-<section class="panel" aria-labelledby="{id}-title">
+<section class="panel" class:strong aria-labelledby="{id}-title" data-testid={testid}>
 	<div class="panel-head">
 		<h2 id="{id}-title">{title}</h2>
 		{#if actions}<div class="panel-actions">{@render actions()}</div>{/if}
@@ -19,6 +19,9 @@
 		border: 1px solid var(--line);
 		border-radius: 0.875rem;
 		min-width: 0;
+	}
+	.strong {
+		border: 2px solid var(--text);
 	}
 	.panel-head {
 		display: flex;

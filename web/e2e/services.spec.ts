@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { countApiRequests, CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, signIn, tab, test } from './fixtures';
-import { mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
+import { attentionKind, mockActivity, mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
 
 // Plan 0004 step 12: Services list, New service, Overview. The implementer's smoke
 // tests; the tester extends them to every listed screen state in all 8 projects.
@@ -423,18 +423,24 @@ test.describe('New service screen states', () => {
 });
 
 test.describe('Overview screen states', () => {
-	test('with services: counts per state, recent deploys, no axe violations', async ({ page, server, admin }) => {
+	test('with services: the table shows each state, Recent activity shows the deploy, no axe violations', async ({ page, server, admin }) => {
 		await mockServices(page, MOCK_FOUR());
 		await mockExposure(page, []);
+		await mockActivity(page, [{ kind: 'deploy', at: '2026-11-22T14:02:00Z', subject: 'shop/worker', number: 3, deploy_kind: 'deploy', status: 'failed', result: 'failed', reason_code: 'health_timeout', active_number: 2, by: 'you' }]);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const counts = page.getByTestId('state-counts');
-		await expect(counts).toBeVisible();
-		for (const [st, n] of [['running', '1'], ['exited', '1'], ['missing', '1'], ['unknown', '1'], ['restarting', '0']] as const) {
-			await expect(counts.locator(`li[data-state="${st}"]`), st).toContainText(n);
+		const card = page.getByTestId('services-card');
+		await expect(card).toBeVisible();
+		for (const [svc, word] of [['shop/api', 'Running'], ['shop/worker', 'Exited'], ['blog/web', 'Missing'], ['blog/cache', 'Unknown']] as const) {
+			await expect(card.locator(`[data-row="${svc}"]:visible`), svc).toContainText(word);
 		}
-		await expect(page.getByRole('heading', { name: 'Recent deploys' })).toBeVisible();
-		await expect(page.getByTestId('exposure-banner')).toHaveCount(0);
+		const act = page.getByTestId('activity-card');
+		await expect(act.getByRole('heading', { name: 'Recent activity', level: 2 })).toBeVisible();
+		await expect(act.getByRole('link', { name: 'deploy #3 failed' })).toHaveAttribute('href', '/services/shop/worker/deploys/3');
+		await expect(act).toContainText('the health check timed out');
+		await expect(act).toContainText('#2 still serving');
+		await expect(page.getByRole('heading', { name: 'Recent deploys' })).toHaveCount(0);
+		await expect(page.getByTestId('exposure-row')).toContainText('OK');
 		await expectNoAxeViolations(page, 'Overview, with services');
 	});
 
@@ -479,30 +485,42 @@ test.describe('Overview screen states', () => {
 		await mockExposure(page, [{ name: 'grafana', ports: [[3000, 'tcp']] }, { name: 'redis', ports: [[6379, 'tcp']] }]);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const banner = page.getByTestId('exposure-banner');
-		await expect(banner).toBeVisible();
-		await expect(banner.getByRole('heading', { level: 2 })).toContainText('Other containers use this server');
-		await expect(banner).toContainText('grafana (3000/tcp)'); // the HOST port, not the container's (mock: 80)
-		await expect(banner).not.toContainText('(80/tcp)');
-		await expect(banner).toContainText('redis (6379/tcp)');
-		await expect(banner.getByRole('link', { name: /Read about this/ })).toHaveAttribute('href', /^https:\/\/github\.com\//);
-		await expectNoAxeViolations(page, 'Overview, exposure banner');
+		const row = page.getByTestId('exposure-row');
+		await expect(row).toBeVisible();
+		await expect(row).toContainText('Other containers publish ports');
+		await expect(row).toContainText('2 containers outside ServerDock');
+		await expect(row.locator('.st')).toHaveText('Warning');
+		// The full warning is behind "What this means"; the entry in Needs attention is one short line linking to the row.
+		const details = row.locator('details');
+		await expect(details).not.toHaveAttribute('open', '');
+		await details.getByText('What this means').click();
+		await expect(details).toContainText('grafana (3000/tcp)'); // the HOST port, not the container's (mock: 80)
+		await expect(details).not.toContainText('(80/tcp)');
+		await expect(details).toContainText('redis (6379/tcp)');
+		await expect(details).toContainText('could receive your panel sign-in cookie');
+		await expect(details.getByRole('link', { name: /Read about this/ })).toHaveAttribute('href', /^https:\/\/github\.com\//);
+		await expect(attentionKind(page, 'exposure')).toContainText('2 containers publish ports');
+		await expect(attentionKind(page, 'exposure').getByRole('link', { name: 'See the Server checks row' })).toHaveAttribute('href', '#exposure-row');
+		await expectNoAxeViolations(page, 'Overview, exposure row');
 	});
 
 	test('the banner also shows on an empty server, and a failed exposure check is said honestly', async ({ page, server, admin, allow5xx }) => {
 		await mockExposure(page, [{ name: 'grafana', ports: [[3000, 'tcp']] }]);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('exposure-banner')).toBeVisible();
+		await expect(page.getByTestId('exposure-row')).toContainText('1 container outside ServerDock');
 		await expect(page.getByRole('heading', { name: 'No services yet' })).toBeVisible();
-		await expectNoAxeViolations(page, 'Overview, empty with the banner');
+		await expectNoAxeViolations(page, 'Overview, empty with the exposure row');
 		allow5xx();
 		await page.unroute('**/api/v1/actions/system.exposure');
 		await page.route('**/api/v1/actions/system.exposure', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"unavailable","message":"no docker"}}' }));
 		await page.getByRole('button', { name: 'Refresh' }).click();
-		await expect(page.locator('p.note', { hasText: 'Could not check which other containers publish ports' })).toBeVisible();
+		const row = page.getByTestId('exposure-row');
+		await expect(row).toContainText('Could not check which other containers publish ports');
+		await expect(row.locator('.st')).toHaveText('Unknown');
 		await expect(page.getByRole('status')).toContainText('Could not check which other containers publish ports'); // the Refresh result says it too
-		await expect(page.getByTestId('exposure-banner')).toHaveCount(0);
+		await expect(row.locator('details')).toHaveCount(0);
+		await expect(attentionKind(page, 'exposure')).toHaveCount(0);
 	});
 
 	test('Refresh reloads the overview', async ({ page, server, admin }) => {
@@ -531,7 +549,7 @@ test.describe('idle', () => {
 		await page.goto(`${server.baseURL}/services`);
 		await other.goto(`${server.baseURL}/`);
 		await expect(page.locator('[data-row]:visible')).toHaveCount(3);
-		await expect(other.getByTestId('state-counts')).toBeVisible();
+		await expect(other.getByTestId('services-card')).toBeVisible();
 		await page.waitForLoadState('networkidle');
 		const a = countApiRequests(page);
 		const b = countApiRequests(other);
@@ -626,10 +644,10 @@ test.describe('keyboard and targets', () => {
 		await big(page.getByRole('button', { name: 'Refresh' }), 'Refresh');
 		await big(page.locator('[data-row="shop/api"]:visible').getByRole('link', { name: 'api' }), 'service name link');
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('state-counts')).toBeVisible();
+		await expect(page.getByTestId('services-card')).toBeVisible();
 		await big(page.getByRole('main').getByRole('link', { name: 'New service' }), 'Overview New service');
 		await big(page.getByRole('button', { name: 'Refresh' }), 'Overview Refresh');
-		await big(page.getByRole('link', { name: 'All services' }), 'All services');
+		await big(page.getByRole('searchbox', { name: 'Filter services' }), 'Overview filter');
 		await page.goto(`${server.baseURL}/services/new`);
 		await page.getByLabel('Image').fill('nginx:1.27');
 		for (const id of ['f-project', 'f-name', 'f-image', 'f-container-port', 'f-public-port']) await big(page.locator(`#${id}`), id);
@@ -664,7 +682,7 @@ test.describe('review fixes', () => {
 		await mockExposure(page, [{ name: 'grafana', ports: [[3000, 'tcp', 80, '0.0.0.0'], [3000, 'tcp', 80, '::']] }]);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const banner = page.getByTestId('exposure-banner');
+		const banner = page.getByTestId('exposure-row').locator('details');
 		await expect(banner).toContainText('grafana (3000/tcp)');
 		await expect(banner).not.toContainText('3000/tcp, 3000/tcp');
 		await expect(banner).not.toContainText('80/tcp');

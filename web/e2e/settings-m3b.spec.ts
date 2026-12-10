@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, test } from './fixtures';
-import { deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
+import { attentionKind, deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
 // Plan 0005 step 14: Settings (Resources, Storage, Network, Strategy), the delete dialog with volumes, Registries,
@@ -400,8 +400,9 @@ test.describe('Overview: the Server card and its entries', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		const card = page.getByTestId('server-card');
-		await expect(card).toContainText('28.0.1 (API 1.48)');
-		await expect(card).toContainText('1,024 MB in total');
+		await expect(card.locator('[data-fact="docker"]')).toContainText('28.0.1');
+		await expect(card.locator('[data-fact="cpus"]')).toHaveText('2');
+		await expect(card).not.toContainText('1,024'); // Docker's own memory figure is not mixed into the host's (D13)
 		await expect(card).toContainText('Docker 28.0 or later.');
 		await expect(page.getByTestId('pre28')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'overview, docker 28');
@@ -419,12 +420,12 @@ test.describe('Overview: the Server card and its entries', () => {
 		await page.goto(`${server.baseURL}/`);
 		await expect(page.getByTestId('pre28')).toContainText('older than 28.0');
 		await expect(page.getByTestId('pre28').getByRole('link', { name: /Read about this/ })).toBeVisible();
-		const entry = page.getByTestId('docker-changed');
+		const entry = attentionKind(page, 'docker');
 		await expect(entry).toContainText('Docker changed from 26.1.0 to 27.5.1 since you last acknowledged it.');
 		await expectNoAxeViolations(page, 'overview, version change');
 		await entry.getByRole('button', { name: 'Acknowledge Docker version change (27.5.1)' }).click();
 		await expect.poll(() => acked).toBe('27.5.1');
-		await expect(page.getByTestId('docker-changed')).toHaveCount(0);
+		await expect(attentionKind(page, 'docker')).toHaveCount(0);
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeFocused();
 		await expect(page.getByRole('status').filter({ hasText: 'Docker version 27.5.1 acknowledged. The entry is gone.' })).toBeVisible();
 		await expectNoAxeViolations(page, 'overview, acknowledged');
@@ -605,7 +606,7 @@ test.describe('Review fixes', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		await page.getByRole('button', { name: 'Acknowledge Docker version change (28.0.1)' }).click();
-		await expect(page.getByTestId('docker-changed')).toHaveCount(0);
+		await expect(attentionKind(page, 'docker')).toHaveCount(0);
 		const status = page.getByRole('status').filter({ hasText: 'Docker version 28.0.1 acknowledged' });
 		await expect(status).toBeFocused();
 	});
