@@ -532,4 +532,14 @@
 		margin: 0;
 		padding-left: 1.25rem;
 	}
+	/* D6 / step 12: on a phone the actions stack, full width and 44 px high. */
+	@media (max-width: 56.24rem) {
+		.toolbar {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.toolbar button {
+			width: 100%;
+		}
+	}
 </style>

@@ -37,9 +37,10 @@ type View = { id: string; route: string; viewport: Viewport; title: string; clip
 
 /** The route allowlist: the only views this spec can capture. (auth) routes and settings/ are never in it. */
 export const VIEWS: View[] = [
+	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 900 },
 	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 820 },
 	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 600 },
-	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 620, scrollTo: 'Deploys' },
+	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 1000, scrollTo: 'Deploys' },
 	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 760 },
 	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 560 },
 	{ id: 'phone-deploy', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'phone', title: 'the live deploy page on a phone', clipHeight: 560, scrollTo: 'Stages' }
@@ -89,6 +90,28 @@ const SERVICES = {
 		})
 	]
 } satisfies Schemas['ServicesListOutput'];
+
+const GIB = 1024 ** 3;
+/** The demo host for "This server" (plan 0016 step 3): a name that is not this machine's, and round figures. */
+const HOST = { hostname: 'demo-server', mem_total_bytes: 4 * GIB, mem_available_bytes: Math.round(2.1 * GIB), disk_total_bytes: 80 * GIB, disk_free_bytes: 47 * GIB } satisfies Schemas['SystemHostOutput'];
+const DOCKER = { available: true, engine: '29.7.2', api: '1.50', ncpu: 4, mem_total_mb: 4096, binds_enabled: false } satisfies Schemas['SystemDockerOutput'];
+const CHECKS = {
+	checks: [
+		{ id: 'supervised', title: 'ServerDock restarts by itself', detail: 'It runs under a service manager that starts it again if it stops.', docs: 'https://example.test/docs', state: 'ok' },
+		{ id: 'disk-data', title: 'Free disk space', detail: '47 GB free where ServerDock keeps its data.', docs: 'https://example.test/docs', state: 'ok' },
+		{ id: 'clock', title: 'Clock', detail: 'The clock matches the time servers.', docs: 'https://example.test/docs', state: 'ok' }
+	]
+} satisfies Schemas['SystemChecksOutput'];
+const EXPOSURE = { checked_at: DEMO.at, containers: [] } satisfies Schemas['SystemExposureOutput'];
+const DOMAINS = { domains: [] } satisfies Schemas['DomainsListOutput'];
+const ACTIVITY = {
+	items: [
+		{ kind: 'deploy', at: iso(3), by: 'you', result: 'ok', subject: `${DEMO.project}/api`, number: 7, status: 'running', deploy_kind: 'deploy', active_number: 6 },
+		{ kind: 'signed_in', at: iso(25), by: 'you', result: 'ok' },
+		{ kind: 'environment_changed', at: iso(95), by: 'you', result: 'ok', subject: `${DEMO.project}/api` },
+		{ kind: 'deploy', at: iso(1500), by: 'you', result: 'ok', subject: `${DEMO.project}/web`, number: 3, status: 'succeeded', deploy_kind: 'deploy', active_number: 3 }
+	]
+} satisfies Schemas['ActivityRecentOutput'];
 
 const deploy = (number: number, over: Partial<Schemas['DeploysListOutput']['deploys'][number]> = {}): Schemas['DeploysListOutput']['deploys'][number] => ({
 	number,
@@ -466,6 +489,26 @@ const byId = (id: string) => VIEWS.find((v) => v.id === id)!;
 
 test.describe('desktop views', () => {
 	test.use({ viewport: { width: 1040, height: 1000 }, deviceScaleFactor: 2 });
+
+	test('overview', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await mockAction(page, 'services.list', SERVICES);
+			await mockAction(page, 'system.host', HOST);
+			await mockAction(page, 'system.docker', DOCKER);
+			await mockAction(page, 'system.checks', CHECKS);
+			await mockAction(page, 'system.exposure', EXPOSURE);
+			await mockAction(page, 'domains.list', DOMAINS);
+			await mockAction(page, 'activity.recent', ACTIVITY);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/`);
+			await expect(page.getByTestId('services-card')).toBeVisible();
+			await expect(page.getByText('demo-server')).toBeVisible();
+			await capture(page, server, secrets, byId('overview'));
+		} finally {
+			await server.stop();
+		}
+	});
 
 	test('deploy-live', async ({ page }) => {
 		const server = await startServer();

@@ -29,8 +29,20 @@ Gap-check features shown in the wireframes: local-folder source, registry login,
 ## Principles (shown in the wireframes)
 
 - State is the product: show host, version, SHA, time; say `unknown` when unknown.
-- State uses a word + symbol (● running, ▲ failed, ◆ needs action, ◌ unknown), never color alone.
+- State uses a word + symbol (● running, ▲ failed, ◆ needs action, ◌ unknown), never color alone. A badge is an outlined pill that keeps the glyph and the word; a strong state has a 2 px border, an unknown one a dashed border. Background-painted dots are not used (forced colours drop them).
 - Failures always come with evidence and a next step.
 - Destructive actions name the exact target; restore/terminal/secret reveal need fresh 2FA.
-- The sidebar footer always shows ServerDock's own RAM/CPU.
+- The sidebar always shows ServerDock's own RAM, CPU and version ("ServerDock itself") at its bottom, on every page; on a phone they are the last item of the menu. They say "unknown" when a figure cannot be read.
 - Works on a phone; 44 px touch targets; WCAG 2.2 AA.
+
+## The look (Panel v2, plan 0016)
+
+The approved mockups are in [docs/design/panel-v2/](design/panel-v2/) (HTML, with PNG shots in `shots/`; each batch's own screenshots are in `shots/batch-a` to `batch-g`).
+
+- **Tokens only.** Colours come from the custom properties in `web/src/app.css` (`--bg`, `--surface`, `--surface-soft`, `--surface-2`, `--line`, `--line-2`, `--field`, `--text`, `--muted`, `--faint`, `--accent`, `--code-bg` and the rest). No literal colour appears in a component (`web/scripts/contrast-check.mjs` enforces it and checks the contrast of the pairs that matter). A dark variant maps the same tokens; increased contrast and forced colours have their own blocks.
+- **Borders.** A `--line` border is decoration and never carries meaning. State uses a 2 px `--text` border plus a word (the selected kind, the current stage, an invalid field, a strong badge).
+- **One breakpoint, 900 px.** Below it the sidebar becomes a top bar with a Menu button, two-card rows become one column, and tables become card lists (`ResponsiveTable`: a real `<ul>` of cards, each with a `<dl>`). On a service page the bar shows the service's name (a `<p>`, not a heading) and its state.
+- **No inline styles.** The Content-Security-Policy forbids them; bars are `<meter>`, layout is classes.
+- **Targets.** Every interactive element is at least 44 px (`--target`), and no page scrolls sideways at 320 px.
+- **Code and long names** wrap at spaces, `/`, `:` or `.`, never in the middle of a word.
+- **Fonts and icons.** System fonts only; icons and the logo are inline SVG in `currentColor`.

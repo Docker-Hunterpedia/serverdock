@@ -121,11 +121,14 @@
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
 	}
-	/* A long image reference has no spaces, so it may break anywhere; so may a really long name (the page sets
-	   class "long-name" above about 16 characters). Short names keep "break-word" so they are never split. */
-	td :global(code),
+	/* A really long name may break anywhere (the page sets class "long-name" above about 16 characters). Short names
+	   keep "break-word" so they are never split. Code wraps only where the page put a <wbr> (image references,
+	   domains); a code value with no break point keeps its width and the table scrolls inside its own box. */
 	th[scope='row'] :global(a.long-name) {
 		overflow-wrap: anywhere;
+	}
+	td :global(code) {
+		overflow-wrap: break-word;
 	}
 	thead th {
 		background: var(--surface);

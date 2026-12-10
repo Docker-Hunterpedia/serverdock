@@ -277,7 +277,7 @@
 <!-- The kinds are radios, so the chosen one is said by the control and not only by its border. Only the Docker image exists today;
      the others are disabled, dashed and say their phase. -->
 <fieldset class="kinds">
-	<legend><span aria-hidden="true">1 · </span>What are you deploying?</legend>
+	<legend><span aria-hidden="true">{'1 · '}</span>What are you deploying?</legend>
 	<div class="kindlist">
 		<label class="kind"><input type="radio" name="kind" value="image" checked aria-describedby="kind-image" /><b>Docker image</b><small id="kind-image">Any registry, public or private (add a private one in Settings › Registries)</small></label>
 		<label class="kind later"><input type="radio" name="kind" value="git" disabled aria-describedby="kind-git" /><b>Git repository</b><small id="kind-git">Later version</small></label>
