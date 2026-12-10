@@ -10,7 +10,9 @@ package statebackup
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -154,39 +156,58 @@ func CheckPassphrase(p string) (warnings []string, err error) {
 }
 
 // NewKey derives a new archive key pair from the passphrase with a fresh random salt
-// and returns the public part to keep. The private key is discarded.
-func NewKey(passphrase string, random io.Reader) (PublicKey, error) {
+// and returns the public part to keep and the archive MAC key. The private key is
+// discarded. The MAC key is secret: the caller keeps it sealed with the master key
+// (it authenticates each archive as made by this server, so an archive forged with
+// the public key alone is refused at restore; M1).
+func NewKey(passphrase string, random io.Reader) (PublicKey, []byte, error) {
 	return newKeyWith(passphrase, random, DefaultMemoryKiB, DefaultTime)
 }
 
 // newKeyWith is NewKey with the memory and time parameters (tests use the minimum).
-func newKeyWith(passphrase string, random io.Reader, memKiB, t uint32) (PublicKey, error) {
+func newKeyWith(passphrase string, random io.Reader, memKiB, t uint32) (PublicKey, []byte, error) {
 	if _, err := CheckPassphrase(passphrase); err != nil {
-		return PublicKey{}, err
+		return PublicKey{}, nil, err
 	}
 	if random == nil {
 		random = rand.Reader
 	}
 	salt := make([]byte, saltLen)
 	if _, err := io.ReadFull(random, salt); err != nil {
-		return PublicKey{}, err
+		return PublicKey{}, nil, err
 	}
 	kdf := KDF{Alg: "argon2id", MemoryKiB: memKiB, Time: t, Threads: DefaultThreads, Salt: salt}
-	priv, err := derive(passphrase, kdf)
+	priv, mac, err := derive(passphrase, kdf)
 	if err != nil {
-		return PublicKey{}, err
+		return PublicKey{}, nil, err
 	}
-	return PublicKey{Format: 1, KDF: kdf, Pub: priv.PublicKey().Bytes()}, nil
+	return PublicKey{Format: 1, KDF: kdf, Pub: priv.PublicKey().Bytes()}, mac, nil
 }
 
-// derive turns a passphrase into the X25519 private key. It checks the caps first.
-func derive(passphrase string, kdf KDF) (*ecdh.PrivateKey, error) {
+// MACKey derives the archive MAC key from the passphrase (tests and tools; NewKey
+// returns it at setup, and restore derives it from the passphrase it is given).
+func MACKey(passphrase string, kdf KDF) ([]byte, error) {
+	_, mac, err := derive(passphrase, kdf)
+	return mac, err
+}
+
+// macInfo separates the MAC key from the X25519 key derived from the same seed.
+const macInfo = "serverdock state archive mac v1"
+
+// derive turns a passphrase into the X25519 private key and the archive MAC key
+// (HKDF-SHA256 of the same argon2id seed). It checks the caps first.
+func derive(passphrase string, kdf KDF) (*ecdh.PrivateKey, []byte, error) {
 	if err := kdf.Check(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	seed := argon2.IDKey([]byte(passphrase), kdf.Salt, kdf.Time, kdf.MemoryKiB, kdf.Threads, 32)
 	defer clear(seed)
-	return ecdh.X25519().NewPrivateKey(seed)
+	mac, err := hkdf.Key(sha256.New, seed, nil, macInfo, macSize)
+	if err != nil {
+		return nil, nil, err
+	}
+	priv, err := ecdh.X25519().NewPrivateKey(seed)
+	return priv, mac, err
 }
 
 // ErrWrongPassphrase is returned when the passphrase does not derive the archive's
@@ -195,15 +216,21 @@ var ErrWrongPassphrase = errors.New("statebackup: the passphrase is wrong for th
 
 // Unlock derives the private key for pub from the passphrase and checks it matches.
 func Unlock(passphrase string, pub PublicKey) (*ecdh.PrivateKey, error) {
+	priv, _, err := unlock(passphrase, pub)
+	return priv, err
+}
+
+// unlock is Unlock that also returns the archive MAC key.
+func unlock(passphrase string, pub PublicKey) (*ecdh.PrivateKey, []byte, error) {
 	if err := pub.Check(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	priv, err := derive(passphrase, pub.KDF)
+	priv, mac, err := derive(passphrase, pub.KDF)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !bytes.Equal(priv.PublicKey().Bytes(), pub.Pub) {
-		return nil, ErrWrongPassphrase
+		return nil, nil, ErrWrongPassphrase
 	}
-	return priv, nil
+	return priv, mac, nil
 }

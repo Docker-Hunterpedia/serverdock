@@ -2,6 +2,7 @@ package statebackup
 
 import (
 	"archive/tar"
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,13 +30,28 @@ const (
 // 0700, must not exist) and returns its facts. Only the facts, serverdock.db,
 // keys/<name> and pki/<path> are accepted, as regular files (0600) and directories
 // (0700); links, absolute paths and ".." are refused. maxTotal bounds the bytes
-// written. Every chunk is authenticated, and the stream must end with its final
-// chunk; on any error the caller removes dest.
-func Extract(r io.Reader, passphrase, dest string, maxTotal int64) (Facts, error) {
-	plain, _, err := Decrypt(r, passphrase)
+// written. The whole archive is read once first: every chunk must authenticate, the
+// stream must end with its final chunk, and the tag must match the MAC key derived
+// from the passphrase (an archive forged with the public key alone is refused, M1).
+// Only then is it read again and written to dest. On any error the caller removes
+// dest.
+func Extract(r io.ReadSeeker, passphrase, dest string, maxTotal int64) (Facts, error) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	check, _, hb, err := openArchive(br, passphrase)
 	if err != nil {
 		return Facts{}, err
 	}
+	if _, err := io.Copy(io.Discard, check); err != nil {
+		return Facts{}, wrapRead(err)
+	}
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return Facts{}, err
+	}
+	br.Reset(r)
+	if _, again, err := ReadHeader(br); err != nil || string(again) != string(hb) {
+		return Facts{}, ErrCorrupt // the file changed between the two reads
+	}
+	plain := &decReader{r: br, s: check.s, mac: newMAC(check.macKey, hb)}
 	if err := os.Mkdir(dest, 0o700); err != nil {
 		return Facts{}, err
 	}
@@ -49,8 +65,8 @@ func Extract(r io.Reader, passphrase, dest string, maxTotal int64) (Facts, error
 			break
 		}
 		if err != nil {
-			if errors.Is(err, ErrCorrupt) {
-				return Facts{}, ErrCorrupt
+			if errors.Is(err, ErrCorrupt) || errors.Is(err, ErrNotAuthentic) {
+				return Facts{}, wrapRead(err)
 			}
 			return Facts{}, fmt.Errorf("statebackup: the archive's contents are not readable: %w", err)
 		}
@@ -103,6 +119,9 @@ func Extract(r io.Reader, passphrase, dest string, maxTotal int64) (Facts, error
 func wrapRead(err error) error {
 	if errors.Is(err, ErrCorrupt) {
 		return ErrCorrupt
+	}
+	if errors.Is(err, ErrNotAuthentic) {
+		return ErrNotAuthentic
 	}
 	return fmt.Errorf("statebackup: reading the archive: %w", err)
 }

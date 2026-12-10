@@ -36,8 +36,9 @@ const (
 	nameTime  = "20060102T150405.000Z"
 )
 
-// Facts describe what an archive holds. They are inside the encrypted stream, so
-// they are authentic once read back.
+// Facts describe what an archive holds. They are inside the encrypted stream, which
+// anyone with the public key could write; they are authentic only once the archive's
+// tag has been checked with the MAC key (Extract checks it before it writes anything).
 type Facts struct {
 	Format    int       `json:"format"` // 1
 	Version   string    `json:"version"`
@@ -51,6 +52,7 @@ type Facts struct {
 type CreateConfig struct {
 	Data     string    // DATA
 	Pub      PublicKey // the kept public key
+	MACKey   []byte    // the archive MAC key (NewKey), opened from its sealed copy
 	Version  string    // this binary's version
 	Snapshot func(ctx context.Context, path string) error
 	Now      func() time.Time
@@ -91,6 +93,9 @@ var ErrNoSpace = errors.New("statebackup: not enough free disk space for a state
 func Create(ctx context.Context, cfg CreateConfig) (Created, error) {
 	if err := cfg.Pub.Check(); err != nil {
 		return Created{}, err
+	}
+	if len(cfg.MACKey) != macSize {
+		return Created{}, errors.New("statebackup: the archive MAC key is missing; set the backup passphrase again")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -165,7 +170,7 @@ func Create(ctx context.Context, cfg CreateConfig) (Created, error) {
 	if _, err := bw.Write(hb); err != nil {
 		return Created{}, err
 	}
-	enc := &encWriter{w: bw, s: s}
+	enc := &encWriter{w: bw, s: s, mac: newMAC(cfg.MACKey, hb)}
 	if err := writeTar(enc, cfg.Data, snap, facts); err != nil {
 		return Created{}, err
 	}
@@ -196,7 +201,7 @@ func Create(ctx context.Context, cfg CreateConfig) (Created, error) {
 	if cfg.afterWrite != nil {
 		cfg.afterWrite(final)
 	}
-	if err := verifyFile(final, hb, s); err != nil {
+	if err := verifyFile(final, hb, s, cfg.MACKey); err != nil {
 		_ = os.Remove(final)
 		_ = store.SyncDir(dir)
 		return Created{}, fmt.Errorf("statebackup: the new archive failed its read-back check and was deleted; older archives were kept: %w", err)
@@ -297,10 +302,10 @@ func addFile(tw *tar.Writer, path, name string) error {
 	return err
 }
 
-// verifyFile re-reads the written file: the header must be the one written, and every
-// chunk must authenticate with the in-memory key, through the final one, and the tar
-// stream must parse to its end.
-func verifyFile(path string, hb []byte, s *sealer) error {
+// verifyFile re-reads the written file: the header must be the one written, every
+// chunk must authenticate with the in-memory key, through the final one, the tar
+// stream must parse to its end and the tag must match.
+func verifyFile(path string, hb []byte, s *sealer, macKey []byte) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -314,7 +319,7 @@ func verifyFile(path string, hb []byte, s *sealer) error {
 	if string(got) != string(hb) {
 		return errors.New("the header read back is not the one written")
 	}
-	dec := &decReader{r: br, s: s}
+	dec := &decReader{r: br, s: s, mac: newMAC(macKey, hb)}
 	tr := tar.NewReader(dec)
 	for {
 		_, err := tr.Next()

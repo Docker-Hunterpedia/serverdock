@@ -22,11 +22,21 @@ const pass = "a long enough passphrase 42"
 
 func testKey(t *testing.T) PublicKey {
 	t.Helper()
-	k, err := newKeyWith(pass, nil, minMemoryKiB, 1)
+	k, _, err := newKeyWith(pass, nil, minMemoryKiB, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return k
+}
+
+// macKeyOf derives the archive MAC key for k from the test passphrase.
+func macKeyOf(t *testing.T, k PublicKey) []byte {
+	t.Helper()
+	m, err := MACKey(pass, k.KDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 // liveData makes a data directory with a database (one meta row), a master key file
@@ -56,7 +66,7 @@ func liveData(t *testing.T) (string, *store.Store) {
 
 func create(t *testing.T, dir string, st *store.Store, k PublicKey, at time.Time, mod func(*CreateConfig)) (Created, error) {
 	t.Helper()
-	cfg := CreateConfig{Data: dir, Pub: k, Version: "0.2.0", Snapshot: st.Snapshot, Now: func() time.Time { return at }}
+	cfg := CreateConfig{Data: dir, Pub: k, MACKey: macKeyOf(t, k), Version: "0.2.0", Snapshot: st.Snapshot, Now: func() time.Time { return at }}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -257,7 +267,7 @@ func sealPlain(t *testing.T, k PublicKey, plain []byte) []byte {
 	s, _ := newSealer(shared, ephPub, k.Pub, hb)
 	var out bytes.Buffer
 	out.Write(hb)
-	e := &encWriter{w: &out, s: s}
+	e := &encWriter{w: &out, s: s, mac: newMAC(macKeyOf(t, k), hb)}
 	e.Write(plain)
 	e.Close()
 	return out.Bytes()
@@ -394,7 +404,7 @@ func TestPassphraseRules(t *testing.T) {
 	if w, err := CheckPassphrase("plum Kettle 7 river-orbit"); err != nil || len(w) != 0 {
 		t.Errorf("good: %v %v", w, err)
 	}
-	if _, err := NewKey("too short", nil); err == nil {
+	if _, _, err := NewKey("too short", nil); err == nil {
 		t.Error("NewKey took a short passphrase")
 	}
 }
@@ -404,5 +414,45 @@ func TestDefaultParametersAreInsideTheCaps(t *testing.T) {
 	k := KDF{Alg: "argon2id", MemoryKiB: DefaultMemoryKiB, Time: DefaultTime, Threads: DefaultThreads, Salt: make([]byte, saltLen)}
 	if err := k.Check(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An archive forged with the public key alone (the AEAD is valid, but the forger has
+// no MAC key) is refused before anything is written; a changed or missing tag too (M1).
+func TestArchiveForgedWithThePublicKeyIsRefused(t *testing.T) {
+	k := testKey(t)
+	good := []tar.Header{{Name: factsName, Typeflag: tar.TypeReg, Mode: 0o600}, {Name: dbName, Typeflag: tar.TypeReg, Size: 3, Mode: 0o600}}
+	plain := tarOf(t, good...)
+	// The forger: everything a real archive has, from the public key, with a MAC key
+	// of its own choosing.
+	ephPub, shared, err := newEphemeral(k.Pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hb, _ := encodeHeader(Header{Format: 1, KDF: k.KDF, StaticPub: k.Pub, EphPub: ephPub, Chunk: chunkSize, Created: time.Now()})
+	s, _ := newSealer(shared, ephPub, k.Pub, hb)
+	var forged bytes.Buffer
+	forged.Write(hb)
+	e := &encWriter{w: &forged, s: s, mac: newMAC(bytes.Repeat([]byte{7}, macSize), hb)}
+	e.Write(plain)
+	e.Close()
+	dest := filepath.Join(t.TempDir(), "x")
+	if _, err := Extract(bytes.NewReader(forged.Bytes()), pass, dest, 1<<30); !errors.Is(err, ErrNotAuthentic) {
+		t.Fatalf("a forged archive: %v", err)
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatal("Extract wrote something before checking the tag")
+	}
+	real := sealPlain(t, k, plain)
+	if _, err := Extract(bytes.NewReader(real), pass, filepath.Join(t.TempDir(), "ok"), 1<<30); err != nil {
+		t.Fatalf("the real archive: %v", err)
+	}
+	flipped := append([]byte(nil), real...)
+	flipped[len(flipped)-1] ^= 1
+	if _, err := Extract(bytes.NewReader(flipped), pass, filepath.Join(t.TempDir(), "f"), 1<<30); !errors.Is(err, ErrNotAuthentic) {
+		t.Fatalf("a changed tag: %v", err)
+	}
+	if _, err := Extract(bytes.NewReader(real[:len(real)-macSize]), pass, filepath.Join(t.TempDir(), "c"), 1<<30); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("no tag: %v", err)
 	}
 }

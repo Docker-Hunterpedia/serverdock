@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
-	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
 func admin() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Time{}) }
@@ -55,13 +55,13 @@ func TestHousekeepingJobBacksUpAndChecksForUpdates(t *testing.T) {
 	if _, err := a.db.W.Exec(`DELETE FROM meta WHERE key = ?`, metaBackupKey); err != nil {
 		t.Fatal(err)
 	}
-	k, err := statebackup.NewKey(testPass, nil)
-	if err != nil {
+	// The passphrase action keeps the public key and the sealed MAC key (M1).
+	if _, err := a.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "state.set_passphrase", json.RawMessage(`{"passphrase":`+strconv.Quote(testPass)+`,"accept_weak":true}`), actions.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(k)
-	if _, err := a.db.W.Exec(`INSERT INTO meta(key, value) VALUES (?, ?)`, metaBackupKey, string(b)); err != nil {
-		t.Fatal(err)
+	var sealedMAC string
+	if err := a.db.R.QueryRow(`SELECT value FROM meta WHERE key = ?`, metaBackupMAC).Scan(&sealedMAC); err != nil || sealedMAC == "" {
+		t.Fatalf("the sealed MAC key was not kept: %v", err)
 	}
 	// M8's disk cleanup and image update check need Docker, which this test has not:
 	// with their switches off (housekeeping.set) they run as "skipped" tasks of the job.

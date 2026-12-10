@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -26,7 +28,11 @@ import (
 // steps that need the database, and the actions behind the Backups and Updates pages.
 
 const (
-	metaBackupKey      = "state_backup_key"
+	metaBackupKey = "state_backup_key"
+	// metaBackupMAC is the archive MAC key (statebackup.NewKey), sealed with the master
+	// key, base64 (M1: it proves an archive was made by this server).
+	metaBackupMAC      = "state_backup_mac"
+	backupMACAAD       = "meta/state_backup_mac"
 	metaUpdateAvail    = "update_available"
 	metaUpdateDeferred = "update_deferred"
 	metaRollbackAudit  = "update_rollback_audit_" // + started_at stamp
@@ -51,6 +57,8 @@ type maintenance struct {
 	boot update.Decision
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
 	daily *deploy.Housekeeping
+	// box seals the state archives' MAC key.
+	box *secretbox.Box
 }
 
 func (m *maintenance) getMeta(ctx context.Context, key string) (string, bool, error) {
@@ -86,6 +94,23 @@ func (m *maintenance) backupKey(ctx context.Context) (statebackup.PublicKey, boo
 		return statebackup.PublicKey{}, false, err
 	}
 	return k, true, nil
+}
+
+// backupMAC opens the sealed archive MAC key.
+func (m *maintenance) backupMAC(ctx context.Context) ([]byte, error) {
+	v, ok, err := m.getMeta(ctx, metaBackupMAC)
+	if err != nil {
+		return nil, err
+	}
+	ct, derr := base64.StdEncoding.DecodeString(v)
+	if !ok || derr != nil || m.box == nil {
+		return nil, errors.New("the state archives' authentication key is missing; set the backup passphrase again")
+	}
+	mac, err := m.box.Open(backupMACAAD, ct)
+	if err != nil {
+		return nil, errors.New("the state archives' authentication key cannot be opened (the master key changed?); set the backup passphrase again")
+	}
+	return mac, nil
 }
 
 // ---- housekeeping tasks ----
@@ -187,7 +212,11 @@ func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
 	if !ok {
 		return "No backup passphrase is set, so no state archive was made.", housekeeping.ErrSkipped
 	}
-	c, err := statebackup.Create(ctx, statebackup.CreateConfig{Data: m.data, Pub: k, Version: m.version, Snapshot: m.st.Snapshot, Now: m.now})
+	mac, err := m.backupMAC(ctx)
+	if err != nil {
+		return "", err
+	}
+	c, err := statebackup.Create(ctx, statebackup.CreateConfig{Data: m.data, Pub: k, MACKey: mac, Version: m.version, Snapshot: m.st.Snapshot, Now: m.now})
 	if err != nil {
 		return "", err
 	}
@@ -490,12 +519,29 @@ func (m *maintenance) setPassphrase(ctx context.Context, in housekeeping.SetPass
 	if len(warn) > 0 && !in.AcceptWeak {
 		return housekeeping.SetPassphraseOut{Set: false, Warnings: warn}, nil
 	}
-	k, err := statebackup.NewKey(in.Passphrase, nil)
+	k, mac, err := statebackup.NewKey(in.Passphrase, nil)
+	if err != nil {
+		return housekeeping.SetPassphraseOut{}, err
+	}
+	defer clear(mac)
+	if m.box == nil {
+		return housekeeping.SetPassphraseOut{}, errors.New("the master key is not loaded")
+	}
+	sealed, err := m.box.Seal(backupMACAAD, mac)
 	if err != nil {
 		return housekeeping.SetPassphraseOut{}, err
 	}
 	b, _ := json.Marshal(k)
-	if err := m.setMeta(ctx, metaBackupKey, string(b)); err != nil {
+	// The public key and the sealed MAC key are written together.
+	err = m.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		for key, val := range map[string]string{metaBackupKey: string(b), metaBackupMAC: base64.StdEncoding.EncodeToString(sealed)} {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, val); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return housekeeping.SetPassphraseOut{}, err
 	}
 	return housekeeping.SetPassphraseOut{Set: true, Warnings: warn}, nil

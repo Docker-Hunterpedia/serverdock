@@ -30,11 +30,11 @@ func makeArchive(t *testing.T) (archive string) {
 	}
 	os.MkdirAll(filepath.Join(src, "keys"), 0o700)
 	os.WriteFile(filepath.Join(src, "keys", "master.key"), []byte("ARCHIVED-KEY"), 0o600)
-	k, err := statebackup.NewKey(testPass, nil)
+	k, mac, err := statebackup.NewKey(testPass, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := statebackup.Create(context.Background(), statebackup.CreateConfig{Data: src, Pub: k, Version: "0.2.0", Snapshot: st.Snapshot})
+	c, err := statebackup.Create(context.Background(), statebackup.CreateConfig{Data: src, Pub: k, MACKey: mac, Version: "0.2.0", Snapshot: st.Snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
