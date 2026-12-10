@@ -47,6 +47,10 @@ A service can build from a Dockerfile in a git repository. A push to GitHub (thr
 | D11 | Build settings (memory 1024 MB, CPU 1.0, cache 5 GB, concurrency 1, timeout 30 min) live in `meta` keys and are set with `builds.settings_set`. | No new table for five numbers. |
 | D12 | The webhook actor is allowed to own a job: `RefreshJobActor` re-checks that the webhook still exists and is still bound to the same service. `jobs.run_build` and the follow-up deploy name the service as their target for a webhook actor. | Plan 0002's webhook actor; the registry's binding check then applies at run time too. |
 | D13 | The build concurrency limit is a condition in `jobs.Store.Pick` (no extra goroutine or semaphore wait that would hold a worker). | A waiting build never occupies one of the two workers. |
+| D14 | A build job takes the service's lock key, like every job of a service. While a service builds, its restart, delete or another deploy waits for the build to end (a delete cancels a queued build and stops a running one). | One lock rule for every job of a service; the deploy the build queues runs right after it. |
+| D15 | `builds.log` is a read with write scope (read tokens and MCP cannot get it) and is **not** audited per call, unlike `deploys.log`. | The panel polls it about once a second during a build; builds receive no app secret, and the output is redacted of the token and credential shapes before it is kept. |
+| D16 | A build's commit is recorded in the deploy snapshot and becomes `SD_COMMIT` when it is known (a push or a webhook that names it). A manual build of a branch head leaves it empty (BuildKit does not report the resolved commit to ServerDock). | Honest: never a guessed value. |
+| D17 | Built images are not removed by M5, also not when the service is deleted. | Rollback needs them; image clean-up is M8. |
 
 ## Footprint budget
 
