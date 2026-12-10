@@ -50,7 +50,7 @@ test.describe('Service detail with real Docker', () => {
 			await waitForDeploy(server, ref, 3);
 			await page.getByRole('button', { name: 'Refresh' }).click();
 			await expect(page.locator('[data-row="3"]:visible')).toContainText('● Live');
-			await expect(page.locator('[data-row="3"]:visible')).toContainText('(Rollback)');
+			await expect(page.locator('[data-row="3"]:visible').getByText('Rollback', { exact: true })).toBeVisible();
 
 			// Restart: queued, then done.
 			await page.getByRole('button', { name: 'Restart', exact: true }).click();
@@ -230,7 +230,7 @@ test.describe('Service detail with real Docker', () => {
 			await waitForDeploy(server, ref, 4);
 			await page.getByRole('button', { name: 'Refresh' }).click();
 			await expect(row(4)).toContainText('● Live');
-			await expect(row(4)).toContainText('(Rollback)');
+			await expect(row(4).getByText('Rollback', { exact: true })).toBeVisible();
 			await expect(row(2)).toContainText('○ Replaced');
 			// The rolled-back deploy itself can be a target later (it was live once it is replaced).
 			await expect(row(2).getByRole('button', { name: 'Roll back to #2' })).toBeVisible();

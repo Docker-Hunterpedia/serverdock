@@ -133,6 +133,56 @@ test.describe('Service detail: seeded history', () => {
 		}
 	});
 
+	test('the Deploys list never scrolls sideways from 900 px up: the table where it fits (always from 1040 px, the website capture), else the cards, actions fully shown', async ({ page, server, admin }) => {
+		test.skip(isPhone(page), 'phones always show the cards');
+		seedHistory(server);
+		await signIn(page, server, admin);
+		const table = page.getByRole('table', { name: /Deploys of shop\/api/ });
+		const cards = page.getByRole('list', { name: /Deploys of shop\/api/ });
+		for (const width of [900, 1024, 1040, 1280, 1600]) {
+			await page.setViewportSize({ width, height: 900 });
+			await open(page, server.baseURL, 'shop/api');
+			await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
+			// the table's fit is measured after the fonts load, then the layout settles
+			await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+			// exactly one of the two is shown (and exposed), never both, never neither
+			const shown = (await table.isVisible()) ? table : cards;
+			if (width >= 1040) await expect(table, `the table is shown at ${width} px`).toBeVisible();
+			await expect(shown === table ? cards : table).toBeHidden();
+			await expect(page.getByRole(shown === table ? 'list' : 'table', { name: /Deploys of shop\/api/ })).toHaveCount(0);
+			const m = await shown.evaluate((el) => {
+				const box = (el.tagName === 'TABLE' ? el.parentElement : el) as HTMLElement;
+				const b = box.getBoundingClientRect();
+				const cut = [...el.querySelectorAll<HTMLElement>('a, button')]
+					.filter((e) => {
+						const r = e.getBoundingClientRect();
+						return r.left < b.left - 0.5 || r.right > b.right + 0.5;
+					})
+					.map((e) => e.textContent?.trim());
+				const code = el.querySelector<HTMLElement>('[data-row="1"] code') as HTMLElement;
+				const cs = getComputedStyle(code);
+				const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+				return { over: box.scrollWidth - box.clientWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth, cut, imageLines: Math.round(code.getBoundingClientRect().height / lh) };
+			});
+			expect(m.over, `the deploys scroll sideways at ${width} px`).toBeLessThanOrEqual(1);
+			expect(m.page, `the page scrolls sideways at ${width} px`).toBeLessThanOrEqual(0);
+			expect(m.cut, `actions cut off at ${width} px`).toEqual([]);
+			// at most "registry.example.com/", "shop/", "api", ":2.3.0": never a line per dot
+			expect(m.imageLines, `image reference lines at ${width} px`).toBeLessThanOrEqual(4);
+			await expect(page.getByText('Scroll sideways for more columns')).toBeHidden();
+		}
+		// The stages and the trigger are the Result and When cells' second lines; the Roll back button's name still says where to.
+		const row = (n: number) => page.locator(`[data-row="${n}"]:visible`);
+		await expect(table.getByRole('columnheader')).toHaveText(['Deploy', 'Result', 'Image', 'When', 'Actions']);
+		await expect(row(2)).toContainText('Stopped at: health check');
+		await expect(row(8)).toContainText('All stages done');
+		await expect(row(7)).toContainText('by API token');
+		await expect(row(1).getByRole('button', { name: 'Roll back to #1', exact: true })).toBeVisible();
+		await expectNoAxeViolations(page, 'service detail, deploys table at 1600 px');
+		await page.setViewportSize({ width: 900, height: 900 });
+		await expectNoAxeViolations(page, 'service detail, deploys at 900 px');
+	});
+
 	test('an unknown service says so', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/shop/nope`);

@@ -8,18 +8,20 @@
 	import { runAction } from '../../../../../../lib/api';
 	import { queuedMessage, useService } from '../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../lib/rollback';
-	import { KIND_WORDS, breakable, canRollBackTo, deployPath, deployResult, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
+	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 
 	const ctx = useService();
+	// Five columns, so the table fits a laptop-width content area without scrolling sideways: the stages summary is
+	// the Result cell's second line (a failure's stopped-at stage is its detail), and who started the deploy is the
+	// When cell's second line. Where even that does not fit (just above the 900 px switch), the rows show as cards
+	// (cardsWhenTight), so the actions are never cut off.
 	let dialog: ConfirmDialog | undefined = $state();
 
 	const columns = [
 		{ key: 'number', label: 'Deploy' },
 		{ key: 'result', label: 'Result' },
 		{ key: 'image', label: 'Image' },
-		{ key: 'by', label: 'Triggered by' },
-		{ key: 'stages', label: 'Stages' },
 		{ key: 'when', label: 'When' },
 		{ key: 'actions', label: 'Actions' }
 	];
@@ -59,6 +61,7 @@
 		<p class="note">Times are UTC. A queued or running deploy changes only when you use Refresh; its page shows more.</p>
 		<ResponsiveTable
 			hideCaption
+			cardsWhenTight
 			caption="Deploys of {ctx.ref}, newest first"
 			{columns}
 			rows={ctx.deploys}
@@ -68,24 +71,23 @@
 		>
 			{#snippet cell(r: DeployItem, key: string)}
 				{#if key === 'number'}
-					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="hint">({KIND_WORDS[r.kind] ?? r.kind})</span>{/if}
+					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="small dkind">{KIND_WORDS[r.kind] ?? r.kind}</span>{/if}
 				{:else if key === 'result'}
 					{@const res = deployResult(r)}
 					<Badge symbol={res.symbol} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
+					<span class="small">{stagesSummary(r)}</span>
 					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}
 				{:else if key === 'image'}
-					<code>{#each breakable(r.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code>
-				{:else if key === 'by'}
-					{triggeredBy(r)}
-				{:else if key === 'stages'}
-					{stagesSummary(r)}
+					<code class="ref">{#each imageParts(r.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code>
 				{:else if key === 'when'}
-					{absolute(r.created_at)}
+					{@const [day, time] = absolute(r.created_at).split(/ (.*)/)}
+					<span class="nw">{day}</span>{#if time}{' '}<span class="nw">{time}</span>{/if}
+					<span class="small">by {triggeredBy(r)}</span>
 				{:else if key === 'actions'}
-					<span class="acts">
+					<span class="acts row-acts">
 						<a href={deployPath(ctx.project, ctx.name, r.number)} aria-label="Details of deploy #{r.number}">Details</a>
 						{#if canRollBackTo(r)}
-							<button type="button" onclick={() => rollBack(r)} aria-disabled={ctx.busy ? 'true' : undefined}>Roll back to #{r.number}</button>
+							<button type="button" onclick={() => rollBack(r)} aria-disabled={ctx.busy ? 'true' : undefined}>Roll back<span class="sr"> to #{r.number}</span></button>
 						{/if}
 					</span>
 				{/if}
@@ -97,3 +99,22 @@
 </Card>
 
 {#key ctx.ref}<UsageCard service={ctx.ref} />{#if ctx.live}<UpdateCard service={ctx.ref} />{/if}{/key}
+
+<style>
+	.nw {
+		white-space: nowrap;
+	}
+	/* Each action keeps its words on one line. Details and Roll back sit side by side where the column has room and
+	   stack where it does not; the table swaps for the cards before anything would be cut off. */
+	.row-acts > * {
+		white-space: nowrap;
+	}
+	/* The kind (Redeploy, Rollback) is a quiet second line under the number, not bold text widening the column. */
+	.dkind {
+		font-weight: 400;
+	}
+	/* A slightly smaller image reference in the table, so its longest part (the registry host) fits a narrow column. */
+	:global(td) > .ref {
+		font-size: 0.8125rem;
+	}
+</style>

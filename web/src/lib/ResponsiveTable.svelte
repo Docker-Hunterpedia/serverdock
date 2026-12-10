@@ -15,8 +15,11 @@
 		empty: string;
 		/** The caption stays in the DOM and names the table, but is not drawn (the card's own heading says it). */
 		hideCaption?: boolean;
+		/** Above the phone switch, show the cards instead of a table that would scroll sideways (its columns hold
+		 *  actions that must stay in view). The table is still laid out, hidden, to know when it fits again. */
+		cardsWhenTight?: boolean;
 	};
-	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false }: Props = $props();
+	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false, cardsWhenTight = false }: Props = $props();
 
 	// One id per instance: the Services page renders a table for every project.
 	const uid = $props.id();
@@ -26,6 +29,10 @@
 	// The table scrolls inside its own box when it is wider than the content area (the width depends on the system
 	// font). The cue shows only while that is true; it is text, so forced colours cannot remove it.
 	let overflows = $state(false);
+	// With cardsWhenTight the overflowing table is not scrolled but swapped for the cards. It stays in the layout,
+	// invisible and out of the accessibility tree (visibility: hidden), at the same width, so it is measured the same way
+	// and comes back once it fits.
+	const tight = $derived(cardsWhenTight && overflows);
 	// An attachment, so the observer lives exactly as long as the box: the box is not rendered while there are no rows
 	// (a fresh install has no tokens), and a mount-time observer would never see it appear or watch a replaced one.
 	function watchOverflow(box: HTMLDivElement) {
@@ -49,11 +56,12 @@
 {#if rows.length === 0}
 	<p class="empty-note">{empty}</p>
 {:else}
-	<p class="scroll-cue" id={cueId} hidden={!overflows}>Scroll sideways for more columns</p>
+	<div class="tables" class:tight class:dense={cardsWhenTight}>
+	<p class="scroll-cue" id={cueId} hidden={!overflows || cardsWhenTight}>Scroll sideways for more columns</p>
 	<!-- A focusable, named group: a keyboard user can scroll it with the arrow keys even when no cell holds a link
 	     (the Settings tables). role="group", not "region", so many tables do not each become a landmark. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows ? cueId : undefined}>
+	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows && !cardsWhenTight ? cueId : undefined}>
 	<table>
 		<caption id={captionId} class:sr={hideCaption}>{caption}</caption>
 		<thead>
@@ -82,6 +90,7 @@
 			</li>
 		{/each}
 	</ul>
+	</div>
 {/if}
 
 <style>
@@ -92,6 +101,24 @@
 	.table-wrap {
 		overflow-x: auto;
 		max-inline-size: 100%;
+	}
+	.tables {
+		position: relative;
+	}
+	.tight .table-wrap {
+		position: absolute;
+		inset-inline: 0;
+		block-size: 0;
+		overflow: hidden;
+		visibility: hidden;
+	}
+	/* A table that swaps for the cards rather than scroll keeps tighter cells, so it stays a table at more widths. */
+	.dense th,
+	.dense td {
+		padding-inline: 0.5rem;
+	}
+	.tight .cards {
+		display: grid;
 	}
 	.table-wrap:focus-visible {
 		outline-offset: -2px;

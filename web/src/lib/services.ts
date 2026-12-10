@@ -640,3 +640,19 @@ export function stopFirstReason(mounts: Mount[] | undefined): string {
 
 /** An image reference as text parts, each ending at a "/", ":" or "." so the page can offer a line break (a wbr) after it: a long reference then wraps at those points, never in the middle of a word. */
 export const breakable = (s: string): string[] => s.match(/[^/:.]*[/:.]?/g)?.filter(Boolean) ?? [s];
+
+/** An image reference split for a table cell, with fewer break points than `breakable`: after each "/" and before the
+ * tag (":tag") or digest ("@sha256:…"), so "registry.example.com/shop/api:2.4.1" wraps into a few path parts and the
+ * tag, never after every dot. A digest also breaks after its colon, as its hex is long. */
+export function imageParts(s: string): string[] {
+	const slash = s.lastIndexOf('/');
+	const at = s.indexOf('@', slash + 1);
+	const cut = at >= 0 ? at : s.indexOf(':', slash + 1);
+	const path = cut >= 0 ? s.slice(0, cut) : s;
+	const parts = path.match(/[^/]*\/?/g)?.filter(Boolean) ?? [path];
+	if (cut >= 0) {
+		const rest = s.slice(cut);
+		parts.push(...(at >= 0 ? (rest.match(/[^:]*:?/g)?.filter(Boolean) ?? [rest]) : [rest]));
+	}
+	return parts;
+}
