@@ -110,13 +110,40 @@ test.describe('ShieldDock', () => {
 		await page.reload();
 		await expect(access.getByTestId('access-state')).toHaveText('On: 2 address ranges may reach the panel.');
 
-		await access.getByRole('button', { name: 'Turn off' }).click();
+		await access.getByRole('button', { name: 'Turn off', exact: true }).click();
 		await expect(page.getByRole('status').first()).toContainText('The allowlist is off');
 		await expect(access.getByTestId('access-state')).toHaveText('Off: any address can reach the sign-in page.');
 		expect(server.query(`SELECT 1 FROM meta WHERE key = 'panel_access'`)).toHaveLength(0);
 		// Every change is in the audit log.
 		const audited = server.query<{ action: string }>(`SELECT DISTINCT action FROM audit_log WHERE action LIKE 'access.%' AND phase = 'intent'`).map((r) => r.action);
 		expect(audited.sort()).toEqual(['access.confirm', 'access.disable', 'access.set']);
+	});
+
+	test('webhooks and the allowlist: off by default, turned on and off with step-up, audited', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield`);
+		const access = page.getByTestId('panel-access');
+		await expect(access.getByTestId('hooks-strict')).toHaveText('Off');
+		const toggle = access.getByTestId('hooks-toggle');
+		await expect(toggle).toHaveText('Turn on for webhooks');
+		await expect(toggle).toHaveAccessibleDescription(/Signed webhooks \(GitHub, generic\) are accepted from any address because their signature is checked\. Turn this on to require the allowlist for them too\./);
+		await expireStepUp(server);
+		await toggle.click();
+		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+		await expect(step).toContainText('to make webhooks pass the allowlist too');
+		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+		await step.getByRole('button', { name: 'Turn on' }).click();
+		await expect(page.getByRole('status').first()).toHaveText('On: webhooks must also come from an address on the allowlist.');
+		await expect(access.getByTestId('hooks-strict')).toHaveText('On');
+		await expect(toggle).toHaveText('Turn off for webhooks');
+		await expect(toggle).toBeFocused(); // the same button, its words switched
+		expect(server.query(`SELECT 1 FROM meta WHERE key = 'panel_access_hooks_strict'`).length).toBeGreaterThan(0);
+		await expectNoAxeViolations(page, 'ShieldDock, webhooks must pass the allowlist');
+		await toggle.click();
+		await expect(page.getByRole('status').first()).toHaveText('Off: signed webhooks are accepted from any address.');
+		await expect(access.getByTestId('hooks-strict')).toHaveText('Off');
+		const audited = server.query<{ action: string }>(`SELECT action FROM audit_log WHERE action = 'access.set_hooks' AND phase = 'intent'`);
+		expect(audited).toHaveLength(2);
 	});
 
 	test('allowlist: behind Cloudflare the page explains and offers no set-up; the reset command is shown', async ({ page, server, admin }) => {

@@ -69,7 +69,6 @@
 	let mem = $state('');
 	let cpu = $state('');
 	let cache = $state('');
-	let conc = $state('');
 	let timeout = $state('');
 	let lerrors: Record<string, string> = $state({});
 	let lbusy = $state(false);
@@ -78,7 +77,6 @@
 		mem = String(s.memory_mb);
 		cpu = cpusText(s.cpus_milli);
 		cache = String(s.cache_mb);
-		conc = String(s.concurrency);
 		timeout = String(s.timeout_s);
 	}
 	async function loadLimits(c: AbortController) {
@@ -96,7 +94,7 @@
 		}
 	}
 
-	const LIMIT_LABELS: Record<string, string> = { mem: 'Memory', cpu: 'CPU', cache: 'Build cache cap', conc: 'Builds at once', timeout: 'Longest build' };
+	const LIMIT_LABELS: Record<string, string> = { mem: 'Memory', cpu: 'CPU', cache: 'Build cache cap', timeout: 'Longest build' };
 	async function saveLimits(e: SubmitEvent) {
 		e.preventDefault();
 		if (lbusy) return;
@@ -104,12 +102,10 @@
 		const m = intField(mem, 256, 16384);
 		const c = cpusMilli(cpu);
 		const ca = intField(cache, 512, 102400);
-		const co = intField(conc, 1, 2);
 		const t = intField(timeout, 300, 7200);
 		if (m === undefined || m === 'bad') errs.mem = 'Enter whole megabytes from 256 to 16384.';
 		if (c === undefined) errs.cpu = 'Enter CPUs from 0.25 to 16, for example 1 or 0.5.';
 		if (ca === undefined || ca === 'bad') errs.cache = 'Enter whole megabytes from 512 to 102400.';
-		if (co === undefined || co === 'bad') errs.conc = 'Enter 1 or 2.';
 		if (t === undefined || t === 'bad') errs.timeout = 'Enter whole seconds from 300 to 7200.';
 		lerrors = errs;
 		const keys = Object.keys(errs);
@@ -124,7 +120,7 @@
 				memory_mb: m as number,
 				cpus_milli: c as number,
 				cache_mb: ca as number,
-				concurrency: co as number,
+				concurrency: 1, // fixed: one slot shared with backups, restores and housekeeping
 				timeout_s: t as number
 			});
 			limits = out.settings;
@@ -382,12 +378,13 @@
 			<dl class="kv wide">
 				<dt>Build image</dt>
 				<dd><code data-testid="builder-image">{image}</code></dd>
+				<dt>Builds at once</dt>
+				<dd data-testid="build-concurrency">1 <span class="small">One running slot is shared by builds, backups, restores and housekeeping, so a worker always stays free for deploys. More builds wait in the queue.</span></dd>
 			</dl>
 			<form novalidate onsubmit={saveLimits} aria-busy={lbusy} class="form">
 				<Field id="b-mem" label="Memory (MB)" bind:value={mem} inputmode="numeric" autocomplete="off" error={lerrors.mem} hint="256 to 16384. The container has no swap: a build that needs more fails." />
 				<Field id="b-cpu" label="CPU (CPUs)" bind:value={cpu} inputmode="decimal" autocomplete="off" error={lerrors.cpu} hint="0.25 to 16, for example 1 or 0.5." />
 				<Field id="b-cache" label="Build cache cap (MB)" bind:value={cache} inputmode="numeric" autocomplete="off" error={lerrors.cache} hint="512 to 102400. Older cache is removed to stay under it." />
-				<Field id="b-conc" label="Builds at once" bind:value={conc} inputmode="numeric" autocomplete="off" error={lerrors.conc} hint="1 or 2. More builds wait in the queue." />
 				<Field id="b-timeout" label="Longest build (seconds)" bind:value={timeout} inputmode="numeric" autocomplete="off" error={lerrors.timeout} hint="300 to 7200. A build that takes longer is stopped." />
 				<div class="actions"><button type="submit" class="primary" aria-disabled={lbusy ? 'true' : undefined}>{lbusy ? 'Saving…' : 'Save limits'}</button></div>
 			</form>

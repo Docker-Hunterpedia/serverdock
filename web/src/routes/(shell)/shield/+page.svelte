@@ -24,6 +24,7 @@
 		safeDocs,
 		secondsLeft,
 		setAccess,
+		setHooksStrict,
 		sourceText,
 		withCommands,
 		type AccessEntry,
@@ -177,6 +178,23 @@
 		}
 	}
 
+	async function toggleHooks() {
+		if (busy || !access) return;
+		const strict = !access.hooks_strict;
+		busy = true;
+		stepWhy = strict ? 'to make webhooks pass the allowlist too' : 'to let signed webhooks in from any address';
+		stepVerb = strict ? 'Turn on' : 'Turn off';
+		try {
+			const out = await withStepUp(() => setHooksStrict(strict));
+			await load(false);
+			await say(out.hooks_strict ? 'On: webhooks must also come from an address on the allowlist.' : 'Off: signed webhooks are accepted from any address.');
+		} catch (e) {
+			await fail(e);
+		} finally {
+			busy = false;
+		}
+	}
+
 	const columns = [
 		{ key: 'cidr', label: 'Address range' },
 		{ key: 'label', label: 'Label' },
@@ -296,6 +314,14 @@
 				</p>
 			{/if}
 
+			<h3 id="hooks-title">Webhooks</h3>
+			<dl class="kv wide">
+				<dt>Webhooks must also pass the allowlist</dt>
+				<dd data-testid="hooks-strict">{access.hooks_strict ? 'On' : 'Off'}</dd>
+			</dl>
+			<p class="small" id="hooks-hint">Signed webhooks (GitHub, generic) are accepted from any address because their signature is checked. Turn this on to require the allowlist for them too.{#if !enabled && !pending} It has no effect while the allowlist is off.{/if}</p>
+			<p class="acts"><button type="button" onclick={toggleHooks} aria-disabled={busy ? 'true' : undefined} aria-describedby="hooks-hint" data-testid="hooks-toggle">{access.hooks_strict ? 'Turn off for webhooks' : 'Turn on for webhooks'}</button></p>
+
 			<details class="reset">
 				<summary>Locked out? Reset the list from the server</summary>
 				<p>Over SSH on the server, run:</p>
@@ -313,6 +339,10 @@
 	}
 	.warn {
 		margin: 0 0 0.75rem;
+	}
+	h3 {
+		margin: 1.25rem 0 0.5rem;
+		font-size: 1rem;
 	}
 	.trial {
 		border: 2px solid var(--text);

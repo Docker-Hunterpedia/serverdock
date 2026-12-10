@@ -292,14 +292,16 @@ test.describe('Settings > Builds', () => {
 		await expect(page.getByLabel('Memory (MB)')).toHaveValue('1024');
 		await expect(page.getByLabel('CPU (CPUs)')).toHaveValue('1');
 		await expect(page.getByLabel('Build cache cap (MB)')).toHaveValue('5120');
-		await expect(page.getByLabel('Builds at once')).toHaveValue('1');
+		// Builds at once is fixed at 1: shown with its reason, not a field.
+		await expect(page.getByTestId('build-concurrency')).toContainText('1 One running slot is shared by builds, backups, restores and housekeeping, so a worker always stays free for deploys.');
+		await expect(page.getByLabel('Builds at once')).toHaveCount(0);
 		await expect(page.getByLabel('Longest build (seconds)')).toHaveValue('1800');
 		await expectNoAxeViolations(page, 'settings builds');
 		await noHScroll(page);
 		await expectTargets(page, page.getByTestId('card-limits'));
 
 		await page.getByLabel('Memory (MB)').fill('100');
-		await page.getByLabel('Builds at once').fill('3');
+		await page.getByLabel('Longest build (seconds)').fill('10');
 		await page.getByRole('button', { name: 'Save limits' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: '2 problems. Nothing was saved.' })).toBeFocused();
 		await expect(page.getByLabel('Memory (MB)')).toHaveAttribute('aria-invalid', 'true');
@@ -307,14 +309,12 @@ test.describe('Settings > Builds', () => {
 
 		await page.getByLabel('Memory (MB)').fill('2048');
 		await page.getByLabel('CPU (CPUs)').fill('0.5');
-		await page.getByLabel('Builds at once').fill('2');
 		await page.getByLabel('Longest build (seconds)').fill('900');
 		await page.getByRole('button', { name: 'Save limits' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. The limits apply to the next build.' })).toBeVisible();
 		await page.reload();
 		await expect(page.getByLabel('Memory (MB)')).toHaveValue('2048');
 		await expect(page.getByLabel('CPU (CPUs)')).toHaveValue('0.5');
-		await expect(page.getByLabel('Builds at once')).toHaveValue('2');
 		await expect(page.getByLabel('Longest build (seconds)')).toHaveValue('900');
 	});
 

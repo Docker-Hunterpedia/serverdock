@@ -19,6 +19,7 @@ export const getAccess = (signal?: AbortSignal) => runAction<AccessGet>('access.
 export const setAccess = (entries: { cidr: string; label?: string }[]) => runAction<AccessSet>('access.set', { entries });
 export const confirmAccess = () => runAction<{ active: AccessEntry[] }>('access.confirm', {});
 export const disableAccess = () => runAction<{ removed: number }>('access.disable', {});
+export const setHooksStrict = (strict: boolean) => runAction<Schemas['AccessSetHooksOutput']>('access.set_hooks', { strict });
 
 /** The glyph and word of a check state (unknown for anything else). */
 export { checkState };
