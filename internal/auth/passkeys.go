@@ -123,7 +123,7 @@ func (s *Store) PasskeyBeginRegister(ctx context.Context, userID int64, rpID str
 	if err != nil {
 		return out, err
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeRegister, userID, rpID)
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeRegister, userID, rpID, "")
 	if err != nil {
 		return out, err
 	}
@@ -247,12 +247,13 @@ func (s *Store) RemovePasskey(ctx context.Context, userID, id int64) (string, er
 }
 
 // PasskeyBeginLogin issues a challenge for a passkey-only sign-in (a
-// discoverable credential: the user is not known yet).
-func (s *Store) PasskeyBeginLogin(rpID string) (PasskeyRequest, error) {
+// discoverable credential: the user is not known yet). client is the request's
+// client address: one address holds at most a few live sign-in challenges.
+func (s *Store) PasskeyBeginLogin(rpID, client string) (PasskeyRequest, error) {
 	if rpID == "" {
 		return PasskeyRequest{}, ErrPasskeyUnavailable
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeLogin, 0, rpID)
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeLogin, 0, rpID, client)
 	return PasskeyRequest{Challenge: chal, RPID: rpID, Allow: []string{}, TimeoutMS: int(PasskeyChallengeTTL / time.Millisecond)}, err
 }
 
@@ -270,7 +271,7 @@ func (s *Store) PasskeyBeginSecondFactor(ctx context.Context, userID int64, rpID
 	if len(ids) == 0 {
 		return PasskeyRequest{}, ErrNoSuchPasskey
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeSecondFactor, userID, rpID)
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeSecondFactor, userID, rpID, "")
 	return PasskeyRequest{Challenge: chal, RPID: rpID, Allow: ids, TimeoutMS: int(PasskeyChallengeTTL / time.Millisecond)}, err
 }
 

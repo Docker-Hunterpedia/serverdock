@@ -51,7 +51,7 @@ func (a *authAPI) passkeyBegin(w http.ResponseWriter, r *http.Request) {
 	if !a.checkIP(w, r, false) {
 		return
 	}
-	req, err := a.Auth.PasskeyBeginLogin(rpID)
+	req, err := a.Auth.PasskeyBeginLogin(rpID, limits.ClientIP(r))
 	if errors.Is(err, auth.ErrPasskeyBusy) {
 		w.Header().Set("Retry-After", "5")
 		WriteError(w, http.StatusServiceUnavailable, "busy", "Too many passkey requests are in progress. Try again in a moment.")

@@ -44,7 +44,7 @@ func (e *env) enrolPasskey(k *webauthntest.Key) PasskeyInfo {
 
 func (e *env) loginChallenge() string {
 	e.t.Helper()
-	r, err := e.s.PasskeyBeginLogin(pkRP)
+	r, err := e.s.PasskeyBeginLogin(pkRP, "1.2.3.4")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestPasskeyRefusals(t *testing.T) {
 		}
 	}
 	// Off the panel domain nothing works at all.
-	if _, err := e.s.PasskeyBeginLogin(""); !errors.Is(err, ErrPasskeyUnavailable) {
+	if _, err := e.s.PasskeyBeginLogin("", "1.2.3.4"); !errors.Is(err, ErrPasskeyUnavailable) {
 		t.Errorf("no panel domain: %v", err)
 	}
 	if n := e.count(`SELECT count(*) FROM sessions`); n != 0 {
@@ -192,16 +192,29 @@ func TestPasskeyChallengeIsSingleUseAndExpires(t *testing.T) {
 
 func TestPasskeyChallengeCap(t *testing.T) {
 	e := newEnv(t)
-	for i := 0; i < maxLiveChallenges; i++ {
-		if _, err := e.s.PasskeyBeginLogin(pkRP); err != nil {
+	// One client holds at most maxLoginPerClient live sign-in challenges.
+	for i := 0; i < maxLoginPerClient; i++ {
+		if _, err := e.s.PasskeyBeginLogin(pkRP, "9.9.9.9"); err != nil {
 			t.Fatal(i, err)
 		}
 	}
-	if _, err := e.s.PasskeyBeginLogin(pkRP); !errors.Is(err, ErrPasskeyBusy) {
-		t.Fatalf("over the cap: %v", err)
+	if _, err := e.s.PasskeyBeginLogin(pkRP, "9.9.9.9"); !errors.Is(err, ErrPasskeyBusy) {
+		t.Fatalf("over the per-client cap: %v", err)
+	}
+	// Many clients fill the sign-in room, never the room of the other purposes (L2).
+	for i := maxLoginPerClient; i < maxLiveChallenges; i++ {
+		if _, err := e.s.PasskeyBeginLogin(pkRP, fmt.Sprintf("10.0.0.%d", i)); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if _, err := e.s.PasskeyBeginLogin(pkRP, "10.1.1.1"); !errors.Is(err, ErrPasskeyBusy) {
+		t.Fatalf("over the sign-in cap: %v", err)
+	}
+	if _, err := e.s.passkeyChallenges.issue(e.s.now(), PurposeRegister, 1, pkRP, ""); err != nil {
+		t.Fatalf("a full sign-in room blocked a registration: %v", err)
 	}
 	e.clk.Add(PasskeyChallengeTTL)
-	if _, err := e.s.PasskeyBeginLogin(pkRP); err != nil {
+	if _, err := e.s.PasskeyBeginLogin(pkRP, "9.9.9.9"); err != nil {
 		t.Fatalf("expired entries are pruned on insert: %v", err)
 	}
 }

@@ -47,7 +47,12 @@ const (
 // Passkey challenge rules (plan 0013 D3).
 const (
 	PasskeyChallengeTTL = 2 * time.Minute
-	maxLiveChallenges   = 64
+	// maxLiveChallenges bounds the live challenges of each purpose, so anonymous
+	// sign-in requests cannot use up the room of a registration or a second factor
+	// (L2); maxLoginPerClient bounds one client's live sign-in challenges, so one
+	// address cannot use up the sign-in room of everyone else.
+	maxLiveChallenges = 32
+	maxLoginPerClient = 4
 )
 
 // Authenticator data flags.
@@ -84,6 +89,7 @@ type challengeEntry struct {
 	purpose PasskeyPurpose
 	userID  int64 // 0 for a passkey-only sign-in (the user is not known yet)
 	rpID    string
+	client  string // the client address of a sign-in challenge ("" for the others)
 	expires time.Time
 }
 
@@ -94,7 +100,7 @@ type challenges struct {
 	m  map[string]challengeEntry
 }
 
-func (c *challenges) issue(now time.Time, p PasskeyPurpose, userID int64, rpID string) (string, error) {
+func (c *challenges) issue(now time.Time, p PasskeyPurpose, userID int64, rpID, client string) (string, error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
@@ -110,10 +116,19 @@ func (c *challenges) issue(now time.Time, p PasskeyPurpose, userID int64, rpID s
 			delete(c.m, k)
 		}
 	}
-	if len(c.m) >= maxLiveChallenges {
+	same, fromClient := 0, 0
+	for _, e := range c.m {
+		if e.purpose == p {
+			same++
+			if client != "" && e.client == client {
+				fromClient++
+			}
+		}
+	}
+	if same >= maxLiveChallenges || (p == PurposeLogin && fromClient >= maxLoginPerClient) {
 		return "", ErrPasskeyBusy
 	}
-	c.m[key] = challengeEntry{purpose: p, userID: userID, rpID: rpID, expires: now.Add(PasskeyChallengeTTL)}
+	c.m[key] = challengeEntry{purpose: p, userID: userID, rpID: rpID, client: client, expires: now.Add(PasskeyChallengeTTL)}
 	return key, nil
 }
 
