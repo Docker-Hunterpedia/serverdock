@@ -81,12 +81,21 @@ type Config struct {
 	// Panel follows the committed panel domain and decides the IP sign-in refusal
 	// (plan 0006 D14). Nil means no panel domain exists (tests, --proxy=false).
 	Panel PanelGuard
+	// Access is the ShieldDock panel IP allowlist (plan 0015 D9): it wraps every control
+	// plane route after the Host check. Nil means no allowlist (tests, agent mode). The
+	// agent listener never goes through it: it is the hub's own TLS listener.
+	Access AccessGate
 	// DebugExtra registers further debug routes (the hub's /debug/agents...).
 	DebugExtra []func(*http.ServeMux)
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
 	Log         *slog.Logger
+}
+
+// AccessGate is the panel IP allowlist as the control plane sees it.
+type AccessGate interface {
+	Wrap(next http.Handler) http.Handler
 }
 
 // AuthHandlers are the pre-session endpoints.

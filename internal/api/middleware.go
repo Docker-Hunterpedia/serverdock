@@ -226,8 +226,11 @@ func (s *Server) hostAllowed(host string) bool {
 }
 
 // outer is the first middleware of the control plane: headers, then the Host
-// allowlist (421 for a mismatch).
+// allowlist (421 for a mismatch), then the panel IP allowlist when one is set (403).
 func (s *Server) outer(next http.Handler) http.Handler {
+	if s.cfg.Access != nil {
+		next = s.cfg.Access.Wrap(next)
+	}
 	return headers(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hostAllowed(r.Host) {
 			WriteError(w, http.StatusMisdirectedRequest, "misdirected", "this name is not one this server answers to; use its IP address, localhost or a configured --panel-host name")

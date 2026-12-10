@@ -53,3 +53,15 @@ func IsCloudflare(a netip.Addr) bool {
 	}
 	return false
 }
+
+// CloudflareOverlaps reports whether p shares any address with Cloudflare's published
+// proxy ranges (the panel allowlist refuses such a prefix: plan 0015 D9).
+func CloudflareOverlaps(p netip.Prefix) bool {
+	p = p.Masked()
+	for _, c := range cloudflare().prefixes {
+		if c.Overlaps(p) {
+			return true
+		}
+	}
+	return false
+}

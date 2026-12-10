@@ -14,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 )
 
 // ActionRunner is the action registry as the REST layer sees it. The API package
@@ -71,6 +72,9 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 		a = a.WithHostKind(hostKind(r.Host)) // host_kind comes from r.Host, never from the body
 		if h, ok := domains.NormaliseHost(r.Host); ok {
 			a = a.WithHost(h)
+		}
+		if peer, ok := limits.PeerAddr(r); ok {
+			a = a.WithPeer(peer)
 		}
 		return a, true
 	case TokenPrincipal:
