@@ -9,7 +9,7 @@ export const BUDGET = 250 * 1000; // the hard JS budget (plan 0003); never raise
 export const JS_BASELINE = 178_418;
 
 // The JS allowance over that baseline, one entry per track, consolidated at the Phase 1 integration
-// (raises approved by the maintainer). Each track's growth is in lazy route chunks (its own screens),
+// (raises approved by the maintainer (2026-12-10); footprint review: required). Each track's growth is in lazy route chunks (its own screens),
 // loaded only when a screen is opened; none of it is in the first load (index.html's preloads).
 export const JS_TRACKS = {
 	// Plan 0016 R5 (Panel v2): tokens, components, shell, Overview, Services and Deploy pages.
