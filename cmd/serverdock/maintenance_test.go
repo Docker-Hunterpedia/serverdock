@@ -63,6 +63,13 @@ func TestHousekeepingJobBacksUpAndChecksForUpdates(t *testing.T) {
 	if _, err := a.db.W.Exec(`INSERT INTO meta(key, value) VALUES (?, ?)`, metaBackupKey, string(b)); err != nil {
 		t.Fatal(err)
 	}
+	// M8's disk cleanup and image update check need Docker, which this test has not:
+	// with their switches off (housekeeping.set) they run as "skipped" tasks of the job.
+	for _, k := range []string{"housekeeping.auto_cleanup", "housekeeping.update_check"} {
+		if _, err := a.db.W.Exec(`INSERT INTO meta(key, value) VALUES (?, '0') ON CONFLICT(key) DO UPDATE SET value = '0'`, k); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res, err := a.reg.Invoke(context.Background(), admin(), "housekeeping.run_now", json.RawMessage(`{}`), actions.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +82,14 @@ func TestHousekeepingJobBacksUpAndChecksForUpdates(t *testing.T) {
 	}
 	if out.Update.Latest != suNew || !out.Update.Newer {
 		t.Fatalf("update check: %+v", out.Update)
+	}
+	for _, task := range []string{housekeeping.TaskDiskCleanup, housekeeping.TaskImageUpdates} {
+		if r, ok, _ := housekeeping.Last(context.Background(), a.db.R, task); !ok || r.Outcome != housekeeping.Skipped {
+			t.Fatalf("%s: %+v %v", task, r, ok)
+		}
+	}
+	if r, ok, _ := housekeeping.Last(context.Background(), a.db.R, housekeeping.TaskCertificates); !ok || r.Outcome != housekeeping.OK {
+		t.Fatalf("certificates: %+v %v", r, ok)
 	}
 	// The next run is queued 24 h later on the same timer.
 	at, ok, _ := a.jobStore.QueuedSystem(context.Background(), jobs.KindHousekeeping)
