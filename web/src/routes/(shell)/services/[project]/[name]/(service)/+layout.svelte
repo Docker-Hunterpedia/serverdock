@@ -81,8 +81,8 @@
 
 	const svc = $derived(ctx.service);
 	const live = $derived(ctx.live);
-	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : page.route.id?.endsWith('/domains') ? 'domains' : 'deploys');
-	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : 'Deploys');
+	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : page.route.id?.endsWith('/domains') ? 'domains' : page.route.id?.endsWith('/logs') ? 'logs' : 'deploys');
+	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : section === 'logs' ? 'Logs' : 'Deploys');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const noLive = 'The service has no live version yet. Deploy it first.';
 	const pending = $derived(pendingText(svc?.pending_changes));
@@ -319,6 +319,7 @@
 				<li><a href={servicePath(svc)} aria-current={section === 'deploys' ? 'page' : undefined}>Deploys</a></li>
 				<li><a href="{servicePath(svc)}/environment" aria-current={section === 'environment' ? 'page' : undefined}>Environment</a></li>
 				<li><a href="{servicePath(svc)}/domains" aria-current={section === 'domains' ? 'page' : undefined}>Domains</a></li>
+				<li><a href="{servicePath(svc)}/logs" aria-current={section === 'logs' ? 'page' : undefined}>Logs</a></li>
 				<li><a href="{servicePath(svc)}/settings" aria-current={section === 'settings' ? 'page' : undefined}>Settings</a></li>
 			</ul>
 		</nav>

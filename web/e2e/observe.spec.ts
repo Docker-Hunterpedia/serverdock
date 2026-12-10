@@ -1,0 +1,192 @@
+import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { mockAction } from './domains-helpers';
+import { seedService } from './seed';
+
+// Plan 0011 steps 2 to 4 (M8): Settings > Notifications, Settings > Housekeeping, the service's Logs tab and the
+// Image updates card. The server's own answers (sends, cleanup rules, search, the WebSocket gate) are tested in Go;
+// here the actions are faked and the UI is what is under test.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+/** No sideways page scroll at any width (320 px included). */
+const noSideScroll = async (page: import('@playwright/test').Page) =>
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+const CH = {
+	name: 'ops',
+	kind: 'webhook',
+	enabled: true,
+	settings: { host: 'hooks.example.com' },
+	has_secret: true,
+	updated_at: '2026-12-10T10:00:00Z'
+};
+const ALERT = {
+	kind: 'deploy_failed',
+	service: 'shop/api',
+	title: 'Deploy failed: shop/api',
+	detail: 'Deploy #3 of shop/api failed at the health stage.',
+	first_at: '2026-12-10T09:00:00Z',
+	last_at: '2026-12-10T09:30:00Z',
+	count: 3,
+	last_sent_at: '2026-12-10T09:00:00Z',
+	suppressed: 2
+};
+
+test('notifications: channels, add a webhook, send a test, recent alerts; axe', async ({ page, server, admin }) => {
+	let channels: unknown[] = [];
+	let setBody: Record<string, unknown> | undefined;
+	await page.route('**/api/v1/actions/notify.list', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { channels } }) }));
+	await mockAction(page, 'alerts.recent', { alerts: [ALERT] });
+	await page.route('**/api/v1/actions/notify.set', (r) => {
+		setBody = r.request().postDataJSON();
+		channels = [CH];
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { channel: CH, notice: 'Saved. Use Send test to check it.' } }) });
+	});
+	await mockAction(page, 'notify.test', { name: 'ops', delivered: false, error: 'the webhook answered HTTP 401' });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	await expect(page.getByRole('heading', { level: 1, name: 'Notifications' })).toBeVisible();
+	await expect(page.getByText('No channels yet.')).toBeVisible();
+	const recent = page.getByTestId('recent-alerts');
+	await expect(recent.getByText('Deploy failed: shop/api').filter({ visible: true }).first()).toBeVisible();
+	await expect(recent.getByText('2 more not sent (at most one an hour)').filter({ visible: true }).first()).toBeVisible();
+	await expectNoAxeViolations(page, 'notifications, empty');
+
+	await page.getByRole('button', { name: 'Add channel' }).click();
+	await expect(page.getByRole('heading', { name: 'Add a channel' })).toBeFocused();
+	await page.getByRole('button', { name: 'Add channel' }).last().click(); // submit with nothing typed
+	await expect(page.getByRole('alert').filter({ hasText: 'problems. Nothing was saved.' })).toBeFocused();
+	expect(setBody).toBeUndefined();
+	await page.getByLabel('Name', { exact: true }).fill('ops');
+	await page.getByLabel('Webhook URL').fill('https://hooks.example.com/x/secret');
+	await page.getByLabel('Signing key').fill('a-long-signing-key-1234');
+	await expectNoAxeViolations(page, 'notifications, add form');
+	await page.getByRole('button', { name: 'Add channel' }).last().click();
+	await expect(page.getByText('Added ops.')).toBeVisible();
+	expect(setBody).toMatchObject({ name: 'ops', kind: 'webhook', url: 'https://hooks.example.com/x/secret', signing_key: 'a-long-signing-key-1234' });
+	const table = page.getByTestId('channels');
+	await expect(table.getByText('POST to hooks.example.com').filter({ visible: true }).first()).toBeVisible();
+	// The secret is never shown back.
+	await expect(page.getByText('a-long-signing-key-1234')).toHaveCount(0);
+	await table.getByRole('button', { name: 'Send test to ops' }).filter({ visible: true }).first().click();
+	await expect(page.getByRole('alert').filter({ hasText: 'The test to ops was not delivered: the webhook answered HTTP 401' })).toBeVisible();
+	await expectNoAxeViolations(page, 'notifications, with a channel');
+	await noSideScroll(page);
+});
+
+const PREVIEW = {
+	images: [{ id: 'sha256:' + 'a'.repeat(64), refs: ['shop/api:v1'], size: 52428800, created: '2026-11-01T10:00:00Z' }],
+	images_bytes: 52428800,
+	kept: 4,
+	build_cache_bytes: 1048576,
+	build_cache_known: true,
+	summary: '1 old image(s), up to 50 MiB; build cache unused for a day: 1 MiB would be removed.'
+};
+const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'once a day, about an hour after the server starts and then every 24 hours' };
+
+test('housekeeping: preview, clean up with a typed confirmation, settings; axe', async ({ page, server, admin }) => {
+	let confirm: string | null = null;
+	let setBody: Record<string, unknown> | undefined;
+	await mockAction(page, 'housekeeping.status', HK);
+	await mockAction(page, 'cleanup.preview', PREVIEW);
+	await page.route('**/api/v1/actions/cleanup.run', (r) => {
+		confirm = r.request().headers()['sd-confirm'] ?? null;
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image(s) removed (up to 50 MiB); build cache: 1 MiB reclaimed.' } }) });
+	});
+	await page.route('**/api/v1/actions/housekeeping.set', (r) => {
+		setBody = r.request().postDataJSON();
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...HK, auto_cleanup: false } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/housekeeping`);
+	const card = page.getByTestId('cleanup');
+	await expect(card.getByTestId('cleanup-summary')).toHaveText(PREVIEW.summary);
+	await expect(card.getByText('shop/api:v1').filter({ visible: true }).first()).toBeVisible();
+	await expect(card.getByText('50 MiB').filter({ visible: true }).first()).toBeVisible();
+	await expectNoAxeViolations(page, 'housekeeping');
+	await noSideScroll(page);
+	await card.getByRole('button', { name: 'Clean up now' }).click();
+	const dlg = page.getByRole('dialog', { name: 'Clean up the disk now?' });
+	await expect(dlg).toBeVisible();
+	await expectNoAxeViolations(page, 'housekeeping, confirm dialog');
+	await dlg.getByLabel('Type images to confirm').fill('images');
+	await dlg.getByRole('button', { name: 'Clean up' }).click();
+	await expect(page.getByText('Done: 1 image(s) removed (up to 50 MiB); build cache: 1 MiB reclaimed.')).toBeVisible();
+	expect(confirm).toBe('images');
+	await page.getByLabel('Clean up the disk automatically').uncheck();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Saved. Automatic cleanup is off; the update check is on.')).toBeVisible();
+	expect(setBody).toEqual({ auto_cleanup: false, update_check: true });
+});
+
+test('housekeeping: a preview that cannot be read says unknown, never 0', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await mockAction(page, 'housekeeping.status', HK);
+	await mockAction(page, 'cleanup.preview', { error: { code: 'unavailable', message: 'the image list could not be read from Docker', request_id: 'r' } }, 503);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/housekeeping`);
+	await expect(page.getByText('Unknown: the preview could not be read. the image list could not be read from Docker')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Clean up now' })).toHaveCount(0);
+});
+
+function seedLive(server: Parameters<typeof seedService>[0]) {
+	seedService(server, { project: 'shop', name: 'api', containerPort: 8080, deploys: [{ number: 1, live: true, wasLive: true }] });
+}
+
+test('logs: nothing is read until Start; live lines arrive; search; axe', async ({ page, server, admin }) => {
+	seedLive(server);
+	let opened = 0;
+	await page.routeWebSocket(/\/logs\/live/, (ws) => {
+		opened++;
+		ws.send('GET / 200\nGET /health 200\n');
+		setTimeout(() => ws.send('a third line\n'), 100);
+	});
+	let searchBody: Record<string, unknown> | undefined;
+	await page.route('**/api/v1/actions/logs.search', (r) => {
+		searchBody = r.request().postDataJSON();
+		return r.fulfill({
+			contentType: 'application/json',
+			body: JSON.stringify({ data: { matches: [{ service: 'shop/api', line: 'ERROR db down' }], services: [{ service: 'shop/api', searched: 120 }], truncated: false } })
+		});
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/logs`);
+	await expect(page.getByRole('heading', { level: 2, name: 'Live output' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
+	await page.waitForTimeout(500);
+	expect(opened, 'no stream before Start').toBe(0);
+	await expectNoAxeViolations(page, 'logs, idle');
+	await page.getByRole('button', { name: 'Start live output' }).click();
+	const out = page.getByTestId('live-output');
+	await expect(out).toContainText('GET /health 200');
+	await expect(out).toContainText('a third line');
+	await expect(page.getByTestId('live-status')).toContainText('Showing the live output of shop/api');
+	await page.getByRole('button', { name: 'Stop live output' }).click();
+	await expect(page.getByTestId('live-status')).toHaveText('Stopped. Nothing is read now.');
+	await page.getByLabel('Look for').fill('error');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	await expect(page.getByTestId('search-status')).toHaveText('1 matching line in 1 service.');
+	await expect(page.getByTestId('log-search').getByText('ERROR db down').filter({ visible: true }).first()).toBeVisible();
+	expect(searchBody).toMatchObject({ query: 'error', literal: true, tail: 1000, services: ['shop/api'] });
+	await expectNoAxeViolations(page, 'logs, with output and results');
+	await noSideScroll(page);
+});
+
+test('image updates: an available update is said in words; Check now asks again', async ({ page, server, admin }) => {
+	seedLive(server);
+	await mockAction(page, 'updates.list', {
+		services: [{ service: 'shop/api', image_ref: 'shop/api:v1', state: 'available', checked_at: '2026-12-10T08:00:00Z', detail: 'the tag now points at a newer image; redeploy to use it (ServerDock never updates by itself)' }]
+	});
+	let checks = 0;
+	await page.route('**/api/v1/actions/updates.check', (r) => {
+		checks++;
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { services: [{ service: 'shop/api', image_ref: 'shop/api:v1', state: 'up_to_date', checked_at: '2026-12-10T12:00:00Z', detail: '' }] } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	const card = page.getByTestId('update-card');
+	await expect(card.getByText('Update available')).toBeVisible();
+	await expectNoAxeViolations(page, 'service page with an update');
+	await card.getByRole('button', { name: 'Check now' }).click();
+	await expect(card.getByText('Checked: Up to date.')).toBeVisible();
+	expect(checks).toBe(1);
+});

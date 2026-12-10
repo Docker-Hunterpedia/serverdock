@@ -1,0 +1,451 @@
+<script lang="ts">
+	// Settings > Notifications (plan 0011 step 2): where alerts are sent (a signed webhook, a Telegram bot, e-mail)
+	// and the recent alerts. Secrets (the webhook URL and signing key, the bot token, the SMTP password) are stored
+	// encrypted and never shown again: Edit keeps them unless new ones are typed.
+	import { goto } from '$app/navigation';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
+	import Alerts from '../../../../lib/Alerts.svelte';
+	import Badge from '../../../../lib/Badge.svelte';
+	import Card from '../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import Field from '../../../../lib/Field.svelte';
+	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import SettingsNav from '../../../../lib/SettingsNav.svelte';
+	import { loadErrorMessage } from '../../../../lib/services';
+	import { absolute } from '../../../../lib/time';
+	import { ALERT_WORDS, KIND_WORDS, channelTarget, type AlertRow, type Channel, type ChannelSet, type TestResult } from '../../../../lib/observe';
+
+	let channels: Channel[] | undefined = $state();
+	let recent: AlertRow[] | undefined = $state();
+	let loadError: string | null = $state(null);
+	let status = $state('');
+	let alert: string | null = $state(null);
+	let links: { id: string; text: string }[] = $state([]);
+	let alerts: Alerts | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let ctrl: AbortController | undefined;
+
+	let mode = $state<'closed' | 'add' | 'edit'>('closed');
+	let kind = $state<'webhook' | 'telegram' | 'email'>('webhook');
+	let name = $state('');
+	let url = $state('');
+	let signingKey = $state('');
+	let botToken = $state('');
+	let chatID = $state('');
+	let smtpHost = $state('');
+	let smtpPort = $state('587');
+	let username = $state('');
+	let password = $state('');
+	let from = $state('');
+	let to = $state('');
+	let disabled = $state(false);
+	let hadSecret = $state(false);
+	let replaceSecret = $state(false);
+	let errors: Record<string, string> = $state({});
+	let busy = $state(false);
+	let testing = $state('');
+	let opener: HTMLElement | null = null;
+
+	async function load(announce = false) {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		try {
+			const [l, r] = await Promise.all([
+				runAction<{ channels: Channel[] }>('notify.list', {}, c.signal),
+				runAction<{ alerts: AlertRow[] }>('alerts.recent', {}, c.signal)
+			]);
+			if (c !== ctrl) return;
+			channels = l.channels;
+			recent = r.alerts;
+			loadError = null;
+			if (announce) status = `Updated. ${l.channels.length} ${l.channels.length === 1 ? 'channel' : 'channels'}, ${r.alerts.length} recent ${r.alerts.length === 1 ? 'alert' : 'alerts'}.`;
+		} catch (e) {
+			if (c !== ctrl) return;
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) loadError = msg;
+		}
+	}
+	onMount(() => void load());
+	onDestroy(() => ctrl?.abort());
+
+	const LABELS: Record<string, string> = {
+		name: 'Name',
+		url: 'Webhook URL',
+		signingKey: 'Signing key',
+		botToken: 'Bot token',
+		chatID: 'Chat id',
+		smtpHost: 'SMTP server',
+		smtpPort: 'Port',
+		username: 'User name',
+		password: 'Password',
+		from: 'Sender address',
+		to: 'Recipients'
+	};
+	const idOf = (k: string) => `n-${k}`;
+
+	async function open(m: 'add' | 'edit', c?: Channel) {
+		opener = document.activeElement as HTMLElement | null;
+		mode = m;
+		kind = (c?.kind as typeof kind) ?? 'webhook';
+		name = c?.name ?? '';
+		url = signingKey = botToken = password = '';
+		chatID = c?.settings.chat_id ?? '';
+		smtpHost = c?.settings.smtp_host ?? '';
+		smtpPort = String(c?.settings.smtp_port ?? 587);
+		username = c?.settings.username ?? '';
+		from = c?.settings.from ?? '';
+		to = (c?.settings.to ?? []).join(', ');
+		disabled = c ? !c.enabled : false;
+		hadSecret = c?.has_secret ?? false;
+		replaceSecret = false;
+		errors = {};
+		alert = null;
+		links = [];
+		status = '';
+		await tick();
+		document.getElementById('n-form-h')?.focus();
+	}
+	async function close() {
+		mode = 'closed';
+		url = signingKey = botToken = password = '';
+		errors = {};
+		alert = null;
+		links = [];
+		await tick();
+		if (opener?.isConnected) opener.focus();
+	}
+	function clear(e: Event) {
+		const k = ((e.target as HTMLElement | null)?.id ?? '').replace(/^n-/, '');
+		if (k in errors) {
+			const { [k]: _gone, ...rest } = errors;
+			errors = rest;
+		}
+	}
+	async function fail(text: string, errs: Record<string, string>) {
+		errors = errs;
+		alert = text;
+		links = Object.keys(errs).map((k) => ({ id: idOf(k), text: `${LABELS[k]}: ${errs[k]}` }));
+		status = '';
+		await tick();
+		alerts?.focus();
+	}
+
+	const typingSecret = $derived(mode === 'add' || !hadSecret || replaceSecret);
+
+	async function save(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy) return;
+		const errs: Record<string, string> = {};
+		if (!/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name.trim())) errs.name = 'Use 1 to 32 lowercase letters, digits or -, starting with a letter, for example ops.';
+		const input: ChannelSet = { name: name.trim(), kind, disabled };
+		if (kind === 'webhook') {
+			if (typingSecret) {
+				if (!/^https:\/\/[^\s/]+/.test(url.trim())) errs.url = 'Enter the full https:// address the alerts are posted to.';
+				if (signingKey.length < 16) errs.signingKey = 'Use at least 16 characters. The receiver checks each request with it.';
+				input.url = url.trim();
+				input.signing_key = signingKey;
+			} else input.keep_secret = true;
+		} else if (kind === 'telegram') {
+			if (!/^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(chatID.trim())) errs.chatID = 'Enter a chat id (a number, negative for a group) or an @channel name.';
+			input.chat_id = chatID.trim();
+			if (typingSecret) {
+				if (!/^\d{1,20}:[A-Za-z0-9_-]{30,64}$/.test(botToken.trim())) errs.botToken = 'Paste the token BotFather gave, for example 123456789:AAH…';
+				input.bot_token = botToken.trim();
+			} else input.keep_secret = true;
+		} else {
+			const port = Number(smtpPort);
+			if (!smtpHost.trim()) errs.smtpHost = 'Enter the mail server, for example smtp.example.com.';
+			if (!Number.isInteger(port) || port < 1 || port > 65535) errs.smtpPort = 'Use 587 (STARTTLS) or 465 (TLS).';
+			const rcpt = to.split(/[\s,]+/).filter(Boolean);
+			if (!/^[^\s@<>]+@[^\s@<>]+$/.test(from.trim())) errs.from = 'Enter one e-mail address, for example serverdock@example.com.';
+			if (rcpt.length < 1 || rcpt.length > 5 || rcpt.some((a) => !/^[^\s@<>]+@[^\s@<>]+$/.test(a))) errs.to = 'Enter 1 to 5 e-mail addresses, separated by commas.';
+			Object.assign(input, { smtp_host: smtpHost.trim(), smtp_port: port, from: from.trim(), to: rcpt });
+			if (username.trim()) input.username = username.trim();
+			if (typingSecret) {
+				if (password && !username.trim()) errs.username = 'A password needs a user name.';
+				if (password) input.password = password;
+			} else input.keep_secret = true;
+		}
+		if (Object.keys(errs).length) {
+			const n = Object.keys(errs).length;
+			await fail(`${n} ${n === 1 ? 'problem' : 'problems'}. Nothing was saved.`, errs);
+			return;
+		}
+		busy = true;
+		alert = null;
+		links = [];
+		status = 'Saving…';
+		try {
+			const out = await runAction<{ channel: Channel; notice?: string }>('notify.set', input);
+			const was = mode;
+			url = signingKey = botToken = password = '';
+			mode = 'closed';
+			await load();
+			status = `${was === 'add' ? 'Added' : 'Saved'} ${out.channel.name}. ${out.notice ?? ''}`.trim();
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			status = '';
+			if (!(err instanceof ApiError)) throw err;
+			if (err.status === 401) {
+				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
+				return;
+			}
+			if (err.code === 'network') {
+				await fail('Could not reach the server. The channel may or may not have been saved: use Refresh to check before trying again.', {});
+				return;
+			}
+			await fail(`${err.message} Nothing was saved.`, {});
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function test(c: Channel) {
+		if (testing) return;
+		testing = c.name;
+		status = `Sending a test to ${c.name}…`;
+		alert = null;
+		links = [];
+		try {
+			const out = await runAction<TestResult>('notify.test', { name: c.name });
+			await load();
+			if (out.delivered) status = `Test sent to ${c.name}: its server accepted it. Check that it arrived.`;
+			else {
+				status = '';
+				alert = `The test to ${c.name} was not delivered: ${out.error ?? 'unknown reason'}`;
+				await tick();
+				alerts?.focus();
+			}
+		} catch (err) {
+			status = '';
+			if (!(err instanceof ApiError)) throw err;
+			if (err.status === 401) {
+				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
+				return;
+			}
+			alert = err.code === 'network' ? 'Could not reach the server. The test may or may not have been sent.' : `The test was not sent: ${err.message}`;
+			await tick();
+			alerts?.focus();
+		} finally {
+			testing = '';
+		}
+	}
+
+	async function remove(c: Channel) {
+		const ok = await confirmDialog?.ask({
+			title: `Delete the channel ${c.name}?`,
+			lines: [`Alerts are no longer sent to ${channelTarget(c)}. Its saved secret is deleted.`],
+			confirm: `Delete ${c.name}`,
+			danger: true
+		});
+		if (!ok) {
+			status = `Cancelled. ${c.name} was not deleted.`;
+			return;
+		}
+		try {
+			await runAction('notify.delete', { name: c.name });
+			channels = (channels ?? []).filter((x) => x.name !== c.name);
+			status = `Deleted ${c.name}.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			if (!(err instanceof ApiError)) throw err;
+			if (err.status === 401) {
+				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
+				return;
+			}
+			alert = err.code === 'network' ? 'Could not reach the server. The channel may or may not have been deleted: use Refresh to check.' : `Not deleted: ${err.message}`;
+			await tick();
+			alerts?.focus();
+		}
+	}
+
+	const channelColumns = [
+		{ key: 'name', label: 'Name' },
+		{ key: 'kind', label: 'Kind' },
+		{ key: 'target', label: 'Sends to' },
+		{ key: 'state', label: 'State' },
+		{ key: 'last', label: 'Last send' },
+		{ key: 'actions', label: 'Actions' }
+	];
+	const alertColumns = [
+		{ key: 'title', label: 'Alert' },
+		{ key: 'kind', label: 'Kind' },
+		{ key: 'when', label: 'Last seen' },
+		{ key: 'count', label: 'Times' },
+		{ key: 'sent', label: 'Sent' },
+		{ key: 'state', label: 'State' }
+	];
+</script>
+
+<svelte:head>
+	<title>Notifications · ServerDock</title>
+</svelte:head>
+
+<SettingsNav current="notifications" />
+
+<PageHeading>Notifications</PageHeading>
+<p class="note">Where ServerDock sends alerts: a failed deploy, a service that stopped or keeps restarting, high memory or CPU, low disk space and a certificate close to expiry. Each alert is sent at most once an hour, and at most 30 alerts an hour in all. Secrets are stored encrypted and never shown again.</p>
+
+<Alerts error={alert} {links} {status} bind:this={alerts} />
+<ConfirmDialog bind:this={confirmDialog} />
+
+{#if loadError}
+	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the notification settings. {loadError}</p>
+	<p><button type="button" onclick={() => load(true)}>Try again</button></p>
+{:else if channels === undefined}
+	<p class="note">Loading the notification settings…</p>
+{:else}
+	<div class="stack">
+		<Card id="channels" title="Channels" testid="channels">
+			{#snippet actions()}
+				<button type="button" onclick={() => load(true)}>Refresh</button>
+			{/snippet}
+			{#if mode === 'closed'}<p><button type="button" class="primary" onclick={() => open('add')}>Add channel</button></p>{/if}
+			<ResponsiveTable
+				hideCaption
+				caption="Notification channels"
+				columns={channelColumns}
+				rows={channels}
+				rowKey={(c: Channel) => c.name}
+				rowLabel={(c: Channel) => c.name}
+				empty="No channels yet. Alerts are shown below but sent nowhere until you add one."
+			>
+				{#snippet cell(c: Channel, key: string)}
+					{#if key === 'name'}{c.name}
+					{:else if key === 'kind'}{KIND_WORDS[c.kind] ?? c.kind}
+					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>
+					{:else if key === 'state'}
+						{#if !c.has_secret}<Badge symbol="▲" word="Secret missing: save it again" tone="strong" />
+						{:else if !c.enabled}<Badge symbol="○" word="Off" />
+						{:else if c.last_error}<Badge symbol="▲" word="Last send failed" tone="strong" />
+						{:else}<Badge symbol="●" word="On" />{/if}
+						{#if c.last_error}<span class="small">{c.last_error}</span>{/if}
+					{:else if key === 'last'}{c.last_sent_at ? absolute(c.last_sent_at) : 'never'}
+					{:else if key === 'actions'}
+						<span class="acts">
+							<button type="button" onclick={() => test(c)} aria-disabled={testing ? 'true' : undefined}>{testing === c.name ? 'Sending…' : 'Send test'}<span class="sr"> to {c.name}</span></button>
+							<button type="button" onclick={() => open('edit', c)}>Edit<span class="sr"> {c.name}</span></button>
+							<button type="button" onclick={() => remove(c)}>Delete<span class="sr"> {c.name}</span></button>
+						</span>
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+		</Card>
+
+		{#if mode !== 'closed'}
+			<section aria-labelledby="n-form-h" class="form-block panel">
+				<div class="pad">
+					<h2 id="n-form-h" tabindex="-1">{mode === 'add' ? 'Add a channel' : `Edit ${name}`}</h2>
+					<form novalidate onsubmit={save} oninput={clear}>
+						{#if mode === 'add'}
+							<fieldset>
+								<legend>Kind</legend>
+								<label class="chk"><input type="radio" name="kind" value="webhook" bind:group={kind} /> Webhook (signed)</label>
+								<label class="chk"><input type="radio" name="kind" value="telegram" bind:group={kind} /> Telegram</label>
+								<label class="chk"><input type="radio" name="kind" value="email" bind:group={kind} /> E-mail</label>
+							</fieldset>
+						{/if}
+						<Field id={idOf('name')} label="Name" bind:value={name} autocomplete="off" readonly={mode === 'edit'} error={errors.name} hint={mode === 'edit' ? 'The name cannot be changed.' : 'A short name for this channel, for example ops.'} />
+						{#if mode === 'edit' && hadSecret}
+							<label class="chk"><input type="checkbox" bind:checked={replaceSecret} /> Replace the saved {kind === 'webhook' ? 'URL and signing key' : kind === 'telegram' ? 'bot token' : 'password'}</label>
+						{/if}
+						{#if kind === 'webhook'}
+							{#if typingSecret}
+								<Field id={idOf('url')} label="Webhook URL" bind:value={url} type="url" autocomplete="off" error={errors.url} hint="An https:// address. It is stored encrypted, because many services put a token in it." />
+								<Field id={idOf('signingKey')} label="Signing key" bind:value={signingKey} type="password" autocomplete="new-password" error={errors.signingKey} hint="16 characters or more. Each request carries X-ServerDock-Signature: sha256= and the HMAC-SHA256 of the X-ServerDock-Timestamp value, a dot and the body." />
+							{/if}
+						{:else if kind === 'telegram'}
+							<Field id={idOf('chatID')} label="Chat id" bind:value={chatID} autocomplete="off" error={errors.chatID} hint="A number (negative for a group) or an @channel name. Add the bot to the chat first." />
+							{#if typingSecret}
+								<Field id={idOf('botToken')} label="Bot token" bind:value={botToken} type="password" autocomplete="new-password" error={errors.botToken} hint="From BotFather. Stored encrypted." />
+							{/if}
+						{:else}
+							<Field id={idOf('smtpHost')} label="SMTP server" bind:value={smtpHost} autocomplete="off" error={errors.smtpHost} />
+							<Field id={idOf('smtpPort')} label="Port" bind:value={smtpPort} inputmode="numeric" error={errors.smtpPort} hint="587 needs STARTTLS (ServerDock never sends mail without TLS); 465 uses TLS from the start." />
+							<Field id={idOf('username')} label="User name (optional)" bind:value={username} autocomplete="off" error={errors.username} />
+							{#if typingSecret}
+								<Field id={idOf('password')} label="Password (optional)" bind:value={password} type="password" autocomplete="new-password" error={errors.password} hint="Stored encrypted." />
+							{/if}
+							<Field id={idOf('from')} label="Sender address" bind:value={from} type="email" autocomplete="off" error={errors.from} />
+							<Field id={idOf('to')} label="Recipients" bind:value={to} autocomplete="off" error={errors.to} hint="1 to 5 addresses, separated by commas." />
+						{/if}
+						<label class="chk"><input type="checkbox" bind:checked={disabled} /> Paused: keep the channel but send nothing to it</label>
+						<div class="actions">
+							<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : mode === 'add' ? 'Add channel' : 'Save changes'}</button>
+							<button type="button" onclick={() => close()}>Cancel</button>
+						</div>
+					</form>
+				</div>
+			</section>
+		{/if}
+
+		<Card id="recent" title="Recent alerts" testid="recent-alerts">
+			<ResponsiveTable
+				hideCaption
+				caption="Recent alerts, newest first"
+				columns={alertColumns}
+				rows={recent ?? []}
+				rowKey={(a: AlertRow) => a.kind + a.title + a.first_at}
+				rowLabel={(a: AlertRow) => a.title}
+				empty="No alerts yet."
+			>
+				{#snippet cell(a: AlertRow, key: string)}
+					{#if key === 'title'}<span class="wrap">{a.title}</span>{#if a.detail}<span class="small wrap">{a.detail}</span>{/if}
+					{:else if key === 'kind'}{ALERT_WORDS[a.kind] ?? a.kind}
+					{:else if key === 'when'}{absolute(a.last_at)}
+					{:else if key === 'count'}{a.count}
+					{:else if key === 'sent'}{a.last_sent_at ? absolute(a.last_sent_at) : 'not sent'}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
+					{:else if key === 'state'}
+						{#if a.resolved_at}<Badge symbol="●" word="Cleared" />{:else}<Badge symbol="▲" word="Open" tone="strong" />{/if}
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+		</Card>
+	</div>
+{/if}
+
+<style>
+	.form-block {
+		max-width: 40rem;
+	}
+	.pad {
+		padding: 1rem 1.125rem 1.125rem;
+	}
+	#n-form-h {
+		margin: 0 0 0.75rem;
+		font-size: 1rem;
+	}
+	#n-form-h:focus {
+		outline: none;
+	}
+	fieldset {
+		border: 0;
+		margin: 0 0 0.75rem;
+		padding: 0;
+	}
+	legend {
+		font-weight: 600;
+		margin-bottom: 0.25rem;
+	}
+	.chk {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+	}
+	.chk input {
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+	}
+	.wrap {
+		overflow-wrap: anywhere;
+	}
+	.small {
+		display: block;
+	}
+</style>
