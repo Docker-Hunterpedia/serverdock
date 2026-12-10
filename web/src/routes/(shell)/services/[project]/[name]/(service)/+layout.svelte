@@ -12,6 +12,7 @@
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		SEC6_DOCS_URL,
+		breakable,
 		appAddress,
 		healthText,
 		mutationMessage,
@@ -75,7 +76,7 @@
 
 	/** A tab focused by keyboard is brought fully into the scrolling tab strip, with room for its focus ring (R7). */
 	function showTab(e: FocusEvent) {
-		(e.target as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		(e.target as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
 	}
 
 	const svc = $derived(ctx.service);
@@ -196,7 +197,13 @@
 	<p>There is no service called <code>{ctx.ref}</code>. It may have been deleted.</p>
 	<p><a class="button" href="/services">Back to Services</a></p>
 {:else}
-	<p class="crumbs"><a href="/services">Services</a> / {ctx.project} / <strong aria-current="page">{ctx.name}</strong></p>
+	<nav aria-label="Breadcrumb">
+		<ol class="crumbs" role="list">
+			<li><a href="/services">Services</a></li>
+			<li>{ctx.project}</li>
+			<li><span aria-current="page">{ctx.name}</span></li>
+		</ol>
+	</nav>
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} />{/if}</PageHeading>
@@ -240,13 +247,13 @@
 		{/if}
 
 		<div class="row three">
-			<Card id="c-running" title="Running now" testid="card-running">
+			<Card landmark={false} id="c-running" title="Running now" testid="card-running">
 				{#if live}
 					<dl class="kv">
 						<dt>Live deploy</dt>
 						<dd><strong>#{live.number}</strong> · <StateBadge state={svc.state} /></dd>
 						<dt>Image</dt>
-						<dd><code>{live.image_ref}</code></dd>
+						<dd><code>{#each breakable(live.image_ref ?? '') as part, i (i)}{part}<wbr />{/each}</code></dd>
 						{#if live.repo_digest}<dt>Digest</dt><dd><code>{live.repo_digest}</code></dd>{/if}
 						<dt>Deployed</dt>
 						<dd>{absolute(live.finished_at || live.created_at)}</dd>
@@ -271,7 +278,7 @@
 				{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 			</Card>
 
-			<Card id="c-traffic" title="Traffic" testid="card-traffic">
+			<Card landmark={false} id="c-traffic" title="Traffic" testid="card-traffic">
 				<dl class="kv">
 					<dt>Address</dt>
 					<dd>
@@ -294,7 +301,7 @@
 				</div>
 			</Card>
 
-			<Card id="c-strategy" title="Strategy" testid="card-strategy">
+			<Card landmark={false} id="c-strategy" title="Strategy" testid="card-strategy">
 				<div class="cardtext">
 					<p><strong>{strategyWord(svc.strategy)}</strong></p>
 					<p class="hint">{strategyConsequence(svc.strategy)}</p>

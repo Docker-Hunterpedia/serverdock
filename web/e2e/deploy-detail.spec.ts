@@ -52,13 +52,15 @@ test.describe('Deploy detail: stage grid', () => {
 		for (let i = 0; i < n; i++) {
 			seen.push(await items.nth(i).evaluate((li) => ({ text: li.textContent ?? '', style: getComputedStyle(li).borderTopStyle, width: parseFloat(getComputedStyle(li).borderTopWidth) })));
 		}
-		for (const s of seen) {
-			expect(s.text).toMatch(/Done|Failed|Skipped|Running|Waiting/);
-			expect(s.width).toBeGreaterThanOrEqual(2);
-		}
+		for (const s of seen) expect(s.text).toMatch(/Done|Failed|Skipped|Running|Waiting/);
+		// Only the failed (and the current) stage has the 2 px border; a decorative --line border (1 px) never carries meaning.
 		const failed = seen.filter((s) => /Failed/.test(s.text));
 		expect(failed.length).toBeGreaterThan(0);
-		for (const s of failed) expect(s.style).toBe('solid');
+		for (const s of failed) {
+			expect(s.style).toBe('solid');
+			expect(s.width).toBeGreaterThanOrEqual(2);
+		}
+		for (const s of seen.filter((x) => !/Failed/.test(x.text))) expect(s.width).toBeLessThanOrEqual(1);
 		for (const s of seen.filter((x) => /Skipped/.test(x.text))) expect(s.style).toBe('dashed');
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['What happened', 'This deploy', 'Stages', 'Container log (last 40 lines)']);

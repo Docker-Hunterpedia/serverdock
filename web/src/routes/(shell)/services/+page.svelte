@@ -11,7 +11,7 @@
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute } from '../../../lib/time';
 	import { runAction } from '../../../lib/api';
-	import { DOCS_URL, appAddress, deployStatusInfo, listServices, loadErrorMessage, memoryText, oomWhen, servicePath, type DeleteResult, type Service } from '../../../lib/services';
+	import { DOCS_URL, breakable, appAddress, deployStatusInfo, listServices, loadErrorMessage, memoryText, oomWhen, servicePath, type DeleteResult, type Service } from '../../../lib/services';
 
 	// Loaded on navigation and by Refresh; nothing else: no polling and no timers.
 	let services: Service[] | undefined = $state();
@@ -193,7 +193,7 @@
 							{#if p.state === 'needs_action' && p.message}<span class="more">: {splitHeading(p.message.heading).word}</span>{/if}
 						{/if}
 					{:else if key === 'image'}
-						<code>{r.image_ref}</code>
+						<code>{#each breakable(r.image_ref) as part, i (i)}{part}<wbr />{/each}</code>
 					{:else if key === 'memory'}
 						{memoryText(r.memory_mb)}
 						{#if r.last_oom_at}<span class="small warn"><span aria-hidden="true">▲</span> ran out of memory {oomWhen(r)}</span>{/if}

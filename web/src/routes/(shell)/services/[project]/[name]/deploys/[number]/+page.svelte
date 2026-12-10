@@ -17,6 +17,7 @@
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
 	import {
 		KIND_WORDS,
+		breakable,
 		SEC6_DOCS_URL,
 		appSafetyText,
 		cancelDeploy,
@@ -231,7 +232,13 @@
 	<p>There is no deploy #{page.params.number} of <a href={servicePath({ project, name })}>{ref}</a>. The service may have been deleted.</p>
 	<p><a class="button" href="/services">Back to Services</a></p>
 {:else}
-	<p class="crumbs"><a href="/services">Services</a> / <a href={servicePath({ project, name })}>{ref}</a> / <strong aria-current="page">Deploy #{page.params.number}</strong></p>
+	<nav aria-label="Breadcrumb">
+		<ol class="crumbs" role="list">
+			<li><a href="/services">Services</a></li>
+			<li><a href={servicePath({ project, name })}>{ref}</a></li>
+			<li><span aria-current="page">Deploy #{page.params.number}</span></li>
+		</ol>
+	</nav>
 	<div class="head">
 		<div>
 			<PageHeading>
@@ -312,12 +319,12 @@
 			</div>
 		</Card>
 
-		<Card id="this" title="This deploy" testid="this-deploy">
+		<Card landmark={false} id="this" title="This deploy" testid="this-deploy">
 			<dl class="kv wide">
 				<dt>Kind</dt>
 				<dd>{KIND_WORDS[d.kind] ?? d.kind}</dd>
 				<dt>Image</dt>
-				<dd><code>{d.image_ref || 'unknown'}</code></dd>
+				<dd><code>{#each breakable(d.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code></dd>
 				{#if d.repo_digest}<dt>Digest</dt><dd><code>{d.repo_digest}</code></dd>{/if}
 				{#if d.image_id}<dt>Image ID</dt><dd><code>{d.image_id}</code></dd>{/if}
 				<dt>Strategy</dt>
@@ -416,7 +423,7 @@
 					{#if fullLog && logParts.header}
 						<h3 id="h-loghead">Written by ServerDock</h3>
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrollable log must be reachable by keyboard: plan 0004 accessibility rules) -->
-						<pre class="log head" tabindex="0" role="group" aria-labelledby="h-loghead" data-testid="log-header">{logParts.header}</pre>
+						<pre class="log hdr" tabindex="0" role="group" aria-labelledby="h-loghead" data-testid="log-header">{logParts.header}</pre>
 						<h3 id="h-logout">Printed by the container</h3>
 					{/if}
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex (as above) -->
@@ -447,15 +454,16 @@
 	}
 	.stagegrid li {
 		background: var(--surface);
-		border: 2px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: 0.75rem;
-		padding: 0.75rem 0.875rem;
+		padding: calc(0.75rem + 1px) calc(0.875rem + 1px);
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
 	.stagegrid li[aria-current='step'],
 	.stagegrid li[data-state='failed'] {
-		border-color: var(--text);
+		border: 2px solid var(--text);
+		padding: 0.75rem 0.875rem;
 	}
 	.stagegrid li.skip {
 		background: var(--surface-soft);
@@ -491,7 +499,7 @@
 		border: 1px solid var(--field);
 		border-radius: 0.625rem;
 	}
-	pre.log.head {
+	pre.log.hdr {
 		border-style: dashed;
 		max-height: 12rem;
 	}
@@ -507,12 +515,10 @@
 		position: absolute;
 		left: -100vw;
 	}
-	/* Over the log's corner while it has focus: nothing moves. */
+	/* Above the log while it has focus, in the flow, so it never covers a line of the log. */
 	.skip-log:focus {
-		left: auto;
-		right: 0.5rem;
-		top: 0.5rem;
-		z-index: 2;
+		position: static;
+		margin: 0 0 0.5rem;
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target);

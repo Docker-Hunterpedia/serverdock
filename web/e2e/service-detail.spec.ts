@@ -22,6 +22,9 @@ test.describe('Service detail: seeded history', () => {
 		await open(page, server.baseURL, 'shop/api');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
 		await expect(nav.getByRole('link')).toHaveText(['Deploys', 'Environment', 'Domains', 'Settings']);
+		const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+		await expect(crumbs.getByRole('listitem')).toHaveText(['Services', 'shop', 'api']);
+		await expect(crumbs.locator('[aria-current="page"]')).toHaveText('api');
 		await expect(page.getByRole('tab')).toHaveCount(0);
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);

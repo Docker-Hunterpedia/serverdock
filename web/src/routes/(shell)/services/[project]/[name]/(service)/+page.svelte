@@ -6,7 +6,7 @@
 	import { runAction } from '../../../../../../lib/api';
 	import { queuedMessage, useService } from '../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../lib/rollback';
-	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
+	import { KIND_WORDS, breakable, canRollBackTo, deployPath, deployResult, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 
 	const ctx = useService();
@@ -66,13 +66,13 @@
 		>
 			{#snippet cell(r: DeployItem, key: string)}
 				{#if key === 'number'}
-					#{r.number}{#if r.kind !== 'deploy'} <span class="small">({KIND_WORDS[r.kind] ?? r.kind})</span>{/if}
+					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="hint">({KIND_WORDS[r.kind] ?? r.kind})</span>{/if}
 				{:else if key === 'result'}
 					{@const res = deployResult(r)}
 					<Badge symbol={res.symbol} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
 					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}
 				{:else if key === 'image'}
-					<code>{r.image_ref || 'unknown'}</code>
+					<code>{#each breakable(r.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code>
 				{:else if key === 'by'}
 					{triggeredBy(r)}
 				{:else if key === 'stages'}

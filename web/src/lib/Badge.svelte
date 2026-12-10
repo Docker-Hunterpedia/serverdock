@@ -24,6 +24,12 @@
 		/* a long word such as "Failed · app not safe" wraps inside the pill on a narrow screen rather than overflow */
 		max-width: 100%;
 	}
+	/* D6: from the desktop layout up a pill never wraps; on a phone a long word wraps inside it rather than push the page sideways. */
+	@media (min-width: 56.25rem) {
+		.badge {
+			white-space: nowrap;
+		}
+	}
 	.strong {
 		border-width: 2px;
 	}
