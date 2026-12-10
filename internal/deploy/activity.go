@@ -1,0 +1,421 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// activity.recent (plan 0016 D15 to D17, D21): a short, redacted list of what happened
+// on this server, for the Overview. Admin scope; not AuditRead, so reading it writes no
+// audit row (loading the Overview never adds activity).
+//
+// Two sources are merged by time, newest first, at most activityMax items:
+//   - the last activityDeploys rows of the deploys table;
+//   - audit rows of a fixed allowlist of actions, read from a bounded window of the
+//     newest activityWindow ids (id > head - 500, by primary key).
+//
+// The audit query selects id, ts, actor_kind, actor_id, action, target, phase and result.
+// It never selects args_json or error, so no secret, environment value, token, address
+// or error text can reach the output, whatever a row holds. A subject is a target that
+// passed the character allowlist below, or it is dropped.
+//
+// The allowlisted actions and what their target holds (checked in code, plan 0016 step 4):
+//
+//	auth.login (outcome ok), auth.login_password (outcome ok or denied), auth.login (denied)
+//	                                      the user name: never shown
+//	auth.logout                           the user name: never shown
+//	auth.password_change, auth.totp_reenroll_confirm, auth.recovery_regenerate
+//	                                      a fixed word ("password", "totp", "recovery_codes"): not shown
+//	auth.sessions_revoke                  "all_others" or a session's public id: not shown
+//	tokens.create                         the token's name (validated): shown if it passes the allowlist
+//	tokens.revoke                         the numeric token id: not shown
+//	services.create, services.delete, services.env_set, services.set_resources, services.set_volumes,
+//	services.set_source, services.set_public_port, services.restart, services.rollback
+//	                                      <project>/<service> (validated names)
+//	domains.add, domains.remove, domains.move, domains.set_certificate, domains.record_cert_event
+//	                                      the domain name (validated)
+//	panel.set_domain, panel.set_keep_ip, acme.set, system.docker_ack
+//	                                      a fixed word: not shown
+//	registries.set, registries.delete     the registry host (validated)
+//	system.lifecycle_recorded             "<kind> <version>" (validated by the installer's own patterns)
+//
+// Deploy-job audit rows are not read (the deploys table is the source for deploys).
+// activityActionList is the allowlist as an SQL list (a cheap cut in the window query).
+// It is written out, not built at load; a test checks it equals activityAudit plus the
+// two sign-in actions.
+const activityActionList = `'auth.login','auth.login_password','auth.logout','auth.password_change','auth.totp_reenroll_confirm','auth.recovery_regenerate','auth.sessions_revoke',` +
+	`'tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.set_resources','services.set_volumes','services.set_source',` +
+	`'services.set_public_port','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','domains.record_cert_event',` +
+	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded'`
+
+const (
+	activityMax     = 20
+	activityDeploys = 10
+	activityWindow  = 500
+	subjectMax      = 128
+
+	// activityHeadSQL and activityWindowSQL are the two audit queries; a test runs
+	// EXPLAIN QUERY PLAN on both. Both are by primary key.
+	activityHeadSQL   = `SELECT COALESCE(MAX(id), 0) FROM audit_log`
+	activityWindowSQL = `SELECT id, ts, actor_kind, actor_id, action, target, phase, result
+		FROM audit_log WHERE id > ? AND phase IN ('outcome', 'denied') AND action IN (` + activityActionList + `) ORDER BY id DESC`
+	activityDeploysSQL = `SELECT p.name, s.name, d.number, d.kind, d.status, COALESCE(d.finished_at, d.created_at), a.number, d.actor_kind, d.reason_code
+		FROM deploys d
+		JOIN services s ON s.id = d.service_id
+		JOIN projects p ON p.id = s.project_id
+		LEFT JOIN deploys a ON a.id = s.active_deploy_id
+		ORDER BY d.id DESC LIMIT 10` // activityDeploys
+)
+
+// plainName reports whether s is made only of the characters of the names ServerDock
+// validates (services, domains, registry hosts, token names, "upgrade 1.2.3"), starting
+// with a letter or digit.
+func plainName(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case i > 0 && strings.IndexByte("._:/@+ -", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return s != ""
+}
+
+// ActivityItem is one entry of Recent activity.
+type ActivityItem struct {
+	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged or lifecycle"`
+	At           string `json:"at" doc:"when, RFC 3339 UTC"`
+	Subject      string `json:"subject,omitempty" doc:"the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)"`
+	Result       string `json:"result" doc:"ok, failed, refused or incomplete"`
+	By           string `json:"by" doc:"you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record)"`
+	Count        int    `json:"count,omitempty" doc:"sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted)"`
+	Number       int    `json:"number,omitempty" doc:"deploy only: the deploy's number"`
+	DeployKind   string `json:"deploy_kind,omitempty" doc:"deploy only: deploy, redeploy or rollback"`
+	Status       string `json:"status,omitempty" doc:"deploy only: queued, running, succeeded, failed, cancelled or superseded"`
+	ReasonCode   string `json:"reason_code,omitempty" doc:"deploy only: the fixed code a failed deploy ended with (for example health_timeout or pull_failed), never free text"`
+	ActiveNumber int    `json:"active_number,omitempty" doc:"deploy only: the number of the deploy that is serving now, absent when none"`
+}
+
+// ActivityRecentOut is the output of activity.recent.
+type ActivityRecentOut struct {
+	Items []ActivityItem `json:"items" doc:"at most 20, newest first"`
+}
+
+// ActivityDeps are what activity.recent needs.
+type ActivityDeps struct {
+	DB  *store.Store
+	Now func() time.Time
+}
+
+// auditKind maps an allowlisted action to its item kind. showSubject says whether its
+// target is a name worth showing.
+type auditKind struct {
+	kind        string
+	showSubject bool
+}
+
+var activityAudit = map[string]auditKind{
+	"auth.logout":                {"signed_out", false},
+	"auth.password_change":       {"password_changed", false},
+	"auth.totp_reenroll_confirm": {"authenticator_reset", false},
+	"auth.recovery_regenerate":   {"recovery_codes_regenerated", false},
+	"auth.sessions_revoke":       {"sessions_revoked", false},
+	"tokens.create":              {"token_created", true},
+	"tokens.revoke":              {"token_revoked", false},
+	"services.create":            {"service_created", true},
+	"services.delete":            {"service_deleted", true},
+	"services.env_set":           {"environment_changed", true},
+	"services.set_resources":     {"resources_changed", true},
+	"services.set_volumes":       {"volumes_changed", true},
+	"services.set_source":        {"source_changed", true},
+	"services.set_public_port":   {"public_port_changed", true},
+	"services.restart":           {"service_restarted", true},
+	"services.rollback":          {"service_rolled_back", true},
+	"domains.add":                {"domain_added", true},
+	"domains.remove":             {"domain_removed", true},
+	"domains.move":               {"domain_moved", true},
+	"domains.set_certificate":    {"certificate_uploaded", true},
+	"domains.record_cert_event":  {"certificate_event", true},
+	"panel.set_domain":           {"panel_domain_changed", false},
+	"panel.set_keep_ip":          {"keep_ip_changed", false},
+	"acme.set":                   {"acme_changed", false},
+	"registries.set":             {"registry_saved", true},
+	"registries.delete":          {"registry_deleted", true},
+	"system.docker_ack":          {"docker_acknowledged", false},
+	"system.lifecycle_recorded":  {"lifecycle", true},
+}
+
+const (
+	actLogin         = "auth.login"
+	actLoginPassword = "auth.login_password"
+)
+
+// RegisterActivityRecent registers activity.recent (admin scope, read risk).
+func RegisterActivityRecent(r *actions.Registry, deps ActivityDeps) {
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	a := &activity{ActivityDeps: deps}
+	actions.Register(r, actions.Def[actions.None, ActivityRecentOut]{
+		Name: "activity.recent", Summary: "A short list of recent activity for the Overview: the last deploys and a fixed set of changes from the audit log (at most 20 items, newest first). It never contains arguments, error text or addresses. Admin only.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ActivityRecentOut, error) {
+			return a.recent(ctx)
+		},
+	})
+}
+
+type activity struct{ ActivityDeps }
+
+type timedItem struct {
+	ActivityItem
+	t  time.Time
+	id int64 // audit id; 0 for a deploy
+}
+
+type auditRow struct {
+	id                                 int64
+	t                                  time.Time
+	actorKind, actorID, action, target string
+	phase, result                      string
+}
+
+func (a *activity) recent(ctx context.Context) (ActivityRecentOut, error) {
+	rows, err := a.auditWindow(ctx)
+	if err != nil {
+		return ActivityRecentOut{}, actions.Unavailable("could not read the recent activity")
+	}
+	split := a.loginSplit(ctx)
+	items := a.auditItems(rows, split)
+	deploys, err := a.deployItems(ctx)
+	if err != nil {
+		return ActivityRecentOut{}, actions.Unavailable("could not read the recent activity")
+	}
+	items = append(items, deploys...)
+	sort.SliceStable(items, func(i, j int) bool {
+		if !items[i].t.Equal(items[j].t) {
+			return items[i].t.After(items[j].t)
+		}
+		return items[i].id > items[j].id
+	})
+	if len(items) > activityMax {
+		items = items[:activityMax]
+	}
+	out := ActivityRecentOut{Items: make([]ActivityItem, 0, len(items))}
+	for _, it := range items {
+		out.Items = append(out.Items, it.ActivityItem)
+	}
+	return out, nil
+}
+
+// loginSplit reads the stored boundary. Missing, unreadable or not a positive number:
+// no auth.login row counts as a finished sign-in.
+func (a *activity) loginSplit(ctx context.Context) int64 {
+	var v string
+	if err := a.DB.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, audit.LoginSplitKey).Scan(&v); err != nil {
+		return 1<<63 - 1
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 1 {
+		return 1<<63 - 1
+	}
+	return n
+}
+
+func (a *activity) auditWindow(ctx context.Context) ([]auditRow, error) {
+	var head int64
+	if err := a.DB.R.QueryRowContext(ctx, activityHeadSQL).Scan(&head); err != nil {
+		return nil, err
+	}
+	q, err := a.DB.R.QueryContext(ctx, activityWindowSQL, head-activityWindow)
+	if err != nil {
+		return nil, err
+	}
+	defer q.Close()
+	var out []auditRow
+	for q.Next() {
+		var r auditRow
+		var ts string
+		if err := q.Scan(&r.id, &ts, &r.actorKind, &r.actorID, &r.action, &r.target, &r.phase, &r.result); err != nil {
+			return nil, err
+		}
+		t, err := time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			continue
+		}
+		r.t = t.UTC()
+		out = append(out, r)
+	}
+	return out, q.Err()
+}
+
+func by(actorKind string) string {
+	switch actorKind {
+	case "user":
+		return "you"
+	case "token", "mcp":
+		return "api_token"
+	case "anonymous":
+		return "anonymous"
+	}
+	return "serverdock"
+}
+
+func resultOf(r auditRow) string {
+	switch {
+	case r.phase == audit.PhaseDenied:
+		return "refused"
+	case r.result == audit.ResultOK:
+		return "ok"
+	}
+	return "failed"
+}
+
+// subject cleans a target and keeps it only if it is a plain name.
+func subject(s string) string {
+	s = agent.CleanText(s, subjectMax+1)
+	if len(s) > subjectMax || !plainName(s) { // too long: dropped, never cut
+		return ""
+	}
+	return s
+}
+
+// reasonCode passes a deploy's reason code only if it looks like one of the fixed codes
+// (lower-case letters, digits and underscores, at most 32): the column is written from
+// constants, and this keeps free text out whatever it holds.
+func reasonCode(s string) string {
+	if s == "" || len(s) > 32 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return ""
+		}
+	}
+	return s
+}
+
+func at(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+// auditItems turns the window (newest first) into items.
+func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
+	var items []timedItem
+	now := a.Now()
+	var logins, passwords []auditRow
+	refused := 0
+	var refusedAt auditRow
+	for _, r := range rows {
+		switch {
+		case (r.action == actLogin || r.action == actLoginPassword) && r.phase == audit.PhaseDenied:
+			if refused == 0 {
+				refusedAt = r // the newest, as the rows come newest first
+			}
+			refused++
+		case r.action == actLogin && r.phase == audit.PhaseOutcome && r.result == audit.ResultOK:
+			logins = append(logins, r)
+		case r.action == actLoginPassword && r.phase == audit.PhaseOutcome && r.result == audit.ResultOK:
+			passwords = append(passwords, r)
+		case r.phase == audit.PhaseOutcome:
+			k, ok := activityAudit[r.action]
+			if !ok {
+				continue
+			}
+			it := ActivityItem{Kind: k.kind, At: at(r.t), Result: resultOf(r), By: by(r.actorKind)}
+			if k.showSubject {
+				it.Subject = subject(r.target)
+			}
+			items = append(items, timedItem{it, r.t, r.id})
+		}
+	}
+	// Pair each finished-looking auth.login with the password step before it (plan 0016
+	// R1, review round 2). Oldest first, by id (ids are ordered even when the clock
+	// steps); the time is used only for the pending-2FA lifetime bound. One password row
+	// is consumed by one auth.login: the newest earlier unmatched one of the same actor.
+	// An auth.login with none (an older record, or a downgrade) never counts as signed in.
+	type pw struct {
+		row  auditRow
+		used bool
+	}
+	var steps []pw
+	for i := len(passwords) - 1; i >= 0; i-- { // passwords are newest first
+		steps = append(steps, pw{row: passwords[i]})
+	}
+	for i := len(logins) - 1; i >= 0; i-- { // oldest first
+		l := logins[i]
+		kind, byWho := "sign_in_step_old", "unknown"
+		if l.id >= split {
+			for k := len(steps) - 1; k >= 0; k-- {
+				p := &steps[k]
+				if p.used || p.row.actorID != l.actorID || p.row.id >= l.id {
+					continue
+				}
+				if l.t.Sub(p.row.t) <= auth.PendingTTL {
+					p.used = true
+					kind, byWho = "signed_in", by(l.actorKind)
+				}
+				break // only the newest earlier unmatched row can pair
+			}
+		}
+		items = append(items, timedItem{ActivityItem{Kind: kind, At: at(l.t), Result: "ok", By: byWho}, l.t, l.id})
+	}
+	// A password step nothing paired with, once the pending-2FA lifetime is over (the
+	// admin may still be typing the code before that). Only id, actor and time are read.
+	for _, p := range steps {
+		if !p.used && !now.Before(p.row.t.Add(auth.PendingTTL)) {
+			items = append(items, timedItem{ActivityItem{Kind: "sign_in_incomplete", At: at(p.row.t), Result: "incomplete", By: "password_only"}, p.row.t, p.row.id})
+		}
+	}
+	if refused > 0 {
+		items = append(items, timedItem{ActivityItem{Kind: "sign_in_refused", At: at(refusedAt.t), Result: "refused", By: "anonymous", Count: refused}, refusedAt.t, refusedAt.id})
+	}
+	return items
+}
+
+func (a *activity) deployItems(ctx context.Context) ([]timedItem, error) {
+	q, err := a.DB.R.QueryContext(ctx, activityDeploysSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer q.Close()
+	var out []timedItem
+	for q.Next() {
+		var proj, svc, kind, status, ts, actor string
+		var num int
+		var active sql.NullInt64
+		var reason sql.NullString
+		if err := q.Scan(&proj, &svc, &num, &kind, &status, &ts, &active, &actor, &reason); err != nil {
+			return nil, err
+		}
+		t, err := time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			continue
+		}
+		res := "incomplete"
+		switch status {
+		case "succeeded":
+			res = "ok"
+		case "failed":
+			res = "failed"
+		}
+		it := ActivityItem{Kind: "deploy", At: at(t), Subject: subject(proj + "/" + svc), Result: res, By: by(actor),
+			Number: num, DeployKind: kind, Status: status, ReasonCode: reasonCode(reason.String)}
+		if active.Valid {
+			it.ActiveNumber = int(active.Int64)
+		}
+		out = append(out, timedItem{it, t.UTC(), 0})
+	}
+	return out, q.Err()
+}

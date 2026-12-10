@@ -65,6 +65,9 @@ type FS interface {
 	// FreeSpace is the space an unprivileged writer may use (statfs f_bavail times
 	// f_bsize) and the file system's st_dev.
 	FreeSpace(name string) (free uint64, dev uint64, err error)
+	// DiskSize is the size of the file system holding name (statfs f_blocks times
+	// f_bsize) and the space an unprivileged writer may use (as FreeSpace).
+	DiskSize(name string) (total uint64, free uint64, err error)
 }
 
 // Runner runs a program with a fixed PATH, no shell and no stdin.
@@ -272,6 +275,16 @@ func (o OSFS) FreeSpace(name string) (uint64, uint64, error) {
 		dev = uint64(sys.Dev) //nolint:unconvert // field types differ per OS
 	}
 	return uint64(sfs.Bavail) * uint64(sfs.Bsize), dev, nil //nolint:unconvert // field types differ per OS
+}
+
+// DiskSize implements FS.
+func (o OSFS) DiskSize(name string) (uint64, uint64, error) {
+	var sfs syscall.Statfs_t
+	if err := syscall.Statfs(o.path(name), &sfs); err != nil {
+		return 0, 0, err
+	}
+	bs := uint64(sfs.Bsize)                                      //nolint:unconvert,gosec // field types differ per OS
+	return uint64(sfs.Blocks) * bs, uint64(sfs.Bavail) * bs, nil //nolint:unconvert,gosec // field types differ per OS
 }
 
 // fixedPath is the PATH every program run by a check gets: the caller's PATH is not read.

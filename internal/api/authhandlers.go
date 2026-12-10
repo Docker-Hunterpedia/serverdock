@@ -440,13 +440,13 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		if real {
 			name = u.Username
 		}
-		a.denied(ctx, "auth.login", name, r, "password")
+		a.denied(ctx, "auth.login_password", name, r, "password")
 		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask the server's operator to run `serverdock admin reset`.")
 		return
 	}
 	// Correct password: a pending-2FA token, never a session.
 	kind, id := userActor(u.ID)
-	out, err := execute(ctx, a, kind, id, "auth.login", u.Username, map[string]any{"username": u.Username, "ip_key": limits.ClientIP(r), "method": "password"},
+	out, err := execute(ctx, a, kind, id, "auth.login_password", u.Username, map[string]any{"username": u.Username, "ip_key": limits.ClientIP(r), "method": "password"},
 		func(ctx context.Context) (string, error) { return a.Auth.CreatePending(ctx, u.ID, limits.ClientIP(r)) })
 	if errors.Is(err, audit.ErrAuditUnavailable) {
 		a.auditDown(w)

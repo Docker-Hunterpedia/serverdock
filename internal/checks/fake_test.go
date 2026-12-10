@@ -161,6 +161,11 @@ func (m *memFS) FreeSpace(name string) (uint64, uint64, error) {
 	return 0, 0, fs.ErrNotExist
 }
 
+func (m *memFS) DiskSize(name string) (uint64, uint64, error) {
+	m.saw(name)
+	return 0, 0, fs.ErrNotExist
+}
+
 // fakeRunner answers programs by "name arg arg" key.
 type fakeRunner struct {
 	out   map[string]string

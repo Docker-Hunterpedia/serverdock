@@ -127,7 +127,7 @@ func TestReadyOnlyAfterResolveMigrationsAndHealth(t *testing.T) {
 			if !ok {
 				t.Fatalf("no READY=1; got %q", sock.Texts())
 			}
-			want := "migrated resolved panel-up db-ping health-ok"
+			want := "migrated login-split resolved panel-up db-ping health-ok"
 			if got := strings.Join(ev.names(), " "); got != want {
 				t.Fatalf("start-up steps %q, want %q", got, want)
 			}

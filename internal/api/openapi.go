@@ -81,7 +81,7 @@ func BuildOpenAPI(list []actions.Info) (map[string]any, error) {
 		"components": map[string]any{
 			"securitySchemes": map[string]any{
 				"cookieAuth":  map[string]any{"type": "apiKey", "in": "cookie", "name": SessionCookie, "description": "Session cookie. Unsafe methods also need the " + CSRFHeader + " header (from the sign-in response or GET /api/v1/auth/session) and an Origin equal to https://<Host>."},
-				"pendingAuth": map[string]any{"type": "apiKey", "in": "cookie", "name": PendingCookie, "description": "The pending-2FA cookie set by auth.login (valid 5 minutes, 5 tries). It is not a session."},
+				"pendingAuth": map[string]any{"type": "apiKey", "in": "cookie", "name": PendingCookie, "description": "The pending-2FA cookie set by auth.login_password (valid 5 minutes, 5 tries). It is not a session."},
 				"bearerAuth":  map[string]any{"type": "http", "scheme": "bearer", "description": "API token (sd_...). Never accepted in a cookie or query string."},
 			},
 			"schemas": schemas,
@@ -177,7 +177,7 @@ func preSessionPaths() map[string]any {
 				"400": errRef("invalid_input"), "401": errRef("invalid_token or invalid_code"), "403": errRef("setup_token_expired"), "404": errRef("not_found"),
 				"409": errRef("token_consumed or enrollment_replaced"), "429": errRef("rate_limited"), "503": errRef("audit_unavailable or busy")}}},
 		"/api/v1/auth/login": map[string]any{"post": map[string]any{
-			"operationId": "auth.login", "summary": "Password step: sets the pending-2FA cookie (never a session).", "tags": []any{"auth"}, "security": none,
+			"operationId": "auth.login_password", "summary": "Password step: sets the pending-2FA cookie (never a session).", "tags": []any{"auth"}, "security": none,
 			"requestBody": body(obj(map[string]any{"username": str(), "password": pw}, "username", "password")),
 			"responses": map[string]any{"200": okJSON("Second factor required.", obj(map[string]any{"two_factor_required": map[string]any{"type": "boolean"}, "expires_in": map[string]any{"type": "integer"}}, "two_factor_required", "expires_in")),
 				"401": errRef("invalid_credentials"), "429": errRef("rate_limited"), "503": errRef("audit_unavailable or busy")}}},

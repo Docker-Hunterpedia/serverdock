@@ -506,6 +506,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return fmt.Errorf("audit log: %w", err)
 	}
 	defer func() { _ = auditLog.Flush(context.WithoutCancel(ctx)) }()
+	// The boundary of the password step's own audit action (plan 0016 D21): stored once,
+	// before any listener is open, so no row of the new kind can precede it. If it cannot
+	// be stored every auth.login row is read as an older record, which is the safe way.
+	if err := audit.EnsureLoginSplit(ctx, st); err != nil {
+		log.Warn("could not store the sign-in audit boundary; earlier sign-in records show as older records", "err", err.Error())
+	}
+	cfg.hooks.event("login-split")
 
 	// Open every listener first, so a failure leaves nothing half-started.
 	var opened []io.Closer
@@ -662,6 +669,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		domainCheck = domainChecker(cfg, st, docker)
 	}
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: cfg.Data, Supervised: cfg.supervised})
+	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{})})
+	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
