@@ -825,6 +825,10 @@ func TestCSPHashesMatchTheEmbeddedIndex(t *testing.T) {
 			t.Errorf("CSP lacks %q: %s", want, csp)
 		}
 	}
+	// form-action names the two manifest addresses, never all of github.com (L4).
+	if !strings.Contains(csp, "form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/;") || strings.Contains(csp, "https://github.com;") {
+		t.Errorf("form-action: %s", csp)
+	}
 	// Served with the HTML, computed from the file actually embedded.
 	spa := fstest.MapFS{"index.html": {Data: []byte(html)}}
 	srv := New(Config{SPA: spa})
