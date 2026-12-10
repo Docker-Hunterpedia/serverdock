@@ -87,6 +87,10 @@ type Config struct {
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
 	Log         *slog.Logger
+	// WritesClosed, when set and true, answers 503 to every unsafe request except the
+	// actions route (the registry refuses non-read actions itself, so reads keep
+	// working): the M7b update closes writes before its rollback snapshot.
+	WritesClosed func() bool
 }
 
 // AuthHandlers are the pre-session endpoints.

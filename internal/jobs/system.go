@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -182,6 +183,31 @@ func (s *Store) EnqueueSystem(ctx context.Context, kind string, runAfter time.Ti
 // pause that is committed always has its resume row; plan 0006 Revision 8, review
 // fix 4). now is the store's clock reading.
 func EnqueueSystemTx(ctx context.Context, tx *sql.Tx, kind string, runAfter, now time.Time) (id int64, inserted bool, err error) {
+	return enqueueSystemTx(ctx, tx, kind, runAfter, now, "{}")
+}
+
+// EnqueueUpdate queues the self-update job with its payload (the target version). At
+// most one update is queued; a second request while one is queued returns the
+// queued id and false.
+func (s *Scheduler) EnqueueUpdate(ctx context.Context, payload json.RawMessage) (int64, bool, error) {
+	if len(payload) > 1024 || !json.Valid(payload) {
+		return 0, false, invalid("the update payload is not valid")
+	}
+	now := s.cfg.Store.now()
+	var id int64
+	var ins bool
+	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		var e error
+		id, ins, e = enqueueSystemTx(ctx, tx, KindUpdate, now, now, string(payload))
+		return e
+	})
+	if err == nil {
+		s.Notify()
+	}
+	return id, ins, err
+}
+
+func enqueueSystemTx(ctx context.Context, tx *sql.Tx, kind string, runAfter, now time.Time, payload string) (id int64, inserted bool, err error) {
 	if !IsSystemKind(kind) {
 		return 0, false, invalid("not a system job kind %q", kind)
 	}
@@ -204,8 +230,8 @@ func EnqueueSystemTx(ctx context.Context, tx *sql.Tx, kind string, runAfter, now
 		return 0, false, err
 	}
 	res, e := tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts,
-		run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, '{}', 1, 1, ?, ?, ?)`,
-		kind, systemLockKey(kind), systemActor, systemActor, systemActor, FormatTime(now), FormatTime(runAfter), systemTimeout(kind), FormatTime(now))
+		run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`,
+		kind, systemLockKey(kind), systemActor, systemActor, systemActor, FormatTime(now), payload, FormatTime(runAfter), systemTimeout(kind), FormatTime(now))
 	if e != nil {
 		return 0, false, e
 	}

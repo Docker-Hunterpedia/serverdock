@@ -49,6 +49,11 @@ func refuseUnlessIO(err error) error {
 	return err
 }
 
+// errRestartForRollback ends a start that rolled an update back (or finished an
+// interrupted rollback): systemd restarts the service into the previous binary. Its
+// status is 75, never 78 (plan 0009 hand-off).
+var errRestartForRollback = errors.New("update rolled back; restarting into the previous version")
+
 // serverExitCode is the exit status for an error returned by runServer: 78 for a
 // refusal (this package's or the store's), 1 for anything else, 0 for none.
 func serverExitCode(err error) int {
@@ -56,6 +61,8 @@ func serverExitCode(err error) int {
 	switch {
 	case err == nil:
 		return 0
+	case errors.Is(err, errRestartForRollback):
+		return exitRollback
 	case errors.As(err, &r), store.IsRefusal(err):
 		return exitConfig
 	}
