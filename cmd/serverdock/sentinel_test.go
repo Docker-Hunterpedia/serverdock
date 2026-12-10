@@ -394,6 +394,28 @@ func TestSecretsNeverLeak(t *testing.T) {
 	}
 	c.do("POST", "/api/v1/actions/acme.get", map[string]string{}, nil, al(contact))
 
+	// ---- builds (plan 0007): a git token and a webhook secret. The token is never
+	// returned; the webhook secret is returned once, by webhooks.create ----
+	const gitToken = "glpat-SENTINEL-git-token-0123456789"
+	S.str("git token", gitToken)
+	if code, r := c.do("POST", "/api/v1/actions/git_tokens.set", map[string]string{"name": "ci", "host": "gitlab.example.com", "username": "deploy-bot", "token": gitToken}, nil, al()); code != 200 {
+		t.Fatalf("git_tokens.set: %d %v", code, r)
+	}
+	c.do("POST", "/api/v1/actions/git_tokens.list", map[string]string{}, nil, al())
+	if code, r := c.do("POST", "/api/v1/actions/services.create", map[string]any{"project": "sent", "name": "built",
+		"git": map[string]any{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main", "credential": "ci"}}, nil, al()); code != 200 {
+		t.Fatalf("services.create with git: %d %v", code, r)
+	}
+	var hookSecret string
+	code, hr := c.do("POST", "/api/v1/actions/webhooks.create", map[string]string{"service": "sent/built"}, nil, al(&hookSecret))
+	if code != 200 {
+		t.Fatalf("webhooks.create: %d %v", code, hr)
+	}
+	hookSecret = hr["data"].(map[string]any)["secret"].(string)
+	S.str("webhook secret", hookSecret)
+	c.do("POST", "/api/v1/actions/webhooks.get", map[string]string{"service": "sent/built"}, nil, al())
+	snap("after builds")
+
 	// ---- recovery codes regenerated ----
 	var rec2 []string
 	code, rr := c.do("POST", "/api/v1/actions/auth.recovery_regenerate", map[string]string{}, nil, al(&rec2))
