@@ -1,0 +1,397 @@
+package build
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
+)
+
+// Docker is what the builder needs of the local Docker client (*dockerapi.Client).
+type Docker interface {
+	ContainerInspect(ctx context.Context, idOrName string) (dockerapi.ContainerInfo, error)
+	BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec) (string, error)
+	BuilderRemove(ctx context.Context, id string) error
+	ContainerStart(ctx context.Context, id string) error
+	Stop(ctx context.Context, id string, graceSeconds int) error
+	BuildNetworkEnsure(ctx context.Context, name string, labels map[string]string) error
+	VolumeCreate(ctx context.Context, name string, labels map[string]string) (dockerapi.VolumeInfo, error)
+	ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error)
+	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
+	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
+	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
+	ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error)
+}
+
+// Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
+// serverdock.instance label: the reconciler's orphan rule only looks at those, so it
+// never sees (or removes) the builder; the builder is found by name and checked by
+// serverdock.builder before anything stops or removes it.
+const (
+	LabelBuilder       = "serverdock.builder"
+	LabelBuilderConfig = "serverdock.builder.config"
+)
+
+// IdleStop is how long the BuildKit container stays up after the last build (plan
+// 0002, Background work: the only timer of builds, and only while BuildKit runs).
+const IdleStop = 5 * time.Minute
+
+// Config configures a Builder.
+type Config struct {
+	Docker   Docker
+	Instance string // the install id: names and labels
+	// Settings reads the current build settings.
+	Settings func(ctx context.Context) (Settings, error)
+	// Policy builds rule 10's policy just before a build (this host's addresses, the
+	// Docker networks); complete is false when part of it could not be read, and the
+	// build is then refused (the check fails closed).
+	Policy func(ctx context.Context) (p netpolicy.Policy, complete bool, err error)
+	Log    *slog.Logger
+
+	// Test hooks.
+	idleStop  time.Duration
+	readyWait time.Duration
+}
+
+// Builder runs builds on one BuildKit container.
+type Builder struct {
+	cfg Config
+
+	mu     sync.Mutex
+	active int
+	id     string // the running container's full id ("" when not known running)
+	idle   *time.Timer
+}
+
+// New returns a Builder. It starts nothing.
+func New(cfg Config) *Builder {
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.idleStop == 0 {
+		cfg.idleStop = IdleStop
+	}
+	if cfg.readyWait == 0 {
+		cfg.readyWait = 90 * time.Second
+	}
+	return &Builder{cfg: cfg}
+}
+
+func (b *Builder) name() string    { return "serverdock-buildkit-" + short(b.cfg.Instance) }
+func (b *Builder) network() string { return "serverdock-build-" + short(b.cfg.Instance) }
+func (b *Builder) volume() string  { return "serverdock-buildkit-cache-" + short(b.cfg.Instance) }
+
+func short(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// Failure is a build that ended without an image. Code is a builds.reason_code;
+// Msg is safe to show (cleaned and redacted).
+type Failure struct {
+	Code, Msg string
+}
+
+func (f *Failure) Error() string { return f.Msg }
+
+// Failure codes.
+const (
+	CodePrecheck   = "precheck"     // the repository host resolves to a refused address, or the check could not run
+	CodeBuilder    = "builder"      // the BuildKit container could not be started
+	CodeBuild      = "build_failed" // buildctl failed (the Dockerfile, the fetch...)
+	CodeOOM        = "build_oom"    // the build ran out of memory under the cap
+	CodeLoad       = "load_failed"  // the image could not be loaded into Docker
+	CodeTimeout    = "timeout"      // the build ran past its time budget
+	CodeCancelled  = "cancelled"
+	CodeTokenLost  = "token_lost" // the git token was lost with the master key
+	CodeSourceGone = "source_gone"
+)
+
+// Sweep stops a BuildKit container left running by an earlier process (its idle timer
+// died with it). Called once at start; one inspect when there is none.
+func (b *Builder) Sweep(ctx context.Context) {
+	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
+	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance || !info.State.Running {
+		return
+	}
+	if err := b.cfg.Docker.Stop(ctx, info.ID, 10); err != nil {
+		b.cfg.Log.Warn("the BuildKit container left running could not be stopped", "err", agent.CleanText(err.Error(), 200))
+	}
+}
+
+// acquire makes sure the BuildKit container runs with the current settings and
+// counts one more build on it. release must be called once.
+func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer) (id string, release func(), err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.idle != nil {
+		b.idle.Stop()
+		b.idle = nil
+	}
+	id, err = b.ensureLocked(ctx, set, log)
+	if err != nil {
+		b.armLocked()
+		return "", nil, err
+	}
+	b.active++
+	var once sync.Once
+	return id, func() {
+		once.Do(func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.active--
+			b.armLocked()
+		})
+	}, nil
+}
+
+// armLocked starts the idle stop when no build runs and the container may be up.
+func (b *Builder) armLocked() {
+	if b.active > 0 || b.idle != nil {
+		return
+	}
+	b.idle = time.AfterFunc(b.cfg.idleStop, b.stopIdle)
+}
+
+func (b *Builder) stopIdle() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.idle = nil
+	if b.active > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
+	b.id = ""
+	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance || !info.State.Running {
+		return
+	}
+	if err := b.cfg.Docker.Stop(ctx, info.ID, 10); err != nil {
+		b.cfg.Log.Warn("the idle BuildKit container could not be stopped", "err", agent.CleanText(err.Error(), 200))
+	}
+}
+
+// IdleArmed reports whether the idle stop is armed (tests and the footprint check).
+func (b *Builder) IdleArmed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.idle != nil
+}
+
+func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer) (string, error) {
+	d := b.cfg.Docker
+	info, err := d.ContainerInspect(ctx, b.name())
+	switch {
+	case err == nil && info.Labels[LabelBuilder] != b.cfg.Instance:
+		return "", &Failure{Code: CodeBuilder, Msg: "a container named " + b.name() + " exists but is not ServerDock's builder; remove it"}
+	case err == nil && (info.Labels[LabelBuilderConfig] != set.configKey() || !imageMatches(ctx, d, info.ImageID)):
+		// Settings or the pinned image changed: recreate (the cache volume stays).
+		log.Line("== builder settings changed: recreating the BuildKit container")
+		if err := d.BuilderRemove(ctx, info.ID); err != nil {
+			return "", &Failure{Code: CodeBuilder, Msg: "the old BuildKit container could not be removed: " + agent.CleanText(err.Error(), 200)}
+		}
+	case err == nil && info.State.Running:
+		b.id = info.ID
+		return info.ID, nil
+	case err == nil:
+		log.Line("== starting the BuildKit container")
+		if err := d.ContainerStart(ctx, info.ID); err != nil && !errors.Is(err, dockerapi.ErrNotModified) {
+			return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be started: " + agent.CleanText(err.Error(), 200)}
+		}
+		return b.readyLocked(ctx, info.ID)
+	case !errors.Is(err, dockerapi.ErrNotFound):
+		return "", &Failure{Code: CodeBuilder, Msg: "Docker could not be asked about the BuildKit container: " + agent.CleanText(err.Error(), 200)}
+	}
+	labels := map[string]string{LabelBuilder: b.cfg.Instance}
+	if err := d.BuildNetworkEnsure(ctx, b.network(), labels); err != nil {
+		return "", &Failure{Code: CodeBuilder, Msg: "the build network could not be created: " + agent.CleanText(err.Error(), 200)}
+	}
+	if _, err := d.VolumeCreate(ctx, b.volume(), labels); err != nil {
+		return "", &Failure{Code: CodeBuilder, Msg: "the build cache volume could not be created: " + agent.CleanText(err.Error(), 200)}
+	}
+	if _, err := d.ImageInspect(ctx, BuildKitImage); err != nil {
+		log.Line("== pulling the BuildKit image (first build only)")
+		if err := d.ImagePullAuth(ctx, BuildKitImage, "", nil); err != nil {
+			return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit image could not be pulled: " + agent.CleanText(err.Error(), 200)}
+		}
+	}
+	labels[LabelBuilderConfig] = set.configKey()
+	gcMB := set.CacheMB
+	id, err := d.BuilderCreate(ctx, dockerapi.BuilderSpec{
+		Name: b.name(), Image: BuildKitImage, Labels: labels, Network: b.network(),
+		Cmd: []string{"--oci-worker-no-process-sandbox", "--oci-worker-gc=true",
+			fmt.Sprintf("--oci-worker-gc-keepstorage=%d,0,%d", gcMB/2, gcMB)},
+		Memory: int64(set.MemoryMB) << 20, NanoCPUs: int64(set.CPUsMilli) * 1_000_000, PidsLimit: PidsLimit,
+		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"},
+		VolumeName:  b.volume(), VolumeTarget: cacheTarget,
+	})
+	if err != nil {
+		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be created: " + agent.CleanText(err.Error(), 200)}
+	}
+	log.Line("== starting the BuildKit container")
+	if err := d.ContainerStart(ctx, id); err != nil {
+		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be started: " + agent.CleanText(err.Error(), 200)}
+	}
+	return b.readyLocked(ctx, id)
+}
+
+// imageMatches reports whether the container runs the pinned image (by id).
+func imageMatches(ctx context.Context, d Docker, imageID string) bool {
+	info, err := d.ImageInspect(ctx, BuildKitImage)
+	return err == nil && info.ID == imageID
+}
+
+// readyLocked waits until buildkitd answers (half-second steps, only while a build
+// waits for it).
+func (b *Builder) readyLocked(ctx context.Context, id string) (string, error) {
+	deadline := time.Now().Add(b.cfg.readyWait)
+	for {
+		code, err := b.exec(ctx, id, readyArgv(), nil, io.Discard, io.Discard)
+		if err == nil && code == 0 {
+			b.id = id
+			return id, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return "", &Failure{Code: CodeBuilder, Msg: "BuildKit did not become ready in time"}
+		}
+		t := time.NewTimer(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return "", ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+func (b *Builder) exec(ctx context.Context, id string, argv, env []string, stdout, stderr io.Writer) (int, error) {
+	eid, err := b.cfg.Docker.ExecCreate(ctx, id, argv, env)
+	if err != nil {
+		return -1, err
+	}
+	return b.cfg.Docker.ExecStart(ctx, eid, stdout, stderr)
+}
+
+// Precheck resolves the repository host inside the BuildKit container's network
+// namespace and judges every answer with rule 10 (plan 0002 M5). The remaining gap:
+// BuildKit resolves the name again when it fetches, so a rebinding between this
+// check and the fetch is possible (ADR 0013); the build network limits what it can
+// reach.
+func (b *Builder) precheck(ctx context.Context, id string, repo Repo) error {
+	if b.cfg.Policy == nil {
+		return &Failure{Code: CodePrecheck, Msg: "the address check is not available on this server"}
+	}
+	pol, complete, err := b.cfg.Policy(ctx)
+	if err != nil || !complete {
+		return &Failure{Code: CodePrecheck, Msg: "this server's networks could not be read, so the repository address could not be checked; try again"}
+	}
+	var addrs []netip.Addr
+	if a, err := netip.ParseAddr(repo.Host); err == nil {
+		addrs = []netip.Addr{a}
+	} else {
+		addrs, err = b.resolve(ctx, id, repo.Host)
+		if err != nil {
+			return err
+		}
+	}
+	if err := pol.CheckAll(addrs); err != nil {
+		return &Failure{Code: CodePrecheck, Msg: "the repository host resolves to an address ServerDock does not fetch from (a private, local or metadata address)"}
+	}
+	return nil
+}
+
+// resolve runs getent (musl) and, if it is not there, busybox nslookup.
+func (b *Builder) resolve(ctx context.Context, id, host string) ([]netip.Addr, error) {
+	var out bytes.Buffer
+	code, err := b.exec(ctx, id, resolveArgv(host), nil, &limitWriter{w: &out, n: 64 << 10}, io.Discard)
+	if err == nil && code == 0 {
+		return parseGetent(out.String()), nil
+	}
+	if err == nil && code == 2 { // getent: not found
+		return nil, &Failure{Code: CodePrecheck, Msg: "the repository host name does not resolve"}
+	}
+	out.Reset()
+	code, err = b.exec(ctx, id, []string{"nslookup", host}, nil, &limitWriter{w: &out, n: 64 << 10}, io.Discard)
+	if err != nil || code != 0 {
+		return nil, &Failure{Code: CodePrecheck, Msg: "the repository host name could not be resolved"}
+	}
+	return parseNslookup(out.String()), nil
+}
+
+// parseGetent reads "ADDRESS ..." lines.
+func parseGetent(s string) []netip.Addr {
+	var out []netip.Addr
+	for _, l := range strings.Split(s, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 0 {
+			continue
+		}
+		if a, err := netip.ParseAddr(f[0]); err == nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// parseNslookup reads busybox nslookup output: the addresses after the "Name:" line
+// (the lines before it describe the resolver).
+func parseNslookup(s string) []netip.Addr {
+	var out []netip.Addr
+	seen := false
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "Name:") {
+			seen = true
+			continue
+		}
+		if !seen || !strings.HasPrefix(l, "Address") {
+			continue
+		}
+		_, v, ok := strings.Cut(l, ":")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(v)
+		if len(f) == 0 {
+			continue
+		}
+		if a, err := netip.ParseAddr(f[0]); err == nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+type limitWriter struct {
+	w io.Writer
+	n int
+}
+
+func (l *limitWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if l.n <= 0 {
+		return n, nil
+	}
+	if len(p) > l.n {
+		p = p[:l.n]
+	}
+	l.n -= len(p)
+	_, err := l.w.Write(p)
+	return n, err
+}

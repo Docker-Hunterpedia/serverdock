@@ -1,0 +1,138 @@
+package build
+
+import (
+	"encoding/base64"
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// The pinned BuildKit image (ADR 0013): rootless, by digest. Changing it is a
+// reviewed change (security): the digest is the multi-arch index of the tag.
+const (
+	BuildKitImage = "moby/buildkit:v0.34.2-rootless@sha256:c8252268760e1baba80780d63d738ef9f260fb7c7c0973c78494cb9ddd99eda1"
+	// buildkitSocket is rootless BuildKit's default address inside its container.
+	buildkitSocket = "unix:///run/user/1000/buildkit/buildkitd.sock"
+	// cacheTarget is where the rootless image keeps its state (the cache volume).
+	cacheTarget = "/home/user/.local/share/buildkit"
+	// authEnv carries the git credential header into buildctl's environment.
+	authEnv = "SD_GIT_AUTH_HEADER"
+	// ImageHost is the registry host of built images: a .invalid name (RFC 2606),
+	// so no code path can ever pull a look-alike from a registry (plan 0007 D2).
+	ImageHost = "serverdock.invalid"
+)
+
+// ImageTag is the tag of a service's build.
+func ImageTag(service int64, number int) string {
+	return ImageHost + "/s" + strconv.FormatInt(service, 10) + ":b" + strconv.Itoa(number)
+}
+
+// Request is one build: everything is already validated by the caller (the action
+// that saved the source, and Validate here again).
+type Request struct {
+	Repo       Repo
+	Ref        string // branch
+	Commit     string // "" builds the branch head
+	Dockerfile string
+	ContextDir string
+	Tag        string
+	// Username and Token are the git credential (both or neither). Token is a secret:
+	// it reaches buildctl only through the exec environment, never argv.
+	Username, Token string
+}
+
+// Validate checks the request again right before it becomes an argv.
+func (r Request) Validate() error {
+	if _, err := ParseRepoURL(r.Repo.URL); err != nil {
+		return err
+	}
+	if err := ValidBranch(r.Ref); err != nil {
+		return err
+	}
+	if r.Commit != "" {
+		if err := ValidCommit(r.Commit); err != nil {
+			return err
+		}
+	}
+	if err := ValidPath(r.Dockerfile, false); err != nil {
+		return err
+	}
+	if err := ValidPath(r.ContextDir, true); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(r.Tag, ImageHost+"/s") {
+		return errors.New("build: bad image tag")
+	}
+	if (r.Username == "") != (r.Token == "") || strings.ContainsAny(r.Username, ":\r\n") {
+		return errors.New("build: the credential needs a user name and a token")
+	}
+	return nil
+}
+
+// gitContext is BuildKit's git context: URL#ref[:subdir]. The ref is the commit when
+// known, so the exact pushed commit is built.
+func (r Request) gitContext() string {
+	ref := r.Ref
+	if r.Commit != "" {
+		ref = r.Commit
+	}
+	s := r.Repo.URL + "#" + ref
+	if d := strings.TrimSuffix(r.ContextDir, "/"); d != "" {
+		s += ":" + d
+	}
+	return s
+}
+
+// Argv is the buildctl command: fixed flags, and every value that came from a user
+// is the right-hand side of a key=value argument of a fixed flag, so no input can
+// ever become an option (each starts with a fixed prefix: "context=", "filename=",
+// "type=docker,name="). There is no shell.
+func (r Request) Argv() ([]string, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	argv := []string{
+		"buildctl", "--addr", buildkitSocket, "build",
+		"--progress", "plain",
+		"--frontend", "dockerfile.v0",
+		"--opt", "context=" + r.gitContext(),
+		"--opt", "filename=" + r.Dockerfile,
+		"--output", "type=docker,name=" + r.Tag,
+	}
+	if r.Token != "" {
+		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.Host+",env="+authEnv)
+	}
+	return argv, nil
+}
+
+// Env is the exec environment: the git credential as an HTTP Authorization value
+// (basic, user:token), or nothing.
+func (r Request) Env() []string {
+	if r.Token == "" {
+		return nil
+	}
+	return []string{authEnv + "=basic " + base64.StdEncoding.EncodeToString([]byte(r.Username+":"+r.Token))}
+}
+
+// Secrets are the values the build's output is scrubbed of: the token and the
+// header value (and its base64 part).
+func (r Request) Secrets() []string {
+	if r.Token == "" {
+		return nil
+	}
+	b := base64.StdEncoding.EncodeToString([]byte(r.Username + ":" + r.Token))
+	return []string{r.Token, b, "basic " + b}
+}
+
+// pruneArgv keeps the cache under capMB.
+func pruneArgv(capMB int) []string {
+	return []string{"buildctl", "--addr", buildkitSocket, "prune", "--keep-storage", strconv.Itoa(capMB)}
+}
+
+// readyArgv answers once buildkitd is up.
+func readyArgv() []string {
+	return []string{"buildctl", "--addr", buildkitSocket, "debug", "workers"}
+}
+
+// resolveArgv resolves a host name inside the BuildKit container (musl getent).
+func resolveArgv(host string) []string { return []string{"getent", "ahosts", host} }

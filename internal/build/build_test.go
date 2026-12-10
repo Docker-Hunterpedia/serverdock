@@ -1,0 +1,516 @@
+package build
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net/netip"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
+)
+
+func TestParseRepoURL(t *testing.T) {
+	for _, s := range []string{"https://github.com/o/r.git", "https://github.com/o/r", "https://gitlab.example.com:8443/g/sub/r.git"} {
+		if _, err := ParseRepoURL(s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	for _, s := range []string{
+		"https://github.com/", "https://github.com/o", "https://github.com/o/../r", "https://github.com/o/-r",
+		"https://github.com/o/r%20x", "https://x:y@github.com/o/r", "http://github.com/o/r", "https://github.com/o/r#main",
+		"https://127.0.0.1/o/r", "https://169.254.169.254/o/r", "file:///etc/passwd", "--upload-pack=/bin/sh",
+		"https://github.com/o/r?ref=x", "https://localhost/o/r",
+	} {
+		if _, err := ParseRepoURL(s); err == nil {
+			t.Errorf("%q accepted", s)
+		}
+	}
+}
+
+func TestBranchAndPathRules(t *testing.T) {
+	for _, b := range []string{"main", "release/1.2", "feat_x-y"} {
+		if ValidBranch(b) != nil {
+			t.Errorf("branch %q refused", b)
+		}
+	}
+	for _, b := range []string{"", "-x", "--upload-pack=x", "a..b", "a//b", "/a", "a/", "a.lock", "a:b", "a#b", "HEAD", "refs/heads/x", ".x", "a/.b", "a b", "a@{1}", strings.Repeat("a", 256)} {
+		if ValidBranch(b) == nil {
+			t.Errorf("branch %q accepted", b)
+		}
+	}
+	for _, p := range []string{"Dockerfile", "docker/Dockerfile.prod", "app/"} {
+		if ValidPath(p, false) != nil {
+			t.Errorf("path %q refused", p)
+		}
+	}
+	for _, p := range []string{"", "/etc/passwd", "../x", "a/../b", "-f", "a/-b", "a//b", "a:b", "a#b", "a b", "./x"} {
+		if ValidPath(p, false) == nil {
+			t.Errorf("path %q accepted", p)
+		}
+	}
+	if ValidPath("", true) != nil {
+		t.Error("empty context dir refused")
+	}
+	if _, err := ValidGitHubRepo("Owner/Repo"); err != nil {
+		t.Error(err)
+	}
+	for _, s := range []string{"o", "o/r/x", "-o/r", "o/r.git", "o/..", "o/r?x"} {
+		if _, err := ValidGitHubRepo(s); err == nil {
+			t.Errorf("%q accepted", s)
+		}
+	}
+}
+
+func req(t *testing.T) Request {
+	t.Helper()
+	r, err := ParseRepoURL("https://github.com/acme/app.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Request{Repo: r, Ref: "main", Dockerfile: "Dockerfile", Tag: ImageTag(7, 3)}
+}
+
+// No input ever becomes an option: every user value sits on the right of a fixed
+// key= prefix after a fixed flag; the token is in the environment, never argv.
+func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
+	r := req(t)
+	r.Commit = strings.Repeat("a", 40)
+	r.ContextDir = "svc/api"
+	r.Dockerfile = "docker/Dockerfile"
+	r.Username, r.Token = "x-access-token", "ghs_SECRETSECRETSECRET123"
+	argv, err := r.Argv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain", "--frontend", "dockerfile.v0",
+		"--opt", "context=https://github.com/acme/app.git#" + r.Commit + ":svc/api",
+		"--opt", "filename=docker/Dockerfile",
+		"--output", "type=docker,name=serverdock.invalid/s7:b3",
+		"--secret", "id=GIT_AUTH_HEADER.github.com,env=" + authEnv}
+	if strings.Join(argv, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("argv\n got %q\nwant %q", argv, want)
+	}
+	for i, a := range argv {
+		if strings.Contains(a, r.Token) {
+			t.Fatal("the token is in argv")
+		}
+		// Every argument that does not start with "--" follows a fixed flag or is a fixed word.
+		if strings.HasPrefix(a, "-") && i > 0 && strings.HasPrefix(argv[i-1], "--") && argv[i-1] != "--progress" {
+			t.Errorf("argument %d %q looks like an option after a flag", i, a)
+		}
+	}
+	env := r.Env()
+	if len(env) != 1 || !strings.HasPrefix(env[0], authEnv+"=basic ") {
+		t.Fatalf("env %q", env)
+	}
+	dec, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(env[0], authEnv+"=basic "))
+	if string(dec) != "x-access-token:ghs_SECRETSECRETSECRET123" {
+		t.Fatalf("header %q", dec)
+	}
+	// Hostile values are refused before an argv exists.
+	for name, mod := range map[string]func(*Request){
+		"branch option":  func(r *Request) { r.Ref = "--upload-pack=touch" },
+		"path escape":    func(r *Request) { r.Dockerfile = "../../etc/passwd" },
+		"context option": func(r *Request) { r.ContextDir = "-x" },
+		"fragment":       func(r *Request) { r.Ref = "main#x" },
+		"user colon":     func(r *Request) { r.Username, r.Token = "a:b", "tokentokentoken" },
+		"half cred":      func(r *Request) { r.Token = "only-a-token" },
+		"tag":            func(r *Request) { r.Tag = "docker.io/library/nginx:1" },
+	} {
+		r := req(t)
+		mod(&r)
+		if _, err := r.Argv(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// ---- a fake Docker ----
+
+type fakeDocker struct {
+	mu          sync.Mutex
+	exists      bool
+	running     bool
+	config      string
+	imageID     string
+	creates     int
+	starts      int
+	stops       int
+	removes     int
+	execs       [][]string
+	envs        [][]string
+	getent      string // getent output
+	getentCode  int
+	buildOut    string // stderr of the build
+	buildCode   int
+	tar         string
+	loadErr     error
+	loadedBytes int
+	hasReserved bool
+	created     dockerapi.BuilderSpec
+	blockBuild  chan struct{}
+}
+
+const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const fakeExecID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+func (f *fakeDocker) ContainerInspect(ctx context.Context, n string) (dockerapi.ContainerInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.exists {
+		return dockerapi.ContainerInfo{}, dockerapi.ErrNotFound
+	}
+	return dockerapi.ContainerInfo{ID: fakeBuilderID, ImageID: f.imageID, Labels: map[string]string{LabelBuilder: "inst", LabelBuilderConfig: f.config},
+		State: dockerapi.ContainerState{Running: f.running}}, nil
+}
+func (f *fakeDocker) BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.creates++
+	f.exists, f.config, f.imageID, f.created = true, s.Labels[LabelBuilderConfig], "sha256:bk", s
+	return fakeBuilderID, nil
+}
+func (f *fakeDocker) BuilderRemove(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removes++
+	f.exists, f.running = false, false
+	return nil
+}
+func (f *fakeDocker) ContainerStart(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starts++
+	f.running = true
+	return nil
+}
+func (f *fakeDocker) Stop(ctx context.Context, id string, g int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops++
+	f.running = false
+	return nil
+}
+func (f *fakeDocker) BuildNetworkEnsure(ctx context.Context, n string, l map[string]string) error {
+	return nil
+}
+func (f *fakeDocker) VolumeCreate(ctx context.Context, n string, l map[string]string) (dockerapi.VolumeInfo, error) {
+	return dockerapi.VolumeInfo{}, nil
+}
+func (f *fakeDocker) ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error) {
+	if ref == BuildKitImage {
+		return dockerapi.ImageInfo{ID: "sha256:bk"}, nil
+	}
+	return dockerapi.ImageInfo{ID: "sha256:built", HasReservedLabel: f.hasReserved}, nil
+}
+func (f *fakeDocker) ImagePullAuth(ctx context.Context, ref, auth string, p func(dockerapi.PullProgress)) error {
+	return nil
+}
+func (f *fakeDocker) ExecCreate(ctx context.Context, c string, argv, env []string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.execs = append(f.execs, argv)
+	f.envs = append(f.envs, env)
+	return fakeExecID, nil
+}
+func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error) {
+	f.mu.Lock()
+	argv := f.execs[len(f.execs)-1]
+	f.mu.Unlock()
+	switch argv[0] {
+	case "getent":
+		_, _ = io.WriteString(stdout, f.getent)
+		return f.getentCode, nil
+	case "nslookup":
+		return 1, nil
+	}
+	switch argv[3] {
+	case "debug":
+		return 0, nil
+	case "prune":
+		return 0, nil
+	}
+	if f.blockBuild != nil {
+		select {
+		case <-f.blockBuild:
+		case <-ctx.Done():
+			return -1, ctx.Err()
+		}
+	}
+	_, _ = io.WriteString(stderr, f.buildOut)
+	if f.buildCode == 0 {
+		if _, err := io.WriteString(stdout, f.tar); err != nil {
+			return -1, err
+		}
+	}
+	return f.buildCode, nil
+}
+func (f *fakeDocker) ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error) {
+	b, err := io.ReadAll(r)
+	f.mu.Lock()
+	f.loadedBytes = len(b)
+	f.mu.Unlock()
+	if f.loadErr != nil {
+		return dockerapi.LoadedImage{}, f.loadErr
+	}
+	if err != nil {
+		return dockerapi.LoadedImage{}, err
+	}
+	return dockerapi.LoadedImage{Names: []string{"serverdock.invalid/s7:b3"}}, nil
+}
+
+func newTestBuilder(f *fakeDocker, pol netpolicy.Policy) *Builder {
+	return New(Config{Docker: f, Instance: "inst",
+		Settings: func(context.Context) (Settings, error) { return Defaults(), nil },
+		Policy:   func(context.Context) (netpolicy.Policy, bool, error) { return pol, true, nil },
+		idleStop: 50 * time.Millisecond, readyWait: time.Second})
+}
+
+func TestBuildRunsAndLoads(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3    STREAM github.com\n140.82.112.3 DGRAM\n", tar: strings.Repeat("T", 100000),
+		buildOut: "#1 [internal] load git source https://x-access-token:ghs_SECRETSECRETSECRET123@github.com/acme/app.git\n#2 DONE\n"}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	r := req(t)
+	r.Username, r.Token = "x-access-token", "ghs_SECRETSECRETSECRET123"
+	log := NewLogBuffer(r.Secrets())
+	var stages []string
+	res, err := b.Run(context.Background(), r, log, func(s string) { stages = append(stages, s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ImageID != "sha256:built" || res.Tag != r.Tag || f.loadedBytes != 100000 {
+		t.Fatalf("%+v loaded %d", res, f.loadedBytes)
+	}
+	if strings.Join(stages, ",") != "builder,precheck,build,load" {
+		t.Fatalf("stages %v", stages)
+	}
+	text, _ := log.Text()
+	if strings.Contains(text, "SECRET") {
+		t.Fatalf("the token leaked into the log:\n%s", text)
+	}
+	if !strings.Contains(text, "#2 DONE") {
+		t.Fatalf("log %q", text)
+	}
+	// The builder: created once with caps, the allowlisted security options, never privileged.
+	c := f.created
+	if c.Memory != 1024<<20 || c.NanoCPUs != 1_000_000_000 || c.PidsLimit != PidsLimit || c.Image != BuildKitImage {
+		t.Fatalf("builder spec %+v", c)
+	}
+	for _, a := range c.Cmd {
+		if strings.Contains(a, "insecure") || strings.Contains(a, "network.host") {
+			t.Fatalf("entitlement in the builder: %v", c.Cmd)
+		}
+	}
+	if !strings.Contains(strings.Join(c.Cmd, " "), "--oci-worker-gc-keepstorage=2560,0,5120") {
+		t.Fatalf("cache cap missing: %v", c.Cmd)
+	}
+	// The token travelled only in the build exec's environment.
+	for i, argv := range f.execs {
+		if strings.Contains(strings.Join(argv, " "), "SECRET") {
+			t.Fatal("token in an argv")
+		}
+		if argv[0] == "buildctl" && argv[3] == "build" && len(f.envs[i]) != 1 {
+			t.Fatal("no env on the build exec")
+		}
+		if argv[0] != "buildctl" || argv[3] != "build" {
+			if len(f.envs[i]) != 0 {
+				t.Fatalf("env on a non-build exec %v", argv)
+			}
+		}
+	}
+	// The idle stop is armed after the build and stops the container.
+	if !b.IdleArmed() {
+		t.Fatal("idle stop not armed")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		f.mu.Lock()
+		stopped := f.stops == 1 && !f.running
+		f.mu.Unlock()
+		if stopped && !b.IdleArmed() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the idle builder was not stopped")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The pre-check refuses a host that answers with a metadata, loopback or private
+// address (rebinding answers included), and a host this server reaches directly.
+func TestPrecheckRefusesBlockedAnswers(t *testing.T) {
+	for name, out := range map[string]string{
+		"metadata":       "169.254.169.254 STREAM github.com\n",
+		"loopback mixed": "140.82.112.3 STREAM github.com\n127.0.0.1 STREAM\n",
+		"private":        "10.0.0.8 STREAM github.com\n",
+		"docker net":     "172.18.0.9 STREAM github.com\n",
+		"no answer":      "",
+	} {
+		f := &fakeDocker{getent: out}
+		b := newTestBuilder(f, netpolicy.Policy{Nets: []netip.Prefix{netip.MustParsePrefix("172.18.0.0/16")}})
+		_, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+		var bf *Failure
+		if !errors.As(err, &bf) || bf.Code != CodePrecheck {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, argv := range f.execs {
+			if argv[0] == "buildctl" && argv[3] == "build" {
+				t.Errorf("%s: the build ran after a refused check", name)
+			}
+		}
+	}
+	// An incomplete view of this host's networks fails closed.
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n"}
+	b := New(Config{Docker: f, Instance: "inst", Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, false, nil }, readyWait: time.Second})
+	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err == nil {
+		t.Fatal("an incomplete policy let the build run")
+	}
+}
+
+func TestOverCapBuildIsReportedAsOutOfMemory(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1,
+		buildOut: "#5 [2/2] RUN python -c 'x=bytearray(4<<30)'\n#5 ERROR: process \"/bin/sh -c ...\" did not complete successfully: exit code: 137\n"}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	_, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeOOM || !strings.Contains(bf.Msg, "1024 MB") {
+		t.Fatalf("%v", err)
+	}
+	f2 := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile: open Dockerfile: no such file\n"}
+	_, err = newTestBuilder(f2, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if !errors.As(err, &bf) || bf.Code != CodeBuild || !strings.Contains(bf.Msg, "no such file") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestReservedLabelAndLoadFailure(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: "x", hasReserved: true}
+	_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if err == nil || !strings.Contains(err.Error(), "serverdock.*") {
+		t.Fatalf("%v", err)
+	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: "x", loadErr: errors.New("no space left on device")}
+	_, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeLoad {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A cancel during the build ends it as cancelled, and the builder is released.
+func TestCancelDuringBuild(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", blockBuild: make(chan struct{})}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Run(ctx, req(t), NewLogBuffer(nil), nil)
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	err := <-done
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeCancelled {
+		t.Fatalf("%v", err)
+	}
+	b.mu.Lock()
+	active := b.active
+	b.mu.Unlock()
+	if active != 0 {
+		t.Fatal("the builder was not released")
+	}
+}
+
+// New settings recreate the container on the next build (the cache volume stays).
+func TestSettingsChangeRecreatesTheBuilder(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: "x"}
+	set := Defaults()
+	b := New(Config{Docker: f, Instance: "inst", Settings: func(context.Context) (Settings, error) { return set, nil },
+		Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil }, readyWait: time.Second, idleStop: time.Hour})
+	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.creates != 1 {
+		t.Fatalf("recreated without a change: %d", f.creates)
+	}
+	set.MemoryMB = 2048
+	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.creates != 2 || f.removes != 1 || f.created.Memory != 2048<<20 {
+		t.Fatalf("creates %d removes %d mem %d", f.creates, f.removes, f.created.Memory)
+	}
+}
+
+func TestLogBufferRedactsCapsAndPages(t *testing.T) {
+	b := NewLogBuffer([]string{"supersecretvalue1"})
+	_, _ = b.Write([]byte("line one supersecretvalue1\nAuthorization: Bearer abcdefghijklmnop\npass"))
+	_, _ = b.Write([]byte("word=hunter22 x\n\x1b[31mred\x1b[0m\n"))
+	text, next, tr := b.Since(0)
+	for _, bad := range []string{"supersecretvalue1", "abcdefghijklmnop", "hunter22", "\x1b"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("%q kept in %q", bad, text)
+		}
+	}
+	if tr || next != int64(len(text)) {
+		t.Fatal(next, tr)
+	}
+	_, _ = b.Write([]byte("more\n"))
+	more, _, _ := b.Since(next)
+	if more != "more\n" {
+		t.Fatalf("%q", more)
+	}
+	// The cap: the tail is kept, lines are cut to MaxLine.
+	long := strings.Repeat("x", 5000) + "\n"
+	for i := 0; i < 400; i++ {
+		_, _ = b.Write([]byte(long))
+	}
+	all, _, tr := b.Since(0)
+	if !tr || len(all) > MaxLog {
+		t.Fatalf("len %d truncated %v", len(all), tr)
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(all, "\n"), "\n") {
+		if len(l) > MaxLine {
+			t.Fatalf("line of %d bytes", len(l))
+		}
+	}
+	// An old offset is clamped to what is kept.
+	if s, _, _ := b.Since(1); len(s) != len(all) {
+		t.Fatal("old offset not clamped")
+	}
+}
+
+func TestParseResolverOutput(t *testing.T) {
+	got := parseGetent("140.82.112.3    STREAM github.com\n140.82.112.3    DGRAM\n2606:50c0::1 STREAM\n")
+	if len(got) != 3 || got[2] != netip.MustParseAddr("2606:50c0::1") {
+		t.Fatal(got)
+	}
+	ns := parseNslookup("Server:\t\t127.0.0.11\nAddress:\t127.0.0.11:53\n\nNon-authoritative answer:\nName:\tgithub.com\nAddress: 140.82.112.3\n\nName:\tgithub.com\nAddress: 2606:50c0::1\n")
+	if len(ns) != 2 || ns[0] != netip.MustParseAddr("140.82.112.3") {
+		t.Fatal(ns)
+	}
+}
+
+func TestSettingsValidate(t *testing.T) {
+	if Defaults().Validate() != nil {
+		t.Fatal("defaults invalid")
+	}
+	for _, s := range []Settings{{MemoryMB: 100, CPUsMilli: 1000, CacheMB: 5120, Concurrency: 1, TimeoutS: 1800},
+		{MemoryMB: 1024, CPUsMilli: 1000, CacheMB: 5120, Concurrency: 3, TimeoutS: 1800},
+		{MemoryMB: 1024, CPUsMilli: 1000, CacheMB: 100, Concurrency: 1, TimeoutS: 1800}} {
+		if s.Validate() == nil {
+			t.Errorf("%+v accepted", s)
+		}
+	}
+}

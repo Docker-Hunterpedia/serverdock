@@ -1,0 +1,387 @@
+package dockerapi
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+)
+
+// The Docker endpoints of builds (plan 0007, ADR 0013 and ADR 0012 "image load in
+// M5"): the BuildKit container, its network, exec of buildctl with an argv, and
+// image load. Like every endpoint here each has a fixed path and a typed body; the
+// BuildKit container's body is its own type, so nothing a user typed can reach it.
+
+// BuilderSpec is the BuildKit container. Every field is set by internal/build from
+// constants and the build settings; none comes from a repository or a user string.
+type BuilderSpec struct {
+	Name         string
+	Image        string // pinned by digest
+	Cmd          []string
+	Labels       map[string]string
+	Network      string
+	Memory       int64 // bytes; swap is the same (no swap)
+	NanoCPUs     int64
+	PidsLimit    int64
+	SecurityOpt  []string
+	VolumeName   string
+	VolumeTarget string
+}
+
+type builderBody struct {
+	Image      string            `json:"Image"`
+	Cmd        []string          `json:"Cmd"`
+	Labels     map[string]string `json:"Labels"`
+	HostConfig struct {
+		NetworkMode   string        `json:"NetworkMode"`
+		Memory        int64         `json:"Memory"`
+		MemorySwap    int64         `json:"MemorySwap"`
+		NanoCpus      int64         `json:"NanoCpus"`
+		PidsLimit     int64         `json:"PidsLimit"`
+		SecurityOpt   []string      `json:"SecurityOpt"`
+		Mounts        []Mount       `json:"Mounts"`
+		RestartPolicy RestartPolicy `json:"RestartPolicy"`
+		LogConfig     LogConfig     `json:"LogConfig"`
+		Privileged    bool          `json:"Privileged"`
+		CapAdd        []string      `json:"CapAdd"`
+	} `json:"HostConfig"`
+}
+
+// allowedBuilderSecurityOpt is the only security options a builder may carry
+// (rootless BuildKit in Docker, plan 0007 D4). Privileged and added capabilities are
+// always false and empty.
+var allowedBuilderSecurityOpt = map[string]bool{"seccomp=unconfined": true, "apparmor=unconfined": true, "no-new-privileges=false": true}
+
+// BuilderCreate creates the BuildKit container. It refuses any security option not
+// in the allowlist, a missing memory or CPU cap, and an image that is not pinned by
+// digest. It never sets Privileged or CapAdd.
+func (c *Client) BuilderCreate(ctx context.Context, s BuilderSpec) (string, error) {
+	if !isName(s.Name, 128) || !isName(s.Network, 64) || !isName(s.VolumeName, 128) {
+		return "", errors.New("dockerapi: builder: invalid name")
+	}
+	if !strings.Contains(s.Image, "@sha256:") {
+		return "", errors.New("dockerapi: builder: the image must be pinned by digest")
+	}
+	if s.Memory < 64<<20 || s.NanoCPUs <= 0 || s.PidsLimit <= 0 {
+		return "", errors.New("dockerapi: builder: memory, CPU and PID caps are required")
+	}
+	for _, o := range s.SecurityOpt {
+		if !allowedBuilderSecurityOpt[o] {
+			return "", errors.New("dockerapi: builder: security option not allowed")
+		}
+	}
+	var b builderBody
+	b.Image, b.Cmd, b.Labels = s.Image, s.Cmd, s.Labels
+	h := &b.HostConfig
+	h.NetworkMode, h.Memory, h.MemorySwap, h.NanoCpus, h.PidsLimit = s.Network, s.Memory, s.Memory, s.NanoCPUs, s.PidsLimit
+	h.SecurityOpt = s.SecurityOpt
+	h.Mounts = []Mount{{Type: "volume", Source: s.VolumeName, Target: s.VolumeTarget}}
+	h.RestartPolicy = RestartPolicy{Name: "no"}
+	h.LogConfig = LogConfig{Type: "json-file", Config: map[string]string{"max-size": "1m", "max-file": "1"}}
+	h.CapAdd = []string{}
+	body, err := json.Marshal(b)
+	if err != nil {
+		return "", err
+	}
+	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/create?name="+url.QueryEscape(s.Name), body)
+	if err != nil {
+		return "", err
+	}
+	if st != http.StatusCreated {
+		return "", newAPIError("builder create", st, resp)
+	}
+	var r struct{ Id string }
+	if err := json.Unmarshal(resp, &r); err != nil || !ValidFullID(r.Id) {
+		return "", errors.New("dockerapi: builder create: bad response")
+	}
+	return r.Id, nil
+}
+
+// BuilderRemove removes the builder container by full id, forcing a running one
+// (the cache lives in the volume, which is kept).
+func (c *Client) BuilderRemove(ctx context.Context, id string) error {
+	if !ValidFullID(id) {
+		return errors.New("dockerapi: invalid container id")
+	}
+	st, body, err := c.call(ctx, c.short, http.MethodDelete, "/containers/"+id+"?force=1", nil)
+	if err != nil {
+		return err
+	}
+	return statusErr("builder remove", st, body, http.StatusNoContent, http.StatusNotFound)
+}
+
+// BuildNetworkEnsure makes sure the builds' bridge network exists: Docker picks the
+// subnet, inter-container traffic is off, and it carries labels. An existing network
+// must carry the labels (else ErrForeignNetwork) and have ICC off.
+func (c *Client) BuildNetworkEnsure(ctx context.Context, name string, labels map[string]string) error {
+	if !isName(name, 64) || len(labels) == 0 {
+		return errors.New("dockerapi: invalid build network")
+	}
+	check := func() error {
+		info, err := c.NetworkInspect(ctx, name)
+		if err != nil {
+			return err
+		}
+		for k, v := range labels {
+			if info.Labels[k] != v {
+				return ErrForeignNetwork
+			}
+		}
+		if info.Driver != "bridge" || info.ICC != "false" {
+			return fmt.Errorf("%w: the build network is not a bridge with inter-container traffic off", ErrNetworkSettings)
+		}
+		return nil
+	}
+	err := check()
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	body, _ := json.Marshal(struct {
+		Name    string            `json:"Name"`
+		Driver  string            `json:"Driver"`
+		Options map[string]string `json:"Options"`
+		Labels  map[string]string `json:"Labels"`
+	}{Name: name, Driver: "bridge", Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"}, Labels: labels})
+	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/networks/create", body)
+	if err != nil {
+		return err
+	}
+	if err := statusErr("network create", st, resp, http.StatusCreated); err != nil && !errors.Is(err, ErrConflict) {
+		return err
+	}
+	return check()
+}
+
+// MaxExecArgs and MaxExecArg bound an exec's argv; MaxExecEnv bounds its environment.
+const (
+	MaxExecArgs = 64
+	MaxExecArg  = 4096
+	MaxExecEnv  = 8
+)
+
+// execEnvName accepts NAME of an exec environment entry: [A-Z][A-Z0-9_]{0,63}.
+func execEnvName(n string) bool {
+	if n == "" || len(n) > 64 || n[0] < 'A' || n[0] > 'Z' {
+		return false
+	}
+	for i := 0; i < len(n); i++ {
+		c := n[i]
+		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// ExecCreate creates an exec of argv (no shell: argv[0] is the program) in a
+// running container by full id. env entries are NAME=value; a value is a secret as
+// far as this client is concerned: it is never put in an error, and Docker's exec
+// inspect does not return it.
+func (c *Client) ExecCreate(ctx context.Context, container string, argv, env []string) (string, error) {
+	if !ValidFullID(container) {
+		return "", errors.New("dockerapi: invalid container id")
+	}
+	if len(argv) == 0 || len(argv) > MaxExecArgs || len(env) > MaxExecEnv {
+		return "", errors.New("dockerapi: exec: bad argv or env size")
+	}
+	for _, a := range argv {
+		if len(a) > MaxExecArg || strings.ContainsRune(a, 0) {
+			return "", errors.New("dockerapi: exec: bad argument")
+		}
+	}
+	for _, e := range env {
+		name, _, ok := strings.Cut(e, "=")
+		if !ok || !execEnvName(name) || strings.ContainsRune(e, 0) || len(e) > MaxExecArg {
+			return "", errors.New("dockerapi: exec: bad environment entry")
+		}
+	}
+	body, _ := json.Marshal(struct {
+		AttachStdout bool     `json:"AttachStdout"`
+		AttachStderr bool     `json:"AttachStderr"`
+		Tty          bool     `json:"Tty"`
+		Cmd          []string `json:"Cmd"`
+		Env          []string `json:"Env,omitempty"`
+	}{true, true, false, argv, env})
+	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/"+container+"/exec", body)
+	if err != nil {
+		return "", err
+	}
+	if st != http.StatusCreated {
+		return "", newAPIErrorScrub("exec create", st, resp, envScrubber(env))
+	}
+	var r struct{ Id string }
+	if err := json.Unmarshal(resp, &r); err != nil || !ValidFullID(r.Id) {
+		return "", errors.New("dockerapi: exec create: bad response")
+	}
+	return r.Id, nil
+}
+
+// ExecStart starts an exec and copies its stdout to stdout and its stderr to stderr
+// (the multiplexed stream, demultiplexed) until the program ends or ctx ends. It
+// then returns the exit code from exec inspect.
+func (c *Client) ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error) {
+	if !ValidFullID(id) {
+		return -1, errors.New("dockerapi: invalid exec id")
+	}
+	body, _ := json.Marshal(struct {
+		Detach bool `json:"Detach"`
+		Tty    bool `json:"Tty"`
+	}{false, false})
+	resp, err := c.stream(ctx, http.MethodPost, "/exec/"+id+"/start", body)
+	if err != nil {
+		return -1, err
+	}
+	derr := DemuxSplit(stdout, stderr, resp.Body)
+	resp.Body.Close()
+	if ctx.Err() != nil {
+		return -1, ctx.Err()
+	}
+	if derr != nil {
+		return -1, fmt.Errorf("dockerapi: exec stream: %w", derr)
+	}
+	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.short)
+	defer cancel()
+	st, ib, err := c.call(ictx, c.short, http.MethodGet, "/exec/"+id+"/json", nil)
+	if err != nil {
+		return -1, err
+	}
+	if err := statusErr("exec inspect", st, ib, http.StatusOK); err != nil {
+		return -1, err
+	}
+	var r struct {
+		Running  bool
+		ExitCode *int
+	}
+	if err := json.Unmarshal(ib, &r); err != nil || r.ExitCode == nil {
+		return -1, errors.New("dockerapi: exec inspect: no exit code")
+	}
+	return *r.ExitCode, nil
+}
+
+// DemuxSplit is Demux with stdout (type 1) and stderr (type 2) sent to their own
+// writers; stdin frames (type 0) are dropped.
+func DemuxSplit(stdout, stderr io.Writer, src io.Reader) error {
+	var hdr [8]byte
+	for {
+		if _, err := io.ReadFull(src, hdr[:]); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if hdr[0] > 2 {
+			return fmt.Errorf("dockerapi: bad stream type %d", hdr[0])
+		}
+		n := binary.BigEndian.Uint32(hdr[4:])
+		if n > maxFrame {
+			return fmt.Errorf("dockerapi: frame too large (%d)", n)
+		}
+		dst := io.Discard
+		switch hdr[0] {
+		case 1:
+			dst = stdout
+		case 2:
+			dst = stderr
+		}
+		if _, err := io.CopyN(dst, src, int64(n)); err != nil {
+			if errors.Is(err, io.EOF) {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+	}
+}
+
+// LoadedImage is what ImageLoad reports.
+type LoadedImage struct {
+	// Names are the "Loaded image: <ref>" and "Loaded image ID: <id>" values, cleaned.
+	Names []string
+}
+
+// MaxLoadMessages bounds the JSON lines of an image load answer.
+const MaxLoadMessages = 64
+
+// ImageLoad sends an image tar (docker archive format) from r to POST /images/load.
+// It is bounded by ctx only (the caller gives it its own deadline); the answer's
+// JSON lines are capped and cleaned.
+func (c *Client) ImageLoad(ctx context.Context, r io.Reader) (LoadedImage, error) {
+	resp, err := c.upload(ctx, http.MethodPost, "/images/load?quiet=1", "application/x-tar", r)
+	if err != nil {
+		return LoadedImage{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return LoadedImage{}, newAPIError("image load", resp.StatusCode, b)
+	}
+	var out LoadedImage
+	sc := bufio.NewScanner(io.LimitReader(resp.Body, 1<<20))
+	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	for n := 0; sc.Scan() && n < MaxLoadMessages; n++ {
+		var m struct {
+			Stream      string `json:"stream"`
+			Error       string `json:"error"`
+			ErrorDetail struct {
+				Message string `json:"message"`
+			} `json:"errorDetail"`
+		}
+		if json.Unmarshal(sc.Bytes(), &m) != nil {
+			continue
+		}
+		if m.Error != "" {
+			return LoadedImage{}, &APIError{Op: "image load", Status: http.StatusInternalServerError, Msg: agent.CleanText(m.Error, 300)}
+		}
+		s := strings.TrimSpace(m.Stream)
+		for _, p := range []string{"Loaded image: ", "Loaded image ID: "} {
+			if v, ok := strings.CutPrefix(s, p); ok {
+				out.Names = append(out.Names, agent.CleanText(v, 256))
+			}
+		}
+	}
+	if len(out.Names) == 0 {
+		return out, errors.New("dockerapi: image load: no image was loaded")
+	}
+	return out, nil
+}
+
+// upload sends a streamed request body (an image tar). Docker answers only after it
+// has read the whole body, so there is no header deadline: ctx bounds the whole
+// request, and the caller gives it its own deadline (plan 0007: the image load).
+func (c *Client) upload(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Response, error) {
+	prefix, err := c.negotiate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+prefix+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("dockerapi: %w", err)
+	}
+	return resp, nil
+}
+
+// ImageRemove removes an image by reference or id, without forcing and keeping
+// parent layers other images use. A missing image is not an error.
+func (c *Client) ImageRemove(ctx context.Context, ref string) error {
+	if !validRef(ref) && !strings.HasPrefix(ref, "sha256:") {
+		return errors.New("dockerapi: invalid image reference")
+	}
+	st, body, err := c.call(ctx, time.Minute, http.MethodDelete, "/images/"+url.PathEscape(ref), nil)
+	if err != nil {
+		return err
+	}
+	return statusErr("image remove", st, body, http.StatusOK, http.StatusNotFound)
+}
