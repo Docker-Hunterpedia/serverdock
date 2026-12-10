@@ -24,6 +24,11 @@ const (
 	KindDeploy        = "deploy"
 	KindRestart       = "restart"
 	KindServiceDelete = "service_delete"
+	// Plan 0008: a database backup run by a user ("run now"), its restore, and a
+	// scheduled backup (queued by the schedule, run as the system).
+	KindBackup          = "backup"
+	KindRestore         = "restore"
+	KindBackupScheduled = "backup_scheduled"
 )
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart

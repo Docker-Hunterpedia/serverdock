@@ -50,6 +50,7 @@ CREATE TABLE backups (
 	object_key   TEXT NOT NULL UNIQUE,
 	dump_bytes   INTEGER,                         -- size of the gzip stream (the encrypted plaintext)
 	dump_sha256  TEXT,                            -- hex SHA-256 of that stream
+	raw_bytes    INTEGER,                         -- size of the dump before compression (a restore needs it)
 	stored_bytes INTEGER,                         -- size of the object in the bucket
 	error        TEXT,                            -- at most 512 bytes, cleaned
 	job_id       INTEGER REFERENCES jobs(id) ON DELETE SET NULL,

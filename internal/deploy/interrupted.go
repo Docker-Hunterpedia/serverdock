@@ -128,6 +128,9 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 					return err
 				}
 			}
+			if err := settleBackupJob(ctx, tx, j.id, j.kind, ts); err != nil {
+				return err
+			}
 			var e any
 			if jobErr != "" {
 				e = jobErr

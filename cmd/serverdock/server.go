@@ -28,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
@@ -606,9 +607,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var runner *deploy.Runner
 	var rec *deploy.Reconciler
 	var sysInv *actions.SystemInvoker // set below, before the scheduler runs
+	var backupRunner *backup.Runner   // set below, before the scheduler runs (plan 0008)
+	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
+	s3Dial := s3Dialer(st, docker)
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
+		}
+		switch j.Kind {
+		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled:
+			return backupRunner.Run(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
@@ -681,15 +689,25 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	compose.Register(reg, compose.Deps{Registry: reg})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
+	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
+	// the deploy runner's, set below once it exists.
+	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log}
+	backupRunner = backup.Register(reg, backupDeps)
 	// The one-time system invoker belongs to the deploy runner: it runs each job as
 	// the actor that queued it (never as the system).
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	backupRunner.SetInvoker(inv)
 	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
 	recordLifecycle(ctx, cfg.Data, version, st, inv, log)
 	locks := &deploy.ServiceLocks{}
+	backupDeps.Locks = locks
+	// Queue the next run of every backup schedule that has none (one pass at start).
+	if err := backupDeps.EnsureSchedules(ctx); err != nil {
+		log.Warn("backup schedules could not be queued", "err", err.Error())
+	}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
 	// removes a network whose project is gone. The runner and the reconciler share the
@@ -733,7 +751,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 		})
 	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
+	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, log)
 	if err != nil {
 		return err
 	}
