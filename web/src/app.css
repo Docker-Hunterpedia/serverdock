@@ -286,13 +286,23 @@ button:disabled:hover {
 	border: 2px solid var(--text);
 	font-weight: 600;
 }
-.card .actions {
+.card > form .actions {
 	justify-content: space-between;
 	border-top: 1px solid var(--line);
 	padding-top: 1rem;
 }
-.card .actions .primary {
+.card > form .actions .primary {
 	margin-left: auto;
+}
+/* D6: on a phone the form's buttons stack at full width, the main one on top. */
+@media (max-width: 56.24rem) {
+	.card > form .actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+	}
+	.card > form .actions .primary {
+		margin-left: 0;
+	}
 }
 .field {
 	margin: 0 0 1rem;
@@ -948,8 +958,18 @@ details.more[open] {
 	margin: 0;
 	padding: 6px;
 	overflow-x: auto;
+	scroll-padding-inline: 6px;
+}
+.snav-cue {
+	margin: 0;
+}
+.snav-cue[hidden] {
+	display: none;
 }
 @media (min-width: 56.25rem) {
+	.snav-cue {
+		display: none;
+	}
 	.snav {
 		display: grid;
 		overflow: visible;

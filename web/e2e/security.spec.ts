@@ -597,7 +597,7 @@ test.describe('step 13 review fixes', () => {
 		await expect(btn.first()).toHaveAccessibleName('Sign out this device');
 		await expect(page.locator('input[name="username"][autocomplete="username"]')).toHaveValue('admin');
 		await expect(page.locator('ul.cards').first()).toHaveAttribute('role', 'list');
-		await expect(page.locator('ul.cards li').first()).toHaveAttribute('role', 'listitem');
+		await expect(page.locator('ul.cards li').first()).not.toHaveAttribute('role', /.+/); // a li in a list is already a list item
 		await expect(page.locator('.cert-status')).toHaveAttribute('role', 'status'); // present before the certificate is known
 		await expect(page.getByLabel('Keep API tokens').first()).not.toBeChecked();
 		await expect(page.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.').first()).toBeVisible();

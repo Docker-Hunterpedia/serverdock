@@ -33,6 +33,8 @@
 			overflows = box.scrollWidth > box.clientWidth + 1;
 		};
 		measure();
+		// the system font may arrive after the first measure
+		void document.fonts?.ready.then(measure);
 		const ro = new ResizeObserver(measure);
 		ro.observe(box);
 		const t = box.querySelector('table');
@@ -70,7 +72,7 @@
 	</div>
 	<ul class="cards" role="list" aria-label={caption}>
 		{#each rows as r (rowKey(r))}
-			<li role="listitem" data-row={rowKey(r)}>
+			<li data-row={rowKey(r)}>
 				<p class="card-title">{@render cell(r, columns[0].key)}</p>
 				<dl>
 					{#each columns.slice(1) as c (c.key)}

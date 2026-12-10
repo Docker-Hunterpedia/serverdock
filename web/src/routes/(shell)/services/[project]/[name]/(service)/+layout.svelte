@@ -83,7 +83,7 @@
 	const svc = $derived(ctx.service);
 	// The phone top bar names the service and shows its state (it is the page's context when the h1 has scrolled away).
 	$effect(() => {
-		bar.title = ctx.notFound ? '' : ctx.name;
+		bar.title = ctx.notFound ? '' : `${ctx.project}/${ctx.name}`;
 		bar.state = ctx.notFound ? '' : (svc?.state ?? '');
 		return () => {
 			bar.title = '';

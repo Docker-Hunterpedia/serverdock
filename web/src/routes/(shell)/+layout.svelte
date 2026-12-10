@@ -129,7 +129,7 @@
 <div class="shell">
 	<header class="bar" bind:this={barEl}>
 		{#if bar.title}
-			<div class="brand"><Logo /><p class="bar-title">{bar.title}</p>{#if bar.state}<StateBadge state={bar.state} />{/if}</div>
+			<div class="brand"><Logo /><p class="bar-title">{bar.title}</p>{#if bar.state}<span aria-hidden="true"><StateBadge state={bar.state} /></span>{/if}</div>
 		{:else}
 			<span class="brand"><Logo /> ServerDock</span>
 		{/if}
@@ -322,8 +322,11 @@
 			margin: 0;
 			min-width: 0;
 			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			overflow-wrap: anywhere;
 		}
 		.menu-button {
 			gap: 0.5rem;

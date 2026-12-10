@@ -539,7 +539,7 @@ test.describe('step 12 review fixes', () => {
 		await page.getByLabel('Password').fill('whatever password');
 		const submit = page.getByRole('button', { name: 'Sign in' });
 		await submit.click();
-		const banner = page.getByText(/^Try again in \d+:\d\d$/);
+		const banner = page.getByText(/^Try again in \d+:\d\d \(minutes:seconds\)$/);
 		await expect(banner).toBeVisible();
 		await expect(banner).not.toHaveAttribute('aria-hidden', /.*/);
 		expect(await banner.evaluate((e) => !!e.closest('[aria-hidden="true"]'))).toBe(false);

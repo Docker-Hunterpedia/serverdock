@@ -40,7 +40,7 @@ test('on a phone the top bar names the service and its state, and the page keeps
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api`);
 	const bar = page.getByRole('banner');
-	await expect(bar.locator('p.bar-title')).toHaveText('api');
+	await expect(bar.locator('p.bar-title')).toHaveText('shop/api');
 	await expect(bar.getByRole('heading')).toHaveCount(0);
 	await expect(bar.getByRole('button', { name: 'Menu' })).toBeVisible();
 	await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveCount(1);
@@ -62,4 +62,21 @@ test('the deploy page actions stack on a phone: full width, 44 px high', async (
 	const main = await page.getByRole('main').boundingBox();
 	expect(box!.height).toBeGreaterThanOrEqual(44);
 	expect(box!.width).toBeGreaterThan(main!.width - 48);
+});
+
+test('Settings nav at 390 px: every link is 44 px high, and choosing Registries marks it current', async ({ page, server, admin }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/security`);
+	const nav = page.getByRole('navigation', { name: 'Settings' });
+	await expect(nav.getByRole('link', { name: 'Security' })).toHaveAttribute('aria-current', 'page');
+	for (const link of await nav.getByRole('link').all()) {
+		const box = await link.boundingBox();
+		expect(box!.height, await link.innerText()).toBeGreaterThanOrEqual(44);
+	}
+	await nav.getByRole('link', { name: 'Registries' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Registries' })).toBeVisible();
+	await expect(nav.getByRole('link', { name: 'Registries' })).toHaveAttribute('aria-current', 'page');
+	await expect(nav.getByRole('link', { name: 'Security' })).not.toHaveAttribute('aria-current', /.+/);
+	await expectNoAxeViolations(page, 'Settings nav on a phone');
 });
