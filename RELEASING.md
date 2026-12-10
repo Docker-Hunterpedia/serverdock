@@ -10,7 +10,23 @@ Nothing in this file has been run for a real release yet. The first one is the r
 
 ### 1. The signing keys
 
-Two ECDSA P-256 keys, `current` and `next`, each on its own hardware token (a YubiKey 5, PIV slot 9c, or equivalent). `next` is kept offline and takes over at the next rotation (ADR 0017).
+Two ECDSA P-256 keys, `current` and `next`, on two separate devices (ADR 0017, item 4). `current` lives in your Mac's Secure Enclave and signs releases. `next` is on a YubiKey kept offline and takes over at the next rotation, or at once if the Mac is lost. Never keep both on the same device.
+
+#### `current`: your Mac's Secure Enclave
+
+The key is made inside the Secure Enclave and can never be copied out. `build/sesign` (a short Swift file, read it before you run it) makes it and signs with it; every signature asks for **Touch ID** with the fingerprints enrolled today (no password fallback; adding or removing a fingerprint ends the key). The prompt text and sesign's output come from whoever calls the Secure Enclave, so they are a convenience, not a protection against malware on your account (the accepted workstation risk).
+
+```sh
+swiftc -O build/sesign/sesign.swift -o bin/sesign
+mkdir -p ~/.serverdock-release && chmod 700 ~/.serverdock-release
+bin/sesign generate --key ~/.serverdock-release/current.sekey --pub internal/release/keys/current.pem
+```
+
+- `current.sekey` is a **handle**, not the key: only this Mac's Secure Enclave can use it, so a copy is worthless elsewhere. Keep it outside the repository (it is never committed) and do not rely on a backup of it: a new Mac, a wiped Mac, or adding or removing a fingerprint ends this key, and you rotate to `next`.
+- There is no attestation certificate for a Secure Enclave key. Its trust rests on the key id you publish (below). Record it with the tool that made it: commit `docs/release-keys/current.txt` holding the key id and the commit of `build/sesign/sesign.swift` you built from (`git rev-parse HEAD`).
+- If you lose the public key file, `bin/sesign pub --key ~/.serverdock-release/current.sekey --pub current.pem` writes it again.
+
+#### `next`: a YubiKey kept offline
 
 - **Change the factory secrets first, before you generate anything.** A new YubiKey has the default PIV PIN, PUK and management key, which everyone knows. Change all three: the PIN, the PUK, and the management key (a generated one that is protected by the PIN, so you need not keep a 48 digit value). Optionally lower the PIN retry limit. **The PIN is never typed on a command line and never put in a script**, so it does not land in your shell history or in a process list; let the tool prompt for it. Examples with `ykman` (these are examples to check against the versions of the tools you have; run `ykman piv --help` first):
 
@@ -25,14 +41,17 @@ Two ECDSA P-256 keys, `current` and `next`, each on its own hardware token (a Yu
 - **Generate on the device.** The private key is never on a computer. Example with `yubico-piv-tool` (an example, check the options against your tool version; it asks for the management key and, if you did not use `--protect`, so should you not put it on the command line either):
 
   ```sh
-  yubico-piv-tool -a generate -s 9c -A ECCP256 --pin-policy=always --touch-policy=always -o current-public.pem
+  yubico-piv-tool -a generate -s 9c -A ECCP256 --pin-policy=always --touch-policy=always -o next-public.pem
   ```
 
-  Usability note: some versions of `ykcs11` (the PKCS#11 module used for signing below) need a certificate in the slot: they list the slot as a signing key only when it also holds one. If `pkcs11-tool --list-objects` shows no key, make a self-signed certificate for the slot (`yubico-piv-tool -a verify-pin -a selfsign-certificate -s 9c -S "/CN=ServerDock release/" -i current-public.pem -o cert.pem`, then `-a import-certificate -s 9c -i cert.pem`; again, examples to check) and keep the attestation certificates below as the proof that the key was made on the device.
+  Usability note: some versions of `ykcs11` (the PKCS#11 module used for signing below) need a certificate in the slot: they list the slot as a signing key only when it also holds one. If `pkcs11-tool --list-objects` shows no key, make a self-signed certificate for the slot (`yubico-piv-tool -a verify-pin -a selfsign-certificate -s 9c -S "/CN=ServerDock release/" -i next-public.pem -o cert.pem`, then `-a import-certificate -s 9c -i cert.pem`; again, examples to check) and keep the attestation certificates below as the proof that the key was made on the device.
 
 - **PIN and touch for every signature** (`--pin-policy=always --touch-policy=always`). A key without both is not accepted.
-- **Commit the PIV attestation certificates**, so anyone can check that the key was made on a device and cannot be exported: the slot's attestation (`yubico-piv-tool -a attest -s 9c`) and the device's attestation certificate (slot f9). Put them in `docs/release-keys/` next to the key id (`current.attest.pem`, `current.f9.pem`, and the same for `next`).
-- **Commit the two public keys** as `internal/release/keys/current.pem` and `internal/release/keys/next.pem`. Until you do, the files hold a placeholder: the build and `make release-manifest` refuse, and every verification fails closed.
+- **Commit the PIV attestation certificates**, so anyone can check that the key was made on a device and cannot be exported: the slot's attestation (`yubico-piv-tool -a attest -s 9c`) and the device's attestation certificate (slot f9). Put them in `docs/release-keys/` next to the key id (`next.attest.pem`, `next.f9.pem`).
+
+#### Both keys
+
+- **Commit the two public keys** as `internal/release/keys/current.pem` (written by `sesign generate`) and `internal/release/keys/next.pem` (the YubiKey's `next-public.pem`). Until you do, the files hold a placeholder: the build and `make release-manifest` refuse, and every verification fails closed.
 - **The key id** is the first 16 hex digits of the SHA-256 of the key's public-key DER:
 
   ```sh
@@ -108,7 +127,16 @@ If it does not say OK, **do not sign and do not publish.** Find out why first: a
 
 ### 4. Sign your manifest
 
-Sign **your** `dist/serverdock-release.txt`, never a downloaded file. PIN and touch are asked for every signature. Example with a PIV token through PKCS#11 (check against your tools; the output must be a DER ECDSA signature over SHA-256 of the exact manifest bytes, at most 80 bytes, like `openssl dgst -sha256 -sign` writes):
+Sign **your** `dist/serverdock-release.txt`, never a downloaded file. The output must be a DER ECDSA signature over SHA-256 of the exact manifest bytes, at most 80 bytes, like `openssl dgst -sha256 -sign` writes.
+
+With the `current` key (the Secure Enclave). It prints the manifest's size, SHA-256 and first line before it asks for Touch ID; check them against what `make release-verify` showed:
+
+```sh
+bin/sesign sign --key ~/.serverdock-release/current.sekey \
+  --in dist/serverdock-release.txt --out dist/serverdock-release.txt.sig
+```
+
+With the `next` key (a rotation, or the Mac is gone): PIN and touch are asked for every signature. Example with a PIV token through PKCS#11 (check against your tools):
 
 ```sh
 pkcs11-tool --module /usr/lib/x86_64-linux-gnu/libykcs11.so --login --id 02 \
@@ -160,6 +188,7 @@ The image is a trust root: whoever can change these lines can change what you si
 - **Planned (the `next` key takes over):** sign a release with `next`; it must ship a build whose `internal/release/keys/current.pem` is the old `next` and whose `next.pem` is a new key (generate it on a new device); then add the old `current` key's id to the retired list on installs (`SECURITY.md`) in the release notes. Publish the new ids.
 - **After a key compromise:** act on the other key at once. Ship a release **signed with the other key** that drops the compromised key from the set, **and raise `build/FLOOR`** to that release (SEC L2): installs that never upgrade keep trusting the old key until they upgrade, and a raised floor is what makes every upgrade path and `install.sh` refuse an older, compromised build. Say so plainly in the release notes and in `SECURITY.md`, list the compromised key id as retired, and tell users to run `sudo serverdock upgrade` (the retired list is read by the installer, the wrapper and the installed binary; a downgrade never puts a retired key back).
 - **Lost device:** the offline `next` token takes over as above.
+- **Where the keys live after a rotation:** the old `next` (the YubiKey) becomes `current`. The new `next` must again be **offline and on another device**, never a Secure Enclave key on the online Mac. Retire the old Secure Enclave key by listing its id as retired; deleting `current.sekey` does not destroy the key, because a Time Machine copy of the handle still works on the same Mac.
 
 ## Marking a broken release
 

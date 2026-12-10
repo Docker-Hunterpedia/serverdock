@@ -218,7 +218,7 @@ Log text reaching MCP clients is covered by G13.
 | Vulnerable dependency | `govulncheck` (pinned version) on every PR | `ci.yml` | Built. **Gap G14**: no Dependabot or Renovate config. |
 | Bench image with the Docker socket | Base images pinned by digest; the socket is mounted only in bench scenarios 3–4 | `bench/` | Open item #7 (ongoing) |
 | Tampered release or self-update | A signed manifest binds version, OS/arch, file name and SHA-256; embedded key set (current + next); install refuses without verification; downgrade refusal; trial boot with rollback | M7a (ADR 0017), M7b (ADR 0018) | Planned. **Gap G14**: SBOM, provenance, and the cosign wording in rule 10. |
-| Stolen release signing key | Hardware key held by the maintainer (Q5a) or a protected `release` environment (Q5b); key rotation through the "next" key | M7a | Planned (Q5 open) |
+| Stolen release signing key | Non-exportable keys held by the maintainer, never by CI (ADR 0017): `current` in the maintainer's Mac Secure Enclave with Touch ID per signature (`build/sesign`), `next` on a separate offline YubiKey; rotation and compromise handling through the "next" key and the floor | M7a | Decided (ADR 0017, revised 2026-12-10); built when the keys are committed |
 | Tampered `install.sh` | Served over HTTPS from the repository | M7a | **Accepted** (common `curl \| sh` trust model; the binary it fetches is verified) |
 
 ### A11 — Console operator (recovery paths)
