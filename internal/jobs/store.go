@@ -115,7 +115,7 @@ func (s *Store) Get(ctx context.Context, id int64) (Job, error) {
 // references a pruned job keeps its row with job_id NULL (ON DELETE SET NULL).
 func pruneFinished(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM jobs WHERE id IN (
-		SELECT id FROM jobs WHERE state IN ('succeeded', 'failed', 'cancelled') AND finished_at IS NOT NULL AND finished_at < ?
+		SELECT id FROM jobs WHERE state IN ('succeeded', 'failed', 'cancelled', 'deferred') AND finished_at IS NOT NULL AND finished_at < ?
 		ORDER BY finished_at, id LIMIT ?)`, FormatTime(now.Add(-FinishedJobKeep)), PruneBatch)
 	return err
 }
@@ -541,7 +541,7 @@ func (s *Store) Finish(ctx context.Context, id int64, state, errText string) err
 // the text), so a deploy the runner left live ends with code "denied".
 func (s *Store) finish(ctx context.Context, id int64, state, errText string, denied bool) error {
 	switch state {
-	case StateSucceeded, StateFailed, StateCancelled:
+	case StateSucceeded, StateFailed, StateCancelled, StateDeferred:
 	default:
 		return invalid("finish state %q", state)
 	}

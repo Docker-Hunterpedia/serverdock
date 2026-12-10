@@ -185,6 +185,12 @@ func wipeLeftovers(dir string) error {
 	if err != nil {
 		return err
 	}
+	// M7b: a half-written state archive (backups/state/*.tmp) never counts as one.
+	stateTmps, err := filepath.Glob(filepath.Join(dir, backupDir, "state", "*.tmp"))
+	if err != nil {
+		return err
+	}
+	tmps = append(tmps, stateTmps...)
 	for _, p := range tmps {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("store: wipe %s: %w", p, err)

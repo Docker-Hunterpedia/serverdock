@@ -1,0 +1,251 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// `serverdock state restore [--rehearse] ARCHIVE` (plan 0002 M7b; plan 0010 D9): the
+// console-only recovery from an encrypted state archive, a recorded CLI exception
+// like `admin reset`. It does not go through the server's registry. A restore holds
+// the data-directory lock, so it refuses while the server runs; a rehearsal does not
+// take it and never touches the live data.
+
+const stateUsage = "usage: serverdock state restore [--data DIR] [--rehearse] [--yes] ARCHIVE"
+
+// actStateRestored is the console-only action that records a restore in the restored
+// database's audit log.
+const actStateRestored = "state.restore_recorded"
+
+func stateMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	restrictUmask()
+	return stateRestore(args, stdin, stdinIsTerminal(), os.Geteuid(), stdout, stderr)
+}
+
+type restoreIn struct {
+	Archive   string    `json:"archive"`
+	Created   time.Time `json:"created"`
+	Version   string    `json:"version"`
+	Schema    int       `json:"schema"`
+	AuditHead string    `json:"audit_head"`
+	AuditRows int64     `json:"audit_rows"`
+	Kept      string    `json:"kept,omitempty"`
+}
+
+func (restoreIn) Validate() error { return nil }
+
+func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "restore" {
+		fmt.Fprintln(stderr, stateUsage)
+		return 2
+	}
+	fs := flag.NewFlagSet("state restore", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	data := fs.String("data", "/var/lib/serverdock", "data directory")
+	rehearse := fs.Bool("rehearse", false, "check the archive on a copy in DATA/tmp (integrity, audit chain, migrations) and change nothing; the server may keep running")
+	yes := fs.Bool("yes", false, "do not ask for confirmation (the passphrase is still read from standard input)")
+	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, stateUsage)
+		return 2
+	}
+	archive := fs.Arg(0)
+	if !*rehearse && !*yes && !tty {
+		fmt.Fprintln(stderr, "serverdock state restore: this is not a terminal, so it cannot ask for confirmation; run it from a terminal, or pass --yes")
+		return 2
+	}
+	st, err := os.Stat(*data)
+	if err != nil {
+		fmt.Fprintf(stderr, "serverdock state restore: no data directory at %s: %v\n", *data, err)
+		return 1
+	}
+	if refuseRootOnForeignData("state restore", *data, st, euid, stderr) {
+		return 1
+	}
+	if err := datadir.Prepare(*data); err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore:", err)
+		return 1
+	}
+	if fi, err := os.Stat(archive); err != nil || !fi.Mode().IsRegular() {
+		fmt.Fprintf(stderr, "serverdock state restore: %s is not a readable archive file\n", archive)
+		return 1
+	}
+	in := bufio.NewReader(stdin)
+	pass, err := readPassphrase(in, tty, stdout)
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore:", err)
+		return 1
+	}
+	ctx := context.Background()
+	if *rehearse {
+		rep, err := statebackup.Rehearse(ctx, statebackup.RehearseConfig{Data: *data, Archive: archive, Passphrase: pass, KnownSchema: store.KnownSchema()})
+		if err != nil {
+			fmt.Fprintln(stderr, "serverdock state restore --rehearse:", err)
+			return 1
+		}
+		printRehearsal(stdout, archive, rep)
+		if !rep.OK() {
+			return 1
+		}
+		return 0
+	}
+
+	unlock, err := store.Lock(*data)
+	if err != nil {
+		if errors.Is(err, store.ErrLocked) {
+			fmt.Fprintln(stderr, "serverdock state restore: ServerDock is running; stop it first: sudo systemctl stop serverdock")
+		} else {
+			fmt.Fprintln(stderr, "serverdock state restore:", err)
+		}
+		return 1
+	}
+	if !*yes {
+		fmt.Fprintf(stdout, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", *data, strings.TrimSuffix(*data, "/"))
+		fmt.Fprintln(stdout, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
+		fmt.Fprint(stdout, "Type restore to continue: ")
+		line, _ := in.ReadString('\n')
+		if strings.TrimSpace(line) != "restore" {
+			unlock()
+			fmt.Fprintln(stderr, "serverdock state restore: not confirmed; nothing was changed")
+			return 1
+		}
+	}
+	res, err := statebackup.Restore(ctx, statebackup.RestoreConfig{Data: *data, Archive: archive, Passphrase: pass, KnownSchema: store.KnownSchema()})
+	unlock()
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore:", err)
+		if res.Kept != "" {
+			fmt.Fprintf(stderr, "What was replaced is in %s.\n", res.Kept)
+		}
+		return 1
+	}
+	// Open the restored database the way a start would (migrations with their backup),
+	// then record the restore in its audit log.
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	stor, err := store.Open(ctx, *data)
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the database could not be opened:", err)
+		return 1
+	}
+	defer stor.Close()
+	auditLog, err := audit.New(stor, log)
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but its audit log could not be opened:", err)
+		return 1
+	}
+	defer func() { _ = auditLog.Flush(context.WithoutCancel(ctx)) }()
+	reg := actions.New(auditLog, log)
+	actions.Register(reg, actions.Def[restoreIn, recordedOut]{
+		Name: actStateRestored, Summary: "Record that the console restored this database from a state archive.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
+		System: "the console records a state restore in the restored database (plan 0002 M7b)",
+		Target: func(in restoreIn) string { return "state archive " + in.Archive },
+		Execute: func(context.Context, actions.Call, restoreIn) (recordedOut, error) {
+			return recordedOut{Recorded: true}, nil
+		},
+	})
+	name := archive
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	raw, _ := json.Marshal(restoreIn{Archive: name, Created: res.Facts.Created, Version: res.Facts.Version, Schema: res.Facts.Schema,
+		AuditHead: res.Facts.AuditHead, AuditRows: res.Facts.AuditRows, Kept: res.Kept})
+	out, err := reg.SystemInvoker().Invoke(ctx, actStateRestored, raw, actions.Options{})
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the audit row could not be written:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Restored the state archive from %s (ServerDock %s, schema %d, %d audit rows). Audit row %d.\n",
+		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"), res.Facts.Version, res.Facts.Schema, res.Facts.AuditRows, out.AuditIntentID)
+	if res.Kept != "" {
+		fmt.Fprintf(stdout, "What was replaced is in %s. It holds the old master key: delete it once you are sure.\n", res.Kept)
+	}
+	fmt.Fprintln(stdout, "Start the server: sudo systemctl start serverdock")
+	return 0
+}
+
+// readPassphrase reads one line. On a terminal it prompts and turns echo off with
+// stty for the read.
+func readPassphrase(in *bufio.Reader, tty bool, stdout io.Writer) (string, error) {
+	if tty {
+		fmt.Fprint(stdout, "Backup passphrase: ")
+		if echoOff() {
+			defer func() { echoOn(); fmt.Fprintln(stdout) }()
+		}
+	}
+	line, err := in.ReadString('\n')
+	if err != nil && line == "" {
+		return "", errors.New("no passphrase was given on standard input")
+	}
+	p := strings.TrimRight(line, "\r\n")
+	if p == "" {
+		return "", errors.New("the passphrase is empty")
+	}
+	return p, nil
+}
+
+func echoOff() bool {
+	c := exec.Command("stty", "-echo")
+	c.Stdin = os.Stdin
+	return c.Run() == nil
+}
+
+func echoOn() {
+	c := exec.Command("stty", "echo")
+	c.Stdin = os.Stdin
+	_ = c.Run()
+}
+
+func printRehearsal(w io.Writer, archive string, r statebackup.Report) {
+	f := r.Facts
+	fmt.Fprintf(w, "Archive %s: made %s by ServerDock %s, schema %d.\n", archive, f.Created.UTC().Format("2006-01-02 15:04 UTC"), f.Version, f.Schema)
+	word := func(ok bool) string {
+		if ok {
+			return "ok"
+		}
+		return "PROBLEM"
+	}
+	fmt.Fprintf(w, "  authentic and complete: ok\n")
+	if !r.Restorable {
+		fmt.Fprintf(w, "  schema: PROBLEM: the archive is newer than this ServerDock (schema %d, this one knows %d); restore it with that version or a newer one\n", f.Schema, store.KnownSchema())
+		return
+	}
+	fmt.Fprintf(w, "  database integrity_check: %s (%s)\n", word(r.Integrity == "ok"), r.Integrity)
+	if r.AuditOK {
+		fmt.Fprintf(w, "  audit chain: ok (%d rows)\n", r.AuditRows)
+	} else {
+		fmt.Fprintf(w, "  audit chain: PROBLEM (first broken row %d)\n", r.AuditBroken)
+	}
+	fmt.Fprintf(w, "  audit head matches the archive's record: %s\n", word(r.HeadMatches))
+	if r.MigrateError != "" {
+		fmt.Fprintf(w, "  migrations on a scratch copy: PROBLEM: %s\n", r.MigrateError)
+	} else {
+		fmt.Fprintf(w, "  migrations on a scratch copy: ok (to schema %d)\n", r.MigratedTo)
+	}
+	if r.OK() {
+		fmt.Fprintln(w, "The rehearsal passed. The live data was not touched.")
+	} else {
+		fmt.Fprintln(w, "The rehearsal found a problem. The live data was not touched.")
+	}
+}

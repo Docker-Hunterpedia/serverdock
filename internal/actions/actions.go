@@ -20,6 +20,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -222,6 +223,23 @@ type Registry struct {
 
 	sysMu    sync.Mutex
 	sysTaken bool
+
+	// writesClosed, when set and true, refuses every action that is not a read, for
+	// every caller (the system invoker included): the M7b update closes writes before
+	// it takes its rollback snapshot (plan 0010 D6).
+	writesClosed atomic.Pointer[func() bool]
+}
+
+// ErrWritesClosed is the message of an action refused while writes are closed.
+const ErrWritesClosed = "ServerDock is updating itself, so changes are refused until it has restarted. Try again in a minute."
+
+// SetWriteGate installs the check that closes writes (M7b). closed is called on every
+// non-read invocation and must be cheap.
+func (r *Registry) SetWriteGate(closed func() bool) { r.writesClosed.Store(&closed) }
+
+func (r *Registry) writesAreClosed() bool {
+	f := r.writesClosed.Load()
+	return f != nil && (*f)()
 }
 
 // Option configures New.
@@ -572,6 +590,9 @@ func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name strin
 	act, p, err := r.prep(name, raw)
 	if err != nil {
 		return Result{}, err
+	}
+	if act.risk != RiskRead && !opts.DryRun && r.writesAreClosed() {
+		return Result{}, Unavailable(ErrWritesClosed)
 	}
 	if err := r.check(ctx, actor, executor, act, p, opts); err != nil {
 		return Result{}, err

@@ -161,7 +161,10 @@ CREATE TABLE step2_c (pid INTEGER NOT NULL REFERENCES step2_p(id)) STRICT; INSER
 	t.Run("a migration that hits SQLITE_FULL is retryable", func(t *testing.T) {
 		d := existing(t)
 		cfg := serverConfig{Data: d}
-		cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), store.Migration{Version: next.Version, Name: "9999_full", SQL: `PRAGMA max_page_count = 1; CREATE TABLE step2_full (a INTEGER) STRICT;`})
+		cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), store.Migration{Version: next.Version, Name: "9999_full", SQL: `PRAGMA max_page_count = 1; CREATE TABLE step2_full (a TEXT) STRICT;
+			INSERT INTO step2_full SELECT hex(randomblob(1000)) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 2000) SELECT x FROM c);`})
+		// (The insert needs more pages than the free list holds: a rebuilt table, as in
+		// migration 0007, leaves free pages that a bare CREATE TABLE would reuse.)
 		err := run(t, cfg)
 		if err == nil || serverExitCode(err) != 1 {
 			t.Fatalf("want exit 1, got %v (%d)", err, serverExitCode(err))

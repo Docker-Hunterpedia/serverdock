@@ -65,6 +65,11 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 		rows.Close()
 		ts := jobs.FormatTime(now)
 		for _, j := range list {
+			if j.kind == jobs.KindUpdate {
+				// The update job takes its outcome from update.json (plan 0002 M7b): the
+				// server settles it after this pass, before archiving the file.
+				continue
+			}
 			jobState, jobErr := jobs.StateFailed, "interrupted by restart"
 			if j.kind == jobs.KindDeploy {
 				var dep int64

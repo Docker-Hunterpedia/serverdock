@@ -32,14 +32,17 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
 
@@ -105,6 +108,9 @@ type serverConfig struct {
 	// PanelKeepIP is --panel-keep-ip: the panel keeps working on the IP address even
 	// when the panel domain has a trusted certificate (plan 0006 D14, break-glass).
 	PanelKeepIP bool
+	// ReleaseBaseURL is --release-base-url: where the self-update and the daily update
+	// check fetch signed releases (https; http only for loopback). Empty means GitHub.
+	ReleaseBaseURL string
 
 	// Test-only (unexported, never set by flags): the service-manager socket, the
 	// start-up durations, step hooks, and the store's injected migrations.
@@ -115,6 +121,24 @@ type serverConfig struct {
 	tune       startTuning
 	hooks      startHooks
 	storeOpts  store.Options
+	// update replaces parts of the self-update's world in tests (HTTP client, keys,
+	// the root key directory, the self-check).
+	update updateHooks
+}
+
+// updateHooks are the test seams of the self-update; zero in production.
+type updateHooks struct {
+	HTTP      *http.Client
+	Keys      func() (*release.KeySet, error)
+	RootKeys  string
+	SelfCheck func(context.Context, string) (versionInfo, error)
+	Wait      time.Duration
+	Poll      time.Duration
+	FreeSpace func(string) (uint64, error)
+	GOOS      string
+	GOARCH    string
+	// BeforeSnapshot runs right before the rollback snapshot (tests: writes are closed).
+	BeforeSnapshot func()
 }
 
 // policyOptions are the install-wide switches the policy validators take.
@@ -173,6 +197,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
 	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
 	fs.StringVar(&c.AgentTokenFile, "agent-token-file", "", "a file that holds the agent token (43 or more base64url characters), owned by the user ServerDock runs as with no group or other permission; the unit uses this instead of the SD_AGENT_TOKEN environment variable")
+	fs.StringVar(&c.ReleaseBaseURL, "release-base-url", "", "where the self-update and the daily update check download signed releases (an https URL laid out like GitHub's releases; http only for localhost). Default: GitHub")
 	fs.BoolVar(&c.PanelKeepIP, "panel-keep-ip", false, "keep the panel working on the IP address: no redirect to the panel domain and no refused sign-in there, even when the domain has a trusted certificate (break-glass; the change is audited at start)")
 	fs.Usage = func() { printUsage(fs, stderr) }
 	if err := fs.Parse(args); err != nil {
@@ -350,6 +375,9 @@ func (c serverConfig) validate() error {
 			return errors.New("--agent-san is required with --agent-listen: name the DNS names or IP addresses agents dial the hub at (there is no default, because auto-detected addresses would include Docker bridge IPs)")
 		}
 	}
+	if _, err := validateBaseURL(c.ReleaseBaseURL); err != nil {
+		return fmt.Errorf("--release-base-url: %w", err)
+	}
 	if c.AgentToken != "" {
 		if err := hub.ValidateToken(c.AgentToken); err != nil {
 			return fmt.Errorf("SD_AGENT_TOKEN: %w", err)
@@ -410,12 +438,37 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err := datadir.Prepare(cfg.Data); err != nil {
 		return refuseUnlessIO(err)
 	}
+	// The self-update (plan 0002 M7b step 3): before anything else touches DATA, read
+	// update.json; when it is addressed to this binary, count the attempt, roll back at
+	// attempt 3, or finish an interrupted rollback (those exit so systemd starts the
+	// old binary).
+	upd, err := update.Boot(cfg.Data, version)
+	if err != nil {
+		return refuse(fmt.Errorf("%s could not be used, so it is not known whether an update is under way (look at it, and see docs/install.md): %w", update.Path(cfg.Data), err))
+	}
+	if upd.Mode == update.Exit {
+		log.Warn("update: the trial failed; the previous version was put back and starts next", "from", upd.State.From, "to", upd.State.To, "attempts", upd.State.Attempts)
+		return errRestartForRollback
+	}
+	trial := upd.Mode == update.Trial
+	if upd.Stale {
+		log.Warn("update: update.json is addressed to another version and is ignored", "from", upd.State.From, "to", upd.State.To, "phase", upd.State.Phase)
+	}
+	if trial {
+		log.Info("update: starting as the candidate (trial: no Docker actions until it passes)", "from", upd.State.From, "to", upd.State.To, "attempt", upd.State.Attempts)
+		_ = notify.Status("update trial")
+	}
+	// The process stops itself after the update's swap (exit 0; systemd restarts it).
+	ctx, stopForUpdate := context.WithCancel(ctx)
+	defer stopForUpdate()
 	// The migration runs under its own deadline, the cap: at the cap SQLite is
 	// interrupted, the transaction rolls back, the backup's temporary file goes, and
 	// the server exits 78 (systemd must not restart it into the same wall). A stop
 	// request (SIGTERM) ends it the same way, cleanly.
 	storeOpts := cfg.storeOpts
 	storeOpts.Status = func(s string) { _ = notify.Status(s) }
+	// The trial's rollback snapshot replaces the pre-migrate backup (plan 0002 M7b step 8).
+	storeOpts.SkipPreMigrateBackup = update.SkipPreMigrateBackup(upd.State, version)
 	migCtx, migCancel := context.WithTimeout(ctx, tune.MigrationCap)
 	st, err := store.OpenWith(migCtx, cfg.Data, storeOpts)
 	migCancel()
@@ -604,7 +657,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var runner *deploy.Runner
 	var rec *deploy.Reconciler
 	var sysInv *actions.SystemInvoker // set below, before the scheduler runs
+	var maint *maintenance            // set below, before the scheduler runs
+	gate := &writeGate{}
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
+		switch j.Kind {
+		case jobs.KindHousekeeping:
+			return maint.runHousekeeping(ctx)
+		case jobs.KindUpdate:
+			return maint.upd.run(ctx, j)
+		}
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
 		}
@@ -657,6 +718,23 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun})
 	registerLifecycleAction(reg, st)
+	// M7b: state backups, the housekeeping job and the self-update (plan 0010).
+	reg.SetWriteGate(gate.Closed)
+	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd}
+	maint.upd = &updater{Data: cfg.Data, Version: version, Floor: floor, BaseURL: cfg.ReleaseBaseURL, HTTP: cfg.update.HTTP, Keys: cfg.update.Keys,
+		RootKeys: cfg.update.RootKeys, DB: st, Jobs: jobStore, Sched: sched, Gate: gate, Exit: stopForUpdate, Log: log,
+		SelfCheck: cfg.update.SelfCheck, Wait: cfg.update.Wait, Poll: cfg.update.Poll, OnDeferred: maint.noteDeferred,
+		FreeSpace: cfg.update.FreeSpace, beforeSnapshot: cfg.update.BeforeSnapshot, GOOS: cfg.update.GOOS, GOARCH: cfg.update.GOARCH}
+	if maint.upd.Keys == nil {
+		maint.upd.Keys = release.ProductionKeys
+	}
+	if maint.upd.RootKeys == "" {
+		maint.upd.RootKeys = instKeys
+	}
+	if maint.upd.HTTP == nil {
+		maint.upd.HTTP = newReleaseClient()
+	}
+	maint.register(reg)
 	// Environment variables and registry credentials (plan 0005 steps 5 to 7): the
 	// actions, the resolver the runner asks for each pull, and the redactor of every
 	// text a deploy records. All of them decrypt per call and cache nothing.
@@ -683,6 +761,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	sysInv = inv
 	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
 	recordLifecycle(ctx, cfg.Data, version, st, inv, log)
+	// The update steps that need the database: record a rollback, finish a "done"
+	// update, settle update jobs older boots left running (before the scheduler runs).
+	maint.afterOpen(ctx, inv)
 	locks := &deploy.ServiceLocks{}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
@@ -734,7 +815,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log}),
-		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log,
+		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed,
 	})
 	started = true
 	cpErr := make(chan error, 3)
@@ -774,13 +855,43 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	schedCtx, schedCancel := context.WithCancel(context.Background())
 	defer schedCancel()
 	schedDone := make(chan struct{})
-	go func() { sched.Run(schedCtx); close(schedDone) }()
+	// trialDone gates everything that acts on Docker or runs jobs: the scheduler, the
+	// reconciler and the boot run start only after the trial passed (plan 0002 M7b
+	// step 4; plan 0010 D7). Outside a trial it is closed at once.
+	trialDone := make(chan struct{})
+	if !trial {
+		close(trialDone)
+	}
+	go func() {
+		defer close(schedDone)
+		select {
+		case <-trialDone:
+		case <-schedCtx.Done():
+			return
+		}
+		cfg.hooks.trial("scheduler-start")
+		// One housekeeping row on the scheduler's timer (no new timer): queued only when
+		// none is, so a restart never moves the daily run.
+		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {
+			log.Warn("the daily housekeeping job could not be queued", "err", err.Error())
+		}
+		sched.Run(schedCtx)
+	}()
 	// The reconciler (the watcher, the resync and the start gate) stops right after
 	// the scheduler and before the local agent: its container work goes through it.
 	recCtx, recCancel := context.WithCancel(context.Background())
 	defer recCancel()
 	recDone := make(chan struct{})
-	go func() { rec.Run(recCtx); close(recDone) }()
+	go func() {
+		defer close(recDone)
+		select {
+		case <-trialDone:
+		case <-recCtx.Done():
+			return
+		}
+		cfg.hooks.trial("reconciler-start")
+		rec.Run(recCtx)
+	}()
 	// The local agent registers with the hub over an in-memory pipe, so the
 	// same session code path runs as for remote agents.
 	// Both session goroutines are joined before runServer returns.
@@ -797,6 +908,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	boot.Go(func() {
 		select {
 		case <-panelUp:
+		case <-agentCtx.Done():
+			return
+		}
+		select {
+		case <-trialDone:
 		case <-agentCtx.Done():
 			return
 		}
@@ -841,6 +957,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			healthClose()
 			hb.Stop() // nothing runs in the background after READY
+			if trial {
+				// The trial passed: done, the snapshot deleted, the job settled, the file
+				// archived; only then the scheduler, the reconciler and the boot run start.
+				cfg.hooks.trial("trial-ready")
+				maint.finish(context.WithoutCancel(agentCtx), upd.State)
+				close(trialDone)
+			}
 			if ready != nil {
 				ready(addrs)
 			}

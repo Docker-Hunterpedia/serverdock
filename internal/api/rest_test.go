@@ -26,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -172,6 +173,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	}
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
+	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -293,6 +295,11 @@ func validInput(name string) string {
 		return `{"service":"p/x","public_port":9000}`
 	case "services.delete_result":
 		return `{"job":1}`
+	// M7b (plan 0010).
+	case "state.set_passphrase":
+		return `{"passphrase":"plum Kettle 7 river-orbit"}`
+	case "housekeeping.set_task":
+		return `{"task":"update_check","on":true}`
 	// The domain actions (plan 0006): bodies that validate.
 	case "domains.add":
 		return `{"service":"p/x","name":"app.example.com"}`

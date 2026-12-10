@@ -324,3 +324,7 @@ func (l *Logger) IntentStatus(ctx context.Context, intentID int64) (Status, erro
 type Redactor interface{ Err(error) string }
 
 var _ Redactor = (*redact.Redactor)(nil)
+
+// ReadHead returns the head hash and row count of the audit log in db (a read-only
+// handle on a copy: a state archive's snapshot, a rehearsal).
+func ReadHead(ctx context.Context, db *sql.DB) (Head, error) { return head(ctx, db) }

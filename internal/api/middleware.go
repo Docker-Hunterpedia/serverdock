@@ -252,6 +252,11 @@ func (s *Server) wrap(rt Route) http.Handler {
 			return
 		}
 		unsafe := unsafeMethod(r.Method)
+		if unsafe && s.cfg.WritesClosed != nil && rt.Pattern != "/api/v1/actions/{name}" && s.cfg.WritesClosed() {
+			w.Header().Set("Retry-After", "60")
+			WriteError(w, http.StatusServiceUnavailable, "updating", "ServerDock is updating itself; try again in a minute")
+			return
+		}
 		// Origin, when present, must be this very host over https, on every unsafe
 		// request: pre-session ones (setup, login, 2FA) included.
 		if vals := r.Header.Values("Origin"); unsafe && len(vals) > 0 {

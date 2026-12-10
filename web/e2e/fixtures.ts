@@ -25,7 +25,16 @@ export async function expectNoAxeViolations(page: Page, what: string) {
 }
 
 // Every test also fails on a CSP violation, a page error or a console error.
-type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void };
+type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void };
+
+/** The M7b answer with nothing to say (passphrase set, an archive, no update): the default of every test. */
+export const QUIET_MAINTENANCE = {
+	backup: { passphrase_set: true, daily_on: true, local_only: true, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false },
+	update: { current: 'test', check_on: true, newer: false, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: false },
+	attention: []
+};
+/** Lets a test reach the real system.maintenance again (the Backups and updates tests). */
+export const realMaintenance = (page: Page) => page.unroute('**/api/v1/actions/system.maintenance');
 
 // `server` is a fresh binary with nothing set up (state-changing tests own one, so
 // back-off counters and the one-time setup token are never shared); `admin` has also
@@ -44,6 +53,17 @@ export const test = base.extend<Fixtures>({
 		// A test that provokes a server error on purpose calls this first.
 		await use(() => (allowed.value = true));
 	},
+	// A fresh test server has no backup passphrase, so the Overview would always list "No state backup exists"
+	// (plan 0010). Every test sees a quiet answer instead; e2e/maintenance.spec.ts asks the real server or mocks its own.
+	quietMaintenance: [
+		async ({ page }, use) => {
+			await page.route('**/api/v1/actions/system.maintenance', (route) =>
+				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: QUIET_MAINTENANCE }) })
+			);
+			await use();
+		},
+		{ auto: true }
+	],
 	problems: [
 		async ({ page }, use) => {
 			const problems: string[] = [];

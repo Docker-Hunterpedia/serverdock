@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"runtime/debug"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
@@ -19,7 +20,7 @@ const versionFormat = 1
 // capabilities are what this binary can do for the installer, which asks before
 // it relies on one (plan 0009 D18). A capability is listed only when its code is in
 // this binary.
-var capabilities = []string{"lifecycle-v1", "verify-manifest", "upgrade-v1"}
+var capabilities = []string{"lifecycle-v1", "verify-manifest", "upgrade-v1", "self-update"}
 
 // versionInfo is the output of `serverdock version --json`.
 type versionInfo struct {
@@ -60,12 +61,26 @@ func versionMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print the version, build and capabilities as JSON")
+	selfCheck := fs.Bool("self-check", false, "check that this program loads and initialises on this host, then print --json (the self-update runs this on a new program before it swaps)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
 		fmt.Fprintf(stderr, "serverdock version: unexpected arguments: %v\n", fs.Args())
 		return 2
+	}
+	if *selfCheck {
+		// What a start needs before it touches anything: the embedded release keys and
+		// the migration list parse, and the embedded UI is there.
+		if _, err := release.EmbeddedKeys(); err != nil {
+			fmt.Fprintln(stderr, "serverdock version --self-check: the embedded release keys:", err)
+			return 1
+		}
+		if store.KnownSchema() < 1 || web.FS() == nil {
+			fmt.Fprintln(stderr, "serverdock version --self-check: the embedded migrations or UI are missing")
+			return 1
+		}
+		*asJSON = true
 	}
 	if !*asJSON {
 		// ui=spa|placeholder says whether the real app is embedded: the release and the
