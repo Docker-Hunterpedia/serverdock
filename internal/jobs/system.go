@@ -16,13 +16,148 @@ const (
 	KindDomainsResume = "domains_resume"
 	SystemLockKey     = "install:domains"
 
+	// M7b (plan 0010 D1, D4): the daily housekeeping job and the self-update. Each has
+	// its own lock key, so neither waits for the domain jobs; the update's quiesce
+	// check waits for every other running job by itself.
+	KindHousekeeping    = "housekeeping"
+	KindUpdate          = "update"
+	HousekeepingLockKey = "install:housekeeping"
+	UpdateLockKey       = "install:update"
+
 	// systemActor is what the actor columns say: no user, token or session.
 	systemActor = "system"
 )
 
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
-	return kind == KindDomainsPause || kind == KindDomainsResume
+	switch kind {
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate:
+		return true
+	}
+	return false
+}
+
+// systemLockKey is the lock key of a system kind.
+func systemLockKey(kind string) string {
+	switch kind {
+	case KindHousekeeping:
+		return HousekeepingLockKey
+	case KindUpdate:
+		return UpdateLockKey
+	}
+	return SystemLockKey
+}
+
+// systemTimeout is the timeout_s of a system kind (informational; system jobs bound
+// their own work).
+func systemTimeout(kind string) int {
+	switch kind {
+	case KindHousekeeping:
+		return 3600
+	case KindUpdate:
+		return 1800
+	}
+	return 300
+}
+
+// deferred marks the run of a job that ends in the terminal state "deferred".
+type deferred struct{ msg string }
+
+func (d deferred) Error() string { return d.msg }
+
+// Deferred is returned by a job's run to end it "deferred" with msg as its error
+// text (an update blocked by another job past its wait bound).
+func Deferred(msg string) error { return deferred{msg: msg} }
+
+// IsDeferred reports whether err was made by Deferred.
+func IsDeferred(err error) bool {
+	var d deferred
+	return errors.As(err, &d)
+}
+
+// EnsureRecurring queues one job of a system kind at runAfter only when no row of
+// that kind is queued; an existing row keeps its time (a restart never moves the
+// daily job). It returns whether it inserted.
+func (s *Store) EnsureRecurring(ctx context.Context, kind string, runAfter time.Time) (bool, error) {
+	if !IsSystemKind(kind) {
+		return false, invalid("not a system job kind %q", kind)
+	}
+	var inserted bool
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind = ? AND state = 'queued'`, kind).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			inserted = false
+			return nil
+		}
+		_, ins, err := EnqueueSystemTx(ctx, tx, kind, runAfter, s.now())
+		inserted = ins
+		return err
+	})
+	return inserted, err
+}
+
+// RunningJob is a job in state running, as the update's quiesce check sees it.
+type RunningJob struct {
+	ID      int64
+	Kind    string
+	LockKey string
+}
+
+// OtherRunning lists the jobs running under bootID other than except (the update's
+// own id). Jobs left running by an older boot are not counted: the boot pass settles
+// them. It is a generic check on job state, not a list of kinds (plan 0002 M7b step 1).
+func (s *Store) OtherRunning(ctx context.Context, bootID string, except int64) ([]RunningJob, error) {
+	rows, err := s.st.R.QueryContext(ctx, `SELECT id, kind, lock_key FROM jobs WHERE state = 'running' AND boot_id = ? AND id <> ? ORDER BY id`, bootID, except)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunningJob
+	for rows.Next() {
+		var j RunningJob
+		if err := rows.Scan(&j.ID, &j.Kind, &j.LockKey); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// SettleRunning ends a job that is still "running" (left by an older process) with a
+// terminal state; a job already ended is not touched. The update job's outcome is
+// settled this way from update.json (plan 0002 M7b, "settle before archiving").
+func (s *Store) SettleRunning(ctx context.Context, id int64, state, errText string) (bool, error) {
+	switch state {
+	case StateSucceeded, StateFailed, StateDeferred:
+	default:
+		return false, invalid("settle state %q", state)
+	}
+	var e any
+	if errText != "" {
+		e = clip(errText, MaxErrorText)
+	}
+	var n int64
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE jobs SET state = ?, finished_at = ?, error = ? WHERE id = ? AND state = 'running'`, state, FormatTime(s.now()), e, id)
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
+	return n == 1, err
+}
+
+// LatestOfKind returns the newest job of kind, if any.
+func (s *Store) LatestOfKind(ctx context.Context, kind string) (Job, bool, error) {
+	j, err := scanJob(s.st.R.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs WHERE kind = ? ORDER BY id DESC LIMIT 1`, kind))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, false, nil
+	}
+	return j, err == nil, err
 }
 
 // EnqueueSystem queues a system job of kind to run at runAfter. At most one row of a
@@ -69,8 +204,8 @@ func EnqueueSystemTx(ctx context.Context, tx *sql.Tx, kind string, runAfter, now
 		return 0, false, err
 	}
 	res, e := tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts,
-		run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, '{}', 1, 1, ?, 300, ?)`,
-		kind, SystemLockKey, systemActor, systemActor, systemActor, FormatTime(now), FormatTime(runAfter), FormatTime(now))
+		run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, '{}', 1, 1, ?, ?, ?)`,
+		kind, systemLockKey(kind), systemActor, systemActor, systemActor, FormatTime(now), FormatTime(runAfter), systemTimeout(kind), FormatTime(now))
 	if e != nil {
 		return 0, false, e
 	}

@@ -34,6 +34,9 @@ const (
 	StateSucceeded = "succeeded"
 	StateFailed    = "failed"
 	StateCancelled = "cancelled"
+	// StateDeferred is the terminal state of an update that waited too long for other
+	// jobs to finish (M7b, plan 0010 D4). Its error names the blocking job.
+	StateDeferred = "deferred"
 )
 
 // Deploy row statuses the queue itself sets (the runner owns the rest).

@@ -559,6 +559,8 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 		return
 	case cancelled:
 		err = try(func() error { return st.Finish(ctx, j.ID, StateCancelled, cc.Reason) })
+	case IsDeferred(runErr):
+		err = try(func() error { return st.Finish(ctx, j.ID, StateDeferred, runErr.Error()) })
 	case IsRetryable(runErr) && j.Attempt < j.MaxAttempts:
 		err = try(func() error {
 			ok, err := st.Requeue(ctx, j.ID, s.cfg.RetryDelay(j.Attempt), runErr.Error())
