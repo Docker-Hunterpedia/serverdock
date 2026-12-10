@@ -397,30 +397,30 @@ func attention(o housekeeping.MaintenanceOut, now time.Time) []housekeeping.Atte
 	b := o.Backup
 	switch {
 	case !b.PassphraseSet:
-		items = append(items, housekeeping.AttentionOut{Code: "state_backup_none", Severity: "warning", Link: "/backups",
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_none", Severity: "warning", Link: "/settings/maintenance#backups",
 			Text: "No state backup exists. Set a backup passphrase so ServerDock can back up its own data every day."})
 	case len(b.Archives) == 0:
-		items = append(items, housekeeping.AttentionOut{Code: "state_backup_none", Severity: "warning", Link: "/backups",
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_none", Severity: "warning", Link: "/settings/maintenance#backups",
 			Text: "No state backup exists yet. The first one is made by the daily task, or with Back up now."})
 	case b.Stale:
-		items = append(items, housekeeping.AttentionOut{Code: "state_backup_stale", Severity: "warning", Link: "/backups",
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_stale", Severity: "warning", Link: "/settings/maintenance#backups",
 			Text: "The newest state backup is from " + b.Newest.UTC().Format("2006-01-02 15:04 UTC") + ", more than 48 hours ago. The daily task failed or is turned off."})
 	}
 	if len(b.Archives) > 0 {
-		items = append(items, housekeeping.AttentionOut{Code: "state_backup_local_only", Severity: "info", Link: "/backups",
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_local_only", Severity: "info", Link: "/settings/maintenance#backups",
 			Text: "State backups are stored only on this server. Copy them off it by hand."})
 	}
 	u := o.Update
 	if u.DeferredSince != nil {
-		items = append(items, housekeeping.AttentionOut{Code: "update_deferred", Severity: "warning", Link: "/updates",
+		items = append(items, housekeeping.AttentionOut{Code: "update_deferred", Severity: "warning", Link: "/settings/maintenance#updates",
 			Text: "Update deferred since " + u.DeferredSince.UTC().Format("2006-01-02 15:04 UTC") + ", blocked by " + u.BlockedBy + "."})
 	}
 	if u.Last != nil && u.Last.Outcome == "rolled_back" {
-		items = append(items, housekeeping.AttentionOut{Code: "update_rolled_back", Severity: "warning", Link: "/updates",
+		items = append(items, housekeeping.AttentionOut{Code: "update_rolled_back", Severity: "warning", Link: "/settings/maintenance#updates",
 			Text: "The update to " + u.Last.To + " was rolled back. " + u.Last.From + " is serving again; changes made during the trial were discarded."})
 	}
 	if u.StaleFile {
-		items = append(items, housekeeping.AttentionOut{Code: "update_stale_file", Severity: "warning", Link: "/updates",
+		items = append(items, housekeeping.AttentionOut{Code: "update_stale_file", Severity: "warning", Link: "/settings/maintenance#updates",
 			Text: "An update file for another version was found and ignored. Run sudo serverdock status on the server."})
 	}
 	return items

@@ -7,6 +7,7 @@
 	import ResponsiveTable from '../../lib/ResponsiveTable.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../lib/api';
+	import { getMaintenance, type Maintenance } from '../../lib/maintenance';
 	import { goto } from '$app/navigation';
 	import { domainPath, isPausedName, listDomains, panelStatus, retryAvailable, isSettingUp, type DomainList, type PanelStatus } from '../../lib/domains';
 	import {
@@ -72,6 +73,7 @@
 	let host: SystemHost | undefined = $state();
 	let hostFailed = $state(false);
 	let activity: ActivityItem[] | undefined = $state();
+	let maintenance: Maintenance | undefined = $state();
 	let activityFailed = $state(false);
 	let exposureOpen = $state(false);
 	let ackBusy = $state(false);
@@ -102,7 +104,7 @@
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, hst, act] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, hst, act, mnt] = await Promise.all([
 				listServices(c.signal),
 				soft(getExposure(c.signal)),
 				soft(getDocker(c.signal)),
@@ -116,7 +118,8 @@
 					return undefined;
 				}),
 				soft(getHost(c.signal)),
-				soft(getActivity(c.signal))
+				soft(getActivity(c.signal)),
+				soft(getMaintenance(c.signal))
 			]);
 			if (c !== ctrl) return;
 			dlist = dl;
@@ -132,10 +135,11 @@
 			hostFailed = !hst.ok;
 			activity = act.x;
 			activityFailed = !act.ok;
+			maintenance = mnt.x;
 			shown = ''; // the filter's last announcement does not outlive the list it counted
 			loadedAt = new Date().toISOString();
 			if (announce) {
-				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn }).length;
+				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x }).length;
 				const n = list.length;
 				status =
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
@@ -211,7 +215,7 @@
 		}
 	}
 
-	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel }));
+	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance }));
 	const settingUpList = $derived((dlist?.domains ?? []).filter(isSettingUp));
 
 	let retryBusy = $state(false);
