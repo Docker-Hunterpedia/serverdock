@@ -387,6 +387,17 @@ func (c *Client) Logs(ctx context.Context, id string, tail int, w io.Writer) err
 // LogsFollow is Logs with an explicit follow flag. With follow false Docker
 // ends the stream after the tail, so the call returns when the tail is written.
 func (c *Client) LogsFollow(ctx context.Context, id string, tail int, follow bool, w io.Writer) error {
+	return c.logs(ctx, id, tail, follow, time.Time{}, w)
+}
+
+// LogsSince is LogsFollow (not following) for output since t only: a zero t means
+// all of it. The BuildKit readiness failure uses it with the container's last start,
+// so one app's build never shows an earlier run's lines (another app's build).
+func (c *Client) LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error {
+	return c.logs(ctx, id, tail, false, since, w)
+}
+
+func (c *Client) logs(ctx context.Context, id string, tail int, follow bool, since time.Time, w io.Writer) error {
 	if !agent.ValidContainerID(id) {
 		return errors.New("dockerapi: invalid container id")
 	}
@@ -412,6 +423,9 @@ func (c *Client) LogsFollow(ctx context.Context, id string, tail int, follow boo
 		followV = "1"
 	}
 	q := url.Values{"follow": {followV}, "stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
+	if !since.IsZero() {
+		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
+	}
 	resp, err := c.stream(ctx, http.MethodGet, "/containers/"+esc+"/logs?"+q.Encode(), nil)
 	if err != nil {
 		return err

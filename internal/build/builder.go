@@ -31,7 +31,7 @@ type Docker interface {
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
 	ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error)
-	LogsFollow(ctx context.Context, id string, tail int, follow bool, w io.Writer) error
+	LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error
 }
 
 // Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
@@ -292,20 +292,21 @@ func (b *Builder) readyLocked(ctx context.Context, id string, log *LogBuffer) (s
 			return "", ctx.Err()
 		}
 		exited := false
-		if info, ierr := b.cfg.Docker.ContainerInspect(ctx, id); ierr == nil && !info.State.Running {
-			exited = true
+		var started time.Time
+		if info, ierr := b.cfg.Docker.ContainerInspect(ctx, id); ierr == nil {
+			exited, started = !info.State.Running, info.State.StartedAt
 		}
 		if exited || time.Now().After(deadline) {
 			msg := "BuildKit did not become ready in time"
 			if exited {
 				msg = "the BuildKit container exited before it became ready"
 			}
-			tail := b.containerTail(ctx, id, readyLogLines)
+			tail := b.containerTail(ctx, id, readyLogLines, started)
 			for _, l := range tail {
 				log.Line("buildkitd: " + l)
 			}
 			if short := lastBytes(tail, readyMsgBytes); short != "" {
-				msg += "; its last output: " + short
+				msg += "; its last output: " + log.Redact(short)
 			}
 			return "", &Failure{Code: CodeBuilder, Msg: msg}
 		}
@@ -326,14 +327,15 @@ const (
 	readyMsgBytes = 600
 )
 
-// containerTail returns the container's last n output lines, cleaned (G13), or
+// containerTail returns the container's last n output lines since it last started
+// (an earlier run's lines may come from another app's build), cleaned (G13), or
 // nothing when Docker cannot give them. It is bounded by its own short deadline.
-func (b *Builder) containerTail(ctx context.Context, id string, n int) []string {
+func (b *Builder) containerTail(ctx context.Context, id string, n int, since time.Time) []string {
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var buf limitedBuffer
 	buf.max = 64 << 10
-	_ = b.cfg.Docker.LogsFollow(lctx, id, n, false, &buf)
+	_ = b.cfg.Docker.LogsSince(lctx, id, n, since, &buf)
 	var out []string
 	for _, l := range strings.Split(agent.CleanLogText(buf.b.String(), 64<<10), "\n") {
 		if l = strings.TrimSpace(l); l != "" {

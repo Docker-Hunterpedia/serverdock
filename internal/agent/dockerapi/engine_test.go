@@ -1183,3 +1183,30 @@ func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
 		t.Errorf("systempaths=unconfined was not refused: %v", err)
 	}
 }
+
+// LogsSince sends Docker's since parameter (seconds.nanoseconds) and nothing when t
+// is zero.
+func TestLogsSinceSendsTheStartTime(t *testing.T) {
+	c, e := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/json") {
+			io.WriteString(w, `{"Config":{"Tty":true}}`)
+			return
+		}
+		io.WriteString(w, "line\n")
+	})
+	at := time.Date(2026, 12, 10, 20, 30, 0, 500, time.UTC)
+	var out bytes.Buffer
+	if err := c.LogsSince(context.Background(), id64, 30, at, &out); err != nil || out.String() != "line\n" {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+	q, _ := url.ParseQuery(e.last().Query)
+	if q.Get("since") != "1796934600.000000500" || q.Get("follow") != "0" || q.Get("tail") != "30" {
+		t.Fatalf("query %v", q)
+	}
+	if err := c.LogsSince(context.Background(), id64, 30, time.Time{}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := url.ParseQuery(e.last().Query); q.Has("since") {
+		t.Fatalf("since sent for a zero time: %v", q)
+	}
+}

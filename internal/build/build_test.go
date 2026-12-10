@@ -162,6 +162,8 @@ type fakeDocker struct {
 	notReady    bool   // buildctl debug never answers
 	exitOnStart bool   // the container stops right after it starts
 	logs        string // the container's output
+	logsSince   time.Time
+	startedAt   time.Time // State.StartedAt
 	blockBuild  chan struct{}
 }
 
@@ -175,7 +177,7 @@ func (f *fakeDocker) ContainerInspect(ctx context.Context, n string) (dockerapi.
 		return dockerapi.ContainerInfo{}, dockerapi.ErrNotFound
 	}
 	return dockerapi.ContainerInfo{ID: fakeBuilderID, ImageID: f.imageID, Labels: map[string]string{LabelBuilder: "inst", LabelBuilderConfig: f.config},
-		State: dockerapi.ContainerState{Running: f.running}}, nil
+		State: dockerapi.ContainerState{Running: f.running, StartedAt: f.startedAt}}, nil
 }
 func (f *fakeDocker) BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec) (string, error) {
 	f.mu.Lock()
@@ -187,9 +189,10 @@ func (f *fakeDocker) BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec)
 	f.exists, f.config, f.imageID, f.created = true, s.Labels[LabelBuilderConfig], "sha256:bk", s
 	return fakeBuilderID, nil
 }
-func (f *fakeDocker) LogsFollow(ctx context.Context, id string, tail int, follow bool, w io.Writer) error {
+func (f *fakeDocker) LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.logsSince = since
 	_, err := io.WriteString(w, f.logs)
 	return err
 }
@@ -673,5 +676,25 @@ func TestAppArmorProfileText(t *testing.T) {
 		if !strings.Contains(AppArmorProfileText, want) {
 			t.Errorf("profile lacks %q", want)
 		}
+	}
+}
+
+// The readiness failure's message is redacted like the build log (a secret the
+// container printed never reaches the job's reason), and the output is read only
+// since the container's last start (an earlier run may have been another app's).
+func TestBuilderNotReadyRedactsAndReadsOnlySinceTheLastStart(t *testing.T) {
+	const secret = "ghs_supersecrettoken123"
+	start := time.Date(2026, 12, 10, 20, 30, 0, 0, time.UTC)
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", notReady: true, exitOnStart: true, startedAt: start,
+		logs: "error: fetching with " + secret + " failed\n"}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	b.cfg.readyWait = 600 * time.Millisecond
+	_, err := b.Run(context.Background(), req(t), NewLogBuffer([]string{secret}), nil)
+	var fl *Failure
+	if !errors.As(err, &fl) || strings.Contains(fl.Msg, secret) || !strings.Contains(fl.Msg, "error: fetching with") {
+		t.Fatalf("%v", err)
+	}
+	if !f.logsSince.Equal(start) {
+		t.Fatalf("logs read since %v, want the last start %v", f.logsSince, start)
 	}
 }
