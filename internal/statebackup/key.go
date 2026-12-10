@@ -98,8 +98,8 @@ func (p PublicKey) Check() error {
 
 // ErrPassphraseTooShort and ErrPassphraseTooLong are refusals of CheckPassphrase.
 var (
-	ErrPassphraseTooShort = fmt.Errorf("the passphrase must be at least %d characters", MinPassphraseLen)
-	ErrPassphraseTooLong  = fmt.Errorf("the passphrase must be at most %d bytes", MaxPassphraseLen)
+	ErrPassphraseTooShort = errors.New("the passphrase must be at least 12 characters") // MinPassphraseLen
+	ErrPassphraseTooLong  = errors.New("the passphrase must be at most 1024 bytes")     // MaxPassphraseLen
 )
 
 //go:embed common.txt

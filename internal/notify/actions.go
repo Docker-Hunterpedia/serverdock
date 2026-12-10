@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -25,7 +26,7 @@ import (
 // MaxChannels bounds the channels (every alert is sent to each enabled one).
 const MaxChannels = 10
 
-var nameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$`)
+var nameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$`) })
 
 // Store reads and writes channels.
 type Store struct {
@@ -182,7 +183,7 @@ func (in SetIn) hasSecret() bool {
 
 // Validate implements actions.Validator. It never echoes a secret.
 func (in SetIn) Validate() error {
-	if !nameRe.MatchString(in.Name) {
+	if !nameRe().MatchString(in.Name) {
 		return errors.New("name must be 1 to 32 lowercase letters, digits or -, starting with a letter")
 	}
 	if in.KeepSecret && in.hasSecret() {
@@ -223,7 +224,7 @@ type NameIn struct {
 
 // Validate implements actions.Validator.
 func (in NameIn) Validate() error {
-	if !nameRe.MatchString(in.Name) {
+	if !nameRe().MatchString(in.Name) {
 		return errors.New("name must be 1 to 32 lowercase letters, digits or -, starting with a letter")
 	}
 	return nil

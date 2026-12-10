@@ -32,6 +32,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -105,9 +106,11 @@ func (s Secret) Values() []string {
 }
 
 var (
-	chatIDRe   = regexp.MustCompile(`^(-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$`)
-	botTokenRe = regexp.MustCompile(`^[0-9]{1,20}:[A-Za-z0-9_-]{30,64}$`)
-	hostRe     = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+	chatIDRe   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$`) })
+	botTokenRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,20}:[A-Za-z0-9_-]{30,64}$`) })
+	hostRe     = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+	})
 )
 
 func printable(s string, max int) bool {
@@ -130,7 +133,7 @@ func ValidHost(h string) bool {
 	if _, err := netip.ParseAddr(h); err == nil {
 		return true
 	}
-	return hostRe.MatchString(h)
+	return hostRe().MatchString(h)
 }
 
 // ParseWebhookURL checks a webhook URL: https only, a host, no user info, at most 512
@@ -162,10 +165,10 @@ func ParseWebhookURL(raw string) (string, error) {
 }
 
 // ValidChatID reports whether id is a Telegram chat id or @channel name.
-func ValidChatID(id string) bool { return chatIDRe.MatchString(id) }
+func ValidChatID(id string) bool { return chatIDRe().MatchString(id) }
 
 // ValidBotToken reports whether t looks like a Telegram bot token.
-func ValidBotToken(t string) bool { return botTokenRe.MatchString(t) }
+func ValidBotToken(t string) bool { return botTokenRe().MatchString(t) }
 
 // ValidAddress reports whether a is one plain e-mail address (no display name).
 func ValidAddress(a string) bool {
