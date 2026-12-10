@@ -22,6 +22,11 @@ import (
 const (
 	TaskUpdateCheck = "update_check"
 	TaskStateBackup = "state_backup"
+	// M8 (plan 0011): their switches are housekeeping.set (deploy.Housekeeping), so
+	// housekeeping.set_task does not take them.
+	TaskCertificates = "certificates"
+	TaskDiskCleanup  = "disk_cleanup"
+	TaskImageUpdates = "image_updates"
 )
 
 // Interval is the time between two runs; FirstDelay is the delay of the first run

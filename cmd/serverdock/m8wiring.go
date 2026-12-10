@@ -18,8 +18,9 @@ import (
 
 // The server's side of plan 0011 steps 2 to 4 (M8): notification channels, alerts,
 // housekeeping (disk cleanup and the update check) and live logs. Nothing here adds a
-// goroutine or a timer at idle: alerts and housekeeping ride on the facts that already
-// arrive (deploy ends, container events, the metrics rollup every 10 minutes).
+// goroutine or a timer at idle: alerts ride on the facts that already arrive (deploy
+// ends, container events, the metrics rollup every 10 minutes); the daily cleanup and
+// image update check are tasks of M7b's housekeeping job (maintenance.tasks).
 
 // Logs is the follow form of the local agent's log stream (live logs).
 func (l localLogs) Logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
@@ -59,8 +60,8 @@ func hostTotals(e *deploy.Engine) alerts.HostTotals {
 }
 
 // rollupHook is what the metrics collector calls every 10 minutes: the usage and disk
-// alerts, then the daily housekeeping trigger.
-func rollupHook(eng *alerts.Engine, hk *deploy.Housekeeping, engine *deploy.Engine, dataDir string) func(ctx context.Context, avg []metrics.Average) {
+// alerts. (The daily cleanup and image update check are tasks of the housekeeping job.)
+func rollupHook(eng *alerts.Engine, engine *deploy.Engine, dataDir string) func(ctx context.Context, avg []metrics.Average) {
 	fs := checks.OSFS{}
 	return func(ctx context.Context, avg []metrics.Average) {
 		us := make([]alerts.Usage, 0, len(avg))
@@ -82,7 +83,6 @@ func rollupHook(eng *alerts.Engine, hk *deploy.Housekeeping, engine *deploy.Engi
 			disks = append(disks, d)
 		}
 		eng.Disks(disks)
-		hk.Rollup(ctx)
 	}
 }
 

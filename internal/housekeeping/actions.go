@@ -199,7 +199,7 @@ func RegisterActions(reg *actions.Registry, d ActionDeps) {
 		},
 	})
 	actions.Register(reg, actions.Def[actions.None, QueuedOut]{
-		Name: "housekeeping.run_now", Summary: "Run the daily housekeeping job now (the update check and the state backup, each when turned on).",
+		Name: "housekeeping.run_now", Summary: "Run the daily housekeeping job now: the update check, the state backup, the certificate check, the disk cleanup and the image update check, each when turned on.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
 		Target: func(actions.None) string { return "housekeeping" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (QueuedOut, error) {

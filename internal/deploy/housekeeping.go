@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -22,11 +23,11 @@ import (
 // Housekeeping (plan 0011 steps 3 and 4, M8): disk cleanup of old images and the build
 // cache, the "update available" digest check, and the daily run that does both.
 //
-// The daily run has NO timer of its own: the metrics collector calls Rollup every 10
-// minutes (its 40th tick), and Rollup starts a run when 24 hours have passed since the
-// last one (the time is kept in meta, so a restart neither skips nor repeats a day).
-// A run is one short-lived goroutine; at most one runs at a time.
-
+// The daily run has NO timer of its own: its three parts are tasks of M7b's daily
+// housekeeping system job (internal/housekeeping, one queued row on the scheduler's
+// timer; Phase 1 integration). CertificatesTask runs first and opens the run's
+// summary; CleanupTask and UpdatesTask each honour their own switch
+// (housekeeping.set) and report "skipped" when it is off.
 // Housekeeping rules (plan 0011 D11 to D14).
 const (
 	// KeepRollbacks: the images of the newest 10 deploys that were once live are kept for
@@ -38,8 +39,6 @@ const (
 	HousekeepingEvery = 24 * time.Hour
 	// UpdateCheckMinGap: an on-demand check skips a service checked less than a minute ago.
 	UpdateCheckMinGap = time.Minute
-	// firstRunAfter: with no recorded run, the first is about an hour after the start.
-	firstRunAfter = time.Hour
 
 	metaAutoCleanup = "housekeeping.auto_cleanup"
 	metaUpdateCheck = "housekeeping.update_check"
@@ -77,13 +76,9 @@ type Housekeeping struct {
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
 
-	mu      sync.Mutex
-	last    time.Time
-	loaded  bool
-	running bool
-	wg      sync.WaitGroup
-	stop    context.CancelFunc
-	baseCtx context.Context
+	mu    sync.Mutex
+	parts []string // the summary of the daily run under way
+	ok    bool
 }
 
 func (h *Housekeeping) now() time.Time {
@@ -128,125 +123,86 @@ type lastRun struct {
 	OK      bool   `json:"ok"`
 }
 
-// ---- the daily run ----
+// ---- the daily run (tasks of the housekeeping job) ----
 
-// Start sets the context daily runs use (cancelled by Stop).
-func (h *Housekeeping) Start(ctx context.Context) {
+// note adds one part to the summary of the daily run under way and records it, so
+// housekeeping.status shows what the last run did.
+func (h *Housekeeping) note(ctx context.Context, part string, ok bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.baseCtx, h.stop = context.WithCancel(ctx)
-}
-
-// Stop cancels a running daily run and waits for it.
-func (h *Housekeeping) Stop() {
-	h.mu.Lock()
-	if h.stop != nil {
-		h.stop()
-	}
+	h.parts = append(h.parts, part)
+	h.ok = h.ok && ok
+	lr := lastRun{At: h.now().Unix(), Summary: strings.Join(h.parts, "; "), OK: h.ok}
 	h.mu.Unlock()
-	h.wg.Wait()
-}
-
-// Due reports whether the daily run is due now (and records the first-start time).
-func (h *Housekeeping) due(ctx context.Context, now time.Time) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.running || h.baseCtx == nil {
-		return false
-	}
-	if !h.loaded {
-		h.loaded = true
-		h.last = now.Add(firstRunAfter - HousekeepingEvery)
-		if v, ok := h.metaGet(ctx, metaLastRun); ok {
-			var lr lastRun
-			if json.Unmarshal([]byte(v), &lr) == nil && lr.At > 0 {
-				h.last = time.Unix(lr.At, 0)
-			}
-		}
-	}
-	if now.Sub(h.last) < HousekeepingEvery {
-		return false
-	}
-	h.running = true
-	h.last = now
-	return true
-}
-
-// Rollup is the metrics collector's 10-minute hook: it starts the daily run when due.
-// It never blocks: the run is its own goroutine.
-func (h *Housekeeping) Rollup(ctx context.Context) {
-	if h == nil || !h.due(ctx, h.now()) {
-		return
-	}
-	h.mu.Lock()
-	base := h.baseCtx
-	h.mu.Unlock()
-	h.wg.Go(func() {
-		defer func() {
-			h.mu.Lock()
-			h.running = false
-			h.mu.Unlock()
-		}()
-		h.daily(base)
-	})
-}
-
-func (h *Housekeeping) daily(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-	if h.Daily != nil {
-		h.Daily(ctx)
-	}
-	var parts []string
-	ok := true
-	if h.flag(ctx, metaAutoCleanup) && h.Run != nil {
-		res, err := h.Run.Invoke(ctx, "cleanup.run", json.RawMessage(`{}`), actions.Options{})
-		switch {
-		case err != nil:
-			ok = false
-			parts = append(parts, "cleanup failed: "+agent.CleanText(err.Error(), 200))
-			if h.Notice != nil {
-				h.Notice("cleanup_failed", "cleanup_failed", "Disk cleanup failed", "The daily disk cleanup did not finish: "+agent.CleanText(err.Error(), 200))
-			}
-		default:
-			if o, isOut := res.Out.(CleanupOut); isOut {
-				parts = append(parts, o.Summary)
-			}
-		}
-	} else {
-		parts = append(parts, "automatic cleanup is off")
-	}
-	if h.flag(ctx, metaUpdateCheck) && h.Run != nil {
-		res, err := h.Run.Invoke(ctx, "updates.check", json.RawMessage(`{}`), actions.Options{})
-		switch {
-		case err != nil:
-			ok = false
-			parts = append(parts, "update check failed")
-		default:
-			if o, isOut := res.Out.(UpdatesOut); isOut {
-				n := 0
-				var names []string
-				for _, u := range o.Services {
-					if u.State == UpdateAvailable {
-						n++
-						names = append(names, u.Service)
-					}
-				}
-				parts = append(parts, fmt.Sprintf("%d update(s) available", n))
-				if n > 0 && h.Notice != nil {
-					h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
-						"A newer image is published for: "+strings.Join(names, ", ")+". ServerDock never updates an app by itself: redeploy it when you are ready.")
-				}
-			}
-		}
-	} else {
-		parts = append(parts, "update check is off")
-	}
-	lr := lastRun{At: h.now().Unix(), Summary: strings.Join(parts, "; "), OK: ok}
 	b, _ := json.Marshal(lr)
 	if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error { return h.metaSet(ctx, tx, metaLastRun, string(b)) }); err != nil {
 		h.log().Warn("housekeeping: the daily run's outcome was not recorded", "err", err.Error())
 	}
+}
+
+// CertificatesTask opens a daily run: the certificate expiry check and the pruning of
+// old alert rows (Daily). It is the first M8 task of the housekeeping job.
+func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
+	h.mu.Lock()
+	h.parts, h.ok = nil, true
+	h.mu.Unlock()
+	if h.Daily != nil {
+		h.Daily(ctx)
+	}
+	return "Certificate expiry checked; old alerts pruned.", nil
+}
+
+// CleanupTask runs cleanup.run as the system when automatic cleanup is on; off, it is
+// skipped (housekeeping.ErrSkipped).
+func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
+	if !h.flag(ctx, metaAutoCleanup) || h.Run == nil {
+		h.note(ctx, "automatic cleanup is off", true)
+		return "Automatic cleanup is off.", housekeeping.ErrSkipped
+	}
+	res, err := h.Run.Invoke(ctx, "cleanup.run", json.RawMessage(`{}`), actions.Options{})
+	if err != nil {
+		msg := "cleanup failed: " + agent.CleanText(err.Error(), 200)
+		h.note(ctx, msg, false)
+		if h.Notice != nil {
+			h.Notice("cleanup_failed", "cleanup_failed", "Disk cleanup failed", "The daily disk cleanup did not finish: "+agent.CleanText(err.Error(), 200))
+		}
+		return msg, err
+	}
+	summary := ""
+	if o, isOut := res.Out.(CleanupOut); isOut {
+		summary = o.Summary
+	}
+	h.note(ctx, summary, true)
+	return summary, nil
+}
+
+// UpdatesTask runs updates.check as the system when the daily image update check is
+// on; off, it is skipped (housekeeping.ErrSkipped).
+func (h *Housekeeping) UpdatesTask(ctx context.Context) (string, error) {
+	if !h.flag(ctx, metaUpdateCheck) || h.Run == nil {
+		h.note(ctx, "update check is off", true)
+		return "The image update check is off.", housekeeping.ErrSkipped
+	}
+	res, err := h.Run.Invoke(ctx, "updates.check", json.RawMessage(`{}`), actions.Options{})
+	if err != nil {
+		h.note(ctx, "update check failed", false)
+		return "update check failed", err
+	}
+	o, _ := res.Out.(UpdatesOut)
+	n := 0
+	var names []string
+	for _, u := range o.Services {
+		if u.State == UpdateAvailable {
+			n++
+			names = append(names, u.Service)
+		}
+	}
+	msg := fmt.Sprintf("%d update(s) available", n)
+	h.note(ctx, msg, true)
+	if n > 0 && h.Notice != nil {
+		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
+			"A newer image is published for: "+strings.Join(names, ", ")+". ServerDock never updates an app by itself: redeploy it when you are ready.")
+	}
+	return msg, nil
 }
 
 // ---- disk cleanup ----

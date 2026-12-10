@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 )
 
@@ -211,42 +213,42 @@ func (f *fakeInvoker) Invoke(_ context.Context, name string, _ json.RawMessage, 
 	return actions.Result{Out: UpdatesOut{}}, nil
 }
 
-func TestDailyRunIsDueOncePerDayAndHonoursTheSettings(t *testing.T) {
+// The daily run is three tasks of M7b's housekeeping job (Phase 1 integration): the job
+// itself is due once a day (one queued row, internal/housekeeping and cmd/serverdock
+// tests). Each task honours its own switch and the run's summary is recorded.
+func TestDailyTasksHonourTheSettings(t *testing.T) {
 	g := newHKRig(t)
 	inv := &fakeInvoker{}
 	g.hk.Run = inv
 	daily := 0
 	g.hk.Daily = func(context.Context) { daily++ }
-	g.hk.Start(context.Background())
-	defer g.hk.Stop()
-	g.hk.Rollup(context.Background()) // at start: the first run is an hour away
-	g.hk.wg.Wait()
-	if daily != 0 {
-		t.Fatal("ran at start")
+	ctx := context.Background()
+	runAll := func() (cleanupErr, updatesErr error) {
+		if _, err := g.hk.CertificatesTask(ctx); err != nil {
+			t.Fatal(err)
+		}
+		_, cleanupErr = g.hk.CleanupTask(ctx)
+		_, updatesErr = g.hk.UpdatesTask(ctx)
+		return
 	}
-	g.clk.t = g.clk.t.Add(61 * time.Minute)
-	g.hk.Rollup(context.Background())
-	g.hk.wg.Wait()
-	if daily != 1 || len(inv.names) != 2 {
+	if ce, ue := runAll(); ce != nil || ue != nil {
+		t.Fatalf("cleanup %v, updates %v", ce, ue)
+	}
+	if daily != 1 || len(inv.names) != 2 || inv.names[0] != "cleanup.run" || inv.names[1] != "updates.check" {
 		t.Fatalf("daily %d names %v", daily, inv.names)
-	}
-	g.clk.t = g.clk.t.Add(10 * time.Minute)
-	g.hk.Rollup(context.Background())
-	g.hk.wg.Wait()
-	if daily != 1 {
-		t.Fatal("ran twice in a day")
 	}
 	if _, err := callAs[HousekeepingOut](g.svcRig, adminActor(), "housekeeping.set", m{"auto_cleanup": false, "update_check": false}); err != nil {
 		t.Fatal(err)
 	}
-	g.clk.t = g.clk.t.Add(25 * time.Hour)
-	g.hk.Rollup(context.Background())
-	g.hk.wg.Wait()
+	ce, ue := runAll()
+	if !errors.Is(ce, housekeeping.ErrSkipped) || !errors.Is(ue, housekeeping.ErrSkipped) {
+		t.Fatalf("with both off: cleanup %v, updates %v", ce, ue)
+	}
 	if daily != 2 || len(inv.names) != 2 {
 		t.Fatalf("with both off: daily %d names %v", daily, inv.names)
 	}
 	st, _ := callAs[HousekeepingOut](g.svcRig, readTok, "housekeeping.status", m{})
-	if st.AutoCleanup || st.UpdateCheck || !strings.Contains(st.LastRun, "automatic cleanup is off") {
+	if st.AutoCleanup || st.UpdateCheck || !strings.Contains(st.LastRun, "automatic cleanup is off") || !strings.Contains(st.LastRun, "update check is off") || !st.LastRunOK {
 		t.Fatalf("status %+v", st)
 	}
 }

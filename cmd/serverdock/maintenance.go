@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
@@ -47,6 +48,8 @@ type maintenance struct {
 	now     func() time.Time
 	// boot is what update.Boot decided at this start (stale files are shown).
 	boot update.Decision
+	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
+	daily *deploy.Housekeeping
 }
 
 func (m *maintenance) getMeta(ctx context.Context, key string) (string, bool, error) {
@@ -87,10 +90,20 @@ func (m *maintenance) backupKey(ctx context.Context) (statebackup.PublicKey, boo
 // ---- housekeeping tasks ----
 
 func (m *maintenance) tasks() []housekeeping.Task {
-	return []housekeeping.Task{
+	t := []housekeeping.Task{
 		{Name: housekeeping.TaskUpdateCheck, Run: m.taskUpdateCheck},
 		{Name: housekeeping.TaskStateBackup, Run: m.taskStateBackup},
 	}
+	// M8 (plan 0011): the certificate check, the disk cleanup and the image update
+	// check, each with its own switch (housekeeping.set); the cleanup and the check
+	// report "skipped" when theirs is off.
+	if m.daily != nil {
+		t = append(t,
+			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
+			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
+			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask})
+	}
+	return t
 }
 
 // runHousekeeping is the housekeeping job: the tasks, then the next run 24 h later.
