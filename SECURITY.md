@@ -25,7 +25,7 @@ Design rules and the threat model are in [docs/security.md](docs/security.md).
 
 ## Release signing keys
 
-Releases are verified against two ECDSA P-256 keys (`current` and `next`) that live on hardware tokens. **No release has been signed yet, so no key id is published here.** When the first release is made, both key ids (the first 16 hex digits of the SHA-256 of the key's public-key DER) will be listed here, in the README and on the website, together with the PIV attestation certificates under `docs/release-keys/`. How releases are made and signed: [RELEASING.md](RELEASING.md).
+Releases are verified against two ECDSA P-256 keys: `current` is in the maintainer's Mac Secure Enclave (no third-party attestation; trust rests on the published key id), `next` is on an offline YubiKey whose PIV attestation certificates are under `docs/release-keys/`. **No release has been signed yet, so no key id is published here.** When the first release is made, both key ids (the first 16 hex digits of the SHA-256 of the key's public-key DER) will be listed here, in the README and on the website. How releases are made and signed: [RELEASING.md](RELEASING.md).
 
 ## Retiring a release key
 

@@ -2,7 +2,8 @@
 //
 // The private key is made inside the Secure Enclave and never leaves it. What sesign writes to
 // the key file is an opaque handle that only this Mac's Secure Enclave can use; it is not the key
-// and is useless on any other machine. Every signature needs Touch ID.
+// and is useless on any other machine. Every signature needs Touch ID with the fingerprints enrolled
+// when the key was made: adding or removing a fingerprint ends the key (rotate to `next`).
 //
 // The signature is the same thing `openssl dgst -sha256 -sign` writes: a DER ECDSA P-256 signature
 // over SHA-256 of the exact file bytes, so the installer, the wrapper and `serverdock` verify it
@@ -45,12 +46,26 @@ func readFile(_ path: String, limit: Int) -> Data {
     return d
 }
 
-// Creates the file only if it does not exist yet, with the given mode.
-func writeNew(_ path: String, _ data: Data, mode: mode_t) {
+// Creates the file only if it does not exist yet, with the given mode. Returns an error, or nil.
+func tryWriteNew(_ path: String, _ data: Data, mode: mode_t) -> String? {
     let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)
-    if fd < 0 { die("cannot create \(path) (\(String(cString: strerror(errno)))); sesign never overwrites a file") }
+    if fd < 0 { return "cannot create \(path) (\(String(cString: strerror(errno)))); sesign never overwrites a file" }
     let ok = data.withUnsafeBytes { buf in write(fd, buf.baseAddress, buf.count) == buf.count }
-    if !ok || fsync(fd) != 0 || close(fd) != 0 { die("cannot write \(path)") }
+    let synced = fsync(fd) == 0
+    if close(fd) != 0 || !ok || !synced {
+        unlink(path)
+        return "cannot write \(path)"
+    }
+    return nil
+}
+
+func writeNew(_ path: String, _ data: Data, mode: mode_t) {
+    if let e = tryWriteNew(path, data, mode: mode) { die(e) }
+}
+
+// Only printable ASCII reaches the terminal, so the manifest cannot move the cursor or rewrite lines.
+func printable(_ s: Substring) -> String {
+    s.unicodeScalars.map { (0x20...0x7e).contains($0.value) ? String($0) : "?" }.joined()
 }
 
 func loadKey(_ path: String, reason: String?) -> SecureEnclave.P256.Signing.PrivateKey {
@@ -86,15 +101,18 @@ case "generate":
     let f = flags(args.dropFirst(2), ["key", "pub"])
     guard SecureEnclave.isAvailable else { die("this Mac has no Secure Enclave") }
     var err: Unmanaged<CFError>?
-    // Touch ID for every use, no password fallback; the key is tied to this device and never syncs.
+    // Touch ID for every use with the current fingerprint set, no password fallback; this device only, never syncs.
     guard let ac = SecAccessControlCreateWithFlags(
-        nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryAny], &err
+        nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], &err
     ) else { die("cannot create the access control: \(err!.takeRetainedValue())") }
     let key: SecureEnclave.P256.Signing.PrivateKey
     do { key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: ac) } catch { die("cannot create the key: \(error)") }
     if FileManager.default.fileExists(atPath: f["pub"]!) { die("\(f["pub"]!) exists; sesign never overwrites a file") }
     writeNew(f["key"]!, key.dataRepresentation, mode: 0o600)
-    writeNew(f["pub"]!, Data((key.publicKey.pemRepresentation + "\n").utf8), mode: 0o644)
+    if let e = tryWriteNew(f["pub"]!, Data((key.publicKey.pemRepresentation + "\n").utf8), mode: 0o644) {
+        unlink(f["key"]!) // no half-made key: the next run starts clean
+        die(e)
+    }
     print("key id \(keyID(key.publicKey))")
     print("public key: \(f["pub"]!)")
     print("key handle: \(f["key"]!) (works only on this Mac; do not commit it)")
@@ -106,7 +124,7 @@ case "sign":
     if FileManager.default.fileExists(atPath: f["out"]!) { die("\(f["out"]!) exists; sesign never overwrites a file") }
     let firstLine = String(decoding: data.prefix(200), as: UTF8.self).split(separator: "\n").first ?? ""
     print("signing \(f["in"]!): \(data.count) bytes, sha256 \(digest)")
-    print("first line: \(firstLine)")
+    print("first line: \(printable(firstLine))")
     let key = loadKey(f["key"]!, reason: "sign the ServerDock release manifest (sha256 \(digest.prefix(16)))")
     let sig: P256.Signing.ECDSASignature
     do { sig = try key.signature(for: data) } catch { die("signing failed or was cancelled: \(error)") }

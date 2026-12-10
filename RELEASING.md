@@ -14,7 +14,7 @@ Two ECDSA P-256 keys, `current` and `next`, on two separate devices (ADR 0017, i
 
 #### `current`: your Mac's Secure Enclave
 
-The key is made inside the Secure Enclave and can never be copied out. `build/sesign` (a short Swift file, read it before you run it) makes it and signs with it; every signature asks for **Touch ID** (no password fallback), and the prompt shows the start of the manifest's SHA-256.
+The key is made inside the Secure Enclave and can never be copied out. `build/sesign` (a short Swift file, read it before you run it) makes it and signs with it; every signature asks for **Touch ID** with the fingerprints enrolled today (no password fallback; adding or removing a fingerprint ends the key). The prompt text and sesign's output come from whoever calls the Secure Enclave, so they are a convenience, not a protection against malware on your account (the accepted workstation risk).
 
 ```sh
 swiftc -O build/sesign/sesign.swift -o bin/sesign
@@ -22,8 +22,8 @@ mkdir -p ~/.serverdock-release && chmod 700 ~/.serverdock-release
 bin/sesign generate --key ~/.serverdock-release/current.sekey --pub internal/release/keys/current.pem
 ```
 
-- `current.sekey` is a **handle**, not the key: only this Mac's Secure Enclave can use it, so a copy is worthless elsewhere. Keep it outside the repository (it is never committed) and do not rely on a backup of it: a new Mac, a wiped Mac or a reset of Touch ID ends this key, and you rotate to `next`.
-- There is no attestation certificate for a Secure Enclave key. Its trust rests on the key id you publish (below).
+- `current.sekey` is a **handle**, not the key: only this Mac's Secure Enclave can use it, so a copy is worthless elsewhere. Keep it outside the repository (it is never committed) and do not rely on a backup of it: a new Mac, a wiped Mac, or adding or removing a fingerprint ends this key, and you rotate to `next`.
+- There is no attestation certificate for a Secure Enclave key. Its trust rests on the key id you publish (below). Record it with the tool that made it: commit `docs/release-keys/current.txt` holding the key id and the commit of `build/sesign/sesign.swift` you built from (`git rev-parse HEAD`).
 - If you lose the public key file, `bin/sesign pub --key ~/.serverdock-release/current.sekey --pub current.pem` writes it again.
 
 #### `next`: a YubiKey kept offline
@@ -188,6 +188,7 @@ The image is a trust root: whoever can change these lines can change what you si
 - **Planned (the `next` key takes over):** sign a release with `next`; it must ship a build whose `internal/release/keys/current.pem` is the old `next` and whose `next.pem` is a new key (generate it on a new device); then add the old `current` key's id to the retired list on installs (`SECURITY.md`) in the release notes. Publish the new ids.
 - **After a key compromise:** act on the other key at once. Ship a release **signed with the other key** that drops the compromised key from the set, **and raise `build/FLOOR`** to that release (SEC L2): installs that never upgrade keep trusting the old key until they upgrade, and a raised floor is what makes every upgrade path and `install.sh` refuse an older, compromised build. Say so plainly in the release notes and in `SECURITY.md`, list the compromised key id as retired, and tell users to run `sudo serverdock upgrade` (the retired list is read by the installer, the wrapper and the installed binary; a downgrade never puts a retired key back).
 - **Lost device:** the offline `next` token takes over as above.
+- **Where the keys live after a rotation:** the old `next` (the YubiKey) becomes `current`. The new `next` must again be **offline and on another device**, never a Secure Enclave key on the online Mac. Retire the old Secure Enclave key by listing its id as retired; deleting `current.sekey` does not destroy the key, because a Time Machine copy of the handle still works on the same Mac.
 
 ## Marking a broken release
 
