@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ShieldDock host checks (plan 0015 D10, step P1-1). The service runs them without root:
@@ -256,16 +257,21 @@ type Updates struct {
 	Automatic Tri // unattended upgrades on, off or unknown
 }
 
-var (
-	reUpdates  = regexp.MustCompile(`(?m)^\s*(\d+) (?:updates?|packages?) can be (?:applied|updated|installed) immediately`)
-	reSecurity = regexp.MustCompile(`(?m)^\s*(\d+) (?:of these )?(?:updates?|packages?) (?:is a|are|is)? ?(?:standard )?security updates?`)
-	reAutoUp   = regexp.MustCompile(`(?m)^\s*APT::Periodic::Unattended-Upgrade\s+"(\d+)"\s*;`)
-)
+// The patterns are compiled on first use, never at package load (TestNoPackageLevelWorkInNewPackages).
+var updatePatterns = sync.OnceValue(func() [3]*regexp.Regexp {
+	return [3]*regexp.Regexp{
+		regexp.MustCompile(`(?m)^\s*(\d+) (?:updates?|packages?) can be (?:applied|updated|installed) immediately`),
+		regexp.MustCompile(`(?m)^\s*(\d+) (?:of these )?(?:updates?|packages?) (?:is a|are|is)? ?(?:standard )?security updates?`),
+		regexp.MustCompile(`(?m)^\s*APT::Periodic::Unattended-Upgrade\s+"(\d+)"\s*;`),
+	}
+})
 
 // UpdatesFromFiles reads the notifier file and 20auto-upgrades. A file that is missing
 // or not understood gives "not known", never zero.
 func UpdatesFromFiles(fsys FS) Updates {
 	u := Updates{Automatic: TriUnknown}
+	pats := updatePatterns()
+	reUpdates, reSecurity, reAutoUp := pats[0], pats[1], pats[2]
 	if b, err := fsys.ReadFile(AutoUpgradesPath, maxUpdateFile); err == nil {
 		if m := reAutoUp.FindSubmatch(b); m != nil {
 			if string(m[1]) == "0" {
