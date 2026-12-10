@@ -44,6 +44,7 @@
 		type Service
 	} from '../../lib/services';
 	import { DOCKER_N13_URL } from '../../lib/services';
+	import { accessText, checkState as shieldState, getShield, safeDocs as shieldDocs, sourceText, withCommands as shieldCommands, type ShieldStatus } from '../../lib/shield';
 
 	// Shown once, right after signing in; never from storage.
 	let notice = $state(flash.notice);
@@ -75,6 +76,8 @@
 	let activity: ActivityItem[] | undefined = $state();
 	let maintenance: Maintenance | undefined = $state();
 	let activityFailed = $state(false);
+	let shield: ShieldStatus | undefined = $state();
+	let shieldFailed = $state(false);
 	let exposureOpen = $state(false);
 	let ackBusy = $state(false);
 	let ackError: string | null = $state(null);
@@ -104,7 +107,7 @@
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, hst, act, mnt] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd] = await Promise.all([
 				listServices(c.signal),
 				soft(getExposure(c.signal)),
 				soft(getDocker(c.signal)),
@@ -119,7 +122,8 @@
 				}),
 				soft(getHost(c.signal)),
 				soft(getActivity(c.signal)),
-				soft(getMaintenance(c.signal))
+				soft(getMaintenance(c.signal)),
+				soft(getShield(c.signal))
 			]);
 			if (c !== ctrl) return;
 			dlist = dl;
@@ -136,6 +140,8 @@
 			activity = act.x;
 			activityFailed = !act.ok;
 			maintenance = mnt.x;
+			shield = shd.x;
+			shieldFailed = !shd.ok;
 			shown = ''; // the filter's last announcement does not outlive the list it counted
 			loadedAt = new Date().toISOString();
 			if (announce) {
@@ -145,7 +151,7 @@
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
 					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
 					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ` The clock status is ${checkState(clockCheck(chk.x)!.state).word.toLowerCase()}.` : '') : ' Could not read the server checks.') +
-					(hst.ok && dock.ok && act.ok ? '' : ' Some details could not be read.');
+					(hst.ok && dock.ok && act.ok && shd.ok ? '' : ' Some details could not be read.');
 				clearLater();
 			} else status = '';
 		} catch (e) {
@@ -158,6 +164,7 @@
 			checks = undefined;
 			host = undefined;
 			activity = undefined;
+			shield = undefined;
 			status = '';
 			error = msg;
 			await tick();
@@ -439,6 +446,39 @@
 		</Card>
 	</div>
 
+	<div class="row">
+		<Card id="shield" title="ShieldDock" testid="shield-card">
+			{#snippet actions()}<a href="/shield">Open ShieldDock</a>{/snippet}
+			{#if shieldFailed || !shield}
+				<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read ShieldDock's checks. Use Refresh to try again.</p>
+			{:else}
+				<ul class="rows" role="list">
+					{#each shield.checks as c (c.id)}
+						{@const w = shieldState(c.state)}
+						<li data-shield-check={c.id}>
+							<span aria-hidden="true">{w.symbol}</span>
+							<span>{c.title}<span class="small">{#each shieldCommands(c.detail) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span><span class="small">{sourceText(c)}.{#if shieldDocs(c.docs)}{' '}<a href={shieldDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}</span></span>
+							<span class="st">{w.word}</span>
+						</li>
+					{/each}
+					<li data-shield-check="access">
+						<span aria-hidden="true">{shield.access.unreadable ? '✕' : shield.access.pending ? '…' : shield.access.enabled ? '●' : '○'}</span>
+						<span>Panel IP allowlist<span class="small">{accessText(shield.access)}</span></span>
+						<span class="st">{shield.access.unreadable ? 'Problem' : shield.access.pending ? 'On trial' : shield.access.enabled ? 'On' : 'Off'}</span>
+					</li>
+				</ul>
+				{#if shield.alerts.length}
+					<p class="alerts-title" id="shield-alerts-title"><strong>Open alerts</strong></p>
+					<ul class="rows act" role="list" aria-labelledby="shield-alerts-title" data-testid="shield-alerts">
+						{#each shield.alerts as a (a.source + a.key)}
+							<li><span>{a.title}</span><time class="small" datetime={a.opened_at}>since {clockText(a.opened_at)}</time></li>
+						{/each}
+					</ul>
+				{/if}
+			{/if}
+		</Card>
+	</div>
+
 	<div class="row wide">
 		{#if services.length === 0}
 			<Card id="empty" title="No services yet" testid="empty-card">
@@ -516,6 +556,10 @@
 	}
 	.count {
 		margin: 0 0 0.25rem;
+	}
+	.alerts-title {
+		margin: 0.75rem 0 0.25rem;
+		font-size: 0.875rem;
 	}
 	.count:empty {
 		margin: 0;

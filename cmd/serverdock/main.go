@@ -32,6 +32,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return auditMain(args[1:], stdout, stderr)
 	case "admin":
 		return adminResetMain(args[1:], os.Stdin, stdout, stderr)
+	case "access":
+		restrictUmask()
+		return accessMain(args[1:], stdout, stderr)
 	case "install":
 		return installMain(args[1:], stdout, stderr)
 	case "upgrade":
@@ -65,5 +68,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|state|install|upgrade|update|uninstall|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|access|state|install|upgrade|update|uninstall|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -168,6 +169,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		VALUES (1, 1, 1, 'deploy', '{}', 'failed', 'user', '1', 'x')`)
 	st.W.Exec(`INSERT OR IGNORE INTO builds(id, service_id, number, status, trigger, ref, actor_kind, actor_id, created_at)
 		VALUES (1, 1, 1, 'failed', 'user', 'main', 'user', '1', 'x')`)
+	shield.Register(reg, shield.Deps{Checks: shield.NewHostChecks(shield.HostChecksDeps{FS: checks.OSFS{Root: os.TempDir()}, Now: now}),
+		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
@@ -364,6 +367,8 @@ func validInput(name string) string {
 		return `{"name":"t"}`
 	case "github.complete":
 		return `{"code":"abcdefghij","state":"` + strings.Repeat("a", 48) + `"}`
+	case "access.set": // the panel IP allowlist (plan 0015 D9)
+		return `{"entries":[{"cidr":"203.0.113.7"}]}`
 	}
 	return `{}`
 }

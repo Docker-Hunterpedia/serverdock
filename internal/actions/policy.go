@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -26,9 +27,10 @@ type Actor struct {
 	scope         Scope
 	mfaFreshUntil time.Time
 	boundTarget   string
-	session       string // the signed-in session's public id (user actors from REST)
-	hostKind      string // how the panel was reached: ip, localhost or name ("" when unknown)
-	host          string // the normalised Host the request named ("" when unknown); never in a job blob
+	session       string     // the signed-in session's public id (user actors from REST)
+	hostKind      string     // how the panel was reached: ip, localhost or name ("" when unknown)
+	host          string     // the normalised Host the request named ("" when unknown); never in a job blob
+	peer          netip.Addr // the request's direct TCP peer as the proxy saw it (invalid when unknown); never in a job blob
 }
 
 // UserActor is a signed-in user session; mfaFreshUntil is when its fresh-2FA
@@ -55,6 +57,14 @@ func (a Actor) WithHostKind(kind string) Actor { a.hostKind = kind; return a }
 // row of auth.totp_reenroll_confirm record (plan 0006 D14, X5). A job blob does not
 // carry it: a queued job never knows the Host.
 func (a Actor) WithHost(host string) Actor { a.host = host; return a }
+
+// WithPeer returns the actor with the request's direct peer address (server state: the
+// one X-Forwarded-For value the embedded proxy overwrites, never client input). The panel
+// allowlist (plan 0015 D9) needs it to refuse a list that would lock the requester out.
+func (a Actor) WithPeer(p netip.Addr) Actor { a.peer = p; return a }
+
+// Peer is the request's direct peer (invalid when unknown).
+func (a Actor) Peer() netip.Addr { return a.peer }
 
 // Host is the normalised Host of the request ("" when unknown).
 func (a Actor) Host() string { return a.host }

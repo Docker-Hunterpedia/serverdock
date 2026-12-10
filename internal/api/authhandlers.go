@@ -63,6 +63,9 @@ type AuthDeps struct {
 	Audit  AuditSink
 	Limits *Limits
 	Log    *slog.Logger
+	// SignInFailed, when set, hears every failed sign-in, 2FA or setup-token attempt
+	// (the ShieldDock sign-in surge alert, plan 0015 D11). It must not block.
+	SignInFailed func(ctx context.Context)
 }
 
 type authAPI struct {
@@ -137,6 +140,9 @@ func (a *authAPI) checkIP(w http.ResponseWriter, r *http.Request, known bool) bo
 }
 
 func (a *authAPI) failIP(r *http.Request, known bool) {
+	if a.SignInFailed != nil {
+		a.SignInFailed(r.Context())
+	}
 	a.Limits.IP64.Fail(limits.ClientIP(r), known)
 	a.Limits.IP48.Fail(limits.ClientIP48(r), known)
 }

@@ -166,6 +166,11 @@ type Report struct {
 	// accepted it ("" otherwise): the installer's SupplementaryGroups=.
 	DockerGroup string   `json:"docker_group,omitempty"`
 	Notes       []string `json:"notes,omitempty"`
+
+	// What the doctor's host security checks found, for the host status file (never in
+	// the JSON report itself: the results already say it in words).
+	hostSSH Tri
+	hostFW  string
 }
 
 // ExitCode is the process exit code of the report. For `install --check`: 0 when nothing
@@ -373,6 +378,8 @@ func Run(ctx context.Context, env Env) *Report {
 			step{[]string{IDDataModes}, r.checkDataModes},
 			step{[]string{IDBindRoot, IDBindGroup}, r.checkBindRoots},
 			step{[]string{IDDatabase}, r.checkDatabase},
+			step{[]string{IDSSHPassword}, r.checkSSHPassword},
+			step{[]string{IDHostFirewall}, r.checkHostFirewall},
 		)
 		rep.Notes = []string{
 			"This report reads files, the database (read-only) and Docker. It never contacts the running server, so counters that live only in its memory are not in it.",
@@ -404,6 +411,7 @@ func Run(ctx context.Context, env Env) *Report {
 		}
 	}
 	rep.DockerGroup = r.dockerGroup
+	rep.hostSSH, rep.hostFW = r.hostSSH, r.hostFW
 	rep.Exit = rep.ExitCode()
 	return rep
 }
@@ -448,6 +456,10 @@ func titleOf(id string) string {
 		return "IPv4 route"
 	case IDUnit:
 		return "Service settings"
+	case IDSSHPassword:
+		return "SSH password sign-in"
+	case IDHostFirewall:
+		return "Host firewall"
 	}
 	return id
 }
@@ -473,6 +485,9 @@ type runner struct {
 	showErr  error
 
 	installedVersion string // set by checkBinaryHash when the program matches a signed manifest
+
+	hostSSH Tri    // set by checkSSHPassword from sshd -T only
+	hostFW  string // set by checkHostFirewall
 }
 
 func (e Env) fs() FS {

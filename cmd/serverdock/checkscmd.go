@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
@@ -169,6 +170,7 @@ func doctorMain(args []string, stdout, stderr io.Writer) int {
 	defer closeDocker()
 	rep := checks.Run(context.Background(), env)
 	code := printReport(rep, *asJSON, stdout, stderr)
+	writeHostStatus(rep, os.Geteuid(), checks.HostStateDir, time.Now(), stderr)
 	if *bundlePath != "" {
 		if bcode := writeSupportBundle(*bundlePath, *data, rep, stdout, stderr); bcode != 0 {
 			return bcode
@@ -187,4 +189,19 @@ func printReport(rep *checks.Report, asJSON bool, stdout, stderr io.Writer) int 
 		rep.WriteText(stdout)
 	}
 	return rep.Exit
+}
+
+// writeHostStatus records the doctor's root-only answers (sshd -T, the firewall) in the
+// host status file the panel reads (plan 0015 D10, C2). Only root writes it: a doctor
+// run as anyone else changes nothing. A failure is said on stderr and does not change
+// the exit code, since the report itself is complete.
+func writeHostStatus(rep *checks.Report, euid int, dir string, now time.Time, stderr io.Writer) bool {
+	if euid != 0 {
+		return false
+	}
+	if err := checks.WriteHostStatus(dir, checks.HostStatusFromReport(rep, now)); err != nil {
+		fmt.Fprintf(stderr, "serverdock doctor: could not write the host status for the panel: %v\n", err)
+		return false
+	}
+	return true
 }

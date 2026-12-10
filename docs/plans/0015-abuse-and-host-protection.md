@@ -1,6 +1,6 @@
 # Plan 0015 — ShieldDock: abuse and host protection (Phases 1, 2, 3 and 5)
 
-**Status:** APPROVED, Revision 1a (2026-12-08). Approved by `reviewer`, `security`, `systems` and `footprint`; the maintainer took every recommended answer. `accessibility` reviews each UI step. The Phase 1 steps also need plan 0011 (M8) to take them in.
+**Status:** APPROVED, Revision 1a (2026-12-08). **Phase 1 (P1-1 to P1-4) built 2026-12-10: see [Revision (as built, Phase 1)](#revision-as-built-phase-1).** Approved by `reviewer`, `security`, `systems` and `footprint`; the maintainer took every recommended answer. `accessibility` reviews each UI step. The Phase 1 steps also need plan 0011 (M8) to take them in.
 
 **Author:** planner (AI) · **Date:** 2026-12-08
 
@@ -69,6 +69,59 @@ All four reviewers approved Revision 1. These small fixes were applied in place,
 | 1a-9 | No `cscli allowlists` means `protect install crowdsec` refuses | D16, P3-0, P3-7 |
 | 1a-10 | Auto-mode buckets rotate lazily | D17, P2-5 |
 | 1a-11 | P3-0 gates P3-6 and P3-7 | P3-0, P3-6, P3-7, Batching |
+
+## Revision (as built, Phase 1)
+
+2026-12-10, ShieldDock track of the Phase 1 completion (branch `p1-shield`). P1-1 to P1-4 are built. Phases 2, 3 and 5, X-0, X-2 and the rest of X-1 are not started.
+
+### What is built
+
+| Step | Built | Where |
+|---|---|---|
+| P1-1 Host checks | Service side: SSH password sign-in from `sshd_config` and its includes (first value wins; an unreadable file, a `Match` block that sets a deciding key, `AuthenticationMethods` or an unknown value gives "unknown"), updates (update-notifier, `20auto-upgrades`), public TCP listeners from `/proc/net/tcp{,6}` against the expected ports (22, 80, 443, ServerDock's listeners, services' public ports), the firewall from the status file. 60 s lazy cache. `doctor` adds `ssh-password` (`sshd -T`) and `host-firewall` (ufw, firewalld) and, as root, writes the `checks` part of `/var/lib/serverdock-host/status.json` | `internal/checks/hostsec.go`, `hoststatus.go`, `hostsec_doctor.go`; `internal/shield/hostchecks.go`; `cmd/serverdock/checkscmd.go` |
+| P1-2 Panel allowlist | As D9, with the deviations below | `internal/shield/access.go`, `actions.go`; `internal/api` (`Config.Access`, `Actor.WithPeer`); `cmd/serverdock/shieldwiring.go` (`serverdock access reset`) |
+| P1-3 Alert sources | Episodes (open once, close after a quiet hour, measured lazily), sources: host check, sign-in surge (50 in 10 minutes, a lazy ring of ten one-minute buckets), allowlist reverted, allowlist reset. Each opening and closing is an audit pair (`shield.alert_opened`, `shield.alert_closed`, actor system) | `internal/shield/episodes.go` |
+| P1-4 UI | Overview "ShieldDock" card (each check with a word, a symbol, its source and age, a docs link; the allowlist state; open alerts) and a ShieldDock page (host checks; Panel IP allowlist: state, your address, set up or change with step-up, the trial box with "Keep the new list", Turn off, the console reset command). A "ShieldDock" item in the main navigation | `web/src/lib/shield.ts`, `web/src/routes/(shell)/shield/+page.svelte`, `web/src/routes/(shell)/+page.svelte` |
+
+Docs: [docs/shielddock.md](../shielddock.md) (the target of every docs link) and a "ShieldDock Phase 1 surface" table in [security-evidence.md](../security-evidence.md). Roadmap: the Phase 1 ShieldDock line, Phase 3's "Server security checks" ticked as moved (QSEC-1), new Phase 2 and Phase 3 ShieldDock lines, Phase 5 "Proxy security" narrowed (QSEC-2). This is the roadmap part of X-1; `features.md` and the roadmap diagram are not changed.
+
+### Decisions taken
+
+| # | Decision | Why |
+|---|---|---|
+| B1 | **No migration.** The allowlist (`meta.panel_access`, with each entry's label and time) and the open episodes (`meta.shield_episodes`) are JSON in meta rows instead of the `panel_access` and `alert_episodes` tables | Both are small and bounded (64 entries, 64 episodes); it keeps this track free of a shared migration number |
+| B2 | **No `system.host_checks` action.** `shield.status` carries the checks, the allowlist summary and the open alerts in one read | One request for the Overview card; the plan's two reads would answer the same question twice |
+| B3 | **`access.get` is session-only** (admin scope), not a read for tokens and MCP | It carries the requester's address and the allowed ranges, which an AI client has no need to see (rule: nothing an AI provider does not need) |
+| B4 | **The trial window is 5 minutes, fixed.** D9 left the length open | Long enough to open the panel from the new address and confirm; short enough that a mistake heals itself quickly |
+| B5 | **A requester on loopback may set any list,** and loopback may confirm | Loopback always passes (D9), so it cannot lock itself out; an admin on an SSH tunnel must be able to set a list for others |
+| B6 | **`access.disable` applies at once,** with no trial | Removing a restriction cannot lock anyone out |
+| B7 | **The allowlist wraps every control-plane route, `/healthz` included** | One rule, no path list to get wrong; the local health probe comes over loopback |
+| B8 | **Episodes are delivered nowhere yet.** `shield.Notifier` is nil until M8's channels exist (plan 0011 left notifications unbuilt); episodes show on the Overview and in the audit log | Building delivery here would duplicate M8 |
+| B9 | **The "allowlist reverted" alert is raised on the first panel request after the deadline only.** M7b's daily housekeeping is another track's; the hook to call from it is `Access.Allowed` (any request) or a sweep, to be wired when housekeeping lands | D11 says "whichever comes first"; until housekeeping exists the request path is the only one |
+| B10 | **The host checks' alert source observes a check when somebody reads `shield.status`** (that is when the 60 s cache refreshes); unknown neither opens nor closes an episode | No timer (D10, D11) |
+| B11 | **`doctor` answers SSH from `sshd -T` only when it runs; otherwise from the files and says so.** Only an `sshd -T` answer reaches the status file. In the panel, the service's live reading of the files wins; the doctor's answer is used, with its time, when the service gets "unknown" | A live reading is fresher; the doctor's answer covers what the service cannot read |
+| B12 | **The firewall check is "warning" only when no firewall manager is active and unexpected ports listen.** No ufw or firewalld on its own is OK | A default VPS with only SSH, 80 and 443 open is fine; a warning there would be noise |
+| B13 | **The ShieldDock screens were built from the v2 components without a mockup of their own** (the approved panel v2 mockups have no ShieldDock screen) | The track works without the maintainer; the visual review against a mockup is a maintainer item below |
+
+### Tests run (2026-12-10, this Mac)
+
+- `go test ./internal/shield ./internal/checks ./internal/api ./internal/actions ./internal/domaincheck ./internal/limits`: pass; `-race -count=2` on `internal/shield`: pass. Fuzz `FuzzSSHDConfig` 15 s and `FuzzStatusFile` 10 s: no failure.
+- `go test ./cmd/serverdock`: the new tests pass (`TestAccessResetDirectWhenUnlocked`, `TestAccessResetFileWhenServerRuns`, `TestAccessResetAsRootPrintsSudoCommand`, `TestDoctorWritesHostStatusOnlyAsRoot`); the nine failures are the known macOS ones and fail on `main` too.
+- `BenchmarkAccessOff`: 1.7 ns/op, 0 B/op, 0 allocs/op.
+- Playwright, the eight projects, `web/e2e/shield.spec.ts` with `shell`, `overview` and `server-checks` (updated for the new navigation item and card): 623 passed, 105 skipped by design, 0 failed. Local runs need their own `TMPDIR`: another checkout's Playwright teardown (`sweepLeftovers`) kills every `sdpw-` server under the shared temporary directory.
+- `go test ./internal/...`: only the known macOS failure (`TestCreateRefusesBindPropagationOtherThanRprivate`). `TestNoPackageLevelWorkInNewPackages` now also covers `internal/shield`.
+- Web: `npm run check` clean; JS total 193.5 KB gzip (main 186.5 KB, +7.0 KB): `web/scripts/size-limits.mjs` raises the baseline by that, with the reason.
+
+### Footprint
+
+No new goroutine, timer or ticker (`TestNoTimer`, `TestNoNewTimer`). Off, the allowlist is one atomic load per panel request (0 allocs). The host checks read a few small files at most once a minute, only when somebody looks. Memory: at most 64 allowlist entries and 64 episodes, an 80-byte surge ring. The idle RSS was not measured on Linux (S2): a `footprint` item.
+
+### Maintainer items
+
+- `reviewer`, `security` (required for P1-2), `systems` (required for P1-2 and P1-3), `accessibility` (required for P1-4) and `footprint` (the +7.0 KB JS raise) reviews of this revision.
+- A visual review of the ShieldDock page and card against the panel v2 style (no mockup existed, B13), and the manual screen-reader pass.
+- On a real Ubuntu host: `sudo serverdock doctor` writes the status file and the panel shows the firewall and the `sshd -T` answer; a real lockout and `access reset` with the server running.
+- S2 idle RSS on Linux with this build.
 
 ## Maintainer decisions (2026-12-08)
 
