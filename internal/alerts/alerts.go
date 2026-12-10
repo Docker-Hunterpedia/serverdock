@@ -99,6 +99,7 @@ type Engine struct {
 	queue   []func(context.Context)
 	running bool
 	closed  bool
+	cancel  context.CancelFunc // the running item's context (Close cancels it)
 	idle    *sync.Cond
 	sent    []time.Time // send times in the last hour (the hourly cap)
 	open    map[string]bool
@@ -157,8 +158,9 @@ func (e *Engine) work() {
 		if len(e.queue) == 0 {
 			e.queue = nil
 		}
-		e.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		e.cancel = cancel
+		e.mu.Unlock()
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
@@ -171,20 +173,40 @@ func (e *Engine) work() {
 	}
 }
 
-// Close stops accepting facts and waits for the worker to finish what is queued.
+// CloseWait bounds Close: a send that hangs (a slow mail server) does not hold the
+// shutdown.
+var CloseWait = 5 * time.Second
+
+// Close stops accepting facts, drops what is still queued (an alert fact at shutdown
+// is raised again by the next start's checks if it still holds), cancels the item
+// being handled and waits for the worker at most CloseWait.
 func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
 	e.mu.Lock()
 	e.closed = true
+	if n := len(e.queue); n > 0 {
+		e.log().Warn("alerts: stopping; queued alert facts were dropped", "dropped", n)
+	}
+	e.queue = nil
+	if e.cancel != nil {
+		e.cancel()
+	}
 	if e.idle == nil {
 		e.idle = sync.NewCond(&e.mu)
 	}
-	for e.running {
-		e.idle.Wait()
-	}
 	e.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		e.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(CloseWait):
+		e.log().Warn("alerts: the alert worker did not stop in time")
+	}
 }
 
 // Wait blocks until the queue is empty (tests).

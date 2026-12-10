@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -259,5 +260,41 @@ func TestShieldEpisodeIsSentOncePerEpisode(t *testing.T) {
 	e.Wait()
 	if f.count() != 2 {
 		t.Fatalf("a new episode was not sent: %d", f.count())
+	}
+}
+
+// Close drops what is queued, cancels the item being handled and returns within
+// CloseWait even if that item ignores its context.
+func TestCloseIsBoundedAndDropsTheQueue(t *testing.T) {
+	e := &Engine{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	var ran atomic.Int32
+	e.enqueue(func(ctx context.Context) { close(started); <-release })
+	e.enqueue(func(context.Context) { ran.Add(1) })
+	<-started
+	old := CloseWait
+	CloseWait = 100 * time.Millisecond
+	t.Cleanup(func() { CloseWait = old })
+	start := time.Now()
+	e.Close()
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Close took %v", d)
+	}
+	e.enqueue(func(context.Context) { ran.Add(1) }) // after Close: refused
+	if ran.Load() != 0 {
+		t.Fatal("a queued fact ran after Close")
+	}
+	// An item that honours its context ends at once.
+	e2 := &Engine{}
+	started2 := make(chan struct{})
+	e2.enqueue(func(ctx context.Context) { close(started2); <-ctx.Done() })
+	<-started2
+	CloseWait = 5 * time.Second
+	start = time.Now()
+	e2.Close()
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Close of a cancellable item took %v", d)
 	}
 }
