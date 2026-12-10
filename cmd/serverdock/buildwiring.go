@@ -1,0 +1,77 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// The server's side of builds (plan 0007): the BuildKit builder, the GitHub App, the
+// webhook verifier and the build engine the service actions use. Nothing here starts
+// a goroutine or a timer at start, except one bounded inspect that stops a BuildKit
+// container an earlier process left running.
+
+type buildWiring struct {
+	engine  *deploy.BuildEngine
+	builder *build.Builder
+	github  *github.App
+	hooks   serverHooks
+}
+
+// serverHooks is api.Hooks: generic deliveries and GitHub's.
+type serverHooks struct {
+	generic *webhook.Resolver
+	gh      *github.App
+}
+
+func (h serverHooks) Generic(ctx context.Context, id string, hdr http.Header, body []byte) ([]webhook.Call, error) {
+	return h.generic.Generic(ctx, id, hdr, body)
+}
+
+func (h serverHooks) GitHub(ctx context.Context, hdr http.Header, body []byte) ([]webhook.Call, error) {
+	return h.gh.Push(ctx, hdr, body)
+}
+
+// outboundPolicy is rule 10's policy, read just before each use: this host's
+// addresses and every local network (the same view domains.check uses).
+func outboundPolicy(st *store.Store, docker *dockerapi.Client) func(ctx context.Context) (netpolicy.Policy, bool, error) {
+	env := checkEnv(st, docker)
+	return func(ctx context.Context) (netpolicy.Policy, bool, error) {
+		e, err := env(ctx)
+		return e.Policy, e.Complete, err
+	}
+}
+
+func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Client, instance string, log *slog.Logger) *buildWiring {
+	pol := outboundPolicy(st, docker)
+	cache := webhook.NewReplayCache(0)
+	b := build.New(build.Config{Docker: docker, Instance: instance, Policy: pol, Log: log,
+		Settings: func(ctx context.Context) (build.Settings, error) { return build.LoadSettings(ctx, st.R) }})
+	gh := &github.App{DB: st, Box: box, Cache: cache, Policy: pol, Log: log}
+	w := &buildWiring{
+		builder: b, github: gh,
+		engine: &deploy.BuildEngine{DB: st, Box: box, Builder: b, GitHub: gh, Log: log},
+		hooks:  serverHooks{generic: &webhook.Resolver{DB: st, Box: box, Cache: cache}, gh: gh},
+	}
+	return w
+}
+
+// sweep stops a BuildKit container left running by an earlier process (its idle
+// timer died with it). Bounded; it does not hold the start.
+func (w *buildWiring) sweep() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		w.builder.Sweep(ctx)
+	}()
+}

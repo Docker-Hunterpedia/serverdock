@@ -35,10 +35,14 @@ const (
 	// DebugSocket: no credential (filesystem permissions); mounted only on the
 	// debug listener, never on the control plane.
 	DebugSocket
+	// Signature: the credential is the delivery's signature, checked by the handler
+	// before the body is parsed (the webhook routes, plan 0007). No cookie or token
+	// is read.
+	Signature
 )
 
 func (k AuthKind) String() string {
-	return [...]string{"Public", "SetupOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket"}[k]
+	return [...]string{"Public", "SetupOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket", "Signature"}[k]
 }
 
 // Route is one entry of the route table. Every route of the control plane and of
@@ -83,6 +87,8 @@ type Config struct {
 	Panel PanelGuard
 	// DebugExtra registers further debug routes (the hub's /debug/agents...).
 	DebugExtra []func(*http.ServeMux)
+	// Hooks verifies webhook deliveries (plan 0007); nil makes the webhook routes 404.
+	Hooks Hooks
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
@@ -158,6 +164,9 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/api/v1/auth/session", Auth: Session, Handler: or(a.SessionInfo)},
 		{Method: "POST", Pattern: "/api/v1/auth/reauth", Auth: Session, Handler: or(a.Reauth)},
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Auth: Session, Handler: or(a.Logout)},
+		// Webhooks (plan 0007): the signature is the credential.
+		{Method: "POST", Pattern: "/api/v1/hooks/github", Auth: Signature, Handler: s.hookHandler(true)},
+		{Method: "POST", Pattern: "/api/v1/hooks/{id}", Auth: Signature, Handler: s.hookHandler(false)},
 		// Debug socket only.
 		{Method: "GET", Pattern: "/debug/mem", Auth: DebugSocket, Handler: http.HandlerFunc(debugMem)},
 		{Method: "GET", Pattern: "/debug/goroutines", Auth: DebugSocket, Handler: http.HandlerFunc(debugGoroutines)},

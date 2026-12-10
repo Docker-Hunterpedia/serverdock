@@ -304,7 +304,7 @@ func isJSON(ct string) bool {
 func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rt Route) (*Principal, bool) {
 	p := &Principal{}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket:
+	case Public, SetupOpen, DebugSocket, Signature:
 		// No credential. A presented session cookie is only remembered so a handler
 		// that mints a new session can revoke it; it authenticates nothing.
 		p.OldSessionSecret = cookieValue(r, SessionCookie)

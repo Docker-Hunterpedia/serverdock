@@ -1,0 +1,310 @@
+package github
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+var testKey = sync.OnceValue(func() *rsa.PrivateKey {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return k
+})
+
+func keyPEM() string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(testKey())}))
+}
+
+// The JWT verifies with the app's public key and carries iat 60 s back, exp 9 min ahead.
+func TestJWT(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	tok, err := JWT(42, testKey(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatal(tok)
+	}
+	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(&testKey().PublicKey, crypto.SHA256, sum[:], sig); err != nil {
+		t.Fatal(err)
+	}
+	var h struct{ Alg, Typ string }
+	hb, _ := base64.RawURLEncoding.DecodeString(parts[0])
+	_ = json.Unmarshal(hb, &h)
+	var c struct {
+		Iat, Exp int64
+		Iss      string
+	}
+	cb, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	_ = json.Unmarshal(cb, &c)
+	if h.Alg != "RS256" || c.Iss != "42" || c.Iat != now.Unix()-60 || c.Exp != now.Unix()+540 {
+		t.Fatalf("%+v %+v", h, c)
+	}
+}
+
+// fakeGH is a fake api.github.com.
+type fakeGH struct {
+	mu       sync.Mutex
+	calls    []string
+	auths    []string
+	bodies   []string
+	statuses []map[string]string
+}
+
+func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	f.auths = append(f.auths, r.Header.Get("Authorization"))
+	f.bodies = append(f.bodies, string(b))
+	f.mu.Unlock()
+	switch {
+	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/app-manifests/"):
+		w.WriteHeader(201)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 77, "slug": "serverdock-abc", "html_url": "https://github.com/apps/serverdock-abc",
+			"client_id": "Iv1.x", "client_secret": "CLIENTSECRET-SENTINEL", "webhook_secret": "WEBHOOKSECRET-SENTINEL", "pem": keyPEM()})
+	case r.Method == "GET" && r.URL.Path == "/repos/acme/app/installation":
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 9001})
+	case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/installation"):
+		w.WriteHeader(404)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/app/installations/"):
+		w.WriteHeader(201)
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_INSTALLTOKEN_SENTINEL"})
+	case r.Method == "POST" && strings.Contains(r.URL.Path, "/statuses/"):
+		var m map[string]string
+		_ = json.Unmarshal(b, &m)
+		f.mu.Lock()
+		f.statuses = append(f.statuses, m)
+		f.mu.Unlock()
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte(`{}`))
+	default:
+		w.WriteHeader(500)
+	}
+}
+
+func newApp(t *testing.T) (*App, *fakeGH, *store.Store) {
+	t.Helper()
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	box, _ := secretbox.New(bytes.Repeat([]byte{5}, 32))
+	f := &fakeGH{}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	a := &App{DB: st, Box: box, Cache: webhook.NewReplayCache(0), client: srv.Client(), apiBase: srv.URL, webBase: "https://github.com"}
+	return a, f, st
+}
+
+func connect(t *testing.T, a *App) {
+	t.Helper()
+	state, err := a.BeginManifest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Complete(context.Background(), "code-1234567", state); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The manifest flow: the state must match once; the app's secrets are sealed and
+// never in clear in the database or the status.
+func TestManifestFlowSealsTheSecrets(t *testing.T) {
+	a, f, st := newApp(t)
+	ctx := context.Background()
+	m := NewManifest("panel.example.com", "abc")
+	if m.HookAttributes["url"] != "https://panel.example.com/api/v1/hooks/github" || m.DefaultPermissions["contents"] != "read" ||
+		m.DefaultPermissions["statuses"] != "write" || len(m.DefaultPermissions) != 3 || len(m.DefaultEvents) != 1 || m.DefaultEvents[0] != "push" || m.Public {
+		t.Fatalf("%+v", m)
+	}
+	state, err := a.BeginManifest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Complete(ctx, "code-1234567", strings.Repeat("0", 48)); err == nil {
+		t.Fatal("a wrong state was accepted")
+	}
+	s, err := a.Complete(ctx, "code-1234567", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Connected || s.AppID != 77 || s.InstallURL != "https://github.com/apps/serverdock-abc/installations/new" {
+		t.Fatalf("%+v", s)
+	}
+	// The state is single-use.
+	if _, err := a.Complete(ctx, "code-1234567", state); err == nil {
+		t.Fatal("completed twice")
+	}
+	var dump string
+	_ = st.R.QueryRow(`SELECT CAST(private_key AS TEXT) || CAST(webhook_secret AS TEXT) || CAST(client_secret AS TEXT) FROM github_app`).Scan(&dump)
+	for _, sentinel := range []string{"CLIENTSECRET-SENTINEL", "WEBHOOKSECRET-SENTINEL", "PRIVATE KEY"} {
+		if strings.Contains(dump, sentinel) {
+			t.Fatalf("%s stored in clear", sentinel)
+		}
+	}
+	raw, _ := json.Marshal(s)
+	if strings.Contains(string(raw), "SENTINEL") {
+		t.Fatal("the status leaks a secret")
+	}
+	if f.calls[0] != "POST /app-manifests/code-1234567/conversions" || f.auths[0] != "" {
+		t.Fatalf("%v %v", f.calls, f.auths)
+	}
+}
+
+func TestInstallationTokenAndStatus(t *testing.T) {
+	a, f, _ := newApp(t)
+	ctx := context.Background()
+	if _, err := a.Token(ctx, 1); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("not connected: %v", err)
+	}
+	connect(t, a)
+	inst, err := a.InstallationFor(ctx, "Acme/App")
+	if err != nil || inst != 9001 {
+		t.Fatalf("%d %v", inst, err)
+	}
+	if _, err := a.InstallationFor(ctx, "acme/other"); err == nil {
+		t.Fatal("found an installation that does not exist")
+	}
+	tok, err := a.Token(ctx, inst)
+	if err != nil || tok != "ghs_INSTALLTOKEN_SENTINEL" {
+		t.Fatalf("%q %v", tok, err)
+	}
+	sha := strings.Repeat("d", 40)
+	if err := a.SetStatus(ctx, inst, "acme/app", sha, "success", "Deployed (#3)", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.statuses) != 1 || f.statuses[0]["state"] != "success" || f.statuses[0]["context"] != "ServerDock" {
+		t.Fatalf("%+v", f.statuses)
+	}
+	// The build token asks for contents:read only; the status token for statuses:write only.
+	var sawRead, sawWrite bool
+	for i, c := range f.calls {
+		if strings.HasPrefix(c, "POST /app/installations/") {
+			if !strings.HasPrefix(f.auths[i], "Bearer ") {
+				t.Fatal("an installation token was asked for without the app's JWT")
+			}
+			sawRead = sawRead || f.bodies[i] == `{"permissions":{"contents":"read"}}`
+			sawWrite = sawWrite || f.bodies[i] == `{"permissions":{"statuses":"write"}}`
+		}
+		if strings.Contains(c, "/statuses/") && f.auths[i] != "token ghs_INSTALLTOKEN_SENTINEL" {
+			t.Fatal("the status was not sent with the installation token")
+		}
+	}
+	if !sawRead || !sawWrite {
+		t.Fatalf("token permissions: %v", f.bodies)
+	}
+	for _, bad := range []struct{ repo, sha, state string }{{"acme/app", "abc", "success"}, {"acme/app", sha, "done"}, {"../x", sha, "success"}} {
+		if a.SetStatus(ctx, inst, bad.repo, bad.sha, bad.state, "", "") == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func ghSign(secret, body []byte) string {
+	m := hmac.New(sha256.New, secret)
+	m.Write(body)
+	return "sha256=" + hex.EncodeToString(m.Sum(nil))
+}
+
+// Push events: signature first, replays refused, only the pushed branch of services
+// that build that repository from GitHub with automatic builds on.
+func TestPushTurnsIntoBuildsOfMatchingServices(t *testing.T) {
+	a, _, st := newApp(t)
+	ctx := context.Background()
+	connect(t, a)
+	exec := func(q string, args ...any) {
+		if _, err := st.W.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	for i, name := range []string{"web", "worker", "other", "off"} {
+		exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (?, 1, ?, 'serverdock.invalid/pending:none', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i+1, name)
+	}
+	src := `INSERT INTO git_sources(service_id, kind, repo_url, branch, github_installation, github_repo, auto_deploy, created_at, updated_at) VALUES (?, 'github', 'https://github.com/acme/app', ?, 9001, ?, ?, 'x', 'x')`
+	exec(src, 1, "main", "acme/app", 1)
+	exec(src, 2, "main", "acme/app", 1)
+	exec(src, 3, "dev", "acme/app", 1)
+	exec(src, 4, "main", "acme/app", 0)
+	sha := strings.Repeat("e", 40)
+	body := []byte(`{"ref":"refs/heads/main","after":"` + sha + `","repository":{"full_name":"Acme/App"},"installation":{"id":9001}}`)
+	hdr := func(delivery, sig, event string) http.Header {
+		h := http.Header{}
+		h.Set("X-Hub-Signature-256", sig)
+		h.Set("X-GitHub-Delivery", delivery)
+		h.Set("X-GitHub-Event", event)
+		return h
+	}
+	secret := []byte("WEBHOOKSECRET-SENTINEL")
+	calls, err := a.Push(ctx, hdr("11111111-aaaa", ghSign(secret, body), "push"), body)
+	if err != nil || len(calls) != 2 {
+		t.Fatalf("%v %v", calls, err)
+	}
+	for _, c := range calls {
+		var in struct{ Service, Commit string }
+		_ = json.Unmarshal(c.Input, &in)
+		if c.ActorID != "github:77" || c.Action != "builds.start" || in.Commit != sha || in.Service != c.Target || (c.Target != "p/web" && c.Target != "p/worker") {
+			t.Fatalf("%+v", c)
+		}
+	}
+	if _, err := a.Push(ctx, hdr("11111111-aaaa", ghSign(secret, body), "push"), body); !errors.Is(err, webhook.ErrUnauthorized) {
+		t.Fatalf("replay: %v", err)
+	}
+	if _, err := a.Push(ctx, hdr("22222222-bbbb", ghSign([]byte("wrong"), body), "push"), body); !errors.Is(err, webhook.ErrUnauthorized) {
+		t.Fatalf("bad signature: %v", err)
+	}
+	// Other events, tags, deletions and other installations build nothing.
+	for i, b := range []string{
+		`{"ref":"refs/tags/v1","after":"` + sha + `","repository":{"full_name":"acme/app"},"installation":{"id":9001}}`,
+		`{"ref":"refs/heads/main","after":"0000000000000000000000000000000000000000","deleted":true,"repository":{"full_name":"acme/app"},"installation":{"id":9001}}`,
+		`{"ref":"refs/heads/main","after":"` + sha + `","repository":{"full_name":"acme/app"},"installation":{"id":1}}`,
+		`{"ref":"refs/heads/--upload-pack","after":"` + sha + `","repository":{"full_name":"acme/app"},"installation":{"id":9001}}`,
+	} {
+		calls, err := a.Push(ctx, hdr("33333333-000"+string(rune('a'+i)), ghSign(secret, []byte(b)), "push"), []byte(b))
+		if err != nil || len(calls) != 0 {
+			t.Errorf("case %d: %v %v", i, calls, err)
+		}
+	}
+	calls, err = a.Push(ctx, hdr("44444444-cccc", ghSign(secret, body), "ping"), body)
+	if err != nil || len(calls) != 0 {
+		t.Fatalf("ping: %v %v", calls, err)
+	}
+	// With no app connected every delivery is refused the same way.
+	if err := a.Disconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Push(ctx, hdr("55555555-dddd", ghSign(secret, body), "push"), body); !errors.Is(err, webhook.ErrUnauthorized) {
+		t.Fatalf("no app: %v", err)
+	}
+}

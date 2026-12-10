@@ -39,6 +39,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
@@ -604,13 +605,21 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var runner *deploy.Runner
 	var rec *deploy.Reconciler
 	var sysInv *actions.SystemInvoker // set below, before the scheduler runs
+	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
+	builds := newBuildWiring(st, box, docker, installID, log)
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
 		}
+		if j.Kind == jobs.KindBuild {
+			return builds.engine.Run(ctx, j)
+		}
 		return runner.Run(ctx, j)
 	},
-		OnDone: func(j jobs.Job) { rec.ResyncService(deploy.ServiceOfJob(j)) }})
+		OnDone: func(j jobs.Job) {
+			builds.engine.DeployDone(j) // a GitHub build's final commit status (non-blocking)
+			rec.ResyncService(deploy.ServiceOfJob(j))
+		}})
 	if err != nil {
 		return err
 	}
@@ -671,7 +680,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: cfg.Data, Supervised: cfg.supervised})
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{})})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{
+	builds.engine.Jobs = sched
+	builds.engine.ApplySettings(ctx)
+	builds.sweep()
+	github.RegisterActions(reg, builds.github)
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
@@ -681,6 +694,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	builds.engine.Inv, builds.engine.Refresh = inv, authStore
 	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
 	recordLifecycle(ctx, cfg.Data, version, st, inv, log)
 	locks := &deploy.ServiceLocks{}
@@ -734,7 +748,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log}),
-		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log,
+		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, Hooks: builds.hooks,
 	})
 	started = true
 	cpErr := make(chan error, 3)
