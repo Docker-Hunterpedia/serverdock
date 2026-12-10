@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 const testPass = "plum Kettle 7 river-orbit"
@@ -124,5 +125,27 @@ func TestStateRehearsalLeavesTheLiveDataAlone(t *testing.T) {
 	}
 	if time.Since(start) > 30*time.Second {
 		t.Error("slow")
+	}
+}
+
+// status shows a stale update.json as stale, and an update under way with its attempt.
+func TestStatusShowsTheUpdateState(t *testing.T) {
+	withVersion(t, "0.2.0")
+	data := newData(t)
+	s := &update.State{Format: 1, From: "0.1.0", To: "0.3.0", Phase: update.PhaseTrial, StartedAt: time.Now()}
+	if err := update.Write(data, s); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	printUpdateState(data, &b)
+	if !strings.Contains(b.String(), "stale update file") {
+		t.Fatalf("%q", b.String())
+	}
+	s.To, s.Attempts = "0.2.0", 1
+	update.Write(data, s)
+	b.Reset()
+	printUpdateState(data, &b)
+	if !strings.Contains(b.String(), "phase trial, start 1 of 3") {
+		t.Fatalf("%q", b.String())
 	}
 }
