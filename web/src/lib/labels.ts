@@ -1,0 +1,91 @@
+// Fixed English words for the Overview (plan 0016 D12, D16). A leaf file with no imports, so a plain node test can load it.
+// Every table is read through own(): a key such as "constructor" or "__proto__" from the server finds nothing, and never
+// reaches Object.prototype.
+function own<T>(table: Record<string, T>, key: string | undefined): T | undefined {
+	return key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+const CHECK_STATE: Record<string, { symbol: string; word: string }> = {
+	ok: { symbol: '●', word: 'OK' },
+	warning: { symbol: '▲', word: 'Warning' },
+	problem: { symbol: '✕', word: 'Problem' },
+	unknown: { symbol: '◌', word: 'Unknown' }
+};
+/** The glyph and the state word at the end of a check row (word and glyph, never colour alone); unknown for anything else. */
+export const checkState = (state: string) => own(CHECK_STATE, state) ?? CHECK_STATE.unknown;
+
+const KINDS: Record<string, string> = {
+	signed_in: 'signed in',
+	sign_in_step_old: 'sign-in step (older record)',
+	sign_in_incomplete: 'password accepted, second factor not completed',
+	signed_out: 'signed out',
+	password_changed: 'password changed',
+	authenticator_reset: 'authenticator set up again',
+	recovery_codes_regenerated: 'recovery codes regenerated',
+	sessions_revoked: 'other sessions signed out',
+	token_created: 'API token created',
+	token_revoked: 'API token revoked',
+	service_created: 'service created',
+	service_deleted: 'service deleted',
+	environment_changed: 'environment changed',
+	resources_changed: 'resources changed',
+	volumes_changed: 'volumes changed',
+	source_changed: 'image source changed',
+	public_port_changed: 'public port changed',
+	service_restarted: 'service restarted',
+	// A rollback and a create with a first deploy each leave two items: this audit one (the request) and the deploy
+	// one (what it did). They are labelled so both read sensibly and are not merged.
+	service_rolled_back: 'rollback requested',
+	domain_added: 'domain added',
+	domain_removed: 'domain removed',
+	domain_moved: 'domain moved',
+	certificate_uploaded: 'certificate uploaded',
+	certificate_event: 'certificate event',
+	panel_domain_changed: 'panel domain changed',
+	keep_ip_changed: 'panel address setting changed',
+	acme_changed: 'HTTPS (ACME) settings changed',
+	registry_saved: 'registry saved',
+	registry_deleted: 'registry deleted',
+	docker_acknowledged: 'Docker version acknowledged',
+	lifecycle: 'ServerDock installed or upgraded'
+};
+
+/** One fixed short label per deploy failure code; a code this panel does not know gets no extra line. */
+const REASONS: Record<string, string> = {
+	pull_failed: 'the image could not be pulled',
+	pull_stalled: 'the image pull stalled',
+	disk_full: 'the disk is full',
+	policy: 'refused by a safety rule',
+	network: 'a network problem',
+	name_conflict: 'the name is already in use',
+	start_failed: 'the container did not start',
+	health_timeout: 'the health check timed out',
+	exited: 'the app exited',
+	oom: 'the app ran out of memory',
+	superseded: 'replaced by a newer deploy',
+	cancelled: 'cancelled',
+	shutdown: 'ServerDock was shutting down',
+	timeout: 'it took too long',
+	db: 'ServerDock could not save its state',
+	denied: 'not allowed',
+	versions_kept: 'two versions may be running',
+	switch_failed: 'traffic could not be switched',
+	commit_failed: 'the switch could not be saved',
+	bad_snapshot: 'the saved settings could not be read',
+	env_lost: 'the variables were lost with the master key',
+	env_gone: 'the variables were not found',
+	env_unreadable: 'the variables cannot be read right now',
+	internal: 'an internal error',
+	docker: 'Docker reported an error',
+	ip_pool_exhausted: 'no free addresses for the app',
+	app_subnet: 'the app network could not be set up'
+};
+const BY: Record<string, string> = { you: 'by you', api_token: 'by an API token', serverdock: 'by ServerDock', password_only: 'by someone with your password' };
+const STATUS: Record<string, string> = { succeeded: 'succeeded', failed: 'failed', running: 'is running', queued: 'is queued', cancelled: 'was cancelled', superseded: 'was superseded' };
+const DEPLOY: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy', rollback: 'rollback' };
+
+export const kindLabel = (k: string | undefined) => own(KINDS, k);
+export const reasonLabel = (code: string | undefined) => own(REASONS, code);
+export const byLabel = (by: string | undefined) => own(BY, by);
+export const statusWord = (s: string | undefined) => own(STATUS, s);
+export const deployWord = (k: string | undefined) => own(DEPLOY, k);

@@ -4,6 +4,8 @@
 import { runAction } from './api';
 import type { components } from './api-types';
 import { domainPath, splitHeading, type Domain, type DomainList, type PanelStatus } from './domains';
+import { checkState, byLabel, deployWord, kindLabel, reasonLabel, statusWord } from './labels';
+export { checkState };
 import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
 
 type Schemas = components['schemas'];
@@ -104,20 +106,12 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 
 // ---- Server checks (D11, D12) -------------------------------------------------------------------------
 
-const CHECK_STATE: Record<string, { symbol: string; word: string }> = {
-	ok: { symbol: '●', word: 'OK' },
-	warning: { symbol: '▲', word: 'Warning' },
-	problem: { symbol: '✕', word: 'Problem' },
-	unknown: { symbol: '◌', word: 'Unknown' }
-};
-/** The glyph and the state word at the end of a check row (word and glyph, never colour alone). */
-export const checkState = (state: string) => CHECK_STATE[state] ?? CHECK_STATE.unknown;
 
 // ---- This server (D13) --------------------------------------------------------------------------------
 
 export type Fact = { key: string; label: string; text: string; unknown?: boolean; why?: string; meter?: { value: number; max: number } };
 
-const unknownFact = (key: string, label: string, why: string): Fact => ({ key, label, text: '◌ Unknown', unknown: true, why });
+const unknownFact = (key: string, label: string, why: string): Fact => ({ key, label, text: 'Unknown', unknown: true, why: why || undefined });
 const pair = (a: number | null | undefined, b: number | null | undefined) => typeof a === 'number' && typeof b === 'number' && a > 0 && b >= 0 && b <= a;
 
 /**
@@ -127,7 +121,7 @@ const pair = (a: number | null | undefined, b: number | null | undefined) => typ
  */
 export function serverFacts(host: SystemHost | undefined, hostFailed: boolean, docker: DockerInfo | undefined, services: Service[] | undefined): Fact[] {
 	const out: Fact[] = [];
-	const hostWhy = 'The host details could not be read. Use Refresh to ask again.';
+	const hostWhy = ''; // when system.host failed, the card's note says so once
 	if (host?.hostname) out.push({ key: 'host', label: 'Host', text: host.hostname });
 	else out.push(unknownFact('host', 'Host', hostFailed ? hostWhy : "The host's name is not available here (ServerDock may be running in a container, where it cannot see it)."));
 
@@ -147,7 +141,7 @@ export function serverFacts(host: SystemHost | undefined, hostFailed: boolean, d
 	const running = list.filter((s) => s.state === 'running').length;
 	const fleet = list.length ? `${running} of ${list.length} ${list.length === 1 ? 'service' : 'services'} running` : 'no services yet';
 	if (docker?.engine) out.push({ key: 'docker', label: 'Docker', text: `${docker.engine} · ${fleet}` });
-	else out.push({ ...unknownFact('docker', 'Docker', 'Docker did not answer, so its version is not known right now. Use Refresh to ask again.'), text: `◌ Unknown · ${fleet}` });
+	else out.push({ ...unknownFact('docker', 'Docker', 'Docker did not answer, so its version is not known right now. Use Refresh to ask again.'), text: `Unknown · ${fleet}` });
 
 	if (docker?.ncpu) out.push({ key: 'cpus', label: 'CPUs', text: String(docker.ncpu) });
 	else out.push(unknownFact('cpus', 'CPUs', 'Docker did not answer, so the number of CPUs is not known right now.'));
@@ -180,77 +174,6 @@ export const shownText = (shown: number, total: number) => (shown === total ? `A
 
 // ---- Recent activity (D15 to D17) ---------------------------------------------------------------------
 
-const KIND_LABELS: Record<string, string> = {
-	signed_in: 'signed in',
-	sign_in_step_old: 'sign-in step (older record)',
-	sign_in_incomplete: 'password accepted, second factor not completed',
-	signed_out: 'signed out',
-	password_changed: 'password changed',
-	authenticator_reset: 'authenticator set up again',
-	recovery_codes_regenerated: 'recovery codes regenerated',
-	sessions_revoked: 'other sessions signed out',
-	token_created: 'API token created',
-	token_revoked: 'API token revoked',
-	service_created: 'service created',
-	service_deleted: 'service deleted',
-	environment_changed: 'environment changed',
-	resources_changed: 'resources changed',
-	volumes_changed: 'volumes changed',
-	source_changed: 'image source changed',
-	public_port_changed: 'public port changed',
-	service_restarted: 'service restarted',
-	// A rollback and a create with a first deploy each leave two items: this audit one (the request) and the deploy
-	// one (what it did). They are labelled so both read sensibly and are not merged.
-	service_rolled_back: 'rollback requested',
-	domain_added: 'domain added',
-	domain_removed: 'domain removed',
-	domain_moved: 'domain moved',
-	certificate_uploaded: 'certificate uploaded',
-	certificate_event: 'certificate event',
-	panel_domain_changed: 'panel domain changed',
-	keep_ip_changed: 'panel address setting changed',
-	acme_changed: 'HTTPS (ACME) settings changed',
-	registry_saved: 'registry saved',
-	registry_deleted: 'registry deleted',
-	docker_acknowledged: 'Docker version acknowledged',
-	lifecycle: 'ServerDock installed or upgraded'
-};
-
-/** One fixed short label per deploy failure code; a code this panel does not know gets no extra line. */
-const REASONS: Record<string, string> = {
-	pull_failed: 'the image could not be pulled',
-	pull_stalled: 'the image pull stalled',
-	disk_full: 'the disk is full',
-	policy: 'refused by a safety rule',
-	network: 'a network problem',
-	name_conflict: 'the name is already in use',
-	start_failed: 'the container did not start',
-	health_timeout: 'the health check timed out',
-	exited: 'the app exited',
-	oom: 'the app ran out of memory',
-	superseded: 'replaced by a newer deploy',
-	cancelled: 'cancelled',
-	shutdown: 'ServerDock was shutting down',
-	timeout: 'it took too long',
-	db: 'ServerDock could not save its state',
-	denied: 'not allowed',
-	versions_kept: 'two versions may be running',
-	switch_failed: 'traffic could not be switched',
-	commit_failed: 'the switch could not be saved',
-	bad_snapshot: 'the saved settings could not be read',
-	env_lost: 'the variables were lost with the master key',
-	env_gone: 'the variables were not found',
-	env_unreadable: 'the variables cannot be read right now',
-	internal: 'an internal error',
-	docker: 'Docker reported an error',
-	ip_pool_exhausted: 'no free addresses for the app',
-	app_subnet: 'the app network could not be set up'
-};
-export const reasonLabel = (code: string | undefined) => (code ? REASONS[code] : undefined);
-
-const BY: Record<string, string> = { you: 'by you', api_token: 'by an API token', serverdock: 'by ServerDock', password_only: 'by someone with your password' };
-const STATUS_WORDS: Record<string, string> = { succeeded: 'succeeded', failed: 'failed', running: 'is running', queued: 'is queued', cancelled: 'was cancelled', superseded: 'was superseded' };
-const DEPLOY_WORDS: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy', rollback: 'rollback' };
 
 export type ActivityLine = {
 	key: string;
@@ -280,21 +203,22 @@ function serviceRef(subject: string | undefined): { project: string; name: strin
  */
 export function activityLine(it: ActivityItem, i: number, domains: Domain[] | undefined): ActivityLine {
 	const parts: string[] = [];
-	const by = BY[it.by];
-	let label = KIND_LABELS[it.kind] ?? 'activity recorded';
+	const by = byLabel(it.by);
+	let label = kindLabel(it.kind) ?? 'activity recorded';
 	let subject = it.subject || undefined;
 	let subjectHref: string | undefined;
 	let deployHref: string | undefined;
 	const ref = serviceRef(it.subject);
 
+	if (it.kind === 'signed_in' || it.kind.startsWith('sign_in')) subject = undefined; // a typed user name is never shown
 	if (it.kind === 'sign_in_refused') {
 		const n = it.count ?? 1;
 		label = `at least ${n} refused ${n === 1 ? 'sign-in' : 'sign-ins'}`;
 		subject = undefined;
 	} else if (it.kind === 'deploy') {
 		const number = it.number ?? 0;
-		const dk = DEPLOY_WORDS[it.deploy_kind ?? ''] ?? 'deploy';
-		label = `${dk} #${number} ${STATUS_WORDS[it.status ?? ''] ?? 'ended'}`;
+		const dk = deployWord(it.deploy_kind) ?? 'deploy';
+		label = `${dk} #${number} ${statusWord(it.status) ?? 'ended'}`;
 		if (ref && number > 0) deployHref = deployPath(ref.project, ref.name, number);
 		if (it.status === 'failed') {
 			const why = reasonLabel(it.reason_code);

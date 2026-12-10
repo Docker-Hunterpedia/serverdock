@@ -604,6 +604,11 @@ meter {
 .rows > li:last-child {
 	border-bottom: 0;
 }
+.rows code {
+	/* a command wraps at its spaces, never in the middle of a word */
+	word-break: normal;
+	overflow-wrap: break-word;
+}
 .rows .st {
 	color: var(--faint);
 	font-size: 0.8125rem;

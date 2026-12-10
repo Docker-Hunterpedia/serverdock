@@ -180,7 +180,7 @@ test.describe('Server checks and the exposure row (D11, D12)', () => {
 		await expect(row).toContainText('Other containers publish ports');
 		await expect(row).toContainText('2 containers outside ServerDock');
 		await expect(row.locator('.st')).toHaveText('Warning');
-		await expect(row.locator('summary')).toHaveText('What this means');
+		await expect(row.locator('summary')).toHaveText('What it means that other containers publish ports');
 		await expect(row.getByText('could receive your panel sign-in cookie')).toBeHidden();
 		await expect(row.getByRole('link', { name: /Read about this/ })).toBeHidden();
 		await row.locator('summary').click();
@@ -266,7 +266,7 @@ test.describe('Services card and its filter (D18, R9, R11)', () => {
 });
 
 const KINDS: ActivityFixture[] = [
-	{ kind: 'signed_in', at: '2026-11-22T10:04:00Z' },
+	{ kind: 'signed_in', at: '2026-11-22T10:04:00Z', subject: 'typed-by-someone' },
 	{ kind: 'sign_in_step_old', at: '2026-11-22T10:03:00Z', by: 'unknown' },
 	{ kind: 'sign_in_incomplete', at: '2026-11-22T10:02:00Z', result: 'incomplete', by: 'password_only' },
 	{ kind: 'sign_in_refused', at: '2026-11-22T10:01:00Z', result: 'refused', by: 'anonymous', count: 12 },
@@ -352,6 +352,7 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 			'the image could not be pulled · #2 still serving',
 			'shop/api · redeploy #2 failed'
 		]) expect(text, want).toContain(want);
+		expect(text).not.toContain('typed-by-someone'); // a sign-in item never shows a name
 		expect(text).not.toContain('a_code_from_the_future'); // an unknown reason code adds no line
 		expect(text).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/); // never an IPv4 address
 		expect(text).not.toMatch(/[0-9a-f]{0,4}:[0-9a-f]{0,4}:[0-9a-f]{1,4}/i); // nor an IPv6 one

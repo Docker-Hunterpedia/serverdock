@@ -490,10 +490,10 @@ test.describe('Overview screen states', () => {
 		await expect(row).toContainText('Other containers publish ports');
 		await expect(row).toContainText('2 containers outside ServerDock');
 		await expect(row.locator('.st')).toHaveText('Warning');
-		// The full warning is behind "What this means"; the entry in Needs attention is one short line linking to the row.
+		// The full warning is behind "What it means that other containers publish ports"; the entry in Needs attention is one short line linking to the row.
 		const details = row.locator('details');
 		await expect(details).not.toHaveAttribute('open', '');
-		await details.getByText('What this means').click();
+		await details.getByText('What it means that other containers publish ports').click();
 		await expect(details).toContainText('grafana (3000/tcp)'); // the HOST port, not the container's (mock: 80)
 		await expect(details).not.toContainText('(80/tcp)');
 		await expect(details).toContainText('redis (6379/tcp)');

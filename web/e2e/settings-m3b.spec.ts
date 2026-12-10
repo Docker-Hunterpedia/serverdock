@@ -403,7 +403,7 @@ test.describe('Overview: the Server card and its entries', () => {
 		await expect(card.locator('[data-fact="docker"]')).toContainText('28.0.1');
 		await expect(card.locator('[data-fact="cpus"]')).toHaveText('2');
 		await expect(card).not.toContainText('1,024'); // Docker's own memory figure is not mixed into the host's (D13)
-		await expect(card).toContainText('Docker 28.0 or later.');
+		await expect(card).not.toContainText('Docker 28.0 or later.'); // a healthy engine needs no note
 		await expect(page.getByTestId('pre28')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'overview, docker 28');
 	});

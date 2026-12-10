@@ -73,6 +73,7 @@
 	let hostFailed = $state(false);
 	let activity: ActivityItem[] | undefined = $state();
 	let activityFailed = $state(false);
+	let exposureOpen = $state(false);
 	let ackBusy = $state(false);
 	let ackError: string | null = $state(null);
 	let error: string | null = $state(null);
@@ -131,6 +132,7 @@
 			hostFailed = !hst.ok;
 			activity = act.x;
 			activityFailed = !act.ok;
+			shown = ''; // the filter's last announcement does not outlive the list it counted
 			loadedAt = new Date().toISOString();
 			if (announce) {
 				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn }).length;
@@ -138,7 +140,8 @@
 				status =
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
 					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
-					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ' The clock status is unknown.' : '') : ' Could not read the server checks.');
+					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ` The clock status is ${checkState(clockCheck(chk.x)!.state).word.toLowerCase()}.` : '') : ' Could not read the server checks.') +
+					(hst.ok && dock.ok && act.ok ? '' : ' Some details could not be read.');
 				clearLater();
 			} else status = '';
 		} catch (e) {
@@ -210,7 +213,6 @@
 
 	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel }));
 	const settingUpList = $derived((dlist?.domains ?? []).filter(isSettingUp));
-	const clock = $derived(clockCheck(checks));
 
 	let retryBusy = $state(false);
 	async function retryNow(d: { name: string }) {
@@ -302,7 +304,7 @@
 	<div>
 		<PageHeading>Overview</PageHeading>
 		{#if loadedAt}
-			<p class="sub">{#if services && !error}{services.length} {services.length === 1 ? 'service' : 'services'}{' · '}{/if}{error ? 'Last loaded' : 'Loaded'} <time datetime={loadedAt} title={loadedAt}>{clockText(loadedAt)}</time></p>
+			<p class="sub">{#if services && !error}{services.length} {services.length === 1 ? 'service' : 'services'}{' · '}{/if}{error ? 'Last loaded' : 'Loaded'} <time datetime={loadedAt}>{clockText(loadedAt)}</time></p>
 		{/if}
 	</div>
 	<div class="actions">
@@ -323,7 +325,7 @@
 	{#if entries.length > 0}
 		<div class="stack">
 			<Card id="attention" title="Needs attention" strong>
-				<ul class="rows alist" data-testid="needs-attention">
+				<ul class="rows alist" role="list" data-testid="needs-attention">
 					{#each entries as e (e.key)}
 						<li data-kind={e.kind}>
 							<span aria-hidden="true">{e.symbol}</span>
@@ -346,7 +348,7 @@
 									</div>
 								{:else}
 									{e.text}
-									{#if e.href}<div class="acts"><a href={e.href}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a></div>{/if}
+									{#if e.href}<div class="acts"><a href={e.href} onclick={() => e.kind === 'exposure' && (exposureOpen = true)}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a></div>{/if}
 								{/if}
 							</div>
 						</li>
@@ -363,7 +365,7 @@
 				{#each facts as f (f.key)}
 					<dt>{f.label}</dt>
 					<dd data-fact={f.key}>
-						{f.text}
+						{#if f.unknown}<span aria-hidden="true">◌</span>{' '}{/if}{f.text}
 						{#if f.why}<span class="small">{f.why}</span>{/if}
 						{#if f.meter}<meter aria-hidden="true" min="0" max={f.meter.max} value={f.meter.value}></meter>{/if}
 					</dd>
@@ -383,8 +385,6 @@
 					</p>
 				{:else if docker.version_unrecognised}
 					<p class="small"><span aria-hidden="true">◌</span> ServerDock does not recognise this version string, so it says nothing about it.</p>
-				{:else}
-					<p class="small">Docker 28.0 or later.</p>
 				{/if}
 			{:else if dockerFailed || docker}
 				<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read Docker's details. Use Refresh to try again.</p>
@@ -393,7 +393,7 @@
 
 		<Card id="checks" title="Server checks" testid="checks-card">
 			{#if checksFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>{/if}
-			<ul class="rows">
+			<ul class="rows" role="list">
 				{#each checkRows as c (c.id)}
 					{@const w = checkState(c.state)}
 					<li data-check={c.id}>
@@ -407,8 +407,8 @@
 						<span aria-hidden="true">▲</span>
 						<span>Other containers publish ports<span class="small">{exposed} {exposed === 1 ? 'container' : 'containers'} outside ServerDock</span></span>
 						<span class="st">Warning</span>
-						<details>
-							<summary>What this means</summary>
+						<details bind:open={exposureOpen}>
+							<summary>What it means that other containers publish ports</summary>
 							<p>
 								{exposed}
 								{exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address:
@@ -450,6 +450,7 @@
 				<p class="small count" aria-live="polite" aria-atomic="true" data-testid="filter-count">{shown}</p>
 				<ResponsiveTable
 					caption="Services on this server"
+					hideCaption
 					{columns}
 					{rows}
 					rowKey={(r: Service) => r.service}
@@ -464,7 +465,7 @@
 						{:else if key === 'version'}
 							<code>{liveVersion(r)}</code>
 						{:else if key === 'domain'}
-							{domainOf(r)}
+							{#if dlist}{domainOf(r)}{:else}<span aria-hidden="true">◌</span>{' '}unknown{/if}
 						{/if}
 					{/snippet}
 				</ResponsiveTable>
@@ -477,11 +478,11 @@
 			{:else if lines.length === 0}
 				<p class="note">Nothing has happened yet.</p>
 			{:else}
-				<ul class="rows act">
+				<ul class="rows act" role="list">
 					{#each lines as l (l.key)}
 						<li>
 							<span>
-								{#if l.subject}<strong>{#if l.subjectHref}<a href={l.subjectHref}>{l.subject}</a>{:else}{l.subject}{/if}</strong>{' · '}{/if}{#if l.deployHref}<a href={l.deployHref}>{l.label}</a>{:else}{l.label}{/if}
+								{#if l.subject}<strong>{#if l.subjectHref}<a href={l.subjectHref}>{l.subject}</a>{:else}{l.subject}{/if}</strong>{' · '}{/if}{#if l.deployHref}<a href={l.deployHref}>{l.label}{#if l.subject}<span class="sr"> for {l.subject}</span>{/if}</a>{:else}{l.label}{/if}
 							</span>
 							<time class="small" datetime={l.at}>{clockText(l.at)}</time>
 							{#if l.detail}<small class="small">{l.detail}</small>{/if}
@@ -495,7 +496,7 @@
 	{#if settingUpList.length}
 		<div class="stack">
 			<Card id="setup" title="Domains setting up" testid="setting-up">
-				<ul class="rows alist">
+				<ul class="rows alist" role="list">
 					{#each settingUpList as d (d.name)}
 						<li><span aria-hidden="true">…</span><div>{d.service}: {d.name} is setting up HTTPS. <span class="acts"><a href="/services/{d.service}/domains">Open Domains<span class="sr"> for {d.service}</span></a></span></div></li>
 					{/each}
@@ -513,8 +514,10 @@
 		grid-template-columns: 1.375rem minmax(0, 1fr);
 	}
 	.count {
-		min-height: 1.25rem;
 		margin: 0 0 0.25rem;
+	}
+	.count:empty {
+		margin: 0;
 	}
 	p {
 		margin: 0 0 0.75rem;

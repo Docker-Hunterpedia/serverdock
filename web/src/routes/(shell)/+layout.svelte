@@ -164,6 +164,9 @@
 		display: grid;
 		grid-template-columns: 14.5rem minmax(0, 1fr);
 		grid-template-areas: 'nav main';
+		/* The sidebar column reads full height on a tall page: its background and right border sit on the grid track,
+		   and the sticky sidebar paints over them. Phones have no column (below). */
+		background: linear-gradient(to right, var(--surface-soft) calc(14.5rem - 1px), var(--line) calc(14.5rem - 1px), var(--line) 14.5rem, transparent 14.5rem);
 		min-height: 100vh;
 		min-height: 100dvh;
 	}
@@ -281,6 +284,7 @@
 	/* D6: the one phone breakpoint, just under 900 px (custom properties cannot be used in media queries). */
 	@media (max-width: 56.24rem) {
 		.shell {
+			background: none;
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-areas:
 				'bar'
