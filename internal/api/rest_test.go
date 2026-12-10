@@ -33,8 +33,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
-	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
