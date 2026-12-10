@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -327,6 +328,43 @@ func TestFailedTrialWithAMigrationRollsBack(t *testing.T) {
 	}
 }
 
+// A candidate whose migration is refused (foreign_key_check) rolls back at once and
+// exits 75, never 78: the old binary is back and the old version starts.
+func TestRefusedTrialMigrationRollsBack(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	data := installedData(t)
+	withVersion(t, suOld)
+	ready, done, _ := runUntilExit(t, suConfig(t, data, f, selfCheckOK(suNew)))
+	a := waitReady(t, ready, done)
+	queueUpdate(t, a)
+	if err := waitExit(t, done); err != nil {
+		t.Fatal(err)
+	}
+	withVersion(t, suNew)
+	bad := store.Migration{Version: store.KnownSchema() + 1, Name: "9999_bad_fk", SQL: `CREATE TABLE fk_p (id INTEGER PRIMARY KEY) STRICT;
+CREATE TABLE fk_c (id INTEGER PRIMARY KEY, pid INTEGER NOT NULL REFERENCES fk_p (id)) STRICT;
+INSERT INTO fk_c (id, pid) VALUES (1, 424242);`}
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), bad)
+	_, done, _ = runUntilExit(t, cfg)
+	if err := waitExit(t, done); serverExitCode(err) != exitRollback {
+		t.Fatalf("refused trial: %v (exit %d), want %d", err, serverExitCode(err), exitRollback)
+	}
+	if !bytes.Equal(readBin(t, data, update.Binary), oldBinary) {
+		t.Fatal("the old binary is not back")
+	}
+	if s, _ := update.Read(data); s == nil || s.Phase != update.PhaseRolledBack {
+		t.Fatalf("update.json %+v", s)
+	}
+	withVersion(t, suOld)
+	ready, done, cancel := runUntilExit(t, suConfig(t, data, f, selfCheckOK(suNew)))
+	waitReady(t, ready, done)
+	cancel()
+	if err := waitExit(t, done); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A new binary that fails its self-check is never swapped; the job fails with the
 // reason, writes are open again and the scheduler runs on.
 func TestSelfCheckFailureMeansNoSwap(t *testing.T) {
@@ -550,6 +588,64 @@ func TestNoJobRunsDuringTheTrial(t *testing.T) {
 		t.Fatalf("started before the trial passed: %v", order)
 	}
 	mu.Unlock()
+	cancel()
+	waitExit(t, done)
+}
+
+// During the trial writes are closed (plan 0010 D7, M2): a webhook, POST /mcp and a
+// mutate action get 503 while the API stays readable; after the trial writes open.
+func TestTrialClosesWrites(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	data := installedData(t)
+	withVersion(t, suOld)
+	ready, done, _ := runUntilExit(t, suConfig(t, data, f, selfCheckOK(suNew)))
+	a := waitReady(t, ready, done)
+	queueUpdate(t, a)
+	waitExit(t, done)
+
+	withVersion(t, suNew)
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	var reg atomic.Pointer[actions.Registry]
+	cfg.hooks.Registry = func(r *actions.Registry) { reg.Store(r) }
+	invoke := func() error {
+		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
+		return err
+	}
+	post := func(path string) int {
+		resp, err := cpClient(cfg.ControlSocket).Post("http://127.0.0.1"+path, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			return -1
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	var problems []string
+	cfg.hooks.Trial = func(e string) {
+		if e != "trial-ready" {
+			return
+		}
+		for _, p := range []string{"/api/v1/hooks/abcdefghijklmnop", "/api/v1/hooks/github", "/mcp"} {
+			if got := post(p); got != http.StatusServiceUnavailable {
+				problems = append(problems, fmt.Sprintf("POST %s: %d, want 503", p, got))
+			}
+		}
+		if err := invoke(); err == nil || !strings.Contains(err.Error(), "updating") {
+			problems = append(problems, fmt.Sprintf("action during the trial: %v", err))
+		}
+		if resp, err := cpGet(cfg.ControlSocket, "/api/v1/setup/status"); err != nil || resp.StatusCode != http.StatusOK {
+			problems = append(problems, fmt.Sprintf("GET during the trial: %v %v", resp, err))
+		} else {
+			resp.Body.Close()
+		}
+	}
+	ready, done, cancel := runUntilExit(t, cfg)
+	waitReady(t, ready, done)
+	for _, p := range problems {
+		t.Error(p)
+	}
+	if err := invoke(); err != nil && strings.Contains(err.Error(), "updating") {
+		t.Errorf("writes still closed after the trial: %v", err)
+	}
 	cancel()
 	waitExit(t, done)
 }

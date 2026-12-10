@@ -488,6 +488,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		case ctx.Err() != nil:
 			log.Info("stopped while the database was starting; a migration in progress was rolled back", "err", err.Error())
 			return nil
+		case trial && store.IsRefusal(err):
+			// A candidate whose database step is refused (a migration that breaks a
+			// foreign key, a schema it does not know) would exit 78 and stay stopped in
+			// its trial: roll back now, as a failed trial does, and restart into the
+			// previous version (exit 75).
+			log.Error("update: the candidate's database step was refused; rolling back to the previous version", "err", err.Error())
+			if rerr := update.Rollback(cfg.Data, upd.State); rerr != nil {
+				return refuse(fmt.Errorf("update: the candidate's database step was refused (%v) and the rollback failed: %w", err, rerr))
+			}
+			return errRestartForRollback
 		case errors.As(err, &mc) && errors.Is(err, context.DeadlineExceeded):
 			msg := capMessage(tune.MigrationCap, mc)
 			log.Error(msg)
@@ -741,6 +751,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
 	registerLifecycleAction(reg, st)
+	if cfg.hooks.Registry != nil {
+		cfg.hooks.Registry(reg)
+	}
 	// M7b: state backups, the housekeeping job and the self-update (plan 0010).
 	reg.SetWriteGate(gate.Closed)
 	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd}
@@ -781,7 +794,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
 	builds.engine.Jobs = sched
 	builds.engine.ApplySettings(ctx)
-	// builds.sweep() (a Docker stop of a BuildKit container left running) waits for
+	// builds.sweep(schedCtx) (a Docker stop of a BuildKit container left running) waits for
 	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
@@ -799,8 +812,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// the deploy runner's, set below once it exists.
 	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished}
 	backupRunner = backup.Register(reg, backupDeps)
-	// The one-time system invoker belongs to the deploy runner: it runs each job as
-	// the actor that queued it (never as the system).
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
@@ -812,6 +823,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The update steps that need the database: record a rollback, finish a "done"
 	// update, settle update jobs older boots left running (before the scheduler runs).
 	maint.afterOpen(ctx, inv)
+	// A trial closes writes until it has passed (plan 0010 D7): the API stays readable,
+	// but no action, webhook or MCP call changes anything that a rollback would throw
+	// away. The start-up steps above (lifecycle rows, the update bookkeeping) ran first.
+	if trial {
+		gate.Close()
+	}
 	locks := &deploy.ServiceLocks{}
 	backupDeps.Locks = locks
 	// Queue the next run of every backup schedule that has none (one pass at start).
@@ -940,7 +957,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return
 		}
 		cfg.hooks.trial("scheduler-start")
-		builds.sweep()
+		builds.sweep(schedCtx)
 		// One housekeeping row on the scheduler's timer (no new timer): queued only when
 		// none is, so a restart never moves the daily run.
 		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {
@@ -1047,6 +1064,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				// archived; only then the scheduler, the reconciler and the boot run start.
 				cfg.hooks.trial("trial-ready")
 				maint.finish(context.WithoutCancel(agentCtx), upd.State)
+				gate.Open()
 				close(trialDone)
 			}
 			if ready != nil {
