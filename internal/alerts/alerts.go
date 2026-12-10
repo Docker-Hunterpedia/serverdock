@@ -39,6 +39,9 @@ const (
 	KindCertExpiring    = "cert_expiring"
 	KindCleanupFailed   = "cleanup_failed"
 	KindUpdateAvailable = "update_available"
+	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
+	KindBackupFailed = "backup_failed"
+	KindShield       = "shield"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -380,6 +383,52 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d})
 		})
 	}
+}
+
+// BackupFinished is the backup runner's hook (M6, plan 0008; Phase 1 integration). A
+// failed backup raises one alert per database (fixed words: never the dump's output);
+// a backup that succeeds clears it without a notification.
+func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
+	if e == nil || service < 1 {
+		return
+	}
+	key := fmt.Sprintf("%s:%d", KindBackupFailed, service)
+	if !failed {
+		e.Resolve(key)
+		return
+	}
+	e.enqueue(func(ctx context.Context) {
+		ref, _, ok := e.serviceRef(ctx, service)
+		if !ok {
+			return
+		}
+		what := "A backup"
+		if scheduled {
+			what = "The scheduled backup"
+		}
+		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref,
+			Detail: what + " of " + ref + " failed. The earlier backups are kept. Open the database in the panel for the reason."})
+	})
+}
+
+// ShieldEpisode delivers a ShieldDock alert episode (plan 0015 D11; Phase 1
+// integration): episode is the episode's own key (it names the check and when the
+// episode opened), so each episode is recorded and sent once; title and detail are
+// ShieldDock's cleaned, capped text.
+func (e *Engine) ShieldEpisode(episode, title, detail string) {
+	if e == nil || episode == "" {
+		return
+	}
+	key := KindShield + ":" + episode
+	e.enqueue(func(ctx context.Context) {
+		var n int
+		// One send per episode: a key already recorded is not raised again, whatever the
+		// dedupe window says.
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM alerts WHERE key = ?`, key).Scan(&n); err == nil && n > 0 {
+			return
+		}
+		e.raise(ctx, Alert{Key: key, Kind: KindShield, Title: title, Detail: detail})
+	})
 }
 
 // ContainerChanged is the reconciler's hook, called after it updated its state map for

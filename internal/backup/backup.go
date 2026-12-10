@@ -63,6 +63,9 @@ type Deps struct {
 	Refresh deploy.ActorRefresher
 	Log     *slog.Logger
 	Now     func() time.Time
+	// OnFinished, if set, hears how each backup job ended (manual or scheduled; not a
+	// restore): the M8 alert engine (Phase 1 integration). It must not block.
+	OnFinished func(service int64, scheduled, failed bool)
 
 	inv *actions.SystemInvoker
 }
@@ -537,6 +540,7 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		defer r.requeue(context.WithoutCancel(ctx), p.Service)
 		raw, _ := json.Marshal(jobIn{Job: j.ID})
 		_, err := d.inv.Invoke(ctx, "backups.run_scheduled", raw, actions.Options{RequestID: reqID})
+		r.finished(p.Service, true, err)
 		return err
 	}
 	name := "jobs.run_backup"
@@ -563,7 +567,20 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		return err
 	}
 	_, err = d.inv.InvokeAs(ctx, actor, name, raw, actions.Options{Confirm: j.Confirm, RequestID: reqID})
+	if j.Kind == jobs.KindBackup {
+		if p, perr := r.payload(context.WithoutCancel(ctx), j.ID); perr == nil {
+			r.finished(p.Service, false, err)
+		}
+	}
 	return err
+}
+
+// finished reports a backup job's end to OnFinished (a cancelled job is not a failure).
+func (r *Runner) finished(service int64, scheduled bool, err error) {
+	if r.d.OnFinished == nil || service < 1 || errors.Is(err, context.Canceled) {
+		return
+	}
+	r.d.OnFinished(service, scheduled, err != nil)
 }
 
 func (r *Runner) requeue(ctx context.Context, service int64) {

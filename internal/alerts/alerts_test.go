@@ -216,3 +216,48 @@ func TestNoGoroutineWhenIdle(t *testing.T) {
 		t.Fatal("the worker is still running with an empty queue")
 	}
 }
+
+// Phase 1 integration: a failed backup (M6) alerts once per database; a success clears
+// it and sends nothing.
+func TestBackupFailureAlertsAndSuccessClears(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	e.BackupFinished(1, false, false) // a good backup: nothing to send
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatalf("a good backup sent %+v", f.sent)
+	}
+	e.BackupFinished(1, true, true)
+	e.Wait()
+	if f.count() != 1 || f.sent[0].Kind != KindBackupFailed || !strings.Contains(f.sent[0].Text, "The scheduled backup of shop/api failed") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.BackupFinished(1, false, false)
+	e.Wait()
+	var resolved any
+	if err := st.R.QueryRow(`SELECT resolved_at FROM alerts WHERE key = 'backup_failed:1'`).Scan(&resolved); err != nil || resolved == nil {
+		t.Fatalf("not resolved: %v %v", resolved, err)
+	}
+	if f.count() != 1 {
+		t.Fatalf("the success sent a notification: %+v", f.sent)
+	}
+}
+
+// Phase 1 integration: a ShieldDock episode is sent once, however often it is raised and
+// however long it stays open; a new episode (another opening time) is sent again.
+func TestShieldEpisodeIsSentOncePerEpisode(t *testing.T) {
+	e, f, c, _ := rig(t)
+	for i := 0; i < 3; i++ {
+		e.ShieldEpisode("sign_in_surge:panel:1765368000", "ShieldDock: many failed sign-ins", "x")
+		c.add(2 * time.Hour)
+	}
+	e.Wait()
+	if f.count() != 1 || f.sent[0].Kind != KindShield {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.ShieldEpisode("sign_in_surge:panel:1765400000", "ShieldDock: many failed sign-ins", "x")
+	e.Wait()
+	if f.count() != 2 {
+		t.Fatalf("a new episode was not sent: %d", f.count())
+	}
+}

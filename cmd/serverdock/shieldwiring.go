@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -23,8 +24,8 @@ import (
 // newShield builds ShieldDock's Phase 1 parts for the server (plan 0015 P1-1 to P1-3):
 // the alert episodes, the panel allowlist and the host checks. None of them starts a
 // goroutine or a timer.
-func newShield(ctx context.Context, cfg *serverConfig, st *store.Store, auditLog audit.Appender, log *slog.Logger) shield.Deps {
-	eps := shield.NewEpisodes(ctx, shield.EpisodesDeps{Store: st, Audit: auditLog, Log: log})
+func newShield(ctx context.Context, cfg *serverConfig, st *store.Store, auditLog audit.Appender, log *slog.Logger, notify shield.Notifier) shield.Deps {
+	eps := shield.NewEpisodes(ctx, shield.EpisodesDeps{Store: st, Audit: auditLog, Log: log, Notify: notify})
 	acc := shield.NewAccess(ctx, shield.AccessDeps{Store: st, Audit: auditLog, Log: log, Episodes: eps, RunDir: filepath.Join(cfg.Data, "run")})
 	hc := shield.NewHostChecks(shield.HostChecksDeps{
 		FS: checks.OSFS{}, StatusPath: checks.HostStatusPath,
@@ -148,4 +149,20 @@ func accessResetFile(data string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "ServerDock is running, so the reset is left for it: the list is cleared at the next refused request to the panel (open the panel now). Apps keep running.")
 	return 0
+}
+
+// shieldNotifier delivers ShieldDock's alert episodes through the M8 notification
+// channels (Phase 1 integration): an episode that opens is sent once (its key names
+// the source, the key and when it opened); one that closes clears the alert without a
+// notification.
+func shieldNotifier(eng *alerts.Engine) shield.Notifier {
+	return func(_ context.Context, t shield.Transition) {
+		ep := t.Episode
+		id := ep.Source + ":" + ep.Key + ":" + strconv.FormatInt(ep.OpenedAt.Unix(), 10)
+		if !t.Opened {
+			eng.Resolve(alerts.KindShield + ":" + id)
+			return
+		}
+		eng.ShieldEpisode(id, "ShieldDock: "+ep.Title, ep.Title+". Open ShieldDock in the panel for the details.")
+	}
 }
