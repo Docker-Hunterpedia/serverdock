@@ -1134,3 +1134,52 @@ func TestNetworkSubnetsListsIPv4SubnetsOnly(t *testing.T) {
 		t.Errorf("dual: %+v (IPv6 and garbage must be dropped, the prefix masked)", got[2])
 	}
 }
+
+// The builder's create body: systempaths=unconfined is a docker CLI flag the Engine
+// refuses ("invalid --security-opt 2"), so it travels as MaskedPaths and
+// ReadonlyPaths sent as empty arrays (not omitted), and never as a security option.
+func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
+	c, e := startEngine(t, reply(http.StatusCreated, `{"Id":"`+id64+`"}`))
+	spec := BuilderSpec{Name: "serverdock-buildkit", Image: "moby/buildkit@sha256:" + id64, Network: "serverdock-build",
+		Memory: 1 << 30, NanoCPUs: 1e9, PidsLimit: 512, VolumeName: "serverdock-buildkit-cache", VolumeTarget: "/cache",
+		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"}, UnmaskSystemPaths: true}
+	if _, err := c.BuilderCreate(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		HostConfig map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(e.last().Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	h := body.HostConfig
+	for _, k := range []string{"MaskedPaths", "ReadonlyPaths"} {
+		if string(h[k]) != "[]" {
+			t.Errorf("%s = %s, want []", k, h[k])
+		}
+	}
+	if string(h["SecurityOpt"]) != `["seccomp=unconfined","apparmor=unconfined"]` {
+		t.Errorf("SecurityOpt = %s", h["SecurityOpt"])
+	}
+	if string(h["Privileged"]) != "false" || string(h["CapAdd"]) != "[]" || string(h["MemorySwap"]) != "1073741824" {
+		t.Errorf("isolation: Privileged %s CapAdd %s MemorySwap %s", h["Privileged"], h["CapAdd"], h["MemorySwap"])
+	}
+	// Without UnmaskSystemPaths the default masks stay: the fields are left out.
+	spec.UnmaskSystemPaths = false
+	if _, err := c.BuilderCreate(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	body.HostConfig = nil
+	if err := json.Unmarshal(e.last().Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body.HostConfig["MaskedPaths"]; ok {
+		t.Errorf("MaskedPaths sent without UnmaskSystemPaths")
+	}
+	// The CLI-only option is refused before anything reaches the Engine.
+	n := e.count()
+	spec.SecurityOpt = append(spec.SecurityOpt, "systempaths=unconfined")
+	if _, err := c.BuilderCreate(context.Background(), spec); err == nil || e.count() != n {
+		t.Errorf("systempaths=unconfined was not refused: %v", err)
+	}
+}

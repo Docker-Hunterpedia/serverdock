@@ -322,6 +322,9 @@ func TestBuildRunsAndLoads(t *testing.T) {
 	if c.Memory != 1024<<20 || c.NanoCPUs != 1_000_000_000 || c.PidsLimit != PidsLimit || c.Image != BuildKitImage {
 		t.Fatalf("builder spec %+v", c)
 	}
+	if !c.UnmaskSystemPaths || strings.Join(c.SecurityOpt, ",") != "seccomp=unconfined,apparmor=unconfined" {
+		t.Fatalf("builder isolation: unmask %v security %v", c.UnmaskSystemPaths, c.SecurityOpt)
+	}
 	for _, a := range c.Cmd {
 		if strings.Contains(a, "insecure") || strings.Contains(a, "network.host") {
 			t.Fatalf("entitlement in the builder: %v", c.Cmd)

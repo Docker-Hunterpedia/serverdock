@@ -24,17 +24,22 @@ import (
 // BuilderSpec is the BuildKit container. Every field is set by internal/build from
 // constants and the build settings; none comes from a repository or a user string.
 type BuilderSpec struct {
-	Name         string
-	Image        string // pinned by digest
-	Cmd          []string
-	Labels       map[string]string
-	Network      string
-	Memory       int64 // bytes; swap is the same (no swap)
-	NanoCPUs     int64
-	PidsLimit    int64
-	SecurityOpt  []string
-	VolumeName   string
-	VolumeTarget string
+	Name        string
+	Image       string // pinned by digest
+	Cmd         []string
+	Labels      map[string]string
+	Network     string
+	Memory      int64 // bytes; swap is the same (no swap)
+	NanoCPUs    int64
+	PidsLimit   int64
+	SecurityOpt []string
+	// UnmaskSystemPaths sends HostConfig.MaskedPaths and ReadonlyPaths as empty
+	// arrays: the Engine API form of the docker CLI's --security-opt
+	// systempaths=unconfined, which is not an Engine security option. Rootless
+	// BuildKit needs /proc unmasked to mount its own procfs for each RUN step.
+	UnmaskSystemPaths bool
+	VolumeName        string
+	VolumeTarget      string
 }
 
 type builderBody struct {
@@ -48,6 +53,8 @@ type builderBody struct {
 		NanoCpus      int64         `json:"NanoCpus"`
 		PidsLimit     int64         `json:"PidsLimit"`
 		SecurityOpt   []string      `json:"SecurityOpt"`
+		MaskedPaths   *[]string     `json:"MaskedPaths,omitempty"`   // a pointer: empty must be sent as []
+		ReadonlyPaths *[]string     `json:"ReadonlyPaths,omitempty"` // (omitempty drops an empty slice)
 		Mounts        []Mount       `json:"Mounts"`
 		RestartPolicy RestartPolicy `json:"RestartPolicy"`
 		LogConfig     LogConfig     `json:"LogConfig"`
@@ -58,8 +65,9 @@ type builderBody struct {
 
 // allowedBuilderSecurityOpt is the only security options a builder may carry
 // (rootless BuildKit in Docker, plan 0007 D4). Privileged and added capabilities are
-// always false and empty.
-var allowedBuilderSecurityOpt = map[string]bool{"seccomp=unconfined": true, "apparmor=unconfined": true, "systempaths=unconfined": true}
+// always false and empty. systempaths=unconfined is a docker CLI flag, not an Engine
+// option (the Engine refuses it): BuilderSpec.UnmaskSystemPaths is its API form.
+var allowedBuilderSecurityOpt = map[string]bool{"seccomp=unconfined": true, "apparmor=unconfined": true}
 
 // BuilderCreate creates the BuildKit container. It refuses any security option not
 // in the allowlist, a missing memory or CPU cap, and an image that is not pinned by
@@ -84,6 +92,9 @@ func (c *Client) BuilderCreate(ctx context.Context, s BuilderSpec) (string, erro
 	h := &b.HostConfig
 	h.NetworkMode, h.Memory, h.MemorySwap, h.NanoCpus, h.PidsLimit = s.Network, s.Memory, s.Memory, s.NanoCPUs, s.PidsLimit
 	h.SecurityOpt = s.SecurityOpt
+	if s.UnmaskSystemPaths {
+		h.MaskedPaths, h.ReadonlyPaths = &[]string{}, &[]string{}
+	}
 	h.Mounts = []Mount{{Type: "volume", Source: s.VolumeName, Target: s.VolumeTarget}}
 	h.RestartPolicy = RestartPolicy{Name: "no"}
 	h.LogConfig = LogConfig{Type: "json-file", Config: map[string]string{"max-size": "1m", "max-file": "1"}}
