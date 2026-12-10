@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math"
 	"os"
@@ -157,6 +158,34 @@ func TestSeriesCapAndMemoryBound(t *testing.T) {
 	// The plan's bound: 12 bytes a sample.
 	if got := int(12 * FinePoints * MaxSeries); got > 4500*1024 {
 		t.Errorf("worst case %d bytes", got)
+	}
+}
+
+// Idle (no running service) a rollup opens no transaction once the daily prune has
+// run; the prune runs at most once a day; a dropped service with no target is forgotten.
+func TestIdleRollupWritesNothingAndPrunesDaily(t *testing.T) {
+	clk := &clock{t: time.Unix(1_800_000_000, 0)}
+	txs := 0
+	c := New(Config{Root: t.TempDir(), Targets: func() []Target { return nil }, Now: clk.now,
+		Exec: func(context.Context, func(*sql.Tx) error) error { txs++; return nil }})
+	c.dropped[42] = true
+	for i := 0; i < 3*RollupEvery; i++ {
+		c.Tick(context.Background())
+		clk.t = clk.t.Add(Interval)
+	}
+	if txs != 1 {
+		t.Fatalf("%d transactions over three idle rollups, want 1 (the first day's prune)", txs)
+	}
+	if len(c.dropped) != 0 {
+		t.Errorf("dropped %v: a service with no target is kept", c.dropped)
+	}
+	clk.t = clk.t.Add(24 * time.Hour)
+	for i := 0; i < RollupEvery; i++ {
+		c.Tick(context.Background())
+		clk.t = clk.t.Add(Interval)
+	}
+	if txs != 2 {
+		t.Fatalf("%d transactions, want the next day's prune", txs)
 	}
 }
 

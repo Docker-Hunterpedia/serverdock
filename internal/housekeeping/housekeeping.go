@@ -161,7 +161,13 @@ func Run(ctx context.Context, db DB, tasks []Task, now func() time.Time, log *sl
 	return nil
 }
 
+// TaskTimeout bounds one task: a task that hangs (a stalled download, a Docker call
+// that never answers) is cut off and recorded failed, and the next task runs.
+var TaskTimeout = 10 * time.Minute
+
 func runOne(ctx context.Context, t Task) (msg string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, TaskTimeout)
+	defer cancel()
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("the task panicked")

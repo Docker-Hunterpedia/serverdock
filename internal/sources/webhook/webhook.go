@@ -146,6 +146,33 @@ func (r DBReplay) Add(ctx context.Context, source, delivery string, ttl time.Dur
 	return out
 }
 
+// PruneExpired deletes every expired delivery id, of all sources (the daily
+// housekeeping job: a source that stops receiving deliveries never prunes its own
+// rows on insert). Batches of 1,000 rows, each its own short write.
+func (r DBReplay) PruneExpired(ctx context.Context, now time.Time) (int64, error) {
+	ts := now.UTC().Format(tsLayout)
+	var total int64
+	for range 1000 {
+		var n int64
+		err := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			res, err := tx.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE rowid IN (SELECT rowid FROM webhook_deliveries WHERE expires_at <= ? LIMIT 1000)`, ts)
+			if err != nil {
+				return err
+			}
+			n, err = res.RowsAffected()
+			return err
+		})
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if n < 1000 {
+			break
+		}
+	}
+	return total, nil
+}
+
 // Call is an action a verified delivery asks for, as the webhook actor ActorID
 // bound to Target.
 type Call struct {

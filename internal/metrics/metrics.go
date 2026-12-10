@@ -149,6 +149,8 @@ type Collector struct {
 	buf  [8 << 10]byte // the read buffer, reused by every Tick (Run is the only caller)
 	// dropped counts services not collected because MaxSeries was reached.
 	dropped map[int64]bool
+	// pruned is when metrics_10m was last pruned (at most once a day).
+	pruned time.Time
 }
 
 // New returns a Collector; call Run to start it.
@@ -274,6 +276,12 @@ func (c *Collector) Tick(ctx context.Context) {
 			rows = append(rows, r)
 			s.sumCPU, s.nCPU, s.sumMem, s.nMem, s.samples = 0, 0, 0, 0, 0
 		}
+		// A dropped service with no target now (deleted or stopped) is forgotten.
+		for svc := range c.dropped {
+			if per[svc] == nil {
+				delete(c.dropped, svc)
+			}
+		}
 		// A service with no target in the last 24 hours drops its series.
 		cut := now.Add(-24 * time.Hour).Unix()
 		for svc, s := range c.by {
@@ -321,6 +329,11 @@ func (c *Collector) writeRollup(ctx context.Context, now time.Time, rows []rollu
 	if c.cfg.Exec == nil {
 		return
 	}
+	// Idle (no service running) writes nothing; the prune runs at most once a day.
+	prune := now.Sub(c.pruned) >= 24*time.Hour
+	if len(rows) == 0 && !prune {
+		return
+	}
 	err := c.cfg.Exec(ctx, func(tx *sql.Tx) error {
 		for _, r := range rows {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO metrics_10m (service_id, ts, cpu_pct, mem_bytes, samples) VALUES (?, ?, ?, ?, ?)
@@ -329,9 +342,15 @@ func (c *Collector) writeRollup(ctx context.Context, now time.Time, rows []rollu
 				return err
 			}
 		}
+		if !prune {
+			return nil
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM metrics_10m WHERE ts < ?`, now.Add(-CoarseKeep).Unix())
 		return err
 	})
+	if err == nil && prune {
+		c.pruned = now
+	}
 	if err != nil && ctx.Err() == nil {
 		c.cfg.Log.Warn("metrics: the 10-minute rollup was not written", "err", err.Error())
 	}

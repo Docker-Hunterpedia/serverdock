@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -77,6 +78,31 @@ func hmacHex(secret, body []byte) string {
 
 // The replay store refuses a seen id, survives a "restart" (it is the database),
 // expires lazily on insert, and keeps a quota per source.
+// The daily prune removes the expired ids of every source and keeps the live ones.
+func TestDBReplayPruneExpired(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r := DBReplay{DB: st}
+	now := time.Unix(1000, 0)
+	for i := range 1500 {
+		_ = r.Add(ctx, "hook:quiet", fmt.Sprint("old", i), time.Minute, 5000, now)
+	}
+	_ = r.Add(ctx, "github", "live", time.Hour, 10, now)
+	n, err := r.PruneExpired(ctx, now.Add(2*time.Minute))
+	if err != nil || n != 1500 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+	var left int
+	st.R.QueryRow(`SELECT count(*) FROM webhook_deliveries`).Scan(&left)
+	if left != 1 {
+		t.Fatalf("%d rows left, want the live one", left)
+	}
+}
+
 func TestDBReplay(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

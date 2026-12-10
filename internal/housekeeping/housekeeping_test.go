@@ -58,3 +58,26 @@ func TestFailingTaskDoesNotStopTheOthers(t *testing.T) {
 		t.Fatal("not on again")
 	}
 }
+
+// A task that hangs is cut off at TaskTimeout and recorded failed; the next one runs.
+func TestHangingTaskIsCutOff(t *testing.T) {
+	db := testDB(t)
+	old := TaskTimeout
+	TaskTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { TaskTimeout = old })
+	ran := false
+	tasks := []Task{
+		{Name: "hang", Run: func(ctx context.Context) (string, error) { <-ctx.Done(); return "", ctx.Err() }},
+		{Name: "next", Run: func(context.Context) (string, error) { ran = true; return "ok", nil }},
+	}
+	start := time.Now()
+	if err := Run(context.Background(), db, tasks, nil, nil); err == nil {
+		t.Fatal("a hanging task did not fail the run")
+	}
+	if time.Since(start) > 5*time.Second || !ran {
+		t.Fatalf("took %v, next ran %v", time.Since(start), ran)
+	}
+	if r, ok, _ := Last(context.Background(), db.R, "hang"); !ok || r.Outcome != Failed {
+		t.Fatalf("%+v %v", r, ok)
+	}
+}

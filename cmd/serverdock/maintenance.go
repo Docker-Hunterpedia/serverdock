@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
@@ -108,6 +109,13 @@ func (m *maintenance) tasks() []housekeeping.Task {
 
 // runHousekeeping is the housekeeping job: the tasks, then the next run 24 h later.
 func (m *maintenance) runHousekeeping(ctx context.Context) error {
+	// The webhook replay table's expired ids (plan 0007): pruned lazily per source on
+	// insert, and here for all sources, so a quiet source leaves no rows behind.
+	if n, perr := (webhook.DBReplay{DB: m.st}).PruneExpired(ctx, m.now()); perr != nil {
+		m.log.Warn("expired webhook delivery ids could not be pruned", "err", perr.Error())
+	} else if n > 0 {
+		m.log.Info("expired webhook delivery ids pruned", "rows", n)
+	}
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
