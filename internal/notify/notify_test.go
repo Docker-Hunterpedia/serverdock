@@ -267,7 +267,9 @@ func (f *fakeSMTP) serve() {
 func TestEmailRequiresStartTLSAndSends(t *testing.T) {
 	f, pool := newFakeSMTP(t, true)
 	addr := f.ln.Addr().String()
-	s := &Sender{roots: pool, dial: func(ctx context.Context, network, _ string) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, network, addr) }}
+	s := &Sender{roots: pool, dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
 	pub := Public{SMTPHost: "example.com", SMTPPort: 587, Username: "alerts", From: "sd@example.com", To: []string{"ops@example.com"}}
 	if err := s.Send(context.Background(), KindEmail, pub, Secret{Password: sentinelPass}, Message{Title: "Disk space low", Text: "Only 1 GiB left."}); err != nil {
 		t.Fatal(err)
@@ -280,7 +282,9 @@ func TestEmailRequiresStartTLSAndSends(t *testing.T) {
 
 	g, pool2 := newFakeSMTP(t, false)
 	addr2 := g.ln.Addr().String()
-	s2 := &Sender{roots: pool2, dial: func(ctx context.Context, network, _ string) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, network, addr2) }}
+	s2 := &Sender{roots: pool2, dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr2)
+	}}
 	err := s2.Send(context.Background(), KindEmail, pub, Secret{Password: sentinelPass}, Message{Title: "t"})
 	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
 		t.Fatalf("no STARTTLS: %v", err)
