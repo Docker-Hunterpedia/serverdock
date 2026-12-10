@@ -186,3 +186,29 @@ func TestBuildBackstopEndsTheRow(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// The scheduler's watchdog cuts off a long job at its timeout_s and records why; the
+// other kinds keep their own bounds (watchdog is 0 for them).
+func TestLongJobWatchdog(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	q, err := e.js.EnqueueBuild(ctx, newBuild(e.service(t, "a")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE jobs SET timeout_s = 1 WHERE id = ?`, q.JobID)
+	s, _ := start(t, e, func(ctx context.Context, j Job) error { <-ctx.Done(); return ctx.Err() }, nil)
+	s.OpenGate()
+	waitFor(t, "the build cut off", func() bool { j, _ := e.js.Get(ctx, q.JobID); return j.State == StateFailed })
+	var msg string
+	e.st.R.QueryRow(`SELECT error FROM jobs WHERE id = ?`, q.JobID).Scan(&msg)
+	if !strings.Contains(msg, "time limit") {
+		t.Fatalf("error %q", msg)
+	}
+	for kind, want := range map[string]bool{KindBuild: true, KindBackup: true, KindBackupScheduled: true, KindRestore: true, KindHousekeeping: true,
+		KindDeploy: false, KindRestart: false, KindServiceDelete: false, KindUpdate: false, KindDomainsPause: false} {
+		if got := watchdog(Job{Kind: kind, TimeoutS: 60}) > 0; got != want {
+			t.Errorf("%s: watchdog %v, want %v", kind, got, want)
+		}
+	}
+}

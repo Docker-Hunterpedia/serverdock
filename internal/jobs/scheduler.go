@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -498,9 +500,33 @@ func (s *Scheduler) endPick() {
 	s.mu.Unlock()
 }
 
+// errJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
+var errJobTimeout = errors.New("jobs: the job ran past its time limit")
+
+// watchdog is the scheduler's limit for j: the job's timeout_s for the long kinds
+// (LongKinds), 0 for the others. A deploy enforces its own watchdog only before its
+// switch (plan 0004), and a restart's, a delete's and the system kinds' timeout_s are
+// recorded budgets whose steps each run under their own bound.
+func watchdog(j Job) time.Duration {
+	if j.TimeoutS <= 0 || !slices.Contains(LongKinds, j.Kind) {
+		return 0
+	}
+	return time.Duration(j.TimeoutS) * time.Second
+}
+
 func (s *Scheduler) work(ctx context.Context, cancel context.CancelCauseFunc, j Job) {
 	defer s.wg.Done()
-	err := s.safeRun(ctx, j)
+	rctx := ctx
+	limit := watchdog(j)
+	stop := context.CancelFunc(func() {})
+	if limit > 0 {
+		rctx, stop = context.WithTimeoutCause(ctx, limit, errJobTimeout)
+	}
+	err := s.safeRun(rctx, j)
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), errJobTimeout) {
+		err = fmt.Errorf("the job ran past its time limit (%s) and was stopped", limit)
+	}
+	stop()
 	cause := context.Cause(ctx)
 	cancel(nil)
 	// Leave the cancel map before the result is recorded: a cancel that arrives
