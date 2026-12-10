@@ -125,28 +125,9 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	if len(j.Payload) > 0 {
 		_ = json.Unmarshal(j.Payload, &p)
 	}
-	// 1. Quiesce: the scheduler first, so no new job can start, then the generic check.
-	u.Sched.Pause()
-	swapped := false
-	defer func() {
-		if !swapped {
-			u.Gate.Open()
-			u.Sched.Resume()
-		}
-	}()
-	if blocking, ok := u.quiesce(ctx, j.ID); !ok {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if u.OnDeferred != nil {
-			u.OnDeferred(u.Now(), blocking)
-		}
-		return jobs.Deferred("update deferred: blocked by " + blocking + "; it was not started, nothing was changed")
-	}
-	if u.OnStart != nil {
-		u.OnStart()
-	}
-	// 2. Verify and prepare.
+	// 1. Verify and prepare first, while the scheduler keeps running: the manifest, the
+	// download and the self-check can take minutes and change nothing, so deploys and
+	// restarts are not held up for them (and a refusal pauses nothing).
 	m, mb, sb, err := u.fetchVerified(ctx, p.Version)
 	if err != nil {
 		return err
@@ -176,6 +157,27 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	}
 	if vi.Version != m.Version || vi.Arch != u.GOARCH || vi.OS != u.GOOS {
 		return fmt.Errorf("the new program reports %s %s/%s, expected %s %s/%s; nothing was swapped", vi.Version, vi.OS, vi.Arch, m.Version, u.GOOS, u.GOARCH)
+	}
+	// 2. Quiesce: the scheduler first, so no new job can start, then the generic check.
+	u.Sched.Pause()
+	swapped := false
+	defer func() {
+		if !swapped {
+			u.Gate.Open()
+			u.Sched.Resume()
+		}
+	}()
+	if blocking, ok := u.quiesce(ctx, j.ID); !ok {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if u.OnDeferred != nil {
+			u.OnDeferred(u.Now(), blocking)
+		}
+		return jobs.Deferred("update deferred: blocked by " + blocking + "; it was not started, nothing was changed")
+	}
+	if u.OnStart != nil {
+		u.OnStart()
 	}
 	// Writes get 503 from here on, before the snapshot.
 	u.Gate.Close()

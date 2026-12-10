@@ -371,16 +371,27 @@ func TestSelfCheckFailureMeansNoSwap(t *testing.T) {
 	f := newRelFixture(t, suNew, newBinary, nil)
 	data := installedData(t)
 	withVersion(t, suOld)
+	// The download and the self-check run before the scheduler is paused (a refusal
+	// pauses nothing, and deploys are not held up by a slow download).
+	var sched atomic.Pointer[jobs.Scheduler]
+	var pausedAtCheck atomic.Bool
 	bad := func(context.Context, string) (versionInfo, error) {
+		if s := sched.Load(); s != nil && s.Paused() {
+			pausedAtCheck.Store(true)
+		}
 		return versionInfo{}, errors.New("exec format error")
 	}
 	addrs, stop := startServer(t, suConfig(t, data, f, bad))
 	defer stop()
+	sched.Store(addrs.sched)
 	id := queueUpdate(t, addrs)
 	waitFor(t, "the job", func() bool { st, _ := jobRow(t, data, id); return st == jobs.StateFailed })
 	_, msg := jobRow(t, data, id)
 	if !strings.Contains(msg, "self-check") {
 		t.Errorf("message %q", msg)
+	}
+	if pausedAtCheck.Load() {
+		t.Error("the scheduler was paused during the self-check")
 	}
 	if !bytes.Equal(readBin(t, data, update.Binary), oldBinary) {
 		t.Fatal("swapped after a failed self-check")
@@ -449,9 +460,16 @@ func TestUpdateDefersOnARunningJobButNotOnAnOrphan(t *testing.T) {
 	f := newRelFixture(t, suNew, newBinary, nil)
 	data := installedData(t)
 	withVersion(t, suOld)
-	addrs, stop := startServer(t, suConfig(t, data, f, func(context.Context, string) (versionInfo, error) {
-		return versionInfo{}, errors.New("stop here")
-	}))
+	// The self-check passes (it runs before the quiesce); the snapshot's space check,
+	// which comes after it, stops the update here.
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	cfg.update.FreeSpace = func(p string) (uint64, error) {
+		if p == data {
+			return 1 << 20, nil
+		}
+		return 1 << 40, nil
+	}
+	addrs, stop := startServer(t, cfg)
 	defer stop()
 	ins := func(boot string) int64 {
 		res, err := addrs.db.W.Exec(`INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at, boot_id)
@@ -483,11 +501,12 @@ func TestUpdateDefersOnARunningJobButNotOnAnOrphan(t *testing.T) {
 		t.Fatalf("attention %+v", out.Attention)
 	}
 	// The blocker becomes an orphan of an older boot: it no longer blocks (the update
-	// now reaches the self-check, which this test makes fail).
+	// now passes the quiesce and reaches the snapshot's space check, which this test
+	// makes fail).
 	addrs.db.W.Exec(`UPDATE jobs SET boot_id = 'older' WHERE id = ?`, blocker)
 	id2 := queueUpdate(t, addrs)
 	waitFor(t, "the job", func() bool { st, _ := jobRow(t, data, id2); return st == jobs.StateFailed })
-	if _, msg := jobRow(t, data, id2); !strings.Contains(msg, "self-check") {
+	if _, msg := jobRow(t, data, id2); !strings.Contains(msg, "rollback snapshot") {
 		t.Fatalf("message %q", msg)
 	}
 }

@@ -156,6 +156,13 @@ func (s *Scheduler) Pause() {
 	s.mu.Unlock()
 }
 
+// Paused reports whether Pause is in effect.
+func (s *Scheduler) Paused() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paused
+}
+
 // Resume undoes Pause.
 func (s *Scheduler) Resume() {
 	s.mu.Lock()
