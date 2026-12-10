@@ -1,11 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
+	"os"
+	"runtime/pprof"
 	"testing"
 
 	"go.uber.org/goleak"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
@@ -15,6 +19,12 @@ type closeIdle struct{ m *testing.M }
 
 func (c closeIdle) Run() int {
 	testbin.Init()
+	// A store closed while a connection is still in use means a goroutine outlived the
+	// server's work (the SQLITE_BUSY flake): print who, so CI shows it.
+	store.CloseHook = func(n int) {
+		fmt.Fprintf(os.Stderr, "STORE CLOSED WITH %d CONNECTION(S) IN USE; goroutines:\n", n)
+		_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
+	}
 	code := c.m.Run()
 	testbin.Cleanup()
 	http.DefaultClient.CloseIdleConnections()

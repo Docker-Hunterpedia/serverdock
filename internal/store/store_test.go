@@ -199,3 +199,39 @@ func TestDSNEscapesPath(t *testing.T) {
 		t.Fatalf("path not escaped: %s", d)
 	}
 }
+
+// Close waits for a connection still in use (rows not yet closed by another
+// goroutine) before closing, so that connection is not the last one closed after the
+// lock is released; the hook names the case.
+func TestCloseWaitsForConnectionsInUse(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hooked int
+	CloseHook = func(n int) { hooked = n }
+	defer func() { CloseHook = nil }()
+	rows, err := s.R.Query(`SELECT 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan time.Time, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		released <- time.Now()
+		rows.Close()
+	}()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closedAt := time.Now()
+	if at := <-released; closedAt.Before(at) || hooked != 1 {
+		t.Fatalf("Close returned before the rows were released (hook saw %d)", hooked)
+	}
+	s2, err := Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2.Close()
+}
