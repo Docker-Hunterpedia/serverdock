@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +28,23 @@ import (
 type Store struct {
 	st  *store.Store
 	now func() time.Time
+	// buildLimit is the most build jobs running at once (plan 0007 D13); 0 means 1.
+	buildLimit atomic.Int32
+}
+
+// SetBuildLimit sets how many build jobs may run at once (1..MaxBuildConcurrency;
+// anything else is clamped). Pick enforces it, so a build that waits for its turn
+// stays queued and holds no worker.
+func (s *Store) SetBuildLimit(n int) {
+	n = min(max(n, 1), MaxBuildConcurrency)
+	s.buildLimit.Store(int32(n))
+}
+
+func (s *Store) buildMax() int {
+	if n := int(s.buildLimit.Load()); n > 0 {
+		return n
+	}
+	return 1
 }
 
 // NewStore returns a Store over st. now (optional) replaces the clock in tests.
@@ -51,7 +69,7 @@ type NewJob struct {
 
 func (n NewJob) validate() error {
 	switch n.Kind {
-	case KindDeploy, KindRestart, KindServiceDelete:
+	case KindDeploy, KindRestart, KindServiceDelete, KindBuild:
 	default:
 		return invalid("unknown job kind %q", n.Kind)
 	}
@@ -482,8 +500,9 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 		row := tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', boot_id = ?, started_at = ?, request_id = 'job-' || id || '-a' || attempt
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
+				AND (kind <> 'build' OR (SELECT COUNT(*) FROM jobs WHERE kind = 'build' AND state = 'running') < ?)
 				ORDER BY run_after, id LIMIT 1)
-			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
+			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now), s.buildMax())
 		var err error
 		j, err = scanJob(row)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -558,6 +577,9 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 		n, _ := res.RowsAffected()
 		switch {
 		case n == 1 && (state == StateFailed || state == StateCancelled):
+			if err := endBuildTx(ctx, tx, id, state, errText, denied, now); err != nil {
+				return err
+			}
 			return endDeployTx(ctx, tx, id, state, errText, denied, now)
 		case n == 1 && state == StateSucceeded:
 			return settleCommittedDeployTx(ctx, tx, id, now)
@@ -615,6 +637,29 @@ func endDeployTx(ctx context.Context, tx *sql.Tx, job int64, state, errText stri
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE deploy_stages SET state = 'skipped' WHERE state = 'pending' AND deploy_id IN (SELECT id FROM deploys WHERE job_id = ?)`, job)
+	return err
+}
+
+// endBuildTx is the build's backstop (plan 0007): when a build job reaches a failed
+// or cancelled end, the same transaction ends its build row if the runner has not,
+// so a build never shows "running" after its job is over.
+func endBuildTx(ctx context.Context, tx *sql.Tx, job int64, state, errText string, denied bool, now time.Time) error {
+	status, code, reason := "failed", "job_failed", clip(errText, 512)
+	switch {
+	case state == StateCancelled && errText == "superseded":
+		status, code, reason = "superseded", "superseded", "superseded by a newer build"
+	case state == StateCancelled:
+		status, code = "cancelled", "cancelled"
+		if reason == "" {
+			reason = "cancelled"
+		}
+	case denied:
+		code, reason = "denied", "the caller that queued this build can no longer run it"
+	case reason == "":
+		reason = "the build's job failed"
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
+		WHERE job_id = ? AND status IN ('queued', 'running')`, status, code, reason, FormatTime(now), job)
 	return err
 }
 
@@ -696,8 +741,18 @@ func (s *Store) cancelTx(ctx context.Context, tx *sql.Tx, id int64, reason strin
 		}
 		// The deploy of a queued job (never started, or waiting to retry) ends
 		// with it, in the same transaction.
-		_, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
-			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id)
+		if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id); err != nil {
+			return "", err
+		}
+		// A queued build (plan 0007) ends with its job too: superseded by a newer build,
+		// or cancelled.
+		bStatus, bReason := "cancelled", reason
+		if reason == ReasonSuperseded {
+			bStatus, bReason = "superseded", "superseded by a newer build"
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, bStatus, bStatus, bReason, ts, id)
 		return StateCancelled, err
 	case StateRunning:
 		_, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = COALESCE(cancel_reason, ?) WHERE id = ?`, reason, id)

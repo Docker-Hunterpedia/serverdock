@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -53,8 +54,15 @@ func jobDenied(reason string) error { return &actions.DeniedError{Reason: reason
 //     not: an explicit revoke cancels the session's jobs at the moment it happens
 //     (auth.sessions_revoke). The fresh-2FA window is the one the job was queued
 //     with, so a destructive job that waited past it is refused by the registry.
-//   - Any other kind (system, MCP, webhook) cannot own a job.
+//   - Webhook (plan 0007): a generic webhook ("hook:<public id>") must still exist and
+//     belong to the service it is bound to; GitHub ("github:<app id>") needs that app
+//     to still be connected and the bound service to still build from GitHub. A
+//     webhook that was deleted or replaced stops the work it queued.
+//   - Any other kind (system, MCP) cannot own a job.
 func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt time.Time) (actions.Actor, error) {
+	if a.Kind() == actions.KindWebhook {
+		return s.refreshWebhook(ctx, a)
+	}
 	id, err := strconv.ParseInt(a.ID(), 10, 64)
 	if err != nil || id <= 0 {
 		return actions.Actor{}, jobDenied("the job's actor is not valid")
@@ -123,3 +131,35 @@ type JobCanceller interface {
 
 // SessionRevokedJobReason is the cancel reason of a job whose session was revoked.
 const SessionRevokedJobReason = "the session that queued this job was revoked"
+
+// refreshWebhook re-checks a webhook actor's binding against the database.
+func (s *Store) refreshWebhook(ctx context.Context, a actions.Actor) (actions.Actor, error) {
+	bound := a.BoundTarget()
+	project, service, ok := strings.Cut(bound, "/")
+	if !ok || project == "" || service == "" {
+		return actions.Actor{}, jobDenied("the job's webhook is not bound to a service")
+	}
+	var live bool
+	var err error
+	switch {
+	case strings.HasPrefix(a.ID(), "hook:"):
+		err = s.st.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhooks w JOIN services sv ON sv.id = w.service_id JOIN projects p ON p.id = sv.project_id
+			WHERE w.public_id = ? AND p.name = ? AND sv.name = ?)`, strings.TrimPrefix(a.ID(), "hook:"), project, service).Scan(&live)
+	case strings.HasPrefix(a.ID(), "github:"):
+		app, perr := strconv.ParseInt(strings.TrimPrefix(a.ID(), "github:"), 10, 64)
+		if perr != nil || app <= 0 {
+			return actions.Actor{}, jobDenied("the job's actor is not valid")
+		}
+		err = s.st.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM github_app WHERE app_id = ?) AND EXISTS (SELECT 1 FROM git_sources g
+			JOIN services sv ON sv.id = g.service_id JOIN projects p ON p.id = sv.project_id WHERE g.kind = 'github' AND p.name = ? AND sv.name = ?)`, app, project, service).Scan(&live)
+	default:
+		return actions.Actor{}, jobDenied("the job's actor is not valid")
+	}
+	if err != nil {
+		return actions.Actor{}, s.refreshFailed(err)
+	}
+	if !live {
+		return actions.Actor{}, jobDenied("the webhook that queued this job was deleted or replaced, or the service no longer builds from it")
+	}
+	return actions.WebhookActor(a.ID(), bound), nil
+}

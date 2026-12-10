@@ -337,7 +337,7 @@ func expect(rt Route, c string) (status int, code string) {
 		return 200, ""
 	}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket:
+	case Public, SetupOpen, DebugSocket, Signature:
 		return 200, ""
 	case Pending2FA:
 		if hasPending {
@@ -383,6 +383,8 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 		"POST /api/v1/auth/2fa":       {400, "invalid_input", "the matrix sends {}: neither code nor recovery_code is given"},
 		"POST /api/v1/auth/reauth":    {403, "invalid_code", "the matrix sends {}: an empty code is a wrong code"},
 		"POST /api/v1/actions/{name}": {404, "unknown_action", "the matrix asks for the action named x, which does not exist"},
+		"POST /api/v1/hooks/github":   {404, "not_found", "the fixture wires no webhook verifier (cookies and tokens are never read on a Signature route)"},
+		"POST /api/v1/hooks/{id}":     {404, "not_found", "the fixture wires no webhook verifier (cookies and tokens are never read on a Signature route)"},
 	}
 	if ex, ok := exceptions[rt.Method+" "+rt.Pattern]; ok {
 		if ex.why == "" {
@@ -408,6 +410,8 @@ func known() map[string]AuthKind {
 		"GET /api/v1/auth/session":                Session,
 		"POST /api/v1/auth/reauth":                Session,
 		"POST /api/v1/auth/logout":                Session,
+		"POST /api/v1/hooks/github":               Signature,
+		"POST /api/v1/hooks/{id}":                 Signature,
 		"POST /api/v1/actions/{name}":             SessionOrToken,
 		"GET /api/v1/openapi.json":                SessionOrToken,
 		"GET /debug/mem":                          DebugSocket,
@@ -450,7 +454,7 @@ func TestRouteMatrix(t *testing.T) {
 		if rt.Auth == DebugSocket {
 			continue
 		}
-		path := strings.NewReplacer("{name}", "x").Replace(rt.Pattern)
+		path := strings.NewReplacer("{name}", "x", "{id}", "0123456789abcdef01234567").Replace(rt.Pattern)
 		if path == "/" || strings.HasSuffix(path, "/") && path != "/" {
 			// "/" and "/agent/" are prefix patterns: ask for a concrete path under them.
 			path = strings.TrimSuffix(path, "/") + "/p"

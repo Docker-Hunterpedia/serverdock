@@ -1,0 +1,392 @@
+<script lang="ts">
+	// Service > Builds (plan 0007): the git source, the builds with a live log, and the webhook.
+	// Loaded on opening and by Refresh; nothing polls except the log of a running build (BuildLog).
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import {
+		BUILDS_DOCS_URL,
+		buildState,
+		buildUnfinished,
+		getBuild,
+		getGithubStatus,
+		listBuilds,
+		listGitTokens,
+		shortCommit,
+		stageWord,
+		triggerWord,
+		type BuildGet,
+		type BuildItem,
+		type GitSourceInput,
+		type GitToken,
+		type GithubStatus,
+		type StartedBuild
+	} from '../../../../../../../lib/builds';
+	import BuildLog from '../../../../../../../lib/BuildLog.svelte';
+	import Badge from '../../../../../../../lib/Badge.svelte';
+	import Card from '../../../../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
+	import GitSourceForm from '../../../../../../../lib/GitSourceForm.svelte';
+	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
+	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
+	import WebhookCard from '../../../../../../../lib/WebhookCard.svelte';
+	import { useService } from '../../../../../../../lib/servicectx.svelte';
+	import { deployPath, loadErrorMessage, mutationMessage } from '../../../../../../../lib/services';
+	import { absolute } from '../../../../../../../lib/time';
+
+	const ctx = useService();
+	const svc = $derived(ctx.service!);
+	const git = $derived(svc.git ?? undefined);
+
+	let builds: BuildItem[] | undefined = $state();
+	let buildsError: string | null = $state(null);
+	let selected: number | undefined = $state();
+	let detail: BuildGet | undefined = $state();
+	let tokens: GitToken[] | undefined = $state();
+	let github: GithubStatus | undefined = $state();
+	let editing = $state(false);
+	let saving = $state(false);
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let formDialog: FormDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	// What the next fresh code is for: the webhook card sets it before it asks; saving the source is the default.
+	let stepWhy = "";
+	let stepVerb = 'Save source';
+	let ctrl: AbortController | undefined;
+
+	const columns = [
+		{ key: 'number', label: 'Build' },
+		{ key: 'state', label: 'State' },
+		{ key: 'commit', label: 'Commit' },
+		{ key: 'trigger', label: 'Started by' },
+		{ key: 'when', label: 'When' },
+		{ key: 'deploy', label: 'Deploy' }
+	];
+
+	async function loadBuilds() {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		const ref = ctx.ref;
+		try {
+			const out = await listBuilds(ref, c.signal);
+			if (c !== ctrl || ctx.ref !== ref) return;
+			builds = out;
+			buildsError = null;
+			if (selected !== undefined && !out.some((b) => b.number === selected)) {
+				selected = undefined;
+				detail = undefined;
+			}
+			if (selected !== undefined) await loadDetail(selected);
+		} catch (e) {
+			if (c !== ctrl) return;
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) buildsError = msg;
+		}
+	}
+	async function loadDetail(n: number) {
+		const ref = ctx.ref;
+		try {
+			const out = await getBuild(ref, n);
+			if (ctx.ref === ref && selected === n) detail = out;
+		} catch (e) {
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined && ctx.ref === ref) buildsError = msg;
+		}
+	}
+	async function loadChoices() {
+		// What the form offers: a convenience. Without them the form still opens and the server checks.
+		const [t, g] = await Promise.allSettled([listGitTokens(), getGithubStatus()]);
+		if (t.status === 'fulfilled') tokens = t.value;
+		if (g.status === 'fulfilled') github = g.value;
+	}
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
+		ctx.extraRefresh = () => void loadBuilds();
+		void loadBuilds();
+		void loadChoices();
+		return () => {
+			ctx.extraRefresh = undefined;
+			setStepUpHandler(undefined);
+		};
+	});
+	onDestroy(() => ctrl?.abort());
+
+	async function select(n: number) {
+		selected = n;
+		detail = undefined;
+		await loadDetail(n);
+		await tick();
+		document.getElementById('build-h')?.focus();
+	}
+
+	/** The log says the build ended: reload the list, the build and the service, and say the result once. */
+	async function finished() {
+		const n = selected;
+		await loadBuilds();
+		await ctx.load(false);
+		if (n !== undefined && detail && detail.build.number === n) {
+			const s = buildState(detail.build.status);
+			ctx.say(`Build #${n} ${s.word.toLowerCase()}.${detail.build.reason ? ` ${detail.build.reason}` : ''}`);
+		}
+	}
+
+	async function saveGit(input: GitSourceInput): Promise<string | undefined> {
+		const ref = ctx.ref;
+		const end = ctx.begin('Saving the git source…');
+		if (!end) return 'Another action on this service is still running. Wait for it to finish, then try again.';
+		saving = true;
+		try {
+			const was = !!git;
+			stepWhy = `to change the git source of ${ref}`;
+			stepVerb = 'Save source';
+			await withStepUp(() => runAction('services.set_git_source', { service: ref, git: input }));
+			if (ctx.ref !== ref) return undefined;
+			editing = false;
+			await ctx.load(false);
+			ctx.say(was ? 'Git source saved. It applies to the next build.' : 'Git source saved. This service now builds from git: use Build now to start the first build.');
+			await tick();
+			document.getElementById('edit-git')?.focus();
+			return undefined;
+		} catch (e) {
+			ctx.status = '';
+			if (e instanceof Cancelled) return 'Cancelled. The git source was not changed.';
+			if (!(e instanceof ApiError) || e.status === 401) {
+				if (ctx.ref === ref) await ctx.fail(e);
+				return undefined;
+			}
+			return `Not saved: ${mutationMessage(e)}`;
+		} finally {
+			saving = false;
+			end();
+		}
+	}
+
+	async function startBuild() {
+		if (!git || !ctx.idle()) return;
+		const ref = ctx.ref;
+		const end = ctx.begin('Build request sent, waiting for the answer…');
+		if (!end) return;
+		try {
+			const out = await runAction<StartedBuild>('builds.start', { service: ref });
+			if (ctx.ref !== ref) return;
+			await loadBuilds();
+			ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It runs in the background: its log is below.`);
+			await select(out.build);
+		} catch (e) {
+			if (ctx.ref === ref) await ctx.fail(e);
+		} finally {
+			end();
+		}
+	}
+
+	async function cancel() {
+		if (!detail || !ctx.idle()) return;
+		const ref = ctx.ref;
+		const n = detail.build.number;
+		const ok = await confirmDialog?.ask({
+			title: `Cancel build #${n}?`,
+			lines: ['The build stops and nothing is deployed from it. The version that is live keeps running.'],
+			confirm: 'Cancel build',
+			danger: true
+		});
+		if (!ok) {
+			ctx.say(`Build #${n} was not cancelled.`);
+			return;
+		}
+		const end = ctx.begin('Cancelling the build…');
+		if (!end) return;
+		try {
+			const out = await runAction<{ status: string }>('builds.cancel', { service: ref, number: n });
+			if (ctx.ref !== ref) return;
+			await loadBuilds();
+			ctx.say(out.status === 'cancelling' ? `Build #${n} is stopping.` : `Build #${n} cancelled.`);
+		} catch (e) {
+			if (ctx.ref === ref) await ctx.fail(e);
+		} finally {
+			end();
+		}
+	}
+
+	async function toImage() {
+		if (!git || !ctx.idle()) return;
+		const ref = ctx.ref;
+		let closed = false;
+		const asked = formDialog?.ask(
+			{
+				title: `Switch ${ref} to an image`,
+				lines: ['The service stops building from git and deploys an image instead, with the next deploy. The version that is live keeps running. Builds already made stay in the history.'],
+				label: 'Image',
+				hint: 'For example nginx:1.27 or ghcr.io/owner/app@sha256:…',
+				value: '',
+				confirm: 'Switch to this image',
+				invalid: 'Enter the image to deploy, with a tag or a digest.',
+				working: 'Switching the source'
+			},
+			async (image) => {
+				try {
+					await runAction('services.set_source', { service: ref, image_ref: image });
+					if (ctx.ref === ref) {
+						await ctx.load(false);
+						ctx.say(`${ref} now deploys ${image}. Use Deploy to run it.`);
+					}
+					return undefined;
+				} catch (e) {
+					if (!(e instanceof ApiError) || e.status === 401) {
+						if (ctx.ref === ref) await ctx.fail(e);
+						return undefined;
+					}
+					const msg = mutationMessage(e);
+					if (closed && ctx.ref === ref) await ctx.alert(`Not switched: ${msg}`);
+					return msg;
+				}
+			}
+		);
+		void asked?.then(() => (closed = true));
+	}
+
+	const tone = (s: string) => (s === 'failed' ? 'strong' : s === 'unknown' ? 'dashed' : 'normal');
+</script>
+
+<ConfirmDialog bind:this={confirmDialog} />
+<FormDialog bind:this={formDialog} />
+<StepUpDialog bind:this={stepUp} />
+
+<div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
+	{#if editing}
+		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => (editing = false)} />
+	{:else if git}
+		<dl class="kv wide">
+			<dt>Repository</dt>
+			<dd><code data-testid="git-repo">{git.repo_url}</code></dd>
+			<dt>Branch</dt>
+			<dd><code>{git.branch}</code></dd>
+			<dt>Dockerfile</dt>
+			<dd><code>{git.dockerfile}</code></dd>
+			<dt>Context</dt>
+			<dd>{git.context_dir ? git.context_dir : 'The repository root'}</dd>
+			<dt>Access</dt>
+			<dd>{git.kind === 'github' ? `The GitHub App${git.github_repo ? ` (${git.github_repo})` : ''}` : git.credential ? `Git token ${git.credential}` : 'Public repository, no sign-in'}</dd>
+			<dt>Automatic builds</dt>
+			<dd data-testid="git-auto"><span aria-hidden="true">{git.auto_deploy ? '●' : '○'}</span> {git.auto_deploy ? 'On' : 'Off'}</dd>
+		</dl>
+		{#if git.token_lost}
+			<p class="warn" data-testid="token-lost"><span aria-hidden="true">▲</span> The stored token was lost with the master key, so builds fail. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
+		{/if}
+		<div class="actions">
+			<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
+			<button type="button" onclick={toImage}>Switch to an image</button>
+		</div>
+		<p class="hint">Switching to an image stops building from git; the next deploy pulls the image you name.</p>
+	{:else}
+		<div data-testid="source-empty">
+			<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
+			<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
+			<div class="actions">
+				<button type="button" id="edit-git" class="primary" onclick={() => (editing = true)}>Build from a git repository</button>
+			</div>
+			<p><a href={BUILDS_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about git builds (opens GitHub)</a></p>
+		</div>
+	{/if}
+</Card></div>
+
+{#if git}
+	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
+		{#snippet actions()}
+			<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>
+		{/snippet}
+		{#if buildsError}
+			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the builds. {buildsError}</p>
+			<p><button type="button" onclick={() => void loadBuilds()}>Try again</button></p>
+		{:else if !builds}
+			<p class="note">Loading the builds…</p>
+		{:else if builds.length === 0}
+			<div data-testid="builds-empty">
+				<p>No build has run yet.</p>
+				<p class="hint">Build now builds the newest commit of <code>{git.branch}</code> and deploys it when it succeeds.</p>
+				<p><a href={BUILDS_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about git builds (opens GitHub)</a></p>
+			</div>
+		{:else}
+			<ResponsiveTable caption="Builds of this service, newest first" hideCaption {columns} rows={builds} rowKey={(b: BuildItem) => b.number} rowLabel={(b: BuildItem) => `Build #${b.number}`} empty="No build has run yet.">
+				{#snippet cell(b: BuildItem, key: string)}
+					{#if key === 'number'}
+						<button type="button" class="linklike" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>Build #{b.number}<span class="sr"> (show its log)</span></button>
+					{:else if key === 'state'}
+						{@const s = buildState(b.status)}
+						<Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />
+					{:else if key === 'commit'}
+						{#if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
+					{:else if key === 'trigger'}
+						{triggerWord(b.trigger)}
+					{:else if key === 'when'}
+						{absolute(b.created_at)}
+					{:else if key === 'deploy'}
+						{#if b.deploy}<a href={deployPath(ctx.project, ctx.name, b.deploy)}>Deploy #{b.deploy}</a>{:else}None{/if}
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+		{/if}
+
+		{#if selected !== undefined}
+			<section class="detail" aria-labelledby="build-h" data-testid="build-detail">
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex (tabindex -1: focus lands here when a build is picked; never a tab stop) -->
+				<h3 id="build-h" tabindex="-1">Build #{selected}</h3>
+				{#if !detail}
+					<p class="note">Loading the build…</p>
+				{:else}
+					{@const b = detail.build}
+					{@const s = buildState(b.status)}
+					<dl class="kv wide">
+						<dt>State</dt>
+						<dd><Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)} <span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
+						<dt>Branch</dt>
+						<dd><code>{b.ref}</code></dd>
+						<dt>Commit</dt>
+						<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
+						<dt>Started</dt>
+						<dd>{b.started_at ? absolute(b.started_at) : 'Not started'}</dd>
+						<dt>Finished</dt>
+						<dd>{b.finished_at ? absolute(b.finished_at) : buildUnfinished(b.status) ? 'Not finished' : 'Unknown'}</dd>
+					</dl>
+					{#if b.status === 'failed' || b.status === 'cancelled' || b.status === 'superseded'}
+						<p class="warn" data-testid="build-reason"><span aria-hidden="true">▲</span> {b.reason || (b.status === 'failed' ? 'The build failed. The log below may say why.' : `The build was ${s.word.toLowerCase()}.`)}</p>
+					{/if}
+					{#if b.deploy}<p>It queued <a href={deployPath(ctx.project, ctx.name, b.deploy)}>deploy #{b.deploy}</a>.</p>{/if}
+					{#if detail.cancellable}
+						<p><button type="button" onclick={cancel} aria-disabled={ctx.busy ? 'true' : undefined}>Cancel build #{b.number}</button></p>
+					{/if}
+					<BuildLog service={ctx.ref} number={b.number} headingId="build-h" onfinished={finished} />
+				{/if}
+			</section>
+		{/if}
+	</Card></div>
+
+	<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>
+{/if}
+
+<style>
+	.detail {
+		margin-top: 1.25rem;
+		padding-top: 0.5rem;
+		border-top: 1px solid var(--line-2);
+	}
+	.detail h3 {
+		margin: 0.5rem 0;
+		font-size: 1rem;
+	}
+	.detail h3:focus {
+		outline: none;
+	}
+	.muted {
+		color: var(--muted);
+	}
+	.warn {
+		font-weight: 600;
+	}
+	button.linklike {
+		min-height: var(--target);
+		font-weight: 600;
+	}
+	button.linklike[aria-pressed='true'] {
+		border-width: 2px;
+	}
+</style>

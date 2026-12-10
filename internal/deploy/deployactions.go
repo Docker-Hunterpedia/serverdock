@@ -222,6 +222,11 @@ func (d *svcDeps) deploy(ctx context.Context, c actions.Call, in ServiceDeployIn
 	if err != nil {
 		return DeployOut{}, err
 	}
+	if git, err := hasGit(ctx, d.DB.R, cur.id); err != nil {
+		return DeployOut{}, err
+	} else if git {
+		return DeployOut{}, actions.InvalidInput("%s", gitServiceMessage)
+	}
 	image := cur.imageRef
 	if in.ImageRef != nil {
 		pull, err := d.checkImage(*in.ImageRef)

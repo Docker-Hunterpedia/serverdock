@@ -112,13 +112,14 @@ func cspFor(spa fs.FS) func() string {
 	})
 }
 
-// CSP builds the policy for the given inline-script hashes ('sha256-...').
+// CSP builds the policy for the given inline-script hashes ('sha256-...'). form-action allows https://github.com
+// only for the GitHub App manifest flow (Settings > Builds posts the app manifest there; plan 0007).
 func CSP(scriptHashes []string) string {
 	script := "'self'"
 	for _, h := range scriptHashes {
 		script += " '" + h + "'"
 	}
-	return "default-src 'none'; script-src " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	return "default-src 'none'; script-src " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self' https://github.com; frame-ancestors 'none'"
 }
 
 // inlineScriptHashes finds the <script> elements without a src attribute and

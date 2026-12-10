@@ -1,0 +1,117 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
+)
+
+// fakeHooks accepts a delivery whose X-Test-Sig is "ok".
+type fakeHooks struct{ bodies []int }
+
+func (f *fakeHooks) verify(h http.Header, body []byte, target string) ([]webhook.Call, error) {
+	f.bodies = append(f.bodies, len(body))
+	if h.Get("X-Test-Sig") != "ok" {
+		return nil, webhook.ErrUnauthorized
+	}
+	return []webhook.Call{{ActorID: "hook:x", Target: target, Action: "builds.start", Input: json.RawMessage(`{"service":"` + target + `"}`)}}, nil
+}
+func (f *fakeHooks) Generic(_ context.Context, id string, h http.Header, body []byte) ([]webhook.Call, error) {
+	return f.verify(h, body, "p/"+id)
+}
+func (f *fakeHooks) GitHub(_ context.Context, h http.Header, body []byte) ([]webhook.Call, error) {
+	return f.verify(h, body, "p/gh")
+}
+
+// recordingActions records each Invoke's actor and answers like builds.start.
+type recordingActions struct {
+	mu     sync.Mutex
+	actors []actions.Actor
+	names  []string
+}
+
+func (r *recordingActions) Invoke(_ context.Context, a actions.Actor, name string, raw json.RawMessage, _ actions.Options) (actions.Result, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.actors = append(r.actors, a)
+	r.names = append(r.names, name)
+	return actions.Result{Out: map[string]any{"status": "queued"}}, nil
+}
+func (r *recordingActions) Lookup(string) (actions.Info, bool) { return actions.Info{}, false }
+func (r *recordingActions) List() []actions.Info               { return nil }
+
+func TestHookRoutes(t *testing.T) {
+	h := &fakeHooks{}
+	ra := &recordingActions{}
+	srv := New(Config{Hooks: h, Actions: ra})
+	send := func(path, sig, body string, extra map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Host = "127.0.0.1:8443"
+		r.Header.Set("Content-Type", "application/json")
+		if sig != "" {
+			r.Header.Set("X-Test-Sig", sig)
+		}
+		for k, v := range extra {
+			r.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, r)
+		return rec
+	}
+	// A verified generic delivery runs builds.start as the webhook actor bound to one service.
+	rec := send("/api/v1/hooks/abc", "ok", `{}`, nil)
+	if rec.Code != 202 || !strings.Contains(rec.Body.String(), `"accepted":1`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if a := ra.actors[0]; a.Kind() != actions.KindWebhook || a.BoundTarget() != "p/abc" || ra.names[0] != "builds.start" {
+		t.Fatalf("%+v %s", a, ra.names[0])
+	}
+	rec = send("/api/v1/hooks/github", "ok", `{}`, nil)
+	if rec.Code != 202 || ra.actors[1].BoundTarget() != "p/gh" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// A cookie or a bearer token changes nothing: the signature is the only credential.
+	rec = send("/api/v1/hooks/abc", "", `{}`, map[string]string{"Authorization": "Bearer sd_whatever", "Cookie": SessionCookie + "=x"})
+	if rec.Code != 401 || !strings.Contains(rec.Body.String(), "could not be verified") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// Over 2 MiB is refused before verification.
+	n := len(h.bodies)
+	rec = send("/api/v1/hooks/abc", "ok", `{"x":"`+strings.Repeat("a", webhook.MaxBody)+`"}`, nil)
+	if rec.Code != 413 || len(h.bodies) != n {
+		t.Fatalf("%d (verified %d times)", rec.Code, len(h.bodies)-n)
+	}
+	// A foreign Origin is refused like on every unsafe route.
+	rec = send("/api/v1/hooks/abc", "ok", `{}`, map[string]string{"Origin": "https://evil.example"})
+	if rec.Code != 403 {
+		t.Fatalf("origin: %d", rec.Code)
+	}
+	// Repeated failures from one address are stopped before verification.
+	limited := false
+	for i := 0; i < 40; i++ {
+		if send("/api/v1/hooks/abc", "bad", `{}`, nil).Code == 429 {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("failed deliveries are not rate limited")
+	}
+	// Without a verifier the routes answer 404.
+	off := New(Config{Actions: ra})
+	r := httptest.NewRequest("POST", "/api/v1/hooks/abc", strings.NewReader(`{}`))
+	r.Host = "127.0.0.1:8443"
+	r.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	off.Handler().ServeHTTP(rr, r)
+	if rr.Code != 404 {
+		t.Fatalf("no verifier: %d", rr.Code)
+	}
+}

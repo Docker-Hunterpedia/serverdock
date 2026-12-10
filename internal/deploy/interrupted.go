@@ -125,6 +125,14 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 					}
 				}
 			}
+			if j.kind == jobs.KindBuild {
+				// A build cut off by a restart left no image to deploy (or one that nothing
+				// deploys): it ends failed; the user starts it again.
+				if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'failed', reason_code = 'interrupted', reason = 'interrupted by restart',
+					finished_at = ? WHERE job_id = ? AND status IN ('queued', 'running')`, ts, j.id); err != nil {
+					return err
+				}
+			}
 			if j.kind == jobs.KindServiceDelete {
 				// Every step of a delete is idempotent: the service is flagged and the
 				// user deletes it again.

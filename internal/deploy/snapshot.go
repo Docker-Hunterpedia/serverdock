@@ -62,6 +62,9 @@ type Snapshot struct {
 	MemoryMB        int         `json:"memory_mb,omitempty"`
 	CPUsMilli       int         `json:"cpus_milli,omitempty"`
 	NoNewPrivileges bool        `json:"no_new_privileges,omitempty"`
+	// Commit is the git commit a build made the image from (plan 0007), when known: it
+	// becomes SD_COMMIT. Empty for image deploys and for a build of a branch head.
+	Commit string `json:"commit,omitempty"`
 }
 
 // HasWritableMount reports whether any recorded mount is writable.
@@ -76,7 +79,7 @@ func (s Snapshot) HasWritableMount() bool {
 
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
-		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges
+		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != ""
 }
 
 // Settings are the values that decide the job's timeout.
@@ -105,6 +108,9 @@ func (s Snapshot) Validate() error {
 	}
 	if _, err := policy.ParseRef(s.ImageRef); err != nil {
 		return fmt.Errorf("image_ref: %w", err)
+	}
+	if s.Commit != "" && !commitHex(s.Commit) {
+		return errors.New("commit must be 40 lowercase hex characters")
 	}
 	if s.ContainerPort != 0 {
 		if err := policy.ValidateContainerPort(s.ContainerPort); err != nil {
@@ -238,6 +244,19 @@ func imageIDShape(id string) bool {
 	}
 	for _, c := range id[7:] {
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// commitHex reports whether c is a full lowercase hex commit id.
+func commitHex(c string) bool {
+	if len(c) != 40 {
+		return false
+	}
+	for i := 0; i < len(c); i++ {
+		if !(c[i] >= '0' && c[i] <= '9' || c[i] >= 'a' && c[i] <= 'f') {
 			return false
 		}
 	}

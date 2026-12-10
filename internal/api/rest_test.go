@@ -29,6 +29,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -161,16 +162,19 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		VALUES (1, 1, 'x', 'nginx:1', 80, 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`)
 	st.W.Exec(`INSERT OR IGNORE INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
 		VALUES (1, 1, 1, 'deploy', '{}', 'failed', 'user', '1', 'x')`)
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
-		Exposure: stubPorts{}, Now: now})
-	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
-	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
-	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
-	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
+	st.W.Exec(`INSERT OR IGNORE INTO builds(id, service_id, number, status, trigger, ref, actor_kind, actor_id, created_at)
+		VALUES (1, 1, 1, 'failed', 'user', 'main', 'user', '1', 'x')`)
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
 	}
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
+		Exposure: stubPorts{}, Now: now, Builds: &deploy.BuildEngine{DB: st, Box: box, Now: now}})
+	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
+	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
+	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
+	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
+	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
@@ -319,6 +323,21 @@ func validInput(name string) string {
 		return `{"service":"p/x","no_new_privileges":false}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
+	// Builds (plan 0007).
+	case "services.set_git_source":
+		return `{"service":"p/x","git":{"repo_url":"https://github.com/o/r","branch":"main"}}`
+	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete":
+		return `{"service":"p/x"}`
+	case "builds.get", "builds.cancel", "builds.log":
+		return `{"service":"p/x","number":1}`
+	case "builds.settings_set":
+		return `{"memory_mb":1024,"cpus_milli":1000,"cache_mb":5120,"concurrency":1,"timeout_s":1800}`
+	case "git_tokens.set":
+		return `{"name":"t","host":"github.com","username":"x-access-token","token":"tokentokentoken"}`
+	case "git_tokens.delete":
+		return `{"name":"t"}`
+	case "github.complete":
+		return `{"code":"abcdefghij","state":"` + strings.Repeat("a", 48) + `"}`
 	}
 	return `{}`
 }

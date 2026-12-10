@@ -24,7 +24,14 @@ const (
 	KindDeploy        = "deploy"
 	KindRestart       = "restart"
 	KindServiceDelete = "service_delete"
+	// KindBuild builds a service's git source and, on success, queues a deploy of the
+	// built image (plan 0007). Its lock key is the service's.
+	KindBuild = "build"
 )
+
+// MaxBuildConcurrency bounds the build concurrency setting (plan 0007 D13). The
+// scheduler has two workers; a limit of 2 lets both run builds.
+const MaxBuildConcurrency = MaxWorkers
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).
