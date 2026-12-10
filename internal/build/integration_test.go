@@ -56,7 +56,8 @@ func TestRealBuildFromGitHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := Request{Repo: repo, Ref: "master", Dockerfile: "Dockerfile", ContextDir: "amd64/hello-world", Tag: ImageTag(999999, 1)}
+	// Pinned to a commit (the branch's layout changes upstream: amd64/hello-world/ became amd64/ in 2026).
+	req := Request{Repo: repo, Ref: "master", Commit: "522bcd2faf422c60b9d20e64d7cd6d56600aec97", Dockerfile: "Dockerfile", ContextDir: "amd64", Tag: ImageTag(999999, 1)}
 	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", req.Tag).Run() })
 	log := NewLogBuffer(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
