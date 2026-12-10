@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -63,7 +65,7 @@ func RegisterActions(r *actions.Registry, a *App) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(ManifestIn) string { return "github_app" },
 		Execute: func(ctx context.Context, c actions.Call, in ManifestIn) (ManifestOut, error) {
 			host := c.Actor.Host()
-			if host == "" {
+			if _, err := netip.ParseAddr(strings.Trim(host, "[]")); host == "" || err == nil || !strings.Contains(host, ".") {
 				return ManifestOut{}, actions.Conflict("open the panel on its domain name (not an IP address) first: GitHub sends pushes to that address")
 			}
 			if a.Connected(ctx) {

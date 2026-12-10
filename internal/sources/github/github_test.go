@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -306,5 +309,27 @@ func TestPushTurnsIntoBuildsOfMatchingServices(t *testing.T) {
 	}
 	if _, err := a.Push(ctx, hdr("55555555-dddd", ghSign(secret, body), "push"), body); !errors.Is(err, webhook.ErrUnauthorized) {
 		t.Fatalf("no app: %v", err)
+	}
+}
+
+// github.manifest needs the panel on a domain name: an IP address or no host is refused.
+func TestManifestRefusedWithoutADomain(t *testing.T) {
+	a, _, st := newApp(t)
+	al, err := audit.New(st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(al, slog.New(slog.DiscardHandler))
+	RegisterActions(reg, a)
+	for _, host := range []string{"", "203.0.113.5", "[2001:db8::1]", "localhost"} {
+		actor := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost(host)
+		if _, err := reg.Invoke(context.Background(), actor, "github.manifest", json.RawMessage(`{}`), actions.Options{}); err == nil {
+			t.Errorf("host %q: accepted", host)
+		}
+	}
+	actor := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost("panel.example.com")
+	res, err := reg.Invoke(context.Background(), actor, "github.manifest", json.RawMessage(`{}`), actions.Options{})
+	if err != nil || !strings.Contains(res.Out.(ManifestOut).Manifest, "https://panel.example.com/api/v1/hooks/github") {
+		t.Fatalf("%v %v", res.Out, err)
 	}
 }
