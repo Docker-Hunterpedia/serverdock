@@ -15,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 )
 
 // Live logs (plan 0011, M8): GET /api/v1/services/{project}/{name}/logs/live is a
@@ -40,6 +41,10 @@ const (
 	liveWriteLimit = 10 * time.Second
 	liveLineMax    = 4 << 10
 )
+
+// liveSessionCheck is how often an open stream checks that its session is still
+// valid (signed out, revoked or expired: the stream closes) (L3). A variable for tests.
+var liveSessionCheck = 30 * time.Second
 
 func (s *Server) liveRoutes() []Route {
 	if s.cfg.LiveLogs == nil || s.cfg.Actions == nil {
@@ -149,8 +154,24 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 			timer.Stop()
 		}
 	}()
+	check := time.NewTicker(liveSessionCheck)
+	defer check.Stop()
 	for {
 		select {
+		case <-check.C:
+			if s.cfg.Sessions != nil && p.SessionSecret != "" {
+				if _, err := s.cfg.Sessions.LookupSession(ctx, p.SessionSecret); err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					var se *auth.SessionError
+					if errors.As(err, &se) || errors.Is(err, auth.ErrNoSession) {
+						flush()
+						c.Close(websocket.StatusPolicyViolation, "the session ended; sign in again")
+						return
+					}
+				}
+			}
 		case line, ok := <-lines:
 			if !ok {
 				flush()

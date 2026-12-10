@@ -98,6 +98,43 @@ func TestLiveLogsStreamsCleanedLinesToASession(t *testing.T) {
 	}
 }
 
+// An open stream checks its session on a timer: once the session is revoked the
+// stream closes (L3).
+func TestLiveLogsCloseWhenTheSessionEnds(t *testing.T) {
+	old := liveSessionCheck
+	liveSessionCheck = 50 * time.Millisecond
+	t.Cleanup(func() { liveSessionCheck = old })
+	f, ts, op, _ := liveFixture(t, true)
+	host := strings.TrimPrefix(ts.URL, "http://")
+	hdr := http.Header{}
+	hdr.Set("Origin", "https://"+host)
+	hdr.Set("Cookie", SessionCookie+"="+f.session)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws://"+host+"/api/v1/services/shop/api/logs/live", &websocket.DialOptions{HTTPHeader: hdr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	<-op.opened
+	if _, _, err := c.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.as.RevokeSession(context.Background(), f.session); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, _, err := c.Read(ctx)
+		if err == nil {
+			continue
+		}
+		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Fatalf("the stream ended with %v, want the session-ended close", err)
+		}
+		return
+	}
+}
+
 func TestLiveLogsRefusals(t *testing.T) {
 	f, ts, _, gates := liveFixture(t, true)
 	host := strings.TrimPrefix(ts.URL, "http://")
