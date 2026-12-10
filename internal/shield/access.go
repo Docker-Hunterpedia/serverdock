@@ -33,6 +33,11 @@ import (
 // MetaPanelAccess is the meta key of the allowlist state (JSON).
 const MetaPanelAccess = "panel_access"
 
+// MetaHooksStrict is the meta key of "webhooks must also pass the allowlist" ("1" when
+// on; absent when off, the default). A key of its own, so the allowlist state keeps
+// the shape older versions read.
+const MetaHooksStrict = "panel_access_hooks_strict"
+
 // AccessWindow is how long a new list is on trial before it reverts by itself.
 const AccessWindow = 5 * time.Minute
 
@@ -73,6 +78,9 @@ type Access struct {
 	now      func() time.Time
 	episodes *Episodes
 	runDir   string
+	hooks    bool // the server has the webhook routes
+
+	hooksStrict atomic.Bool // webhooks must also pass the allowlist
 
 	cur       atomic.Pointer[compiled] // nil: off
 	mu        sync.Mutex               // serialises writes
@@ -89,6 +97,9 @@ type AccessDeps struct {
 	Episodes *Episodes
 	// RunDir is DATA/run, where the console reset leaves its file.
 	RunDir string
+	// Hooks says the server serves the signed webhook routes (/api/v1/hooks/...): only
+	// then can a delivery pass the allowlist on its signature.
+	Hooks bool
 }
 
 // NewAccess loads the state at boot. Boot drops any pending list (D9): a list nobody
@@ -101,9 +112,13 @@ func NewAccess(ctx context.Context, d AccessDeps) *Access {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	a := &Access{st: d.Store, audit: d.Audit, log: d.Log, now: d.Now, episodes: d.Episodes, runDir: d.RunDir}
+	a := &Access{st: d.Store, audit: d.Audit, log: d.Log, now: d.Now, episodes: d.Episodes, runDir: d.RunDir, hooks: d.Hooks}
 	if d.Store == nil {
 		return a
+	}
+	var strict string
+	if err := d.Store.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaHooksStrict).Scan(&strict); err == nil && strict == "1" {
+		a.hooksStrict.Store(true)
 	}
 	var raw string
 	err := d.Store.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaPanelAccess).Scan(&raw)
@@ -246,6 +261,13 @@ func (a *Access) allowedSlow(r *http.Request, c *compiled) bool {
 	if LoopbackRequest(r) {
 		return true
 	}
+	// A signed webhook delivery is authenticated by its signature, and GitHub sends
+	// from addresses no allowlist can name: it passes unless the admin turned on
+	// "webhooks must also pass the allowlist". Only these two exact routes, never the
+	// manifest callback or anything else.
+	if a.hooks && !a.hooksStrict.Load() && HookDelivery(r) {
+		return true
+	}
 	if !c.unreadable {
 		list, expired := c.effective(a.now())
 		if expired && c.reverted.CompareAndSwap(false, true) {
@@ -260,6 +282,56 @@ func (a *Access) allowedSlow(r *http.Request, c *compiled) bool {
 	}
 	// Denied: look for the console reset's file, at most once a second.
 	return a.checkResetFile(r.Context())
+}
+
+// HookDelivery reports whether r is a POST to one of the signed webhook routes, in
+// its plain form: /api/v1/hooks/github, or /api/v1/hooks/<24 lowercase hex> with no
+// further segment, with no escaping, "//" or "..".
+func HookDelivery(r *http.Request) bool {
+	if r.Method != http.MethodPost || r.URL == nil {
+		return false
+	}
+	p := r.URL.Path
+	if r.URL.EscapedPath() != p || r.URL.RawPath != "" || strings.Contains(p, "%") || strings.Contains(p, "//") || strings.Contains(p, "..") {
+		return false
+	}
+	if p == "/api/v1/hooks/github" {
+		return true
+	}
+	id, ok := strings.CutPrefix(p, "/api/v1/hooks/")
+	if !ok || len(id) != 24 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// HooksStrict reports whether webhooks must also pass the allowlist.
+func (a *Access) HooksStrict() bool { return a.hooksStrict.Load() }
+
+// SetHooksStrict turns "webhooks must also pass the allowlist" on or off.
+func (a *Access) SetHooksStrict(ctx context.Context, on bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st != nil {
+		err := a.st.WriteTx(ctx, func(tx *sql.Tx) error {
+			if !on {
+				_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, MetaHooksStrict)
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`, MetaHooksStrict)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	a.hooksStrict.Store(on)
+	return nil
 }
 
 // noteReverted drops the expired pending list from the store and raises the alert

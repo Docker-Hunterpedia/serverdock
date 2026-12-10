@@ -73,7 +73,11 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			Results  []hookResult `json:"results"`
 		}{Results: []hookResult{}}
 		for _, c := range calls {
-			res, err := s.cfg.Actions.Invoke(r.Context(), actions.WebhookActor(c.ActorID, c.Target), c.Action, c.Input, actions.Options{RequestID: newRequestID()})
+			actor := actions.WebhookActor(c.ActorID, c.Target)
+			if peer, ok := limits.PeerAddr(r); ok {
+				actor = actor.WithPeer(peer) // recorded as sender_ip in the audit row
+			}
+			res, err := s.cfg.Actions.Invoke(r.Context(), actor, c.Action, c.Input, actions.Options{RequestID: newRequestID()})
 			hr := hookResult{Service: c.Target}
 			if err != nil {
 				hr.Error = webhookErrorText(err)

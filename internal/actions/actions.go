@@ -770,10 +770,18 @@ func requestID(o Options) string {
 // withActorFacts adds the action's public facts about the actor (for example the
 // request's Host) to the recorded arguments.
 func withActorFacts(args string, f func(Actor) map[string]any, a Actor) string {
-	if f == nil {
-		return args
+	var extra map[string]any
+	if f != nil {
+		extra = f(a)
 	}
-	extra := f(a)
+	// A webhook delivery's sender address (it may have passed the panel allowlist on its
+	// signature alone, so the row says where it came from).
+	if a.Kind() == KindWebhook && a.Peer().IsValid() {
+		if extra == nil {
+			extra = map[string]any{}
+		}
+		extra["sender_ip"] = a.Peer().String()
+	}
 	if len(extra) == 0 {
 		return args
 	}

@@ -97,7 +97,7 @@ func (r *rig) reboot(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	r.eps = NewEpisodes(ctx, EpisodesDeps{Store: r.st, Audit: r.aud, Now: r.clk.now})
-	r.acc = NewAccess(ctx, AccessDeps{Store: r.st, Audit: r.aud, Now: r.clk.now, Episodes: r.eps, RunDir: r.run})
+	r.acc = NewAccess(ctx, AccessDeps{Store: r.st, Audit: r.aud, Now: r.clk.now, Episodes: r.eps, RunDir: r.run, Hooks: true})
 }
 
 func req(host, peer string) *http.Request {
@@ -490,5 +490,53 @@ func TestNoTimer(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if after := runtime.NumGoroutine(); after > before {
 		t.Fatalf("goroutines %d -> %d: ShieldDock must not leave anything running", before, after)
+	}
+}
+
+// A signed webhook delivery passes the allowlist on its signature (only the two exact
+// routes, POST, in plain form); an action does not; with "webhooks must also pass the
+// allowlist" on, a delivery is judged like everything else, and the setting survives a
+// restart.
+func TestSignedWebhooksPassTheAllowlist(t *testing.T) {
+	r := newRig(t)
+	r.enable(t, "203.0.113.7", "203.0.113.7")
+	post := func(target string) *http.Request {
+		q := httptest.NewRequest(http.MethodPost, "https://panel.example.com"+target, nil)
+		q.Host = "panel.example.com"
+		q.RemoteAddr = addrPort("140.82.112.1")
+		return q
+	}
+	const id = "0123456789abcdef01234567"
+	for _, p := range []string{"/api/v1/hooks/github", "/api/v1/hooks/" + id} {
+		if !r.acc.Allowed(post(p)) {
+			t.Errorf("POST %s from a GitHub address was denied", p)
+		}
+	}
+	for _, p := range []string{"/api/v1/actions/system.info", "/api/v1/hooks/" + id + "/x", "/api/v1/hooks/" + strings.ToUpper(id), "/api/v1/hooks/abc",
+		"/api/v1/hooks//github", "/api/v1/hooks/%67ithub", "/api/v1/hooks/../actions/system.info", "/api/v1/github/manifest/callback", "/api/v1/hooks/github/"} {
+		if r.acc.Allowed(post(p)) {
+			t.Errorf("POST %s passed the allowlist", p)
+		}
+	}
+	get := post("/api/v1/hooks/github")
+	get.Method = http.MethodGet
+	if r.acc.Allowed(get) {
+		t.Error("a GET to the hook route passed")
+	}
+	if err := r.acc.SetHooksStrict(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if r.acc.Allowed(post("/api/v1/hooks/github")) {
+		t.Error("with the setting on, a delivery from an address not on the list passed")
+	}
+	r.reboot(t)
+	if !r.acc.HooksStrict() || r.acc.Allowed(post("/api/v1/hooks/github")) {
+		t.Error("the setting did not survive a restart")
+	}
+	// Without the hook routes (no webhook config) nothing is exempt.
+	r.acc.hooks = false
+	_ = r.acc.SetHooksStrict(context.Background(), false)
+	if r.acc.Allowed(post("/api/v1/hooks/github")) {
+		t.Error("a delivery passed on a server without the hook routes")
 	}
 }

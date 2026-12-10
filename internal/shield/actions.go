@@ -60,6 +60,22 @@ type AccessGetOut struct {
 	ResetCommand   string `json:"reset_command"`
 	MaxEntries     int    `json:"max_entries"`
 	WindowSeconds  int    `json:"window_seconds"`
+	// HooksStrict is "webhooks must also pass the allowlist"; off (the default), a
+	// signed delivery to /api/v1/hooks/... passes on its signature.
+	HooksStrict bool `json:"hooks_strict" doc:"webhooks must also pass the allowlist (off: a signed webhook delivery passes on its signature)"`
+}
+
+// AccessHooksIn is the input of access.set_hooks.
+type AccessHooksIn struct {
+	Strict bool `json:"strict" doc:"true: webhook deliveries must also come from an allowed address; false: a signed delivery passes on its signature"`
+}
+
+// Validate has nothing to check.
+func (AccessHooksIn) Validate() error { return nil }
+
+// AccessHooksOut is the output of access.set_hooks.
+type AccessHooksOut struct {
+	HooksStrict bool `json:"hooks_strict"`
 }
 
 // AccessSetIn is the input of access.set.
@@ -153,6 +169,17 @@ func Register(r *actions.Registry, d Deps) {
 			return AccessConfirmOut{Active: active}, nil
 		},
 	})
+	actions.Register(r, actions.Def[AccessHooksIn, AccessHooksOut]{
+		Name: "access.set_hooks", Summary: "Choose whether webhook deliveries must also pass the panel IP allowlist. Off (the default), a signed delivery to /api/v1/hooks/... passes on its signature; GitHub sends from addresses an allowlist cannot name.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(AccessHooksIn) string { return "panel" },
+		Execute: func(ctx context.Context, _ actions.Call, in AccessHooksIn) (AccessHooksOut, error) {
+			if err := d.Access.SetHooksStrict(ctx, in.Strict); err != nil {
+				return AccessHooksOut{}, err
+			}
+			return AccessHooksOut{HooksStrict: in.Strict}, nil
+		},
+	})
 	actions.Register(r, actions.Def[actions.None, AccessDisableOut]{
 		Name: "access.disable", Summary: "Turn the panel IP allowlist off at once: every address can reach the sign-in page again.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
@@ -178,7 +205,7 @@ func userErr(err error) error {
 func accessGet(d Deps, peer netip.Addr) AccessGetOut {
 	st := d.Access.State()
 	out := AccessGetOut{Active: st.Active, Pending: st.Pending, Unreadable: d.Access.Unreadable(), ResetCommand: ResetCommand,
-		MaxEntries: MaxAccessEntries, WindowSeconds: int(AccessWindow / time.Second)}
+		MaxEntries: MaxAccessEntries, WindowSeconds: int(AccessWindow / time.Second), HooksStrict: d.Access.HooksStrict()}
 	if out.Active == nil {
 		out.Active = []AccessEntry{}
 	}

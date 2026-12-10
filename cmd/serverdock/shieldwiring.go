@@ -26,7 +26,8 @@ import (
 // goroutine or a timer.
 func newShield(ctx context.Context, cfg *serverConfig, st *store.Store, auditLog audit.Appender, log *slog.Logger, notify shield.Notifier) shield.Deps {
 	eps := shield.NewEpisodes(ctx, shield.EpisodesDeps{Store: st, Audit: auditLog, Log: log, Notify: notify})
-	acc := shield.NewAccess(ctx, shield.AccessDeps{Store: st, Audit: auditLog, Log: log, Episodes: eps, RunDir: filepath.Join(cfg.Data, "run")})
+	// Hooks: the server always serves the signed webhook routes (buildwiring.go).
+	acc := shield.NewAccess(ctx, shield.AccessDeps{Store: st, Audit: auditLog, Log: log, Episodes: eps, RunDir: filepath.Join(cfg.Data, "run"), Hooks: true})
 	hc := shield.NewHostChecks(shield.HostChecksDeps{
 		FS: checks.OSFS{}, StatusPath: checks.HostStatusPath,
 		ExpectedPorts: func(ctx context.Context) []int { return expectedPorts(ctx, cfg, st) },
