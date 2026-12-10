@@ -371,15 +371,19 @@ func TestWebhookSecretShownOnce(t *testing.T) {
 	}
 }
 
-// Build settings: validated, stored, and the concurrency reaches the scheduler.
+// Build settings: validated and stored; concurrency is a cap of 1 (long jobs share one
+// slot), so 2 is refused.
 func TestBuildSettingsRoundTrip(t *testing.T) {
 	g := newBuildRig(t)
 	got := must[BuildSettingsOut](g.svcRig, "builds.settings_get", m{})
 	if got.Settings != build.Defaults() || got.Image != build.BuildKitImage {
 		t.Fatalf("%+v", got)
 	}
-	set := must[BuildSettingsOut](g.svcRig, "builds.settings_set", m{"memory_mb": 2048, "cpus_milli": 1500, "cache_mb": 4096, "concurrency": 2, "timeout_s": 900})
-	if set.Settings.MemoryMB != 2048 || set.Settings.Concurrency != 2 {
+	if _, err := callAs[BuildSettingsOut](g.svcRig, adminActor(), "builds.settings_set", m{"memory_mb": 2048, "cpus_milli": 1500, "cache_mb": 4096, "concurrency": 2, "timeout_s": 900}); err == nil {
+		t.Fatal("concurrency 2 accepted")
+	}
+	set := must[BuildSettingsOut](g.svcRig, "builds.settings_set", m{"memory_mb": 2048, "cpus_milli": 1500, "cache_mb": 4096, "concurrency": 1, "timeout_s": 900})
+	if set.Settings.MemoryMB != 2048 || set.Settings.Concurrency != 1 {
 		t.Fatalf("%+v", set)
 	}
 	if again := must[BuildSettingsOut](g.svcRig, "builds.settings_get", m{}); again.Settings != set.Settings {

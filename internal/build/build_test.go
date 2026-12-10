@@ -16,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 func TestParseRepoURL(t *testing.T) {
@@ -527,10 +528,25 @@ func TestSettingsValidate(t *testing.T) {
 	}
 	for _, s := range []Settings{{MemoryMB: 100, CPUsMilli: 1000, CacheMB: 5120, Concurrency: 1, TimeoutS: 1800},
 		{MemoryMB: 1024, CPUsMilli: 1000, CacheMB: 5120, Concurrency: 3, TimeoutS: 1800},
+		{MemoryMB: 1024, CPUsMilli: 1000, CacheMB: 5120, Concurrency: 2, TimeoutS: 1800},
 		{MemoryMB: 1024, CPUsMilli: 1000, CacheMB: 100, Concurrency: 1, TimeoutS: 1800}} {
 		if s.Validate() == nil {
 			t.Errorf("%+v accepted", s)
 		}
+	}
+}
+
+// An older version's stored concurrency of 2 reads as 1; the other settings are kept.
+func TestStoredConcurrencyTwoReadsAsOne(t *testing.T) {
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.W.Exec(`INSERT INTO meta(key, value) VALUES ('build.concurrency', '2'), ('build.memory_mb', '2048')`)
+	s, err := LoadSettings(context.Background(), st.R)
+	if err != nil || s.Concurrency != 1 || s.MemoryMB != 2048 {
+		t.Fatalf("%+v %v", s, err)
 	}
 }
 

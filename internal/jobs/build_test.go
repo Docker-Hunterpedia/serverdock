@@ -106,10 +106,10 @@ func TestEnqueueBuildSkipsASeenCommit(t *testing.T) {
 	}
 }
 
-// The build concurrency limit is enforced at pick: with limit 1 a second service's
-// build stays queued while the first runs, a deploy of a third service is not held
-// back, and the waiting build holds no worker.
-func TestPickHonoursTheBuildLimit(t *testing.T) {
+// Long jobs share one slot, enforced at pick: while a build runs, a second service's
+// build and a scheduled backup stay queued (holding no worker), a deploy of a third
+// service is not held back, and when the build ends the next long job starts.
+func TestPickRunsOneLongJobAtATime(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	a, b, c := e.service(t, "a"), e.service(t, "b"), e.service(t, "c")
@@ -118,6 +118,10 @@ func TestPickHonoursTheBuildLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	bb, err := e.js.EnqueueBuild(ctx, newBuild(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bk, _, err := e.js.EnqueueScheduledBackup(ctx, c, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,17 +137,18 @@ func TestPickHonoursTheBuildLimit(t *testing.T) {
 	if !ok || j2.ID != dc.JobID {
 		t.Fatalf("second pick should be the deploy, got %d (%s)", j2.ID, j2.Kind)
 	}
-	if _, ok, _ := e.js.Pick(ctx, "boot"); ok {
-		t.Fatal("a second build started over the limit")
+	if j, ok, _ := e.js.Pick(ctx, "boot"); ok {
+		t.Fatalf("a second long job (%s) started beside the build", j.Kind)
 	}
-	e.js.SetBuildLimit(2)
+	if err := e.js.Finish(ctx, j1.ID, StateSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
 	j3, ok, _ := e.js.Pick(ctx, "boot")
-	if !ok || j3.ID != bb.JobID {
-		t.Fatal("the limit of 2 did not let the second build start")
+	if !ok || (j3.ID != bb.JobID && j3.ID != bk) {
+		t.Fatalf("the next long job did not start after the build: %+v %v", j3, ok)
 	}
-	e.js.SetBuildLimit(99) // clamped to MaxBuildConcurrency
-	if e.js.buildMax() != MaxBuildConcurrency {
-		t.Fatal("not clamped")
+	if _, ok, _ := e.js.Pick(ctx, "boot"); ok {
+		t.Fatal("two long jobs run at once")
 	}
 }
 

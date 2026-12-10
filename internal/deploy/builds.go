@@ -28,7 +28,6 @@ import (
 type BuildQueue interface {
 	EnqueueBuild(ctx context.Context, n jobs.NewBuild) (jobs.BuildEnqueued, error)
 	Cancel(ctx context.Context, id int64, reason string) error
-	SetBuildLimit(n int)
 }
 
 // BuildRunner runs one build: *build.Builder.
@@ -619,18 +618,7 @@ func (e *BuildEngine) settingsSet(ctx context.Context, in BuildSettingsIn) (Buil
 	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error { return build.SaveSettings(ctx, tx, in.Settings) }); err != nil {
 		return BuildSettingsOut{}, err
 	}
-	if e.Jobs != nil {
-		e.Jobs.SetBuildLimit(in.Concurrency)
-	}
 	return BuildSettingsOut{Settings: in.Settings, Image: build.BuildKitImage}, nil
-}
-
-// ApplySettings pushes the stored concurrency to the scheduler (once at start).
-func (e *BuildEngine) ApplySettings(ctx context.Context) {
-	s, _ := build.LoadSettings(ctx, e.DB.R)
-	if e.Jobs != nil {
-		e.Jobs.SetBuildLimit(s.Concurrency)
-	}
 }
 
 // ---- registration ----

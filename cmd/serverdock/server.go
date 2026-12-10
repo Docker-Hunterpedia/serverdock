@@ -793,7 +793,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{})})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
 	builds.engine.Jobs = sched
-	builds.engine.ApplySettings(ctx)
 	// builds.sweep(schedCtx) (a Docker stop of a BuildKit container left running) waits for
 	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)

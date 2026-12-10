@@ -2832,7 +2832,7 @@ export interface components {
             settings: {
                 /** @description size cap of the build cache (512 to 102400, default 5120) */
                 cache_mb: number;
-                /** @description builds that may run at once (1 or 2, default 1) */
+                /** @description builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them) */
                 concurrency: number;
                 /** @description CPU of the BuildKit container in thousandths (250 to 16000, default 1000) */
                 cpus_milli: number;
@@ -2845,7 +2845,7 @@ export interface components {
         BuildsSettingsSetInput: {
             /** @description size cap of the build cache (512 to 102400, default 5120) */
             cache_mb: number;
-            /** @description builds that may run at once (1 or 2, default 1) */
+            /** @description builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them) */
             concurrency: number;
             /** @description CPU of the BuildKit container in thousandths (250 to 16000, default 1000) */
             cpus_milli: number;
@@ -2860,7 +2860,7 @@ export interface components {
             settings: {
                 /** @description size cap of the build cache (512 to 102400, default 5120) */
                 cache_mb: number;
-                /** @description builds that may run at once (1 or 2, default 1) */
+                /** @description builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them) */
                 concurrency: number;
                 /** @description CPU of the BuildKit container in thousandths (250 to 16000, default 1000) */
                 cpus_milli: number;

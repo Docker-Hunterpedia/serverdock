@@ -199,10 +199,3 @@ func (s *Scheduler) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued
 	}
 	return out, nil
 }
-
-// SetBuildLimit sets the build concurrency (Store.SetBuildLimit) and wakes the
-// scheduler, so a build that waited for a free slot starts at once.
-func (s *Scheduler) SetBuildLimit(n int) {
-	s.cfg.Store.SetBuildLimit(n)
-	s.Notify()
-}

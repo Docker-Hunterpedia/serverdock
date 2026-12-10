@@ -1764,7 +1764,7 @@
                 "type": "integer"
               },
               "concurrency": {
-                "description": "builds that may run at once (1 or 2, default 1)",
+                "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
                 "type": "integer"
               },
               "cpus_milli": {
@@ -1804,7 +1804,7 @@
             "type": "integer"
           },
           "concurrency": {
-            "description": "builds that may run at once (1 or 2, default 1)",
+            "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
             "type": "integer"
           },
           "cpus_milli": {
@@ -1844,7 +1844,7 @@
                 "type": "integer"
               },
               "concurrency": {
-                "description": "builds that may run at once (1 or 2, default 1)",
+                "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
                 "type": "integer"
               },
               "cpus_milli": {

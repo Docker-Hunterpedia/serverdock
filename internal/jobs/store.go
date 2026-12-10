@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -28,23 +27,6 @@ import (
 type Store struct {
 	st  *store.Store
 	now func() time.Time
-	// buildLimit is the most build jobs running at once (plan 0007 D13); 0 means 1.
-	buildLimit atomic.Int32
-}
-
-// SetBuildLimit sets how many build jobs may run at once (1..MaxBuildConcurrency;
-// anything else is clamped). Pick enforces it, so a build that waits for its turn
-// stays queued and holds no worker.
-func (s *Store) SetBuildLimit(n int) {
-	n = min(max(n, 1), MaxBuildConcurrency)
-	s.buildLimit.Store(int32(n))
-}
-
-func (s *Store) buildMax() int {
-	if n := int(s.buildLimit.Load()); n > 0 {
-		return n
-	}
-	return 1
 }
 
 // NewStore returns a Store over st. now (optional) replaces the clock in tests.
@@ -487,8 +469,15 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 	return nil
 }
 
+// longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
+// restore, the daily housekeeping): at most one of them runs at a time, so of the two
+// workers one is always free for a deploy, a restart or a delete (LongKinds).
+const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping')"
+
 // Pick moves the next due job to running, or returns (zero, false). A job is due
-// when its run_after has passed and no job with the same lock key is running; the
+// when its run_after has passed, no job with the same lock key is running and, for a
+// long kind, no other long job is running (a long job that waits stays queued and
+// holds no worker); the
 // partial unique index jobs_one_running_per_lock makes a second running job per
 // key impossible even if two pickers race.
 func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
@@ -500,9 +489,9 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 		row := tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', boot_id = ?, started_at = ?, request_id = 'job-' || id || '-a' || attempt
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
-				AND (kind <> 'build' OR (SELECT COUNT(*) FROM jobs WHERE kind = 'build' AND state = 'running') < ?)
+				AND (kind NOT IN `+longKindsSQL+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL+`))
 				ORDER BY run_after, id LIMIT 1)
-			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now), s.buildMax())
+			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error
 		j, err = scanJob(row)
 		if errors.Is(err, sql.ErrNoRows) {

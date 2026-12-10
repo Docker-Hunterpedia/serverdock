@@ -34,9 +34,11 @@ const (
 	KindBackupScheduled = "backup_scheduled"
 )
 
-// MaxBuildConcurrency bounds the build concurrency setting (plan 0007 D13). The
-// scheduler has two workers; a limit of 2 lets both run builds.
-const MaxBuildConcurrency = MaxWorkers
+// LongKinds are the kinds that share one running slot (Store.Pick): a build, a backup
+// (manual or scheduled), a restore and the daily housekeeping. Of the two workers one
+// always stays free for deploys, restarts and deletes. This replaces the build
+// concurrency setting of plan 0007 D13 (builds now run one at a time).
+var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindHousekeeping}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

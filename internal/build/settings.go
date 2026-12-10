@@ -11,10 +11,13 @@ import (
 // Settings are the build caps (plan 0007 D11). They live in meta keys; a missing key
 // is its default.
 type Settings struct {
-	MemoryMB    int `json:"memory_mb" doc:"memory of the BuildKit container, no swap (256 to 16384, default 1024)"`
-	CPUsMilli   int `json:"cpus_milli" doc:"CPU of the BuildKit container in thousandths (250 to 16000, default 1000)"`
-	CacheMB     int `json:"cache_mb" doc:"size cap of the build cache (512 to 102400, default 5120)"`
-	Concurrency int `json:"concurrency" doc:"builds that may run at once (1 or 2, default 1)"`
+	MemoryMB  int `json:"memory_mb" doc:"memory of the BuildKit container, no swap (256 to 16384, default 1024)"`
+	CPUsMilli int `json:"cpus_milli" doc:"CPU of the BuildKit container in thousandths (250 to 16000, default 1000)"`
+	CacheMB   int `json:"cache_mb" doc:"size cap of the build cache (512 to 102400, default 5120)"`
+	// Concurrency is kept as a cap of 1: builds share the scheduler's one slot for long
+	// jobs (with backups, restores and housekeeping), so one worker always stays free
+	// for deploys and restarts. A stored 2 (an older version's setting) reads as 1.
+	Concurrency int `json:"concurrency" doc:"builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)"`
 	TimeoutS    int `json:"timeout_s" doc:"the longest a build may take (300 to 7200, default 1800)"`
 }
 
@@ -35,8 +38,8 @@ func (s Settings) Validate() error {
 		return errors.New("cpus_milli must be 250 to 16000")
 	case s.CacheMB < 512 || s.CacheMB > 102400:
 		return errors.New("cache_mb must be 512 to 102400")
-	case s.Concurrency < 1 || s.Concurrency > 2:
-		return errors.New("concurrency must be 1 or 2")
+	case s.Concurrency != 1:
+		return errors.New("concurrency must be 1: builds run one at a time, so a deploy or restart always has a free worker")
 	case s.TimeoutS < 300 || s.TimeoutS > 7200:
 		return errors.New("timeout_s must be 300 to 7200")
 	}
@@ -81,6 +84,9 @@ func LoadSettings(ctx context.Context, q Querier) (Settings, error) {
 		if n, err := strconv.Atoi(v); err == nil {
 			*f[i] = n
 		}
+	}
+	if s.Concurrency == 2 { // an older version's setting
+		s.Concurrency = 1
 	}
 	if s.Validate() != nil {
 		return Defaults(), nil
