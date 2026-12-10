@@ -155,13 +155,22 @@ test('logs: nothing is read until Start; live lines arrive; search; axe', async 
 	await page.waitForTimeout(500);
 	expect(opened, 'no stream before Start').toBe(0);
 	await expectNoAxeViolations(page, 'logs, idle');
+	await expect(page.getByLabel('Follow the newest line')).toBeChecked();
 	await page.getByRole('button', { name: 'Start live output' }).click();
+	// One button: its words switch and focus stays on it.
+	await expect(page.getByTestId('live-toggle')).toHaveText('Stop live output');
+	await expect(page.getByTestId('live-toggle')).toBeFocused();
 	const out = page.getByTestId('live-output');
+	await expect(out).toHaveAttribute('role', 'group');
 	await expect(out).toContainText('GET /health 200');
 	await expect(out).toContainText('a third line');
 	await expect(page.getByTestId('live-status')).toContainText('Showing the live output of shop/api');
 	await page.getByRole('button', { name: 'Stop live output' }).click();
 	await expect(page.getByTestId('live-status')).toHaveText('Stopped. Nothing is read now.');
+	await expect(page.getByTestId('live-toggle')).toBeFocused();
+	await page.getByTestId('live-skip').focus();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('#live-after')).toBeFocused();
 	await page.getByLabel('Look for').fill('error');
 	await page.getByRole('button', { name: 'Search', exact: true }).click();
 	await expect(page.getByTestId('search-status')).toHaveText('1 matching line in 1 service.');

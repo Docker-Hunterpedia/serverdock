@@ -250,9 +250,9 @@
 			{#if pending}
 				<div class="trial" data-testid="trial">
 					<p>
-						<strong>On trial until {clock(access.deadline ?? '')}</strong> (about {minutesLeft} {minutesLeft === 1 ? 'minute' : 'minutes'} left when this page loaded). If nobody keeps it from an address on the list before then, the previous list comes back by itself, even if this page is closed.
+						<strong>On trial until {clock(access.deadline ?? '')}</strong> ({#if minutesLeft <= 0}less than a minute, or already ended; use Refresh{:else}about {minutesLeft} {minutesLeft === 1 ? 'minute' : 'minutes'} left when this page loaded{/if}). If nobody keeps it from an address on the list before then, the previous list comes back by itself, even if this page is closed.
 					</p>
-					<ul class="plain">
+					<ul class="plain" role="list">
 						{#each access.pending as e (e.cidr)}<li><code>{e.cidr}</code>{e.label ? ` ${e.label}` : ''}</li>{/each}
 					</ul>
 					<p class="acts"><button type="button" id="keep" class="primary" onclick={keep} aria-disabled={busy || !access.allowed_pending ? 'true' : undefined} aria-describedby={!access.allowed_pending ? 'keep-why' : undefined}>Keep the new list</button></p>

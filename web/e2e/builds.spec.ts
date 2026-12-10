@@ -147,6 +147,19 @@ test.describe('Builds tab: a git service', () => {
 		await expect(log).toHaveAttribute('tabindex', '0');
 		await expect(log).toHaveAccessibleName('Build #1');
 		await expect(page.getByTestId('build-log-live')).toHaveCount(0);
+		// The selected row says it in words; follow is a toggle with one name; a skip link passes the log.
+		await expect(rows.nth(1).getByRole('button', { name: /Build #1/ })).toContainText('(open)');
+		const follow = page.getByTestId('build-log-follow');
+		await expect(follow).toHaveAccessibleName('Follow the log');
+		await expect(follow).toHaveAttribute('aria-pressed', 'true');
+		await follow.click();
+		await expect(follow).toHaveAttribute('aria-pressed', 'false');
+		await expect(follow).toBeFocused();
+		const skip = page.getByTestId('build-log-skip');
+		await skip.focus();
+		await expect(skip).toBeVisible();
+		await page.keyboard.press('Enter');
+		await expect(page.getByTestId('build-log-after')).toBeFocused();
 		await expectNoAxeViolations(page, 'builds tab, failed build');
 		await noHScroll(page);
 		await expectTargets(page, page.getByTestId('card-builds'));

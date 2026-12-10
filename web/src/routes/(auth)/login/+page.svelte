@@ -135,13 +135,13 @@
 	<Field id="username" label="Username" bind:value={username} autocomplete="username" error={fieldError.username} />
 	<Field id="password" label="Password" bind:value={password} type="password" autocomplete="current-password" error={fieldError.password} />
 	<div class="actions">
-		<button type="submit" class="primary" aria-disabled={locked}>Sign in</button>
+		<button type="submit" class="primary" aria-disabled={locked ? 'true' : undefined}>Sign in</button>
 	</div>
 </form>
 {#if offerPasskey}
 	<div class="passkey" data-testid="passkey-sign-in">
 		<p class="hint" id="passkey-hint">Or use a passkey saved on this device or your phone. No password or code needed.</p>
-		<button type="button" onclick={signInWithPasskey} aria-disabled={locked} aria-describedby="passkey-hint">Sign in with a passkey</button>
+		<button type="button" onclick={signInWithPasskey} aria-disabled={locked ? 'true' : undefined} aria-describedby="passkey-hint">Sign in with a passkey</button>
 	</div>
 {/if}
 {/if}

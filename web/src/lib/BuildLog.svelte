@@ -18,6 +18,9 @@
 	let loaded = $state(false);
 	let failure: string | null = $state(null);
 	let box: HTMLElement | undefined = $state();
+	// Follow on: new lines scroll the log to its end (when the reader is already there). Off: nothing moves.
+	let follow = $state(true);
+	const afterId = $derived(`build-log-after-${number}`);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let ctrl: AbortController | undefined;
 	let visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -35,7 +38,7 @@
 			const out = await getBuildLog(ref, n, next, c.signal);
 			if (c !== ctrl) return;
 			const wasLive = live;
-			const atEnd = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+			const atEnd = follow && (!box || box.scrollHeight - box.scrollTop - box.clientHeight < 24);
 			text += out.text;
 			next = out.next;
 			live = out.live;
@@ -45,7 +48,7 @@
 			failure = null;
 			if (atEnd) {
 				await tick();
-				if (box) box.scrollTop = box.scrollHeight;
+				if (box && follow) box.scrollTop = box.scrollHeight;
 			}
 			if (live && visible) timer = setTimeout(() => void pull(ref, n), 1000);
 			else if (wasLive && !live) onfinished?.();
@@ -89,6 +92,19 @@
 		return () => document.removeEventListener('visibilitychange', onVisibility);
 	});
 	onDestroy(stop);
+
+	async function toggleFollow() {
+		follow = !follow;
+		if (follow) {
+			await tick();
+			if (box) box.scrollTop = box.scrollHeight;
+		}
+	}
+
+	function skipLog(e: MouseEvent) {
+		e.preventDefault();
+		document.getElementById(afterId)?.focus();
+	}
 </script>
 
 {#if !loaded}
@@ -101,8 +117,17 @@
 {:else}
 	{#if truncated}<p class="note" data-testid="build-log-truncated">The build printed more than 256 KiB: only the newest part is shown.</p>{/if}
 	{#if live}<p class="hint" data-testid="build-log-live"><span aria-hidden="true">…</span> The build is running. This log updates every second while this page is open.</p>{/if}
-	<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrollable log must be reachable by keyboard) -->
-	<pre class="log" tabindex="0" role="group" aria-labelledby={headingId} bind:this={box} data-testid="build-log">{text || (live ? '(no output yet)' : '(the build printed nothing)')}</pre>
+	<p class="tools">
+		<!-- A toggle keeps one name; the pressed state (and a visible mark) says whether it is on. -->
+		<button type="button" class="follow" aria-pressed={follow} data-testid="build-log-follow" onclick={() => void toggleFollow()}><span class="mark" aria-hidden="true">{follow ? '●' : '○'}</span>Follow the log</button>
+		<span class="hint">{follow ? 'On: new lines scroll the log to its end. Press to stop following.' : 'Off: the log stays where you scrolled it.'}</span>
+	</p>
+	<div class="logbox">
+		<a class="skip-log" href="#{afterId}" data-testid="build-log-skip" onclick={skipLog}>Skip the build log</a>
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrollable log must be reachable by keyboard) -->
+		<pre class="log" tabindex="0" role="group" aria-labelledby={headingId} bind:this={box} data-testid="build-log">{text || (live ? '(no output yet)' : '(the build printed nothing)')}</pre>
+		<p id={afterId} class="after" tabindex="-1" data-testid="build-log-after">End of the build log.</p>
+	</div>
 {/if}
 
 <style>
@@ -118,5 +143,52 @@
 		color: var(--code-text);
 		border: 1px solid var(--field);
 		border-radius: 0.625rem;
+	}
+	.tools {
+		margin: 0 0 0.5rem;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.mark {
+		margin-inline-end: 0.4em;
+	}
+	.follow[aria-pressed='true'] {
+		border-width: 2px;
+	}
+	/* A skip link past the log: hidden until it has focus, then in the flow above the log. */
+	.logbox {
+		position: relative;
+	}
+	.skip-log {
+		position: absolute;
+		left: -100vw;
+	}
+	.skip-log:focus {
+		position: static;
+		margin: 0 0 0.5rem;
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+		padding: 0 0.75rem;
+		background: var(--bg);
+		color: var(--text);
+		border: 2px solid var(--field);
+		border-radius: 0.5rem;
+	}
+	.after {
+		margin: 0 0 0.75rem;
+		font-size: 0.875rem;
+		color: var(--muted);
+	}
+	/* The focus ring stays visible in forced colours (system Highlight, never removed). */
+	@media (forced-colors: active) {
+		pre.log:focus-visible,
+		.skip-log:focus-visible,
+		.after:focus {
+			outline: var(--focus-width) solid Highlight;
+			outline-offset: 2px;
+		}
 	}
 </style>

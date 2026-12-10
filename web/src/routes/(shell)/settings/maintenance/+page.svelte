@@ -99,7 +99,10 @@
 				const out = await setPassphrase(pass, acceptWeak);
 				if (!out.set) {
 					warnings = out.warnings;
-					await stop('The passphrase was not set: it looks weak. Choose another one, or tick "Use it anyway".', [{ id: 'b-weak', text: 'Use it anyway' }]);
+					await stop('The passphrase was not set: it looks weak. Choose another one, or tick "Use it anyway".', [
+						{ id: 'weak-warnings', text: 'Why it looks weak' },
+						{ id: 'b-weak', text: 'Use it anyway' }
+					]);
 					return undefined;
 				}
 				pass = pass2 = '';
@@ -205,8 +208,8 @@
 				<Field id="b-pass" label="Backup passphrase" type="password" bind:value={pass} autocomplete="new-password" error={passErr} hint="At least 12 characters. Several unrelated words work well." />
 				<Field id="b-pass2" label="Repeat the passphrase" type="password" bind:value={pass2} autocomplete="new-password" error={pass2Err} />
 				{#if warnings.length}
-					<ul class="plain" data-testid="weak-warnings">{#each warnings as w (w)}<li><span aria-hidden="true">▲</span> {w}</li>{/each}</ul>
-					<label class="check"><input id="b-weak" type="checkbox" bind:checked={acceptWeak} /> Use it anyway</label>
+					<ul class="plain" id="weak-warnings" role="list" tabindex="-1" aria-label="Why the passphrase looks weak" data-testid="weak-warnings">{#each warnings as w (w)}<li><span aria-hidden="true">▲</span> {w}</li>{/each}</ul>
+					<label class="check"><input id="b-weak" type="checkbox" bind:checked={acceptWeak} aria-describedby="weak-warnings" /> Use it anyway</label>
 				{/if}
 				<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{m.backup.passphrase_set ? 'Change passphrase' : 'Set passphrase'}</button></div>
 			</form>

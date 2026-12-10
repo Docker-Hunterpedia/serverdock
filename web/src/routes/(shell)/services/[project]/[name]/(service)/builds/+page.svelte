@@ -309,7 +309,7 @@
 			<ResponsiveTable caption="Builds of this service, newest first" hideCaption {columns} rows={builds} rowKey={(b: BuildItem) => b.number} rowLabel={(b: BuildItem) => `Build #${b.number}`} empty="No build has run yet.">
 				{#snippet cell(b: BuildItem, key: string)}
 					{#if key === 'number'}
-						<button type="button" class="linklike" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>Build #{b.number}<span class="sr"> (show its log)</span></button>
+						<button type="button" class="linklike" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>{#if selected === b.number}<span class="mark" aria-hidden="true">▸</span>{/if}Build #{b.number}<span class="sr"> (show its log)</span>{#if selected === b.number}<!-- the pressed state already says it to a screen reader; the word says it to the eye, also in forced colours --><span aria-hidden="true" class="open">(open)</span>{/if}</button>
 					{:else if key === 'state'}
 						{@const s = buildState(b.status)}
 						<Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />
@@ -385,6 +385,13 @@
 	button.linklike {
 		min-height: var(--target);
 		font-weight: 600;
+	}
+	/* Svelte trims a space at the edge of an {#if}: margins keep the mark and the word apart. */
+	.mark {
+		margin-inline-end: 0.3em;
+	}
+	.open {
+		margin-inline-start: 0.3em;
 	}
 	button.linklike[aria-pressed='true'] {
 		border-width: 2px;

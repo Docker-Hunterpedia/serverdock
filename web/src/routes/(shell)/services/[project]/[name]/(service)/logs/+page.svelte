@@ -16,12 +16,14 @@
 
 	// ---- live ----
 	let lines: string[] = $state([]);
-	let phase: 'idle' | 'connecting' | 'open' | 'ended' = $state('idle');
+	type Phase = 'idle' | 'connecting' | 'open' | 'ended';
+	let phase = $state<Phase>('idle');
 	let liveStatus = $state('');
 	let ws: WebSocket | undefined;
 	let pre: HTMLElement | undefined = $state();
 	let follow = $state(true);
 	let streamRef = '';
+	const running = $derived(phase === 'open' || phase === 'connecting');
 
 	function stop(why = 'Stopped. Nothing is read now.') {
 		const s = ws;
@@ -88,6 +90,10 @@
 		}
 	}
 	onDestroy(() => stop());
+	function skipLog(e: MouseEvent) {
+		e.preventDefault();
+		document.getElementById('live-after')?.focus();
+	}
 	// Another service opened in the same page: the stream belongs to the old one.
 	$effect(() => {
 		const r = ctx.ref;
@@ -147,17 +153,19 @@
 
 <Card id="live" title="Live output" subpage testid="live-logs">
 	{#snippet actions()}
-		{#if phase === 'open' || phase === 'connecting'}
-			<button type="button" onclick={() => stop()}>Stop live output</button>
-		{:else}
-			<button type="button" class="primary" onclick={start}>{phase === 'ended' ? 'Start live output again' : 'Start live output'}</button>
-		{/if}
+		<!-- One button whose words switch, so focus stays on it when the stream starts or stops. -->
+		<button type="button" class:primary={!running} data-testid="live-toggle" onclick={() => (running ? stop() : void start())}>{running ? 'Stop live output' : phase === 'ended' ? 'Start live output again' : 'Start live output'}</button>
 	{/snippet}
 	<p class="note">Nothing is read until you start the live output. Times come from the app's own lines; the output of the live version is shown, the newest last.</p>
 	<p role="status" class="small" data-testid="live-status">{liveStatus}</p>
-	<label class="chk"><input type="checkbox" bind:checked={follow} /> Keep scrolled to the newest line</label>
-	<!-- svelte-ignore a11y_no_noninteractive_tabindex (focusable so the keyboard can scroll it) -->
-	<pre class="log" bind:this={pre} tabindex="0" aria-label="Live output of {ctx.ref}" data-testid="live-output">{lines.length ? lines.join('\n') : phase === 'open' ? 'Waiting for output…' : 'No output shown.'}</pre>
+	<label class="chk"><input type="checkbox" bind:checked={follow} aria-describedby="follow-hint" data-testid="live-follow" /> Follow the newest line</label>
+	<p id="follow-hint" class="hint">Untick it to stop the output scrolling by itself while you read.</p>
+	<div class="logbox">
+		<a class="skip-log" href="#live-after" data-testid="live-skip" onclick={skipLog}>Skip the live output</a>
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (focusable so the keyboard can scroll it) -->
+		<pre class="log" bind:this={pre} tabindex="0" role="group" aria-label="Live output of {ctx.ref}" data-testid="live-output">{lines.length ? lines.join('\n') : phase === 'open' ? 'Waiting for output…' : 'No output shown.'}</pre>
+		<p id="live-after" class="after" tabindex="-1">End of the live output.</p>
+	</div>
 </Card>
 
 <Card id="search" title="Search recent output" testid="log-search">
@@ -210,6 +218,36 @@
 		font-size: 0.8125rem;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	.log:focus-visible,
+	.after:focus {
+		outline: var(--focus-width) solid var(--focus);
+		outline-offset: 2px;
+	}
+	/* A skip link past the output: hidden until it has focus, then in the flow above it. */
+	.logbox {
+		position: relative;
+	}
+	.skip-log {
+		position: absolute;
+		left: -100vw;
+	}
+	.skip-log:focus {
+		position: static;
+		margin: 0.5rem 0 0;
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+		padding: 0 0.75rem;
+		background: var(--bg);
+		color: var(--text);
+		border: 2px solid var(--field);
+		border-radius: 0.5rem;
+	}
+	.after {
+		margin: 0.5rem 0 0;
+		font-size: 0.875rem;
+		color: var(--muted);
 	}
 	.chk {
 		display: flex;

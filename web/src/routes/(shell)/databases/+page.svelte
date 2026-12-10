@@ -117,7 +117,7 @@
 			<p>Loading…</p>
 		{:else if dbs && dbs.length === 0}
 			<p>No databases yet. Create one below; other services of the same project reach it by its name.</p>
-			<p><a href={DATABASES_DOCS_URL}>How databases and backups work</a></p>
+			<p><a href={DATABASES_DOCS_URL} target="_blank" rel="noopener noreferrer">Read how databases and backups work (opens GitHub)</a></p>
 		{:else if dbs}
 			<ResponsiveTable
 				caption="Databases"

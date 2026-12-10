@@ -18,7 +18,7 @@ test.describe('Databases', () => {
 		await page.goto(`${server.baseURL}/databases`);
 		await expect(page.getByRole('heading', { name: 'Databases', level: 1 })).toBeVisible();
 		await expect(page.getByText('No databases yet.')).toBeVisible();
-		await expect(page.getByRole('link', { name: 'How databases and backups work' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Read how databases and backups work (opens GitHub)' })).toBeVisible();
 		await expectNoAxeViolations(page, 'databases, empty');
 		await noHorizontalScroll(page);
 

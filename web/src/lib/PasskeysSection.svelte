@@ -131,7 +131,7 @@
 			<form onsubmit={add} aria-busy={busy} novalidate>
 				<h3>Add a passkey</h3>
 				<Field id="passkey-name" label="Passkey name" bind:value={name} autocomplete="off" hint="Which device or key it is, for example “work laptop”." error={nameError} />
-				<div class="actions"><button type="submit" class="primary" aria-disabled={busy}>Add passkey…</button></div>
+				<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Add passkey…</button></div>
 			</form>
 		{/if}
 	{/if}

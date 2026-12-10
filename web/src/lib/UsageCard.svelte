@@ -19,13 +19,18 @@
 	let data: Metrics | undefined = $state();
 	let error = $state('');
 	let busy = $state(false);
+	let status = $state('');
+	const rangeLabel = (id: string) => RANGES.find((r) => r.id === id)?.label.toLowerCase() ?? id;
 
 	async function load() {
 		busy = true;
 		error = '';
+		status = 'Reading usage…';
 		try {
 			data = await runAction<Metrics>('metrics.service', { service, range });
+			status = `Usage updated for ${rangeLabel(data.range)}.`;
 		} catch (e) {
+			status = '';
 			if (!(e instanceof ApiError)) throw e;
 			error = e.code === 'network' ? 'Could not reach the server.' : e.message;
 		} finally {
@@ -81,9 +86,10 @@
 	{/snippet}
 	<div class="ranges" role="group" aria-label="Period">
 		{#each RANGES as r (r.id)}
-			<button type="button" aria-pressed={range === r.id} onclick={() => pick(r.id)}>{r.label}</button>
+			<button type="button" aria-pressed={range === r.id} onclick={() => pick(r.id)}>{#if range === r.id}<span class="mark" aria-hidden="true">●</span>{/if}{r.label}</button>
 		{/each}
 	</div>
+	<p role="status" class="small" data-testid="usage-status">{status}</p>
 	{#if error}
 		<p class="note"><span aria-hidden="true">◌</span> Usage unknown: {error}</p>
 	{:else if !data}
@@ -119,9 +125,13 @@
 		gap: 0.5rem;
 		margin: 0 0 0.75rem;
 	}
+	/* Svelte trims a space at the edge of an {#if}: a margin keeps the mark apart from the words. */
+	.mark {
+		margin-inline-end: 0.4em;
+	}
 	.ranges button[aria-pressed='true'] {
 		font-weight: 700;
-		border-color: var(--text);
+		border: 2px solid var(--text);
 	}
 	.now {
 		display: grid;

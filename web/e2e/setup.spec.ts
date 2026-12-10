@@ -422,7 +422,7 @@ test.describe('sign in', () => {
 		await expect(status(page)).toHaveText('Try again in 10 seconds.');
 		await page.clock.runFor(10_000);
 		await expect(status(page)).toHaveText('You can try again now.');
-		await expect(submit).toHaveAttribute('aria-disabled', 'false');
+		await expect(submit).not.toHaveAttribute('aria-disabled');
 	});
 
 	test('the back-off state has no axe violations', async ({ page, server, admin }) => {

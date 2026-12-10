@@ -80,6 +80,9 @@ test.describe('Backups and updates', () => {
 		await again.fill('password1234');
 		await page.getByRole('button', { name: 'Set passphrase' }).click();
 		await expect(page.getByTestId('weak-warnings')).toContainText('commonly used password');
+		await expect(page.getByLabel('Use it anyway')).toHaveAttribute('aria-describedby', 'weak-warnings');
+		await page.getByRole('alert').getByRole('link', { name: 'Why it looks weak' }).click();
+		await expect(page.getByTestId('weak-warnings')).toBeFocused();
 		await expect(page.getByTestId('passphrase-state')).toContainText('Not set');
 		await page.getByLabel('Use it anyway').check();
 		await page.getByRole('button', { name: 'Set passphrase' }).click();

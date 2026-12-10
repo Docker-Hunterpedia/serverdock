@@ -33,6 +33,8 @@ test('figures as text, unknown never as 0, the period switch, no polling', async
 	await card.getByRole('button', { name: 'Last 24 hours' }).click();
 	await expect(card.getByText('No samples yet')).toBeVisible();
 	await expect(card.getByRole('button', { name: 'Last 24 hours' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(card.getByRole('button', { name: 'Last 24 hours' })).toHaveText('●Last 24 hours');
+	await expect(card.getByTestId('usage-status')).toHaveText(/^Usage updated for last/);
 	const n = seen.length;
 	await page.waitForTimeout(16_000);
 	expect(seen.length, 'the card does not poll').toBe(n);

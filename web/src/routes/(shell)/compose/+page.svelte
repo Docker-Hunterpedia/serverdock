@@ -165,13 +165,13 @@
 				<h2 id="result-title" tabindex="-1">{check.ok ? 'Ready to deploy' : 'Refused'}</h2>
 				{#if stale}<p><span aria-hidden="true">▲ </span>The stack changed since this check. Check it again before deploying.</p>{/if}
 				{#if !check.ok}
-					<ul class="rows">
+					<ul class="rows" role="list">
 						{#each check.problems as p (p.path + p.reason)}
 							<li><span aria-hidden="true">✕ </span><code>{p.path}</code>: {p.reason}</li>
 						{/each}
 					</ul>
 				{:else}
-					<ul class="rows">
+					<ul class="rows" role="list">
 						{#each check.services as s (s.service)}
 							<li>
 								<strong>{s.service}</strong> ({s.exists ? 'updated' : 'created'}): <code>{s.image}</code>{#if s.container_port}, port {s.container_port}{/if}{#if s.public_port}, published on {s.public_port}{/if}{#if s.volumes?.length}, volumes {s.volumes.join(', ')}{/if}{#if s.env?.length}, variables {s.env.join(', ')}{/if}
