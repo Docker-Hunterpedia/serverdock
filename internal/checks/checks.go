@@ -380,6 +380,7 @@ func Run(ctx context.Context, env Env) *Report {
 			step{[]string{IDDatabase}, r.checkDatabase},
 			step{[]string{IDSSHPassword}, r.checkSSHPassword},
 			step{[]string{IDHostFirewall}, r.checkHostFirewall},
+			step{[]string{IDBuildKitProfile}, r.checkBuildKitProfile},
 		)
 		rep.Notes = []string{
 			"This report reads files, the database (read-only) and Docker. It never contacts the running server, so counters that live only in its memory are not in it.",
