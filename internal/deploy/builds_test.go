@@ -148,7 +148,8 @@ func TestBuildQueuesADeployPinnedToTheImage(t *testing.T) {
 	g := newBuildRig(t)
 	sess := seedSession(t, g.svcRig, "sess-c")
 	g.createGit("web", nil)
-	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})
+	commit := strings.Repeat("f", 40)
+	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web", "commit": commit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestBuildQueuesADeployPinnedToTheImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.ImageID != g.fb.res.ImageID || s.ImageRef != build.ImageTag(1, 1) || kind != "user" {
+	if s.ImageID != g.fb.res.ImageID || s.ImageRef != build.ImageTag(1, 1) || kind != "user" || s.Commit != commit {
 		t.Fatalf("snapshot %+v kind %s", s, kind)
 	}
 	if got := g.get("p/web").ImageRef; got != build.ImageTag(1, 1) {
@@ -180,7 +181,7 @@ func TestBuildQueuesADeployPinnedToTheImage(t *testing.T) {
 	}
 	// The request the builder got: the source's settings and the build's tag.
 	r := g.fb.reqs[0]
-	if r.Repo.URL != "https://github.com/acme/app.git" || r.Ref != "main" || r.Dockerfile != "Dockerfile" || r.Token != "" {
+	if r.Repo.URL != "https://github.com/acme/app.git" || r.Ref != "main" || r.Commit != commit || r.Dockerfile != "Dockerfile" || r.Token != "" {
 		t.Fatalf("%+v", r)
 	}
 }

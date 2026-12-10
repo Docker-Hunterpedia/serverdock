@@ -207,7 +207,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return fail(build.CodeBuild, "the built image could not be recorded")
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID)
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit)
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
@@ -332,7 +332,7 @@ func (e *BuildEngine) DeployDone(j jobs.Job) {
 // queueBuilt queues a deploy of a built image: the service's settings now, pinned to
 // the image id (the "image present, not pulled" path), as c.Actor. The service's
 // image_ref becomes the tag in the same transaction.
-func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64, tag, imageID string) (DeployOut, int64, error) {
+func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64, tag, imageID, commit string) (DeployOut, int64, error) {
 	if d.Jobs == nil {
 		return DeployOut{}, 0, actions.Unavailable("deploys are not available on this server")
 	}
@@ -348,7 +348,7 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		return DeployOut{}, 0, err
 	}
 	snap := d.snapshotOf(r, tag, f)
-	snap.ImageID = imageID
+	snap.ImageID, snap.Commit = imageID, commit
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, 0, actions.InvalidInput("%v", err)
 	}
