@@ -1058,6 +1058,9 @@ func TestInstallWritesAndLoadsTheBuildKitAppArmorProfile(t *testing.T) {
 			if c.failRun != strings.Contains(out, "sudo apparmor_parser -r "+build.AppArmorProfilePath) {
 				t.Fatalf("failRun=%v but the output is:\n%s", c.failRun, out)
 			}
+			if !c.failRun != strings.Contains(out, "aa-exec") || !c.failRun != strings.Contains(out, "kernel.apparmor_restrict_unconfined=1") {
+				t.Fatalf("the local-user note: failRun=%v, output:\n%s", c.failRun, out)
+			}
 		})
 	}
 }

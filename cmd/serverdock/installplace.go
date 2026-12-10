@@ -930,6 +930,9 @@ func (e *installEnv) writeFloorValue(next string) error {
 	return e.writeSystemFile(instFloor, []byte(next+"\n"), 0o644)
 }
 
+// buildKitProfileNote is said when the profile is loaded: what it means for local users.
+const buildKitProfileNote = "Loaded the BuildKit AppArmor profile " + build.AppArmorProfile + " (user namespaces for rootless builds). Any local user can enter it with aa-exec, as with Ubuntu's own user-namespace profiles; to enforce the restriction on local users, set kernel.apparmor_restrict_unconfined=1."
+
 // ensureBuildKitProfile writes and loads the BuildKit container's AppArmor profile
 // (internal/build/apparmor.go) on a kernel that can restrict unprivileged user
 // namespaces (Ubuntu 23.10 and later have the sysctl; elsewhere nothing is written).
@@ -952,6 +955,8 @@ func (e *installEnv) ensureBuildKitProfile(ctx context.Context) error {
 	e.logf("apparmor_parser -r %s", build.AppArmorProfilePath)
 	if out, err := e.run(ctx, limitProgram, "apparmor_parser", "-r", e.p(build.AppArmorProfilePath)); err != nil {
 		e.say("The BuildKit AppArmor profile could not be loaded (%v %s); builds from Git may not start until it is: sudo apparmor_parser -r %s", err, agent.CleanText(string(out), 300), build.AppArmorProfilePath)
+		return nil
 	}
+	e.say("%s", buildKitProfileNote)
 	return nil
 }
