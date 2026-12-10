@@ -506,6 +506,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return err
 	}
 	defer st.Close()
+	// bg holds the short-lived start-up goroutines that use the store or Docker (the
+	// BuildKit sweep, the follow-up of interrupted backups). Every one ends with the
+	// scheduler's context and is joined here, before the store's final close: a query
+	// still running at Close keeps a connection open, and the last close then cannot
+	// merge the write-ahead log (a clean stop must leave none).
+	var bg sync.WaitGroup
+	defer bg.Wait()
 	cfg.hooks.event("migrated")
 	installID, err := loadInstallID(ctx, st)
 	if err != nil {
@@ -957,14 +964,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 		cfg.hooks.trial("scheduler-start")
 		cfg.hooks.trial("buildkit-sweep")
-		builds.sweep(schedCtx)
+		builds.sweep(schedCtx, &bg)
 		// The backups the boot pass ended: alerts, and their incomplete uploads aborted
 		// (bounded, best effort; S3, so not during a trial).
-		go func() {
+		bg.Go(func() {
 			bctx, cancel := context.WithTimeout(schedCtx, 2*time.Minute)
 			defer cancel()
 			backupDeps.SettleInterrupted(bctx, processStart)
-		}()
+		})
 		// One housekeeping row on the scheduler's timer (no new timer): queued only when
 		// none is, so a restart never moves the daily run.
 		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -69,10 +70,10 @@ func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Clien
 // sweep stops a BuildKit container left running by an earlier process (its idle
 // timer died with it). Bounded; it does not hold the start, and it ends with ctx
 // (the scheduler's context, cancelled at shutdown).
-func (w *buildWiring) sweep(ctx context.Context) {
-	go func() {
+func (w *buildWiring) sweep(ctx context.Context, wg *sync.WaitGroup) {
+	wg.Go(func() {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		w.builder.Sweep(ctx)
-	}()
+	})
 }
