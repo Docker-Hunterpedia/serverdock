@@ -385,6 +385,7 @@ func AppColumns() []Column {
 		{"service_env_versions", "ciphertext"},
 		{"registries", "secret"},
 		{"domain_certificates", "key_ciphertext"},
+		{"backup_target", "secret"},
 	}
 }
 

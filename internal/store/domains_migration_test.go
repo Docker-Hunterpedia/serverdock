@@ -96,7 +96,7 @@ func TestUpgradeFromV5AddsTheDomainsSchema(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	bs, _ := filepath.Glob(filepath.Join(dir, "backups", "pre-migrate-*-v0005-v0006.db"))
+	bs, _ := filepath.Glob(filepath.Join(dir, "backups", "pre-migrate-*-v0005-v*.db"))
 	if len(bs) != 1 {
 		t.Errorf("backups %v", bs)
 	}

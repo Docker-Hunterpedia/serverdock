@@ -852,6 +852,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
+		Command: rn.snap.Command,
 	})
 	if err != nil {
 		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}

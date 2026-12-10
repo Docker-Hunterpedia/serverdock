@@ -74,7 +74,6 @@ var refusals = map[string]func(m map[string]any){
 	"Sysctls":         func(m map[string]any) { sub(m, "HostConfig")["Sysctls"] = map[string]any{"a": "1"} },
 	"CgroupParent":    func(m map[string]any) { sub(m, "HostConfig")["CgroupParent"] = "x" },
 	"Env":             func(m map[string]any) { m["Env"] = []string{"A=1"} },
-	"Cmd":             func(m map[string]any) { m["Cmd"] = []string{"sh"} },
 	"Entrypoint":      func(m map[string]any) { m["Entrypoint"] = []string{"sh"} },
 	"User":            func(m map[string]any) { m["User"] = "root" },
 	"Hostname":        func(m map[string]any) { m["Hostname"] = "x" },
@@ -516,6 +515,9 @@ func hasM3bField(b []byte) bool {
 		return false
 	}
 	if _, ok := m["Env"]; ok {
+		return true
+	}
+	if _, ok := m["Cmd"]; ok { // M6 (plan 0008)
 		return true
 	}
 	if hc, ok := m["HostConfig"].(map[string]any); ok {

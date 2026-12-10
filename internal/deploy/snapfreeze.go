@@ -3,7 +3,9 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -28,6 +30,7 @@ type frozen struct {
 	memoryMB  int
 	cpusMilli int
 	nnp       bool
+	command   []string // services.command_json (plan 0008); nil = the image's own
 }
 
 type queryer interface {
@@ -40,9 +43,10 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	var f frozen
 	var env, mem, cpus, number sql.NullInt64
 	var lost, nnp int
-	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges
+	var cmd sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json
 		FROM services s LEFT JOIN service_env_versions v ON v.id = s.env_version_id AND v.service_id = s.id WHERE s.id = ?`, service).
-		Scan(&env, &number, &lost, &mem, &cpus, &nnp)
+		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, actions.NotFound("the service no longer exists")
 	}
@@ -51,6 +55,11 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	}
 	f.envID, f.envNumber, f.lost = env.Int64, int(number.Int64), lost == 1
 	f.memoryMB, f.cpusMilli, f.nnp = int(mem.Int64), int(cpus.Int64), nnp == 1
+	if cmd.Valid {
+		if f.command, err = ParseCommandJSON(cmd.String); err != nil {
+			return f, err
+		}
+	}
 	f.mounts, err = loadMounts(ctx, q, service)
 	return f, err
 }
@@ -124,7 +133,7 @@ func (f frozen) refuseLost() error {
 // equal reports whether two readings are the same configuration. withEnv leaves the
 // env version out when false (a rollback takes its env version from its target).
 func (f frozen) equal(g frozen, withEnv bool) bool {
-	if f.lost != g.lost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) {
+	if f.lost != g.lost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) {
 		return false
 	}
 	if withEnv && f.envID != g.envID {
@@ -172,5 +181,21 @@ func (f frozen) apply(s *Snapshot, setting string, keepEnv bool) {
 	}
 	s.Mounts = append([]SnapMount(nil), f.mounts...)
 	s.MemoryMB, s.CPUsMilli, s.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	s.Command = append([]string(nil), f.command...)
+	if len(s.Command) == 0 {
+		s.Command = nil
+	}
 	s.Strategy, s.StrategyForced = effectiveStrategy(setting, s.Mounts)
+}
+
+// ParseCommandJSON decodes services.command_json and checks it (plan 0008).
+func ParseCommandJSON(s string) ([]string, error) {
+	var cmd []string
+	if err := json.Unmarshal([]byte(s), &cmd); err != nil {
+		return nil, errors.New("the stored command is not a list of strings")
+	}
+	if err := policy.ValidateCommand(cmd); err != nil {
+		return nil, err
+	}
+	return cmd, nil
 }

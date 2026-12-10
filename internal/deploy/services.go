@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -207,6 +208,8 @@ type ServiceOut struct {
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
 	NoNewPrivileges bool `json:"no_new_privileges,omitempty" doc:"the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with"`
+	// Command is the argv the next deploy runs (plan 0008), unexpanded; absent: the image's own.
+	Command []string `json:"command,omitempty" doc:"the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)"`
 	// LastOOMAt is when a process of the service last ran out of memory (the events
 	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
 	// the stream is missed.
@@ -646,6 +649,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			return d.setResources(ctx, in)
 		},
 	})
+	registerSetCommand(r, d)
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },
@@ -687,7 +691,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
-	s.last_oom_deploy_id, od.number, od.snapshot_json`
+	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -723,6 +727,8 @@ type svcRow struct {
 	// oomDeploy is the deploy whose container was killed, with its number and snapshot.
 	oomDeploy, oomNumber sql.NullInt64
 	oomSnap              sql.NullString
+	// command is services.command_json (plan 0008).
+	command sql.NullString
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -740,7 +746,7 @@ func scanService(s rowScanner) (svcRow, error) {
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap)
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command)
 	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
@@ -811,7 +817,7 @@ type DetachedVolumeOut struct {
 // further query.
 func frozenOf(r svcRow, mounts []SnapMount) frozen {
 	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
-		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp}
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command)}
 }
 
 // outWith is out with the service's mounts already read (services.list reads them
@@ -834,6 +840,7 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(f, r.activeSnap)
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	o.Command = f.command
 	if r.lastOOM.Valid {
 		o.LastOOMAt = r.lastOOM.String
 		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {
@@ -905,6 +912,9 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	}
 	if f.nnp != snap.NoNewPrivileges {
 		out = append(out, "no_new_privileges")
+	}
+	if !slices.Equal(f.command, snap.Command) {
+		out = append(out, "command")
 	}
 	return out
 }
@@ -1562,4 +1572,18 @@ func sharesPanelAddress(hostIP string, panel []netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// commandOf decodes a stored command for display and comparison; a value that does
+// not decode (never written by ServerDock) reads as none: the deploy's own read
+// (loadFrozen) refuses it.
+func commandOf(s sql.NullString) []string {
+	if !s.Valid {
+		return nil
+	}
+	cmd, err := ParseCommandJSON(s.String)
+	if err != nil {
+		return nil
+	}
+	return cmd
 }

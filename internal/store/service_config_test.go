@@ -303,7 +303,7 @@ func TestAppCiphertextColumnsAreListed(t *testing.T) {
 	for _, c := range secretbox.AppColumns() {
 		got = append(got, c.Table+"."+c.Column)
 	}
-	if strings.Join(got, ",") != "service_env_versions.ciphertext,registries.secret,domain_certificates.key_ciphertext" {
+	if strings.Join(got, ",") != "service_env_versions.ciphertext,registries.secret,domain_certificates.key_ciphertext,backup_target.secret" {
 		t.Errorf("%v", got)
 	}
 	all := map[string]bool{}

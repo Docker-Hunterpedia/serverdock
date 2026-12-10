@@ -310,6 +310,8 @@ func validInput(name string) string {
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
+	case "services.set_command":
+		return `{"service":"p/x","command":["app"]}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
 	}

@@ -42,6 +42,9 @@ type CreateInput struct {
 	// ProjectNetwork joins the project network (policy.ProjectNetworkName) with
 	// the service name as its one alias.
 	ProjectNetwork bool
+	// Command is the service's stored argv (plan 0008): its $(NAME) references are
+	// expanded here from Env, and the result is the body's Cmd. Empty: the image's own.
+	Command []string
 }
 
 // ContainerName is sd-<project>-<service>-d<deploy id>-a<attempt> (plan 0002).
@@ -137,6 +140,16 @@ func (in CreateInput) applyM3b(spec *dockerapi.CreateSpec) (*policy.ExactCreate,
 		policy.EnvCommit+"="+in.Commit,
 	)
 	spec.Env, ex.Env = env, env
+	if len(in.Command) > 0 {
+		if err := policy.ValidateCommand(in.Command); err != nil {
+			return nil, err
+		}
+		cmd, err := policy.ExpandCommand(in.Command, in.Env)
+		if err != nil {
+			return nil, err
+		}
+		spec.Cmd, ex.Cmd = cmd, cmd
+	}
 
 	for _, m := range in.Mounts {
 		dm := dockerapi.Mount{Type: m.Type, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
