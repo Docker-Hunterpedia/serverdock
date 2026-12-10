@@ -21,13 +21,16 @@ type Fake struct {
 	mu      sync.Mutex
 	Objects map[string][]byte
 	uploads map[string]map[int][]byte
+	upKeys  map[string]string // upload id -> key
 	n       int
 	// Corrupt, if set, flips one byte of every object served by GET.
 	Corrupt bool
 }
 
 // New returns an empty bucket.
-func New() *Fake { return &Fake{Objects: map[string][]byte{}, uploads: map[string]map[int][]byte{}} }
+func New() *Fake {
+	return &Fake{Objects: map[string][]byte{}, uploads: map[string]map[int][]byte{}, upKeys: map[string]string{}}
+}
 
 // Object returns a copy of an object.
 func (f *Fake) Object(key string) []byte {
@@ -48,6 +51,13 @@ func (f *Fake) Keys() []string {
 	return out
 }
 
+// Pending is the number of multipart uploads started and not completed or aborted.
+func (f *Fake) Pending() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.uploads)
+}
+
 func hashHex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
 func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +75,7 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.n++
 		id := "up" + strconv.Itoa(f.n)
 		f.uploads[id] = map[int][]byte{}
+		f.upKeys[id] = key
 		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>%s</UploadId></InitiateMultipartUploadResult>", id)
 	case r.Method == http.MethodPut && q.Has("uploadId"):
 		n, _ := strconv.Atoi(q.Get("partNumber"))
@@ -83,6 +94,14 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.Objects[key] = all
 		delete(f.uploads, q.Get("uploadId"))
 		fmt.Fprint(w, "<CompleteMultipartUploadResult/>")
+	case r.Method == http.MethodGet && q.Has("uploads"):
+		fmt.Fprint(w, "<ListMultipartUploadsResult>")
+		for id, k := range f.upKeys {
+			if _, open := f.uploads[id]; open && strings.HasPrefix(k, q.Get("prefix")) {
+				fmt.Fprintf(w, "<Upload><Key>%s</Key><UploadId>%s</UploadId></Upload>", k, id)
+			}
+		}
+		fmt.Fprint(w, "</ListMultipartUploadsResult>")
 	case r.Method == http.MethodDelete && q.Has("uploadId"):
 		delete(f.uploads, q.Get("uploadId"))
 		w.WriteHeader(204)

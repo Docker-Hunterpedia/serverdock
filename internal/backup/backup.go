@@ -410,6 +410,61 @@ func (d *Deps) EnsureSchedules(ctx context.Context) error {
 	return nil
 }
 
+// SettleInterrupted is the start-up follow-up of the backups the boot pass ended
+// "interrupted by restart" (deploy.ResolveInterrupted, at or after since): an
+// interrupted scheduled backup raises its backup_failed alert, and the incomplete
+// multipart upload each one left in the bucket is aborted (its parts would otherwise
+// stay stored). It runs once, after an update trial has passed; S3 errors are logged.
+func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, COALESCE(service_id, 0), kind, object_key FROM backups
+		WHERE state = 'failed' AND error = 'interrupted by restart' AND finished_at >= ?`, since.UTC().Format(timeLayout))
+	if err != nil {
+		return
+	}
+	type cut struct {
+		id, service int64
+		kind, key   string
+	}
+	var list []cut
+	for rows.Next() {
+		var c cut
+		if rows.Scan(&c.id, &c.service, &c.kind, &c.key) == nil {
+			list = append(list, c)
+		}
+	}
+	rows.Close()
+	if len(list) == 0 {
+		return
+	}
+	for _, c := range list {
+		if c.kind == "scheduled" && d.OnFinished != nil && c.service > 0 {
+			d.OnFinished(c.service, true, true)
+		}
+	}
+	if d.S3Dial == nil {
+		return
+	}
+	t, ok, err := d.loadTarget(ctx)
+	if err != nil || !ok {
+		return
+	}
+	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, d.S3Dial(t.AllowPrivate))
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	for _, c := range list {
+		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		n, err := s.AbortIncomplete(actx, c.key)
+		cancel()
+		if err != nil {
+			d.Log.Warn("the incomplete upload of an interrupted backup could not be aborted; a bucket lifecycle rule removes it", "backup", c.id, "err", d.clean(err, t.SecretKey))
+		} else if n > 0 {
+			d.Log.Info("the incomplete upload of an interrupted backup was aborted", "backup", c.id, "uploads", n)
+		}
+	}
+}
+
 func (d *Deps) list(ctx context.Context, in ListIn) (ListOut, error) {
 	info, err := d.db(ctx, in.Service)
 	if err != nil {

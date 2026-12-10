@@ -65,7 +65,7 @@ type startHooks struct {
 	// Health replaces the real health request.
 	Health func(context.Context) error
 	// Trial is told the M7b trial's steps: "trial-ready", "scheduler-start",
-	// "reconciler-start" (the last two also outside a trial).
+	// "buildkit-sweep", "reconciler-start" (the last three also outside a trial).
 	Trial func(string)
 	// Registry is handed the action registry once it is built (tests).
 	Registry func(*actions.Registry)

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -469,5 +473,58 @@ func TestEnsureSchedulesQueuesMissingRuns(t *testing.T) {
 	g.st.R.QueryRow(`SELECT count(*), max(run_after) FROM jobs WHERE state = 'queued' AND kind = ?`, jobs.KindBackupScheduled).Scan(&n, &at)
 	if n != 1 || at != "2026-12-11T02:00:00.000Z" {
 		t.Fatalf("%d %s", n, at)
+	}
+}
+
+// A scheduled backup the boot pass ended "interrupted by restart" raises its
+// backup_failed alert, and the incomplete multipart upload it left is aborted.
+func TestSettleInterruptedAlertsAndAbortsTheUpload(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := s3test.New()
+	srv := httptest.NewServer(bucket)
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, a string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, a)
+		}
+	}
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": srv.URL, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	var alerts []string
+	g.deps.OnFinished = func(service int64, scheduled, failed bool) {
+		alerts = append(alerts, fmt.Sprint(service, scheduled, failed))
+	}
+	// The cut-off upload: started in the bucket, never completed.
+	s3, _ := stream.NewS3(stream.S3Config{Endpoint: srv.URL, Region: "us-east-1", Bucket: "bkt", AccessKey: "AK", SecretKey: "x", PathStyle: true, AllowHTTP: true}, g.deps.S3Dial(true))
+	if _, err := s3.NewUpload(context.Background(), "serverdock/shop-db/cut.sdbk"); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := s3.NewUpload(context.Background(), "serverdock/other/keep.sdbk")
+	_ = other
+	job, _, err := g.sched.EnqueueScheduledBackup(context.Background(), 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE jobs SET state = 'running', boot_id = 'old' WHERE id = ?`, job)
+	g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (1, 'shop/db', 'postgres', 'scheduled', 'running', 'serverdock/shop-db/cut.sdbk', ?, 'x')`, job)
+	start := time.Now().Add(-time.Second)
+	if n, err := deploy.ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	g.deps.SettleInterrupted(context.Background(), start)
+	if len(alerts) != 1 || alerts[0] != "1 true true" {
+		t.Fatalf("alerts %v", alerts)
+	}
+	if bucket.Pending() != 1 {
+		t.Fatalf("%d uploads pending, want only the other one", bucket.Pending())
+	}
+	// Run again: nothing new (the window is the start time; a later start sees none).
+	alerts = nil
+	g.deps.SettleInterrupted(context.Background(), time.Now().Add(time.Minute))
+	if len(alerts) != 0 {
+		t.Fatalf("settled twice: %v", alerts)
 	}
 }

@@ -957,7 +957,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return
 		}
 		cfg.hooks.trial("scheduler-start")
+		cfg.hooks.trial("buildkit-sweep")
 		builds.sweep(schedCtx)
+		// The backups the boot pass ended: alerts, and their incomplete uploads aborted
+		// (bounded, best effort; S3, so not during a trial).
+		go func() {
+			bctx, cancel := context.WithTimeout(schedCtx, 2*time.Minute)
+			defer cancel()
+			backupDeps.SettleInterrupted(bctx, processStart)
+		}()
 		// One housekeeping row on the scheduler's timer (no new timer): queued only when
 		// none is, so a restart never moves the daily run.
 		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {

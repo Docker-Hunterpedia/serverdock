@@ -539,7 +539,7 @@ func TestUpdateVerifyRefusals(t *testing.T) {
 	}
 }
 
-// During the trial no job runs: a job queued before the candidate starts stays queued
+// During the trial no job runs and nothing calls Docker: a job queued before the candidate starts stays queued
 // until the trial passed.
 func TestNoJobRunsDuringTheTrial(t *testing.T) {
 	f := newRelFixture(t, suNew, newBinary, nil)
@@ -571,7 +571,7 @@ func TestNoJobRunsDuringTheTrial(t *testing.T) {
 			s, _ := jobRow(t, data, hk)
 			stateInTrial.Store(s)
 			fallthrough
-		case "scheduler-start", "reconciler-start":
+		case "scheduler-start", "reconciler-start", "buildkit-sweep":
 			mu.Lock()
 			order = append(order, e)
 			mu.Unlock()
@@ -582,7 +582,9 @@ func TestNoJobRunsDuringTheTrial(t *testing.T) {
 	if got, _ := stateInTrial.Load().(string); got != jobs.StateQueued {
 		t.Fatalf("the housekeeping job was %q during the trial, want queued", got)
 	}
-	waitFor(t, "the scheduler and the reconciler", func() bool { mu.Lock(); defer mu.Unlock(); return len(order) == 3 })
+	// The BuildKit sweep (a Docker call) is among them: nothing touches Docker before
+	// the trial passed.
+	waitFor(t, "the scheduler, the BuildKit sweep and the reconciler", func() bool { mu.Lock(); defer mu.Unlock(); return len(order) == 4 })
 	mu.Lock()
 	if order[0] != "trial-ready" {
 		t.Fatalf("started before the trial passed: %v", order)

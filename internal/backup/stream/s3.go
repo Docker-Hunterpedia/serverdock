@@ -291,8 +291,14 @@ func (s *S3) createMultipart(ctx context.Context, key string) (string, error) {
 	return r.UploadID, nil
 }
 
+// PartTimeout bounds one part's upload: an 8 MiB body that cannot be written in this
+// time (a stalled connection) fails the upload instead of holding the job.
+const PartTimeout = 5 * time.Minute
+
 func (s *S3) uploadPart(ctx context.Context, key, id string, n int, body []byte) (string, error) {
 	q := url.Values{"partNumber": {strconv.Itoa(n)}, "uploadId": {id}}
+	ctx, cancel := context.WithTimeout(ctx, PartTimeout)
+	defer cancel()
 	resp, err := s.do(ctx, "upload part", http.MethodPut, s.objectURL(key, q), body)
 	if err != nil {
 		return "", err
@@ -339,6 +345,40 @@ func (s *S3) abort(ctx context.Context, key, id string) {
 	if resp, err := s.do(ctx, "abort multipart upload", http.MethodDelete, s.objectURL(key, url.Values{"uploadId": {id}}), nil); err == nil {
 		resp.Body.Close()
 	}
+}
+
+// AbortIncomplete aborts the multipart uploads under prefix that were never completed
+// (a backup cut off by a restart leaves its parts stored, and billed, until then). It
+// looks at the first 1,000 the bucket lists and returns how many it aborted. A bucket
+// lifecycle rule (AbortIncompleteMultipartUpload) is the backstop (ADR 0015).
+func (s *S3) AbortIncomplete(ctx context.Context, prefix string) (int, error) {
+	if prefix == "" {
+		return 0, errors.New("s3: AbortIncomplete needs a prefix")
+	}
+	resp, err := s.do(ctx, "list multipart uploads", http.MethodGet, s.objectURL("", url.Values{"uploads": {""}, "prefix": {prefix}}), nil)
+	if err != nil {
+		return 0, err
+	}
+	var r struct {
+		Uploads []struct {
+			Key      string `xml:"Key"`
+			UploadID string `xml:"UploadId"`
+		} `xml:"Upload"`
+	}
+	err = xml.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r)
+	resp.Body.Close()
+	if err != nil {
+		return 0, fmt.Errorf("%w: list multipart uploads: the reply could not be read", ErrS3)
+	}
+	n := 0
+	for _, u := range r.Uploads {
+		if !strings.HasPrefix(u.Key, prefix) || u.UploadID == "" {
+			continue
+		}
+		s.abort(ctx, u.Key, u.UploadID)
+		n++
+	}
+	return n, nil
 }
 
 // PartSize is the multipart part size: one part is in memory at a time (ADR 0015,
