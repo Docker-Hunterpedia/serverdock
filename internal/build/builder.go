@@ -232,10 +232,12 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 	gcMB := set.CacheMB
 	id, err := d.BuilderCreate(ctx, dockerapi.BuilderSpec{
 		Name: b.name(), Image: BuildKitImage, Labels: labels, Network: b.network(),
-		Cmd: []string{"--oci-worker-no-process-sandbox", "--oci-worker-gc=true",
+		// No --oci-worker-no-process-sandbox: each RUN step gets its own PID namespace,
+		// so it cannot signal or trace buildkitd (systempaths=unconfined allows that).
+		Cmd: []string{"--oci-worker-gc=true",
 			fmt.Sprintf("--oci-worker-gc-keepstorage=%d,0,%d", gcMB/2, gcMB)},
 		Memory: int64(set.MemoryMB) << 20, NanoCPUs: int64(set.CPUsMilli) * 1_000_000, PidsLimit: PidsLimit,
-		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"},
+		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"},
 		VolumeName:  b.volume(), VolumeTarget: cacheTarget,
 	})
 	if err != nil {

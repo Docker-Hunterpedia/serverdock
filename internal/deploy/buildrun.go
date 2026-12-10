@@ -161,7 +161,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		if e.GitHub == nil {
 			return fail(build.CodeBuild, "the GitHub App is not available on this server")
 		}
-		tok, err := e.GitHub.Token(ctx, g.installation.Int64)
+		tok, err := e.GitHub.Token(ctx, g.installation.Int64, g.githubRepo.String)
 		if err != nil {
 			return fail(build.CodeBuild, "a GitHub installation token could not be obtained (is the app still installed on the repository?)")
 		}

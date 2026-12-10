@@ -43,7 +43,7 @@ type GitHubApp interface {
 	// InstallationFor finds the installation of the app that can read owner/name.
 	InstallationFor(ctx context.Context, repo string) (int64, error)
 	// Token returns a short-lived installation token (a secret: never logged or kept).
-	Token(ctx context.Context, installation int64) (string, error)
+	Token(ctx context.Context, installation int64, repo string) (string, error)
 	// SetStatus sends a commit status (pending, success, failure, error).
 	SetStatus(ctx context.Context, installation int64, repo, sha, state, description, targetURL string) error
 }
@@ -641,8 +641,11 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		e.Log = slog.New(slog.DiscardHandler)
 	}
 	actions.Register(r, actions.Def[SetGitSourceIn, ServiceChangeOut]{
-		Name: "services.set_git_source", Summary: "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in SetGitSourceIn) string { return in.Service },
+		Name: "services.set_git_source", Summary: "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		// Sensitive (fresh two-factor confirmation, no API tokens): it decides which
+		// repository a stored git token is sent to, and that repository's Dockerfile can
+		// read the token (ADR 0013, G18).
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in SetGitSourceIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in SetGitSourceIn) (ServiceChangeOut, error) {
 			return e.setGitSource(ctx, d, in)
 		},

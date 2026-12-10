@@ -37,12 +37,12 @@ A service can build from a Dockerfile in a git repository. A push to GitHub (thr
 | D1 | Separate `build` job that, on success, queues a normal `deploy` whose snapshot pins the built image id (the "image present, not pulled" path of M3a). | The M3a engine, its deadlines and its kill -9 rules stay unchanged. Cancel, supersede and rollback keep working. |
 | D2 | Built images are tagged `serverdock.invalid/s<service>:b<build>` with a `.invalid` host (RFC 2606). | A tag that can never resolve, so no code path can ever pull a look-alike image from a public registry. |
 | D3 | `services.deploy` and image changes are refused on a git service ("use builds.start"). | A plain deploy would try to pull the placeholder tag. |
-| D4 | Rootless BuildKit `moby/buildkit:v0.34.2-rootless` pinned by digest, with `seccomp=unconfined`, `apparmor=unconfined` and `--oci-worker-no-process-sandbox`; never `--privileged`, never `security.insecure` or `network.host` entitlements. | The documented way to run rootless BuildKit in Docker. Better than rootful (which needs `--privileged`). `security` review point. |
+| D4 | Rootless BuildKit `moby/buildkit:v0.34.2-rootless` pinned by digest, with `seccomp=unconfined`, `apparmor=unconfined` and `systempaths=unconfined`, keeping BuildKit's process sandbox (Revision 1); never `--privileged`, never `security.insecure` or `network.host` entitlements. | The documented way to run rootless BuildKit in Docker. Better than rootful (which needs `--privileged`). `security` review point. |
 | D5 | BuildKit runs on its own bridge network `serverdock-build-<id>` with inter-container traffic off. | Docker isolates bridge networks from each other, so builds cannot reach app or project networks. They can still reach the host and the LAN: the documented gap (ADR 0013). |
 | D6 | The build engine calls the local Docker client directly from the control plane, like `ProjectNets`; it is local-only by construction. | No op-protocol work for a local-only feature; Phase 2 builder servers move it behind an op. |
 | D7 | Git tokens are stored sealed under the master key (AAD `git_credentials/<id>/token`) and are never returned, like registry passwords (M3b). The webhook secret is returned once, by the sensitive actions `webhooks.create` and `webhooks.rotate` (fresh 2FA). | Same reveal rules as M3b. |
 | D8 | The token reaches `buildctl` only through the exec environment (`GIT_AUTH_TOKEN`, read with `--secret id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN`), never in argv or URLs. | argv is visible in `ps` and in exec inspect. |
-| D9 | GitHub replay: GitHub sends no timestamp, so the delivery id is remembered for 1 hour (lazy expiry, 10,000 entries) and a commit already built or queued for the service is ignored. | A replay after an hour can only rebuild the same commit. |
+| D9 | GitHub replay: GitHub sends no timestamp, so the delivery id is remembered for 72 hours in the database (Revision 1: was an hour in memory) with lazy expiry and a quota per source, and a commit already built or queued for the service is ignored. | A restart forgets nothing; one webhook cannot crowd out GitHub. |
 | D10 | GitHub JWT is RS256 with the standard library (`crypto/rsa`), 9-minute lifetime, `iat` 60 s in the past. | No new dependency. |
 | D11 | Build settings (memory 1024 MB, CPU 1.0, cache 5 GB, concurrency 1, timeout 30 min) live in `meta` keys and are set with `builds.settings_set`. | No new table for five numbers. |
 | D12 | The webhook actor is allowed to own a job: `RefreshJobActor` re-checks that the webhook still exists and is still bound to the same service. `jobs.run_build` and the follow-up deploy name the service as their target for a webhook actor. | Plan 0002's webhook actor; the registry's binding check then applies at run time too. |
@@ -51,6 +51,14 @@ A service can build from a Dockerfile in a git repository. A push to GitHub (thr
 | D15 | `builds.log` is a read with write scope (read tokens and MCP cannot get it) and is **not** audited per call, unlike `deploys.log`. | The panel polls it about once a second during a build; builds receive no app secret, and the output is redacted of the token and credential shapes before it is kept. |
 | D16 | A build's commit is recorded in the deploy snapshot and becomes `SD_COMMIT` when it is known (a push or a webhook that names it). A manual build of a branch head leaves it empty (BuildKit does not report the resolved commit to ServerDock). | Honest: never a guessed value. |
 | D17 | Built images are not removed by M5, also not when the service is deleted. | Rollback needs them; image clean-up is M8. |
+
+## Revision 1 (security review, 2026-12-10)
+
+`security` reviewed the Go backend on the branch. Fixes applied:
+- **High: a build can read its git token** (BuildKit session secrets are mountable by RUN steps). GitHub installation tokens are now limited to the one repository; `services.set_git_source` is Sensitive (fresh 2FA, no API tokens) and `services.create` can no longer attach a stored token; ADR 0013 and the action summary say plainly that the Dockerfile can read the token (gap G18). Fetching outside BuildKit is Phase 2.
+- **High: a RUN step could take over buildkitd and tag any image through the load.** `--oci-worker-no-process-sandbox` is dropped (`systempaths=unconfined` instead), and the image tar passes a validating relay that refuses any name but the build's tag before the archive ends; the loaded names are checked too (`TestForeignImageNameIsRefused`).
+- **Low: replay state only in memory; one webhook could fill the shared cache.** Delivery ids now live in `webhook_deliveries` (migration 0008) with a quota per source (`TestDBReplay`).
+- **Low: a secret across the 16 KiB cut of a long line** escaped exact matching; the cut now keeps an overlap (`TestLogBufferSecretAcrossALongLineCut`).
 
 ## Footprint budget
 

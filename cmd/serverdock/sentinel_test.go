@@ -403,8 +403,12 @@ func TestSecretsNeverLeak(t *testing.T) {
 	}
 	c.do("POST", "/api/v1/actions/git_tokens.list", map[string]string{}, nil, al())
 	if code, r := c.do("POST", "/api/v1/actions/services.create", map[string]any{"project": "sent", "name": "built",
-		"git": map[string]any{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main", "credential": "ci"}}, nil, al()); code != 200 {
+		"git": map[string]any{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main"}}, nil, al()); code != 200 {
 		t.Fatalf("services.create with git: %d %v", code, r)
+	}
+	if code, r := c.do("POST", "/api/v1/actions/services.set_git_source", map[string]any{"service": "sent/built",
+		"git": map[string]any{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main", "credential": "ci"}}, nil, al()); code != 200 {
+		t.Fatalf("services.set_git_source: %d %v", code, r)
 	}
 	var hookSecret string
 	code, hr := c.do("POST", "/api/v1/actions/webhooks.create", map[string]string{"service": "sent/built"}, nil, al(&hookSecret))

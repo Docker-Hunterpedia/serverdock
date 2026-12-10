@@ -43,9 +43,10 @@ const (
 	// window, so a delivery inside the window is always still remembered).
 	GenericReplayTTL = 2 * Window
 	// GitHubReplayTTL is how long a GitHub delivery id is remembered (plan 0007 D9).
-	GitHubReplayTTL = time.Hour
-	// MaxReplayEntries bounds the replay cache.
-	MaxReplayEntries = 10000
+	GitHubReplayTTL = 72 * time.Hour
+	// GitHubQuota and HookQuota bound the remembered ids per source.
+	GitHubQuota = 20000
+	HookQuota   = 2000
 )
 
 // ErrUnauthorized is every refusal of a delivery's authenticity.
@@ -97,50 +98,52 @@ func VerifyGitHub(secret []byte, signature string, body []byte) error {
 	return nil
 }
 
-// ReplayCache remembers delivery ids for a while. Entries expire lazily: each
-// insert drops the expired ones when the map has grown, so there is no timer and
-// nothing runs while no delivery arrives (plan 0002, Background work).
-type ReplayCache struct {
-	mu  sync.Mutex
-	m   map[string]time.Time // key -> expiry
-	max int
+// Replay remembers delivery ids per source. A seen id is ErrUnauthorized, a source
+// over its quota ErrBusy.
+type Replay interface {
+	Add(ctx context.Context, source, delivery string, ttl time.Duration, quota int, now time.Time) error
 }
 
-// NewReplayCache returns an empty cache holding at most max entries (0: MaxReplayEntries).
-func NewReplayCache(max int) *ReplayCache {
-	if max <= 0 {
-		max = MaxReplayEntries
-	}
-	return &ReplayCache{m: map[string]time.Time{}, max: max}
-}
+// DBReplay is the Replay of a running server: the webhook_deliveries table. Each insert
+// first deletes up to 500 expired rows of its source (lazy, no timer), so a restart
+// forgets nothing and a source holds at most its quota of live ids.
+type DBReplay struct{ DB *store.Store }
 
-// Add records key until now+ttl. It returns ErrUnauthorized when key is already
-// remembered (a replay) and ErrBusy when the cache is full of live entries.
-func (c *ReplayCache) Add(key string, ttl time.Duration, now time.Time) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if exp, ok := c.m[key]; ok && now.Before(exp) {
-		return ErrUnauthorized
-	}
-	if len(c.m) >= c.max/2 {
-		for k, exp := range c.m {
-			if !now.Before(exp) {
-				delete(c.m, k)
-			}
+const tsLayout = "2006-01-02T15:04:05.000Z"
+
+// Add implements Replay.
+func (r DBReplay) Add(ctx context.Context, source, delivery string, ttl time.Duration, quota int, now time.Time) error {
+	ts := now.UTC().Format(tsLayout)
+	var out error
+	err := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		out = nil
+		if _, err := tx.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE rowid IN (SELECT rowid FROM webhook_deliveries WHERE source = ? AND expires_at <= ? LIMIT 500)`, source, ts); err != nil {
+			return err
 		}
+		var seen bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE source = ? AND delivery = ? AND expires_at > ?)`, source, delivery, ts).Scan(&seen); err != nil {
+			return err
+		}
+		if seen {
+			out = ErrUnauthorized
+			return nil
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_deliveries WHERE source = ? AND expires_at > ?`, source, ts).Scan(&n); err != nil {
+			return err
+		}
+		if n >= quota {
+			out = ErrBusy
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO webhook_deliveries(source, delivery, expires_at) VALUES (?, ?, ?)
+			ON CONFLICT(source, delivery) DO UPDATE SET expires_at = excluded.expires_at`, source, delivery, now.Add(ttl).UTC().Format(tsLayout))
+		return err
+	})
+	if err != nil {
+		return err
 	}
-	if len(c.m) >= c.max {
-		return ErrBusy
-	}
-	c.m[key] = now.Add(ttl)
-	return nil
-}
-
-// Len is the number of entries (tests).
-func (c *ReplayCache) Len() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.m)
+	return out
 }
 
 // Call is an action a verified delivery asks for, as the webhook actor ActorID
@@ -156,7 +159,7 @@ type Call struct {
 type Resolver struct {
 	DB    *store.Store
 	Box   *secretbox.Box
-	Cache *ReplayCache
+	Cache Replay
 	Now   func() time.Time
 }
 
@@ -197,7 +200,7 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 	if verr != nil || !known {
 		return nil, ErrUnauthorized
 	}
-	if err := r.Cache.Add("g:"+publicID+":"+delivery, GenericReplayTTL, now); err != nil {
+	if err := r.Cache.Add(ctx, "hook:"+publicID, delivery, GenericReplayTTL, HookQuota, now); err != nil {
 		return nil, err
 	}
 	var in struct {

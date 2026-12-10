@@ -75,28 +75,50 @@ func hmacHex(secret, body []byte) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// The replay cache refuses a seen key, expires lazily (no timer) and is bounded.
-func TestReplayCache(t *testing.T) {
-	c := NewReplayCache(4)
-	now := time.Unix(1000, 0)
-	if err := c.Add("a", time.Minute, now); err != nil {
+// The replay store refuses a seen id, survives a "restart" (it is the database),
+// expires lazily on insert, and keeps a quota per source.
+func TestDBReplay(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(ctx, dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Add("a", time.Minute, now.Add(30*time.Second)); !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("replay: %v", err)
+	r := DBReplay{DB: st}
+	now := time.Unix(1000, 0)
+	if err := r.Add(ctx, "github", "a", time.Minute, 3, now); err != nil {
+		t.Fatal(err)
 	}
-	if err := c.Add("a", time.Minute, now.Add(61*time.Second)); err != nil {
+	st.Close()
+	st, err = store.Open(ctx, dir) // a restart
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r = DBReplay{DB: st}
+	if err := r.Add(ctx, "github", "a", time.Minute, 3, now.Add(30*time.Second)); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("replay after restart: %v", err)
+	}
+	if err := r.Add(ctx, "github", "a", time.Minute, 3, now.Add(61*time.Second)); err != nil {
 		t.Fatalf("after expiry: %v", err)
 	}
-	_ = c.Add("b", time.Minute, now.Add(61*time.Second))
-	_ = c.Add("c", time.Minute, now.Add(61*time.Second))
-	_ = c.Add("d", time.Minute, now.Add(61*time.Second))
-	if err := c.Add("e", time.Minute, now.Add(62*time.Second)); !errors.Is(err, ErrBusy) {
-		t.Fatalf("full: %v", err)
+	_ = r.Add(ctx, "github", "b", time.Minute, 3, now.Add(61*time.Second))
+	_ = r.Add(ctx, "github", "c", time.Minute, 3, now.Add(61*time.Second))
+	if err := r.Add(ctx, "github", "d", time.Minute, 3, now.Add(62*time.Second)); !errors.Is(err, ErrBusy) {
+		t.Fatalf("over quota: %v", err)
 	}
-	// Later, the expired entries are dropped on insert.
-	if err := c.Add("f", time.Minute, now.Add(10*time.Minute)); err != nil || c.Len() != 1 {
-		t.Fatalf("lazy expiry: %v len %d", err, c.Len())
+	// Another source is not crowded out.
+	if err := r.Add(ctx, "hook:x", "d", time.Minute, 3, now.Add(62*time.Second)); err != nil {
+		t.Fatalf("other source: %v", err)
+	}
+	// Later the expired rows are pruned by the next insert.
+	if err := r.Add(ctx, "github", "e", time.Minute, 3, now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = st.R.QueryRow(`SELECT COUNT(*) FROM webhook_deliveries WHERE source = 'github'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("%d rows left", n)
 	}
 }
 
@@ -123,7 +145,7 @@ func TestResolverGeneric(t *testing.T) {
 	ct, _ := box.Seal(SecretAAD(pub), []byte(secret))
 	exec(`INSERT INTO webhooks(public_id, service_id, secret, created_at) VALUES (?, 1, ?, 'x')`, pub, ct)
 	now := time.Unix(1_800_000_000, 0)
-	r := &Resolver{DB: st, Box: box, Cache: NewReplayCache(0), Now: func() time.Time { return now }}
+	r := &Resolver{DB: st, Box: box, Cache: DBReplay{DB: st}, Now: func() time.Time { return now }}
 	ts := strconv.FormatInt(now.Unix(), 10)
 	body := []byte(`{"commit":"` + strings.Repeat("A", 40) + `"}`)
 	hdr := func(del, sig string) http.Header {

@@ -59,7 +59,7 @@ var ErrNotConnected = errors.New("github: no GitHub App is connected")
 type App struct {
 	DB    *store.Store
 	Box   *secretbox.Box
-	Cache *webhook.ReplayCache
+	Cache webhook.Replay
 	// Policy builds rule 10's policy for each call (complete false: refused).
 	Policy func(ctx context.Context) (netpolicy.Policy, bool, error)
 	Log    *slog.Logger
@@ -287,8 +287,14 @@ func (a *App) InstallationFor(ctx context.Context, repo string) (int64, error) {
 	return out.ID, nil
 }
 
-// installToken asks for an installation token limited to perms.
-func (a *App) installToken(ctx context.Context, installation int64, perms map[string]string) (string, error) {
+// installToken asks for an installation token limited to perms and to the one
+// repository named (owner/name): a build of one repository never holds read access to
+// the other repositories the app is installed on.
+func (a *App) installToken(ctx context.Context, installation int64, repo string, perms map[string]string) (string, error) {
+	_, name, err := splitRepo(repo)
+	if err != nil {
+		return "", err
+	}
 	if installation <= 0 {
 		return "", errors.New("github: no installation")
 	}
@@ -300,7 +306,7 @@ func (a *App) installToken(ctx context.Context, installation int64, perms map[st
 		Token string `json:"token"`
 	}
 	if err := a.do(ctx, http.MethodPost, "/app/installations/"+strconv.FormatInt(installation, 10)+"/access_tokens", auth,
-		map[string]any{"permissions": perms}, http.StatusCreated, &out); err != nil {
+		map[string]any{"repositories": []string{name}, "permissions": perms}, http.StatusCreated, &out); err != nil {
 		return "", err
 	}
 	if len(out.Token) < 8 || strings.ContainsAny(out.Token, "\r\n ") {
@@ -309,10 +315,11 @@ func (a *App) installToken(ctx context.Context, installation int64, perms map[st
 	return out.Token, nil
 }
 
-// Token is a read-only installation token for a build (contents: read). It is a
-// secret, valid for an hour; the caller keeps it only for the build.
-func (a *App) Token(ctx context.Context, installation int64) (string, error) {
-	return a.installToken(ctx, installation, map[string]string{"contents": "read"})
+// Token is a read-only installation token for a build of repo (contents: read, that
+// repository only). It is a secret, valid for an hour; the caller keeps it only for
+// the build. The repository's Dockerfile can read it (ADR 0013, G18).
+func (a *App) Token(ctx context.Context, installation int64, repo string) (string, error) {
+	return a.installToken(ctx, installation, repo, map[string]string{"contents": "read"})
 }
 
 // SetStatus sends a commit status. Only statuses:write is asked for.
@@ -329,7 +336,7 @@ func (a *App) SetStatus(ctx context.Context, installation int64, repo, sha, stat
 	default:
 		return errors.New("github: bad state")
 	}
-	tok, err := a.installToken(ctx, installation, map[string]string{"statuses": "write"})
+	tok, err := a.installToken(ctx, installation, repo, map[string]string{"statuses": "write"})
 	if err != nil {
 		return err
 	}
@@ -507,7 +514,7 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	if len(delivery) < 8 || len(delivery) > 64 {
 		return nil, webhook.ErrUnauthorized
 	}
-	if err := a.Cache.Add("gh:"+delivery, webhook.GitHubReplayTTL, a.now()); err != nil {
+	if err := a.Cache.Add(ctx, "github", delivery, webhook.GitHubReplayTTL, webhook.GitHubQuota, a.now()); err != nil {
 		return nil, err
 	}
 	if h.Get("X-GitHub-Event") != "push" {

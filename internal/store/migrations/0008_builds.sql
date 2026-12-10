@@ -96,6 +96,17 @@ CREATE TABLE github_app (
 	created_at      TEXT NOT NULL
 ) STRICT;
 
+-- Delivery ids already seen (webhook replay protection, plan 0007): kept in the
+-- database so a restart forgets nothing, pruned lazily on insert (no timer), with a
+-- quota per source (one generic webhook, or GitHub) so no source can crowd out another.
+CREATE TABLE webhook_deliveries (
+	source      TEXT NOT NULL,                         -- "github" or "hook:<public id>"
+	delivery    TEXT NOT NULL,
+	expires_at  TEXT NOT NULL,
+	PRIMARY KEY (source, delivery)
+) STRICT;
+CREATE INDEX webhook_deliveries_expiry ON webhook_deliveries(source, expires_at);
+
 -- The manifest flow's one-time state (at most one pending; ten minutes).
 CREATE TABLE github_manifest_state (
 	id          INTEGER PRIMARY KEY CHECK (id = 1),

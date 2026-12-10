@@ -122,7 +122,7 @@ func newApp(t *testing.T) (*App, *fakeGH, *store.Store) {
 	f := &fakeGH{}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	a := &App{DB: st, Box: box, Cache: webhook.NewReplayCache(0), client: srv.Client(), apiBase: srv.URL, webBase: "https://github.com"}
+	a := &App{DB: st, Box: box, Cache: webhook.DBReplay{DB: st}, client: srv.Client(), apiBase: srv.URL, webBase: "https://github.com"}
 	return a, f, st
 }
 
@@ -184,7 +184,7 @@ func TestManifestFlowSealsTheSecrets(t *testing.T) {
 func TestInstallationTokenAndStatus(t *testing.T) {
 	a, f, _ := newApp(t)
 	ctx := context.Background()
-	if _, err := a.Token(ctx, 1); !errors.Is(err, ErrNotConnected) {
+	if _, err := a.Token(ctx, 1, "acme/app"); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("not connected: %v", err)
 	}
 	connect(t, a)
@@ -195,7 +195,7 @@ func TestInstallationTokenAndStatus(t *testing.T) {
 	if _, err := a.InstallationFor(ctx, "acme/other"); err == nil {
 		t.Fatal("found an installation that does not exist")
 	}
-	tok, err := a.Token(ctx, inst)
+	tok, err := a.Token(ctx, inst, "acme/app")
 	if err != nil || tok != "ghs_INSTALLTOKEN_SENTINEL" {
 		t.Fatalf("%q %v", tok, err)
 	}
@@ -213,8 +213,8 @@ func TestInstallationTokenAndStatus(t *testing.T) {
 			if !strings.HasPrefix(f.auths[i], "Bearer ") {
 				t.Fatal("an installation token was asked for without the app's JWT")
 			}
-			sawRead = sawRead || f.bodies[i] == `{"permissions":{"contents":"read"}}`
-			sawWrite = sawWrite || f.bodies[i] == `{"permissions":{"statuses":"write"}}`
+			sawRead = sawRead || f.bodies[i] == `{"permissions":{"contents":"read"},"repositories":["app"]}`
+			sawWrite = sawWrite || f.bodies[i] == `{"permissions":{"statuses":"write"},"repositories":["app"]}`
 		}
 		if strings.Contains(c, "/statuses/") && f.auths[i] != "token ghs_INSTALLTOKEN_SENTINEL" {
 			t.Fatal("the status was not sent with the installation token")

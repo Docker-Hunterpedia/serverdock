@@ -29,6 +29,9 @@ const (
 // safe for one writer and any number of readers.
 type LogBuffer struct {
 	rd *bundle.Redactor
+	// keep is how many bytes of a long unterminated line stay buffered when it is cut,
+	// so a secret straddling the cut is still matched whole (its longest encoded form).
+	keep int
 
 	mu        sync.Mutex
 	pending   []byte
@@ -40,7 +43,11 @@ type LogBuffer struct {
 
 // NewLogBuffer returns a buffer that removes secrets (and their usual encodings).
 func NewLogBuffer(secrets []string) *LogBuffer {
-	return &LogBuffer{rd: bundle.NewRedactor(secrets)}
+	keep := 0
+	for _, s := range secrets {
+		keep = max(keep, 6*len(s)) // JSON or %q escapes at most multiply a byte by 6
+	}
+	return &LogBuffer{rd: bundle.NewRedactor(secrets), keep: min(keep, maxPending/2)}
 }
 
 // Write implements io.Writer. It never fails.
@@ -57,8 +64,18 @@ func (b *LogBuffer) Write(p []byte) (int, error) {
 		b.pending = b.pending[i+1:]
 	}
 	if len(b.pending) > maxPending {
-		b.addLocked(string(b.pending))
-		b.pending = b.pending[:0]
+		// Redact the whole buffer (so a secret anywhere in it is matched), keep the
+		// last b.keep raw bytes for the next round, and emit the rest.
+		cut := len(b.pending) - b.keep
+		red := b.rd.Text(string(b.pending))
+		if b.keep == 0 || b.rd.Text(string(b.pending[:cut])) == string(b.pending[:cut]) && red == string(b.pending) {
+			b.addLocked(string(b.pending[:cut]))
+			b.pending = append(b.pending[:0], b.pending[cut:]...)
+		} else {
+			// A secret is in the buffer: emit it redacted whole, never in pieces.
+			b.addLocked(string(b.pending))
+			b.pending = b.pending[:0]
+		}
 	}
 	if cap(b.pending) > 4*maxPending && len(b.pending) == 0 {
 		b.pending = nil

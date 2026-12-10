@@ -54,7 +54,7 @@ func outboundPolicy(st *store.Store, docker *dockerapi.Client) func(ctx context.
 
 func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Client, instance string, log *slog.Logger) *buildWiring {
 	pol := outboundPolicy(st, docker)
-	cache := webhook.NewReplayCache(0)
+	cache := webhook.DBReplay{DB: st} // per-source quotas, survives restarts
 	b := build.New(build.Config{Docker: docker, Instance: instance, Policy: pol, Log: log,
 		Settings: func(ctx context.Context) (build.Settings, error) { return build.LoadSettings(ctx, st.R) }})
 	gh := &github.App{DB: st, Box: box, Cache: cache, Policy: pol, Log: log}

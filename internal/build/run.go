@@ -86,12 +86,32 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		pr.CloseWithError(errors.New("load ended"))
 		loaded <- loadRes{li.Names, err}
 	}()
-	code, err := b.cfg.Docker.ExecStart(bctx, eid, pw, log)
+	// buildctl's stdout goes through relayImage, which refuses any image name but this
+	// build's tag before the archive ends (and so before Docker tags anything).
+	rawR, rawW := io.Pipe()
+	relayed := make(chan error, 1)
+	go func() {
+		err := relayImage(pw, rawR, req.Tag)
+		if err != nil {
+			pw.CloseWithError(err)
+			rawR.CloseWithError(err)
+		} else {
+			pw.Close()
+			_, _ = io.Copy(io.Discard, rawR) // trailing bytes after the archive
+		}
+		relayed <- err
+	}()
+	code, err := b.cfg.Docker.ExecStart(bctx, eid, rawW, log)
 	log.Flush()
 	if err != nil || code != 0 {
+		rawW.CloseWithError(errors.New("build failed"))
 		pw.CloseWithError(errors.New("build failed"))
 		lcancel()
+		rerr := <-relayed
 		<-loaded
+		if rerr != nil && (errors.Is(rerr, errForeignName) || strings.Contains(rerr.Error(), "image archive")) {
+			return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
+		}
 		if bctx.Err() != nil {
 			return Result{}, b.ctxFailure(bctx, bctx.Err())
 		}
@@ -100,10 +120,17 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		}
 		return Result{}, b.classify(log, code, set)
 	}
-	pw.Close()
+	rawW.Close()
 	onStage(StageLoad)
 	log.Line("== loading the image into Docker")
+	rerr := <-relayed
 	lr := <-loaded
+	if rerr != nil {
+		return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
+	}
+	if lr.err == nil && !loadedNamesOK(lr.names, req.Tag) {
+		return Result{}, &Failure{Code: CodeLoad, Msg: "Docker loaded an image name other than this build's"}
+	}
 	if lr.err != nil {
 		if ctx.Err() != nil {
 			return Result{}, b.ctxFailure(ctx, ctx.Err())

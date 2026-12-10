@@ -1,8 +1,11 @@
 package build
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/netip"
@@ -265,6 +268,22 @@ func (f *fakeDocker) ImageLoad(ctx context.Context, r io.Reader) (dockerapi.Load
 	return dockerapi.LoadedImage{Names: []string{"serverdock.invalid/s7:b3"}}, nil
 }
 
+// imageTar is a docker-archive tar naming tag (extra: more RepoTags).
+func imageTar(tag string, extra ...string) string {
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	add := func(name, body string) {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte(body))
+	}
+	add("blobs/sha256/aa", strings.Repeat("L", 100000))
+	tags, _ := json.Marshal(append([]string{tag}, extra...))
+	add("manifest.json", `[{"Config":"blobs/sha256/aa","RepoTags":`+string(tags)+`,"Layers":[]}]`)
+	add("index.json", `{"manifests":[{"annotations":{"io.containerd.image.name":"`+tag+`","org.opencontainers.image.ref.name":"b3"}}]}`)
+	_ = tw.Close()
+	return b.String()
+}
+
 func newTestBuilder(f *fakeDocker, pol netpolicy.Policy) *Builder {
 	return New(Config{Docker: f, Instance: "inst",
 		Settings: func(context.Context) (Settings, error) { return Defaults(), nil },
@@ -273,7 +292,7 @@ func newTestBuilder(f *fakeDocker, pol netpolicy.Policy) *Builder {
 }
 
 func TestBuildRunsAndLoads(t *testing.T) {
-	f := &fakeDocker{getent: "140.82.112.3    STREAM github.com\n140.82.112.3 DGRAM\n", tar: strings.Repeat("T", 100000),
+	f := &fakeDocker{getent: "140.82.112.3    STREAM github.com\n140.82.112.3 DGRAM\n", tar: imageTar("serverdock.invalid/s7:b3"),
 		buildOut: "#1 [internal] load git source https://x-access-token:ghs_SECRETSECRETSECRET123@github.com/acme/app.git\n#2 DONE\n"}
 	b := newTestBuilder(f, netpolicy.Policy{})
 	r := req(t)
@@ -284,7 +303,7 @@ func TestBuildRunsAndLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ImageID != "sha256:built" || res.Tag != r.Tag || f.loadedBytes != 100000 {
+	if res.ImageID != "sha256:built" || res.Tag != r.Tag || f.loadedBytes < 100000 {
 		t.Fatalf("%+v loaded %d", res, f.loadedBytes)
 	}
 	if strings.Join(stages, ",") != "builder,precheck,build,load" {
@@ -391,12 +410,12 @@ func TestOverCapBuildIsReportedAsOutOfMemory(t *testing.T) {
 }
 
 func TestReservedLabelAndLoadFailure(t *testing.T) {
-	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: "x", hasReserved: true}
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), hasReserved: true}
 	_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
 	if err == nil || !strings.Contains(err.Error(), "serverdock.*") {
 		t.Fatalf("%v", err)
 	}
-	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: "x", loadErr: errors.New("no space left on device")}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), loadErr: errors.New("no space left on device")}
 	_, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
 	var bf *Failure
 	if !errors.As(err, &bf) || bf.Code != CodeLoad {
@@ -431,7 +450,7 @@ func TestCancelDuringBuild(t *testing.T) {
 
 // New settings recreate the container on the next build (the cache volume stays).
 func TestSettingsChangeRecreatesTheBuilder(t *testing.T) {
-	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: "x"}
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3")}
 	set := Defaults()
 	b := New(Config{Docker: f, Instance: "inst", Settings: func(context.Context) (Settings, error) { return set, nil },
 		Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil }, readyWait: time.Second, idleStop: time.Hour})
@@ -511,6 +530,45 @@ func TestSettingsValidate(t *testing.T) {
 		{MemoryMB: 1024, CPUsMilli: 1000, CacheMB: 100, Concurrency: 1, TimeoutS: 1800}} {
 		if s.Validate() == nil {
 			t.Errorf("%+v accepted", s)
+		}
+	}
+}
+
+// An archive that names another image (a hijacked buildkitd tagging, say, the proxy's
+// image) is refused before it ends, and the load fails.
+func TestForeignImageNameIsRefused(t *testing.T) {
+	for name, tarball := range map[string]string{
+		"extra repo tag": imageTar("serverdock.invalid/s7:b3", "docker.io/library/nginx:1.27"),
+		"other tag":      imageTar("docker.io/library/postgres:16"),
+		"not a tar":      "TTTT",
+	} {
+		f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: tarball}
+		_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+		var bf *Failure
+		if !errors.As(err, &bf) || bf.Code != CodeLoad {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if loadedNamesOK([]string{"serverdock.invalid/s7:b3", "sha256:abc"}, "serverdock.invalid/s7:b3") != true ||
+		loadedNamesOK([]string{"nginx:latest"}, "serverdock.invalid/s7:b3") {
+		t.Fatal("loadedNamesOK")
+	}
+}
+
+// A secret that arrives across the 16 KiB cut of a long unterminated line is still
+// removed whole.
+func TestLogBufferSecretAcrossALongLineCut(t *testing.T) {
+	const secret = "ghs_STRADDLINGSECRET0123456789"
+	for _, at := range []int{maxPending - 10, maxPending - 1, maxPending + 3} {
+		b := NewLogBuffer([]string{secret})
+		line := strings.Repeat("x", at) + secret + strings.Repeat("y", 100)
+		for i := 0; i < len(line); i += 4096 { // arrives in pieces
+			_, _ = b.Write([]byte(line[i:min(i+4096, len(line))]))
+		}
+		b.Flush()
+		text, _ := b.Text()
+		if strings.Contains(text, "STRADDLING") || strings.Contains(text, "0123456789y") {
+			t.Fatalf("at %d: a piece of the secret survived", at)
 		}
 	}
 }

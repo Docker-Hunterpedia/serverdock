@@ -195,12 +195,22 @@ func TestBuildWithATokenNeverKeepsItInClear(t *testing.T) {
 	if !tk.HasToken || tk.Host != "gitlab.example.com:8443" {
 		t.Fatalf("%+v", tk)
 	}
-	// A token is only for its own host.
+	// A token is attached only by services.set_git_source (fresh 2FA, no API tokens), and only for its own host.
 	if _, err := callAs[ServiceChangeOut](g.svcRig, adminActor(), "services.create", m{"project": "p", "name": "x",
+		"git": m{"repo_url": "https://gitlab.example.com:8443/g/app.git", "branch": "main", "credential": "ci"}}); err == nil {
+		t.Fatal("services.create attached a stored token")
+	}
+	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "web",
+		"git": m{"repo_url": "https://gitlab.example.com:8443/g/app.git", "branch": "main"}})
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminActor(), "services.set_git_source", m{"service": "p/web",
 		"git": m{"repo_url": "https://github.com/a/b", "branch": "main", "credential": "ci"}}); err == nil {
 		t.Fatal("a token was bound to another host")
 	}
-	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "web",
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_git_source", m{"service": "p/web",
+		"git": m{"repo_url": "https://gitlab.example.com:8443/g/app.git", "branch": "main", "credential": "ci"}}); !errors.Is(err, actions.ErrDenied) {
+		t.Fatal("an API token attached a stored git token")
+	}
+	must[ServiceChangeOut](g.svcRig, "services.set_git_source", m{"service": "p/web",
 		"git": m{"repo_url": "https://gitlab.example.com:8443/g/app.git", "branch": "main", "credential": "ci"}})
 	sess := seedSession(t, g.svcRig, "sess-d")
 	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})

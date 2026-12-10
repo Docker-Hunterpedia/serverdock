@@ -59,7 +59,7 @@ type builderBody struct {
 // allowedBuilderSecurityOpt is the only security options a builder may carry
 // (rootless BuildKit in Docker, plan 0007 D4). Privileged and added capabilities are
 // always false and empty.
-var allowedBuilderSecurityOpt = map[string]bool{"seccomp=unconfined": true, "apparmor=unconfined": true, "no-new-privileges=false": true}
+var allowedBuilderSecurityOpt = map[string]bool{"seccomp=unconfined": true, "apparmor=unconfined": true, "systempaths=unconfined": true}
 
 // BuilderCreate creates the BuildKit container. It refuses any security option not
 // in the allowlist, a missing memory or CPU cap, and an image that is not pinned by
