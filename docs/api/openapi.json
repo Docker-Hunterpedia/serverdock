@@ -20632,6 +20632,33 @@
                   "code": {
                     "type": "string"
                   },
+                  "passkey": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "authenticator_data": {
+                        "type": "string"
+                      },
+                      "client_data_json": {
+                        "type": "string"
+                      },
+                      "credential_id": {
+                        "type": "string"
+                      },
+                      "signature": {
+                        "type": "string"
+                      },
+                      "user_handle": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credential_id",
+                      "client_data_json",
+                      "authenticator_data",
+                      "signature"
+                    ],
+                    "type": "object"
+                  },
                   "recovery_code": {
                     "type": "string"
                   }
@@ -20720,6 +20747,98 @@
           }
         ],
         "summary": "Second factor: a TOTP code or a recovery code; sets the session cookie.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/2fa/passkey/begin": {
+      "post": {
+        "operationId": "auth.2fa_passkey_begin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "allow_credentials": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "challenge": {
+                      "type": "string"
+                    },
+                    "rp_id": {
+                      "type": "string"
+                    },
+                    "timeout_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "challenge",
+                    "rp_id",
+                    "allow_credentials",
+                    "timeout_ms"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "WebAuthn request options (base64url)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (passkey_unavailable or no_passkey)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (busy)."
+          }
+        },
+        "security": [
+          {
+            "pendingAuth": []
+          }
+        ],
+        "summary": "A challenge for the pending user's passkeys, as the second factor (panel domain only).",
         "tags": [
           "auth"
         ]
@@ -20860,6 +20979,232 @@
           }
         ],
         "summary": "Sign out (always runs, even if the audit log is down).",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/passkey/begin": {
+      "post": {
+        "operationId": "auth.passkey_begin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "allow_credentials": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "challenge": {
+                      "type": "string"
+                    },
+                    "rp_id": {
+                      "type": "string"
+                    },
+                    "timeout_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "challenge",
+                    "rp_id",
+                    "allow_credentials",
+                    "timeout_ms"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "WebAuthn request options (base64url)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (passkey_unavailable)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (busy)."
+          }
+        },
+        "security": [],
+        "summary": "A challenge for a passkey-only sign-in (panel domain only; 2 minutes, single use).",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/passkey/login": {
+      "post": {
+        "operationId": "auth.passkey_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "assertion": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "authenticator_data": {
+                        "type": "string"
+                      },
+                      "client_data_json": {
+                        "type": "string"
+                      },
+                      "credential_id": {
+                        "type": "string"
+                      },
+                      "signature": {
+                        "type": "string"
+                      },
+                      "user_handle": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credential_id",
+                      "client_data_json",
+                      "authenticator_data",
+                      "signature"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "assertion"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "audit": {
+                      "type": "string"
+                    },
+                    "csrf": {
+                      "type": "string"
+                    },
+                    "mfa_fresh_until": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "notice": {
+                      "type": "object"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "username",
+                    "csrf"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Signed in."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (passkey_invalid or passkey_counter)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (passkey_unavailable or passkey_expired)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable)."
+          }
+        },
+        "security": [],
+        "summary": "Passkey-only sign-in (user verification required); sets the session cookie.",
         "tags": [
           "auth"
         ]
@@ -21288,6 +21633,10 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "passkey_sign_in": {
+                      "description": "true only on the panel domain once an admin exists: passkey sign-in can be offered (plan 0013)",
+                      "type": "boolean"
+                    },
                     "server_time": {
                       "format": "date-time",
                       "type": "string"
@@ -21318,6 +21667,96 @@
         "summary": "Whether first-run setup is open, and until when.",
         "tags": [
           "setup"
+        ]
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "mcp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "One JSON-RPC 2.0 message: initialize, ping, tools/list, tools/call or a notification.",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A JSON-RPC response."
+          },
+          "202": {
+            "description": "A notification was accepted."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (a bad JSON-RPC message or MCP-Protocol-Version)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (mcp_token_required)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (mcp_read_token_only)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate limited)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit unavailable)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read-only MCP endpoint (Streamable HTTP, JSON-RPC 2.0, JSON responses). Only a bearer token with read scope.",
+        "tags": [
+          "mcp"
         ]
       }
     }
