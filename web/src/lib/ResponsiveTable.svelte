@@ -2,7 +2,7 @@
 	// Tables (A9): from 900 px up a real <table> with a caption and <th scope>; below,
 	// the same rows as stacked cards (each card a list of labelled values). Both are
 	// in the DOM; CSS shows one, so each is exposed with the right semantics.
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 
 	type Column = { key: string; label: string };
 	type Props = {
@@ -30,25 +30,51 @@
 	// font). The cue shows only while that is true; it is text, so forced colours cannot remove it.
 	let overflows = $state(false);
 	// With cardsWhenTight the overflowing table is not scrolled but swapped for the cards. It stays in the layout,
-	// invisible and out of the accessibility tree (visibility: hidden), at the same width, so it is measured the same way
-	// and comes back once it fits.
-	const tight = $derived(cardsWhenTight && overflows);
+	// invisible and out of the accessibility tree (visibility: hidden), across the same width, laid out at its
+	// min-content width, so the switch back compares that width with the container's and never the table's own
+	// visible size.
+	let tight = $state(false);
+	// Hysteresis: back to the table only once it fits with this much room to spare, so a page scrollbar that comes
+	// or goes with the switch (the cards are taller) cannot flip it back and forth.
+	const SLACK = 24;
 	// An attachment, so the observer lives exactly as long as the box: the box is not rendered while there are no rows
 	// (a fresh install has no tokens), and a mount-time observer would never see it appear or watch a replaced one.
 	function watchOverflow(box: HTMLDivElement) {
+		const container = box.parentElement as HTMLElement;
 		const measure = () => {
-			overflows = box.scrollWidth > box.clientWidth + 1;
+			const t = box.querySelector('table');
+			const room = container.clientWidth;
+			if (cardsWhenTight && t) {
+				// shown, the 100 % table is wider than the room only when it overflows; hidden, it is at its min-content
+				// width and comes back only with the slack to spare
+				tight = tight ? t.offsetWidth > room - SLACK : t.offsetWidth > room + 1;
+				overflows = tight;
+			} else {
+				overflows = box.scrollWidth > box.clientWidth + 1;
+			}
 		};
-		measure();
+		// Never change the layout inside the observer callback: the switch resizes what is observed, and a change made
+		// there is reported in the same frame ("ResizeObserver loop completed with undelivered notifications").
+		let frame = 0;
+		const schedule = () => {
+			if (!frame) frame = requestAnimationFrame(() => {
+				frame = 0;
+				measure();
+			});
+		};
+		// untracked: the attachment must not depend on the state it sets, or each switch would tear it down and rebuild it
+		untrack(measure);
 		// the system font may arrive after the first measure
-		void document.fonts?.ready.then(measure);
-		const ro = new ResizeObserver(measure);
-		ro.observe(box);
+		void document.fonts?.ready.then(schedule);
+		const ro = new ResizeObserver(schedule);
+		ro.observe(container);
 		const t = box.querySelector('table');
 		if (t) ro.observe(t);
 		return () => {
 			ro.disconnect();
+			if (frame) cancelAnimationFrame(frame);
 			overflows = false;
+			tight = false;
 		};
 	}
 </script>
@@ -111,6 +137,10 @@
 		block-size: 0;
 		overflow: hidden;
 		visibility: hidden;
+	}
+	/* Hidden, the table takes its narrowest width, which is what it needs to come back. */
+	.tight table {
+		width: min-content;
 	}
 	/* A table that swaps for the cards rather than scroll keeps tighter cells, so it stays a table at more widths. */
 	.dense th,
