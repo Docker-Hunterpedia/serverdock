@@ -363,6 +363,16 @@ test.describe('Settings > Builds', () => {
 		await card.getByRole('button', { name: 'Connect GitHub' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: 'The organization is not a GitHub name.' })).toBeFocused();
 		await card.getByLabel('GitHub organization (optional)').fill('');
+		// The suite reaches the panel by IP address, which github.manifest refuses (GitHub
+		// must reach the panel by its domain name): the refusal is shown and nothing is posted.
+		await card.getByRole('button', { name: 'Connect GitHub' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'open the panel on its domain name' })).toBeFocused();
+		expect(posted).toBe('');
+		// With the panel on a domain the action answers a manifest; the page posts it to GitHub.
+		const manifest = JSON.stringify({ name: 'ServerDock', url: 'https://panel.example.com', redirect_url: 'https://panel.example.com/settings/builds' });
+		await page.route('**/api/v1/actions/github.manifest', (r) =>
+			r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { post_url: 'https://github.com/settings/apps/new?state=s', manifest } }) })
+		);
 		await card.getByRole('button', { name: 'Connect GitHub' }).click();
 		await expect.poll(() => posted, { timeout: 10_000 }).toContain('manifest=');
 		expect(decodeURIComponent(posted.replace(/\+/g, ' '))).toContain('"redirect_url"');
