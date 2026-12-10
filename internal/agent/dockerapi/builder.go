@@ -353,7 +353,8 @@ func (c *Client) ImageLoad(ctx context.Context, r io.Reader) (LoadedImage, error
 	return out, nil
 }
 
-// upload sends a streamed request body (an image tar). Docker answers only after it
+// upload sends a streamed request body (an image tar, or a file for the archive API
+// in exec.go). Docker answers only after it
 // has read the whole body, so there is no header deadline: ctx bounds the whole
 // request, and the caller gives it its own deadline (plan 0007: the image load).
 func (c *Client) upload(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Response, error) {
@@ -368,6 +369,9 @@ func (c *Client) upload(ctx context.Context, method, path, contentType string, b
 	req.Header.Set("Content-Type", contentType)
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		if ctx.Err() == nil {
+			c.forget() // the daemon may have changed: negotiate again on the next call (plan 0008)
+		}
 		return nil, fmt.Errorf("dockerapi: %w", err)
 	}
 	return resp, nil

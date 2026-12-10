@@ -51,7 +51,9 @@ func backupRig(t *testing.T) (*rig, *s3test.Fake, BackupArgs) {
 	t.Cleanup(srv.Close)
 	r := newRig(t, func(d *Deps) {
 		d.S3Dial = func(bool) stream.DialFunc {
-			return func(ctx context.Context, n, a string) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, n, a) }
+			return func(ctx context.Context, n, a string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, n, a)
+			}
 		}
 	})
 	c := r.fd.add(&fakeContainer{Name: "sd-shop-db-d1-a1", Labels: ours(nil)})
@@ -59,7 +61,7 @@ func backupRig(t *testing.T) (*rig, *s3test.Fake, BackupArgs) {
 	args := BackupArgs{Container: c.ID, Service: 7, Key: "p/serverdock/shop-db/x.sdbk",
 		Target:  S3Target{Endpoint: srv.URL, Region: "us-east-1", Bucket: "b", AccessKey: "AK", SecretKey: s3Secret, PathStyle: true, AllowHTTP: true},
 		DataKey: base64.StdEncoding.EncodeToString(key), Wrapped: base64.StdEncoding.EncodeToString([]byte("sealed-by-master-key")),
-		Dump:    DumpSpec{Engine: "postgres", Cmd: []string{"pg_dump", "-Fc", "-U", "app", "-d", "app"}, Env: []string{"PGPASSWORD=db-secret-value"}}}
+		Dump: DumpSpec{Engine: "postgres", Cmd: []string{"pg_dump", "-Fc", "-U", "app", "-d", "app"}, Env: []string{"PGPASSWORD=db-secret-value"}}}
 	return r, bucket, args
 }
 

@@ -25,38 +25,9 @@ type ExecSpec struct {
 	Env []string // NAME=value; may hold secrets
 }
 
-// ExecCreate creates an exec instance in a running container and returns its id.
-func (c *Client) ExecCreate(ctx context.Context, container string, spec ExecSpec) (string, error) {
-	if !isHex64(container) {
-		return "", errors.New("dockerapi: exec create: a full container id is required")
-	}
-	if len(spec.Cmd) == 0 || len(spec.Cmd) > 64 {
-		return "", errors.New("dockerapi: exec create: 1 to 64 arguments")
-	}
-	body, err := json.Marshal(struct {
-		AttachStdin  bool     `json:"AttachStdin"`
-		AttachStdout bool     `json:"AttachStdout"`
-		AttachStderr bool     `json:"AttachStderr"`
-		Tty          bool     `json:"Tty"`
-		Cmd          []string `json:"Cmd"`
-		Env          []string `json:"Env,omitempty"`
-	}{false, true, true, false, spec.Cmd, spec.Env})
-	if err != nil {
-		return "", err
-	}
-	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/"+container+"/exec", body)
-	if err != nil {
-		return "", err
-	}
-	if err := statusErr("exec create", st, resp, http.StatusCreated); err != nil {
-		return "", err
-	}
-	var out struct{ ID string }
-	if err := json.Unmarshal(resp, &out); err != nil || !isHex64(out.ID) {
-		return "", errors.New("dockerapi: exec create: no exec id in the reply")
-	}
-	return out.ID, nil
-}
+// The exec is created by ExecCreate (builder.go, plan 0007): it checks the argv and
+// the environment names and keeps env values out of its errors. ExecSpec carries
+// the same argv and environment for the backup ops.
 
 // ExecStream starts an exec and returns its stdout as a stream. stderr is kept, up
 // to 4 KiB, for the caller's error text (Stderr after the stream ended). The stream
@@ -176,7 +147,7 @@ func (c *Client) ExecExitCode(ctx context.Context, id string) (int, error) {
 // ExecRun runs argv to completion, discarding stdout, and returns the exit code and
 // the start of stderr.
 func (c *Client) ExecRun(ctx context.Context, container string, spec ExecSpec) (int, string, error) {
-	id, err := c.ExecCreate(ctx, container, spec)
+	id, err := c.ExecCreate(ctx, container, spec.Cmd, spec.Env)
 	if err != nil {
 		return 0, "", err
 	}
@@ -227,34 +198,12 @@ func (c *Client) PutFile(ctx context.Context, container, dir string, f ArchiveFi
 		}
 		pw.CloseWithError(err)
 	}()
-	st, body, err := c.upload(ctx, http.MethodPut, "/containers/"+container+"/archive?path="+url.QueryEscape(dir), "application/x-tar", pr)
+	resp, err := c.upload(ctx, http.MethodPut, "/containers/"+container+"/archive?path="+url.QueryEscape(dir), "application/x-tar", pr)
 	pr.CloseWithError(errors.New("done"))
 	if err != nil {
 		return fmt.Errorf("dockerapi: put file: %w", err)
 	}
-	return statusErr("put file", st, body, http.StatusOK)
-}
-
-// upload is call with a streamed request body: bounded by ctx only (the body can be
-// large), with the reply capped at 4 KiB.
-func (c *Client) upload(ctx context.Context, method, path, contentType string, body io.Reader) (int, []byte, error) {
-	prefix, err := c.negotiate(ctx)
-	if err != nil {
-		return 0, nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+prefix+path, body)
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Content-Type", contentType)
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		if ctx.Err() == nil {
-			c.forget()
-		}
-		return 0, nil, err
-	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	return resp.StatusCode, b, nil
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10)) // the reply is capped at 4 KiB
+	return statusErr("put file", resp.StatusCode, body, http.StatusOK)
 }

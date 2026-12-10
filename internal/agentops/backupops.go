@@ -181,7 +181,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 		return nil, err
 	}
 	defer s3.Close()
-	execID, err := h.Docker.ExecCreate(ctx, a.Container, dockerapi.ExecSpec{Cmd: a.Dump.Cmd, Env: a.Dump.Env})
+	execID, err := h.Docker.ExecCreate(ctx, a.Container, a.Dump.Cmd, a.Dump.Env)
 	if err != nil {
 		return nil, h.fail("exec_create", err)
 	}

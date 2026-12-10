@@ -665,7 +665,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
-	var backupRunner *backup.Runner   // set below, before the scheduler runs (plan 0008)
+	var backupRunner *backup.Runner // set below, before the scheduler runs (plan 0008)
 	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
 	s3Dial := s3Dialer(st, docker)
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
