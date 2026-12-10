@@ -1,5 +1,5 @@
 // Package build runs Dockerfile builds from git repositories on an on-demand,
-// capped, rootless BuildKit container (plan 0007, ADR 0013). It is local-only by
+// capped, rootless BuildKit container (plan 0007, ADR 0021). It is local-only by
 // construction: it talks to this host's Docker through the typed client.
 //
 // Nothing here runs at package load or while no build runs: the BuildKit container

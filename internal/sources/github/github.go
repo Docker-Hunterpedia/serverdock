@@ -317,7 +317,7 @@ func (a *App) installToken(ctx context.Context, installation int64, repo string,
 
 // Token is a read-only installation token for a build of repo (contents: read, that
 // repository only). It is a secret, valid for an hour; the caller keeps it only for
-// the build. The repository's Dockerfile can read it (ADR 0013, G18).
+// the build. The repository's Dockerfile can read it (ADR 0021, G18).
 func (a *App) Token(ctx context.Context, installation int64, repo string) (string, error) {
 	return a.installToken(ctx, installation, repo, map[string]string{"contents": "read"})
 }

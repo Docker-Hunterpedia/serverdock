@@ -95,7 +95,7 @@ What plan 0006 adds, in one place. Each row names its tests; the step that built
 
 ## M5 surface (as built, with the tests that pin it)
 
-What plan 0007 adds (branch `p1-m5`, merge pending; ADR 0013). **For `security` to review; the maintainer's confirmation of this AI-written draft is open.**
+What plan 0007 adds (branch `p1-m5`, merge pending; ADR 0021). **For `security` to review; the maintainer's confirmation of this AI-written draft is open.**
 
 | Surface | Rule | Tests |
 |---|---|---|

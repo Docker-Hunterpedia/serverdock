@@ -1,6 +1,8 @@
-# 0013 — Builds: on-demand rootless BuildKit, git fetched by BuildKit
+# 0021 — Builds: on-demand rootless BuildKit, git fetched by BuildKit
 
 **Status:** proposed 2026-12-10 (plan 0007, M5); to be accepted after the `security` review of the merged Phase 1 PR · **Date:** 2026-12-10
+
+> Renumbered from 0013 at the Phase 1 integration (2026-12-10): 0013 is the public-website ADR. Older plans and commits that say "ADR 0013" about builds mean this ADR.
 
 **Context.** M5 adds deploys from a Dockerfile in a git repository, GitHub push-to-deploy and a generic webhook. The core promise is a small footprint on a 1 GB server and safe operations: a build must never take the server down, nothing may run at idle, and a repository is untrusted input (its Dockerfile runs code; its URL, branch and paths are user strings). Plan 0002 (advisor A2) recommended an on-demand BuildKit container driven by `buildctl` through Docker exec, BuildKit fetching git itself, no new Go dependency, a concurrency semaphore, the GitHub App manifest flow and a generic HMAC webhook. ADR 0012 keeps the hand-rolled Docker client (image load "in M5").
 

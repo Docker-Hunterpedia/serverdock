@@ -449,7 +449,7 @@ Full step plan in **Part B**.
 - **Goal:** GitHub push-to-deploy of Dockerfile apps with live progress and commit status; builds can't OOM the server.
 - **Roadmap items:** deploy from Dockerfile (git); GitHub push-to-deploy + generic webhook, commit status; local builds with cgroup caps; size-capped BuildKit cache; build concurrency; live build progress.
 - **Packages:** `internal/build`, `internal/sources/github`, `internal/netpolicy` (new), `internal/api` (webhooks), `internal/deploy`, `web/`.
-- **Key decisions (ADR 0013, advisor A2):**
+- **Key decisions (ADR 0021, advisor A2):**
   - Recommended: on-demand pinned `moby/buildkit` container with caps and a GC-capped cache. It is **stopped after 5 min idle**, and that timer runs only while BuildKit runs.
   - `buildctl` is run through Docker exec with argv, and BuildKit fetches git itself.
   - Output goes to `POST /images/load` with its own deadline.
@@ -1372,7 +1372,7 @@ Panics are recovered and recorded as an `error` outcome.
 ## Decisions that need advisor input
 
 - **A1 — S4 strategy** (Q3).
-- **A2 — Build and git-fetch strategy** (M5, ADR 0013): `buildctl` in an on-demand BuildKit container (recommended) vs. the BuildKit Go client vs. go-git.
+- **A2 — Build and git-fetch strategy** (M5, ADR 0021): `buildctl` in an on-demand BuildKit container (recommended) vs. the BuildKit Go client vs. go-git.
 - **A3 — Self-update handover: closed.** Option (b), restart with a trial boot (ADR 0018, M7b), as `systems` required. SO_REUSEPORT is ruled out by the flock, the single writer and the in-process Caddy.
 
 ## Maintainer answers (2026-11-20)

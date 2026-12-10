@@ -293,7 +293,7 @@ func (b *Builder) exec(ctx context.Context, id string, argv, env []string, stdou
 // Precheck resolves the repository host inside the BuildKit container's network
 // namespace and judges every answer with rule 10 (plan 0002 M5). The remaining gap:
 // BuildKit resolves the name again when it fetches, so a rebinding between this
-// check and the fetch is possible (ADR 0013); the build network limits what it can
+// check and the fetch is possible (ADR 0021); the build network limits what it can
 // reach.
 func (b *Builder) precheck(ctx context.Context, id string, repo Repo) error {
 	if b.cfg.Policy == nil {

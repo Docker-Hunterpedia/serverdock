@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// The pinned BuildKit image (ADR 0013): rootless, by digest. Changing it is a
+// The pinned BuildKit image (ADR 0021): rootless, by digest. Changing it is a
 // reviewed change (security): the digest is the multi-arch index of the tag.
 const (
 	BuildKitImage = "moby/buildkit:v0.34.2-rootless@sha256:c8252268760e1baba80780d63d738ef9f260fb7c7c0973c78494cb9ddd99eda1"

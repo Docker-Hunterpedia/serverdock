@@ -18,7 +18,7 @@ export type WebhookCreated = Schemas['WebhooksCreateOutput'];
 export type GitSourceInput = Schemas['ServicesSetGitSourceInput']['git'];
 export type StartedBuild = Schemas['BuildsStartOutput'];
 
-export const BUILDS_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/decisions/0013-builds.md';
+export const BUILDS_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/decisions/0021-builds.md';
 
 export const listBuilds = (ref: string, signal?: AbortSignal) => runAction<{ builds: BuildItem[] }>('builds.list', { service: ref }, signal).then((r) => r.builds);
 export const getBuild = (ref: string, number: number, signal?: AbortSignal) => runAction<BuildGet>('builds.get', { service: ref, number }, signal);

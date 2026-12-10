@@ -15,7 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
 
-// The Docker endpoints of builds (plan 0007, ADR 0013 and ADR 0012 "image load in
+// The Docker endpoints of builds (plan 0007, ADR 0021 and ADR 0012 "image load in
 // M5"): the BuildKit container, its network, exec of buildctl with an argv, and
 // image load. Like every endpoint here each has a fixed path and a typed body; the
 // BuildKit container's body is its own type, so nothing a user typed can reach it.

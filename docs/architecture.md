@@ -91,11 +91,11 @@ flowchart LR
 
 ## Deploy flow for git sources (as built, M5)
 
-Plan 0007 and [ADR 0013](decisions/0013-builds.md). A **build job** (`jobs` kind `build`, the service's lock key) builds the image; a successful build queues an ordinary **deploy** pinned to the built image id, so steps 3 to 6 above are the image flow below, unchanged.
+Plan 0007 and [ADR 0021](decisions/0021-builds.md). A **build job** (`jobs` kind `build`, the service's lock key) builds the image; a successful build queues an ordinary **deploy** pinned to the built image id, so steps 3 to 6 above are the image flow below, unchanged.
 
 1. `builds.start` (a user, an API token, the service's generic webhook, or a GitHub push through the GitHub App, each running as the `webhook` actor bound to that one service) queues the build and supersedes the service's queued builds. The build concurrency setting (default 1) is enforced when the scheduler picks a job, so a waiting build holds no worker.
 2. The build job starts the on-demand rootless BuildKit container if it is not running (pinned by digest, memory and CPU caps with no swap, 1024 PIDs, its own bridge network with inter-container traffic off, a GC-capped cache volume, never `--privileged`, never the `security.insecure` or `network.host` entitlements).
-3. **Pre-check (rule 10):** the repository host is resolved inside the BuildKit container (`getent ahosts`) and every answer must be public and not this host's or a local network's. BuildKit resolves the name again when it fetches: the remaining rebinding gap is documented in ADR 0013.
+3. **Pre-check (rule 10):** the repository host is resolved inside the BuildKit container (`getent ahosts`) and every answer must be public and not this host's or a local network's. BuildKit resolves the name again when it fetches: the remaining rebinding gap is documented in ADR 0021.
 4. `buildctl` runs through Docker exec with a fixed argv (no shell; every user value is the right-hand side of a fixed `key=` option). BuildKit fetches git itself; a token travels only in the exec environment as the `GIT_AUTH_HEADER.<host>` secret. The image tar on buildctl's stdout is piped straight into `POST /images/load` (its own deadline). The output is redacted and capped at 256 KiB, live in memory while the build runs and stored for the newest 10 builds.
 5. The image is tagged `serverdock.invalid/s<service>:b<build>` (a name that can never be pulled) and a deploy is queued with `image_id` pinned; the deploy's pull stage finds it present. GitHub builds send commit statuses: pending at queue and build, success or failure when the deploy ends.
 

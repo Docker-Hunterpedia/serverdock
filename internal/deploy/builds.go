@@ -644,7 +644,7 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		Name: "services.set_git_source", Summary: "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it. Needs fresh two-factor confirmation; API tokens cannot run it.",
 		// Sensitive (fresh two-factor confirmation, no API tokens): it decides which
 		// repository a stored git token is sent to, and that repository's Dockerfile can
-		// read the token (ADR 0013, G18).
+		// read the token (ADR 0021, G18).
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in SetGitSourceIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in SetGitSourceIn) (ServiceChangeOut, error) {
 			return e.setGitSource(ctx, d, in)

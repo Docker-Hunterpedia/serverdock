@@ -4,7 +4,7 @@
 
 **Author:** M5 track agent (AI) · **Date:** 2026-12-10
 
-**Roadmap:** Phase 1, milestone M5 of [plan 0002](0002-phase-1-mvp-solo.md) (run order 8). Items: deploy from a Dockerfile in git; GitHub push-to-deploy and a generic webhook, with a commit status; local builds with cgroup caps; a size-capped BuildKit cache; a build concurrency setting; live build progress. ADR: [0013](../decisions/0013-builds.md).
+**Roadmap:** Phase 1, milestone M5 of [plan 0002](0002-phase-1-mvp-solo.md) (run order 8). Items: deploy from a Dockerfile in git; GitHub push-to-deploy and a generic webhook, with a commit status; local builds with cgroup caps; a size-capped BuildKit cache; a build concurrency setting; live build progress. ADR: [0013](../decisions/0021-builds.md).
 
 ## Goal
 
@@ -38,7 +38,7 @@ A service can build from a Dockerfile in a git repository. A push to GitHub (thr
 | D2 | Built images are tagged `serverdock.invalid/s<service>:b<build>` with a `.invalid` host (RFC 2606). | A tag that can never resolve, so no code path can ever pull a look-alike image from a public registry. |
 | D3 | `services.deploy` and image changes are refused on a git service ("use builds.start"). | A plain deploy would try to pull the placeholder tag. |
 | D4 | Rootless BuildKit `moby/buildkit:v0.34.2-rootless` pinned by digest, with `seccomp=unconfined`, `apparmor=unconfined` and `systempaths=unconfined`, keeping BuildKit's process sandbox (Revision 1); never `--privileged`, never `security.insecure` or `network.host` entitlements. | The documented way to run rootless BuildKit in Docker. Better than rootful (which needs `--privileged`). `security` review point. |
-| D5 | BuildKit runs on its own bridge network `serverdock-build-<id>` with inter-container traffic off. | Docker isolates bridge networks from each other, so builds cannot reach app or project networks. They can still reach the host and the LAN: the documented gap (ADR 0013). |
+| D5 | BuildKit runs on its own bridge network `serverdock-build-<id>` with inter-container traffic off. | Docker isolates bridge networks from each other, so builds cannot reach app or project networks. They can still reach the host and the LAN: the documented gap (ADR 0021). |
 | D6 | The build engine calls the local Docker client directly from the control plane, like `ProjectNets`; it is local-only by construction. | No op-protocol work for a local-only feature; Phase 2 builder servers move it behind an op. |
 | D7 | Git tokens are stored sealed under the master key (AAD `git_credentials/<id>/token`) and are never returned, like registry passwords (M3b). The webhook secret is returned once, by the sensitive actions `webhooks.create` and `webhooks.rotate` (fresh 2FA). | Same reveal rules as M3b. |
 | D8 | The token reaches `buildctl` only through the exec environment (`GIT_AUTH_TOKEN`, read with `--secret id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN`), never in argv or URLs. | argv is visible in `ps` and in exec inspect. |
@@ -55,7 +55,7 @@ A service can build from a Dockerfile in a git repository. A push to GitHub (thr
 ## Revision 1 (security review, 2026-12-10)
 
 `security` reviewed the Go backend on the branch. Fixes applied:
-- **High: a build can read its git token** (BuildKit session secrets are mountable by RUN steps). GitHub installation tokens are now limited to the one repository; `services.set_git_source` is Sensitive (fresh 2FA, no API tokens) and `services.create` can no longer attach a stored token; ADR 0013 and the action summary say plainly that the Dockerfile can read the token (gap G18). Fetching outside BuildKit is Phase 2.
+- **High: a build can read its git token** (BuildKit session secrets are mountable by RUN steps). GitHub installation tokens are now limited to the one repository; `services.set_git_source` is Sensitive (fresh 2FA, no API tokens) and `services.create` can no longer attach a stored token; ADR 0021 and the action summary say plainly that the Dockerfile can read the token (gap G18). Fetching outside BuildKit is Phase 2.
 - **High: a RUN step could take over buildkitd and tag any image through the load.** `--oci-worker-no-process-sandbox` is dropped (`systempaths=unconfined` instead), and the image tar passes a validating relay that refuses any name but the build's tag before the archive ends; the loaded names are checked too (`TestForeignImageNameIsRefused`).
 - **Low: replay state only in memory; one webhook could fill the shared cache.** Delivery ids now live in `webhook_deliveries` (migration 0008) with a quota per source (`TestDBReplay`).
 - **Low: a secret across the 16 KiB cut of a long line** escaped exact matching; the cut now keeps an overlap (`TestLogBufferSecretAcrossALongLineCut`).
@@ -72,7 +72,7 @@ A service can build from a Dockerfile in a git repository. A push to GitHub (thr
 - **Webhooks:** the signature is verified before the body is parsed, with `hmac.Equal`; the body is read with a 2 MiB cap first. Generic: `X-ServerDock-Timestamp` within ±5 minutes, `X-ServerDock-Delivery` (8–64 characters) remembered for 10 minutes. Unknown hook ids, bad signatures and replays all answer the same 401 after the same work. GitHub: `X-Hub-Signature-256` with the app's webhook secret, `X-GitHub-Delivery` remembered.
 - **Webhook actor:** may only run `builds.start` for its bound service (`WebhookAllowed`, target = `<project>/<service>`). `TestWebhookActorCannotBuildAnotherService`.
 - **Git input:** repository URLs must be `https://host[:port]/path` with no user info, query, fragment, `..` or control characters, and the host must not be an IP literal in a refused range; branches and paths have their own allowlists (no leading `-`, no `..`, no `:`/`#`). `buildctl` argv is built from fixed flags plus `key=value` options, so no input is ever an option. No shell anywhere.
-- **Pre-check:** before each build the git host is resolved inside the BuildKit container (`getent ahosts`), and every answer must pass `netpolicy` (rule 10, with this host's addresses and the Docker gateways). The remaining gap: BuildKit resolves the name again, so DNS rebinding between the check and the fetch is possible (documented in ADR 0013 and `docs/security.md`).
+- **Pre-check:** before each build the git host is resolved inside the BuildKit container (`getent ahosts`), and every answer must pass `netpolicy` (rule 10, with this host's addresses and the Docker gateways). The remaining gap: BuildKit resolves the name again, so DNS rebinding between the check and the fetch is possible (documented in ADR 0021 and `docs/security.md`).
 - **Redaction:** build output passes through the exact token, the service's secret env values and the pattern redactor before it is kept or shown. Build output is untrusted: lines are cut to 1 KiB, control characters removed, total capped.
 - **GitHub API calls** use a `netpolicy` dialer (`api.github.com` must be public), a 15 s timeout and capped response bodies. The app's private key, webhook secret and client secret are sealed and never returned.
 
@@ -86,7 +86,7 @@ A service can build from a Dockerfile in a git repository. A push to GitHub (thr
 6. Webhooks: actions, the HTTP handlers (new route auth kind `Signature`), the replay cache.
 7. `internal/sources/github`: manifest flow, JWT, installation tokens, push handler, commit statuses.
 8. Panel: service "Source and builds", Settings › Builds; Playwright with axe.
-9. Docs: ADR 0013, `docs/security.md`, `docs/architecture.md` background work, roadmap, CHANGELOG.
+9. Docs: ADR 0021, `docs/security.md`, `docs/architecture.md` background work, roadmap, CHANGELOG.
 
 ## Tests
 
