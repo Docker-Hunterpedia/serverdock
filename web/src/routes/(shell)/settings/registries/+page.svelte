@@ -9,7 +9,6 @@
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import { REGISTRY_DOCS_URL, loadErrorMessage, type Registry, type RegistrySetInput } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
@@ -211,8 +210,6 @@
 	<title>Registries · ServerDock</title>
 </svelte:head>
 
-<SettingsNav current="registries" />
-
 <PageHeading>Registries</PageHeading>
 <p class="note">Sign-in details for private image registries. ServerDock sends them only when it pulls an image from that host. Passwords are stored encrypted and are never shown again. Docker Hub is stored as docker.io.</p>
 
@@ -300,17 +297,16 @@
 
 <style>
 	.empty {
-		border: 1px dashed var(--field);
+		border: 1px dashed var(--faint);
 		border-radius: 0.75rem;
-		padding: 1.5rem;
-		max-width: 40rem;
+		padding: 1rem 1.125rem;
+		background: var(--surface-soft);
 	}
 	.empty p {
 		margin: 0 0 0.75rem;
 	}
 	.form-block {
 		max-width: 40rem;
-		margin: 1rem 0 2rem;
 	}
 	#g-form-h:focus {
 		outline: none;
@@ -354,7 +350,7 @@
 		text-align: left;
 		vertical-align: top;
 		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--field);
+		border-bottom: 1px solid var(--line);
 		overflow-wrap: anywhere;
 	}
 	thead th {
@@ -380,8 +376,8 @@
 			clip-path: inset(50%);
 		}
 		tr {
-			border: 1px solid var(--field);
-			border-radius: 0.5rem;
+			border: 1px solid var(--line);
+			border-radius: 0.75rem;
 			padding: 0.75rem 1rem;
 			background: var(--surface);
 			margin: 0 0 0.75rem;

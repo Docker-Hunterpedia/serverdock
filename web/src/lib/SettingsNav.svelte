@@ -1,39 +1,20 @@
 <script lang="ts">
-	// The sub-navigation of Settings: Security, Registries, HTTPS and Panel address. The current page is marked, not just coloured.
-	let { current }: { current: 'security' | 'registries' | 'https' | 'panel' } = $props();
+	// The sub-navigation of Settings: Security, Registries, HTTPS and Panel address. The current page is marked
+	// (aria-current, bold, a 2 px border), not just coloured.
+	import { page } from '$app/state';
+	const items = [
+		['security', 'Security'],
+		['registries', 'Registries'],
+		['https', 'HTTPS'],
+		['panel', 'Panel address']
+	] as const;
+	const current = $derived(page.url.pathname.split('/')[2]);
 </script>
 
-<nav class="subnav" aria-label="Settings">
-	<ul>
-		<li><a href="/settings/security" aria-current={current === 'security' ? 'page' : undefined}>Security</a></li>
-		<li><a href="/settings/registries" aria-current={current === 'registries' ? 'page' : undefined}>Registries</a></li>
-		<li><a href="/settings/https" aria-current={current === 'https' ? 'page' : undefined}>HTTPS</a></li>
-		<li><a href="/settings/panel" aria-current={current === 'panel' ? 'page' : undefined}>Panel address</a></li>
+<nav aria-label="Settings">
+	<ul class="snav" role="list">
+		{#each items as [key, label] (key)}
+			<li><a href="/settings/{key}" aria-current={current === key ? 'page' : undefined}>{label}</a></li>
+		{/each}
 	</ul>
 </nav>
-
-<style>
-	.subnav ul {
-		display: flex;
-		flex-wrap: wrap;
-		list-style: none;
-		gap: 0.5rem;
-		margin: 0 0 1rem;
-		padding: 0;
-	}
-	.subnav a {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--target);
-		padding: 0 0.75rem;
-		color: var(--text);
-		text-decoration: none;
-		border: 1px solid var(--field);
-		border-radius: 0.5rem;
-		font-weight: 400;
-	}
-	.subnav a[aria-current='page'] {
-		font-weight: 700;
-		border-width: 2px;
-	}
-</style>
