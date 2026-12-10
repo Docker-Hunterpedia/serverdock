@@ -35,6 +35,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
@@ -735,6 +736,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, PanelDomain: routes.PanelDomain}),
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log,
+		MCP: mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log}),
 	})
 	started = true
 	cpErr := make(chan error, 3)

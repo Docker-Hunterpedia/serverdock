@@ -383,6 +383,19 @@ func TestSecretsNeverLeak(t *testing.T) {
 	tc := newClient()
 	tc.do("POST", "/api/v1/actions/tokens.create", map[string]any{"name": "x", "scope": "read"}, map[string]string{"Authorization": "Bearer " + tok1}, al())
 	c.do("POST", "/api/v1/actions/tokens.list", map[string]string{}, nil, al())
+	// MCP (plan 0012): every tool, called with the read token; no output may carry a secret.
+	mc := newClient()
+	mcpHdr := map[string]string{"Authorization": "Bearer " + tok2}
+	mc.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-06-18"}}, mcpHdr, al())
+	code, tl := mc.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, mcpHdr, al())
+	toolsList, _ := tl["result"].(map[string]any)["tools"].([]any)
+	if code != 200 || len(toolsList) == 0 {
+		t.Fatalf("mcp tools/list: %d %v", code, tl)
+	}
+	for i, x := range toolsList {
+		name := x.(map[string]any)["name"].(string)
+		mc.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call", "params": map[string]any{"name": name, "arguments": map[string]any{}}}, mcpHdr, al())
+	}
 	snap("after tokens")
 
 	// ---- the ACME contact e-mail (plan 0006 step 8): in the database and in acme.get for

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/memstat"
 )
 
@@ -83,6 +84,8 @@ type Config struct {
 	Panel PanelGuard
 	// DebugExtra registers further debug routes (the hub's /debug/agents...).
 	DebugExtra []func(*http.ServeMux)
+	// MCP is the read-only MCP endpoint (plan 0012); nil means POST /mcp answers 404.
+	MCP *mcp.Server
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
@@ -163,6 +166,11 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/api/v1/auth/session", Auth: Session, Handler: or(a.SessionInfo)},
 		{Method: "POST", Pattern: "/api/v1/auth/reauth", Auth: Session, Handler: or(a.Reauth)},
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Auth: Session, Handler: or(a.Logout)},
+		// MCP (plan 0012): a read-scope bearer token only (the handler refuses sessions
+		// and higher scopes); no SSE stream and no sessions, so GET and DELETE are 405.
+		{Method: "POST", Pattern: "/mcp", Auth: SessionOrToken, Handler: http.HandlerFunc(s.mcpPost)},
+		{Method: "GET", Pattern: "/mcp", Auth: Public, Handler: http.HandlerFunc(mcpMethod)},
+		{Method: "DELETE", Pattern: "/mcp", Auth: Public, Handler: http.HandlerFunc(mcpMethod)},
 		// Debug socket only.
 		{Method: "GET", Pattern: "/debug/mem", Auth: DebugSocket, Handler: http.HandlerFunc(debugMem)},
 		{Method: "GET", Pattern: "/debug/goroutines", Auth: DebugSocket, Handler: http.HandlerFunc(debugGoroutines)},
@@ -211,4 +219,28 @@ func (s *Server) DebugHandler() http.Handler {
 		}
 	}
 	return headers(mux)
+}
+
+func mcpMethod(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", "POST")
+	WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "this MCP endpoint has no event stream and no sessions: send each JSON-RPC message with POST")
+}
+
+// mcpPost is POST /mcp: only a bearer API token whose scope is exactly read (plan 0012 D2).
+func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request) {
+	p := PrincipalFrom(r.Context())
+	if p.Kind != TokenPrincipal {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="serverdock-mcp"`)
+		WriteError(w, http.StatusUnauthorized, "mcp_token_required", "MCP needs an API token with read scope in the Authorization header (Settings › Security › API tokens)")
+		return
+	}
+	if p.Token.Scope != "read" {
+		WriteError(w, http.StatusForbidden, "mcp_read_token_only", "MCP accepts only tokens with read scope; this one has "+p.Token.Scope+" scope. Create a read token for your AI client.")
+		return
+	}
+	if s.cfg.MCP == nil {
+		WriteError(w, http.StatusNotFound, "not_found", "no such route")
+		return
+	}
+	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID)
 }

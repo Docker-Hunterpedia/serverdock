@@ -397,6 +397,26 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 	return status, code
 }
 
+// mcpBehaviour is what /mcp answers past the middleware (plan 0012 D2): only a read
+// token reaches the MCP server (none in this fixture: 404); a session is 401 and a
+// write or admin token 403. GET and DELETE are 405 for everyone.
+func mcpBehaviour(rt Route, c string, status int, code string) (int, string) {
+	if rt.Pattern != "/mcp" || status != 200 {
+		return status, code
+	}
+	switch {
+	case rt.Method == "DELETE" && (c == "cross-site origin" || c == "origin null" || c == "app origin"):
+		return 403, "origin" // an unsafe method: the Origin rule runs first, as on every route
+	case rt.Method != "POST":
+		return 405, "method_not_allowed"
+	case c == "token read":
+		return 404, "not_found"
+	case strings.HasPrefix(c, "token "):
+		return 403, "mcp_read_token_only"
+	}
+	return 401, "mcp_token_required"
+}
+
 // known is every route this matrix covers. A route in the table that is missing
 // here fails TestEveryRouteIsInTheMatrix: extend this file with the new route.
 func known() map[string]AuthKind {
@@ -417,6 +437,9 @@ func known() map[string]AuthKind {
 		"POST /api/v1/auth/logout":                Session,
 		"POST /api/v1/actions/{name}":             SessionOrToken,
 		"GET /api/v1/openapi.json":                SessionOrToken,
+		"POST /mcp":                               SessionOrToken,
+		"GET /mcp":                                Public,
+		"DELETE /mcp":                             Public,
 		"GET /debug/mem":                          DebugSocket,
 		"GET /debug/goroutines":                   DebugSocket,
 		"GET /debug/agents":                       DebugSocket,
@@ -487,6 +510,7 @@ func TestRouteMatrix(t *testing.T) {
 				f.h.ServeHTTP(rec, r)
 				wantStatus, wantCode := expect(rt, c.name)
 				wantStatus, wantCode = realBehaviour(rt, wantStatus, wantCode)
+				wantStatus, wantCode = mcpBehaviour(rt, c.name, wantStatus, wantCode)
 				// Prefix routes with no real content: the SPA root is 200, /agent/... is 404.
 				if rt.Pattern == "/agent/" && wantStatus == 200 {
 					wantStatus = 404

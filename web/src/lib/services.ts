@@ -6,7 +6,10 @@ import { ApiError, NETWORK_MESSAGE, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
 import { absolute } from './time';
 
-export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/tree/main/docs';
+/** The first-deploy guide (plan 0012): where every empty state about services points. */
+export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md';
+/** The read-only MCP guide (plan 0012). */
+export const MCP_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/mcp.md';
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
 export type ServiceState = 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown';

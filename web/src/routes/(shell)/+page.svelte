@@ -440,7 +440,7 @@
 			<Card id="empty" title="No services yet" testid="empty-card">
 				<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
 				<p class="acts"><a class="primary" href="/services/new">Deploy an image</a></p>
-				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the documentation (opens GitHub)</a></p>
+				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
 			</Card>
 		{:else}
 			<Card id="services" title="Services" testid="services-card">
