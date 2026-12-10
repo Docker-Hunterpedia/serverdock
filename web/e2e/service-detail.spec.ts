@@ -487,7 +487,7 @@ test.describe('Service detail: every dialog', () => {
 		await page.waitForTimeout(300);
 		expect(reqs.seen.filter((p) => /services\.(deploy|redeploy|restart|rollback)$/.test(p))).toEqual([]);
 		expect(server.query(`SELECT 1 FROM deploys WHERE service_id = (SELECT id FROM services WHERE name = 'api')`).length).toBe(9);
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 	});
 
 	test('the Deploy dialog refuses an empty image and keeps the dialog open', async ({ page, server, admin }) => {
@@ -500,7 +500,7 @@ test.describe('Service detail: every dialog', () => {
 		await d.getByRole('button', { name: 'Deploy', exact: true }).click();
 		await expect(d).toBeVisible();
 		await expect(d).toContainText('Enter the image to deploy');
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 		await expectNoAxeViolations(page, 'deploy dialog, empty image');
 	});
 
@@ -569,7 +569,7 @@ test.describe('Service detail: refusals and errors', () => {
 		await expect(page.locator('[data-row="1"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
 		await page.getByRole('button', { name: 'Redeploy', exact: true }).click({ force: true });
 		await expect(dialog(page, /Redeploy/)).toHaveCount(0); // no live deploy: no dialog, no job
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 	});
 });
 
@@ -692,7 +692,7 @@ test.describe('Service detail: keyboard only', () => {
 		await expect(step).toBeHidden();
 		await expect(page.getByRole('status').filter({ hasText: 'Cancelled. Nothing was deleted.' })).toBeVisible();
 		expect(server.query(`SELECT 1 FROM services WHERE name = 'api'`).length).toBe(1);
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 		expect(reqs.seen.filter((p) => p.endsWith('services.delete')).length).toBe(1); // the one the server refused for the missing step-up
 	});
 

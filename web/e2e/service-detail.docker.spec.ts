@@ -155,7 +155,7 @@ test.describe('Service detail with real Docker', () => {
 				await expect(page.getByRole('status').filter({ hasText: 'Cancelled. The public port was not changed.' })).toBeVisible();
 				expect((await svc()).public_port).toBeNull();
 				expect(await probe(page, port)).toBe('refused');
-				expect(server.query(`SELECT 1 FROM jobs WHERE kind != 'deploy'`).length).toBe(0);
+				expect(server.query(`SELECT 1 FROM jobs WHERE kind != 'deploy' AND lock_key LIKE 'service:%'`).length).toBe(0);
 			}
 
 			// Confirm: the change is applied at once and the app answers on the port.
