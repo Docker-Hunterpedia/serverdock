@@ -23,11 +23,11 @@ func (ResetArgs) Validate() error { return nil }
 
 // ErrAppSecretsAtRisk is returned when app ciphertexts exist and the master key is
 // missing or does not match, and --forget-app-secrets was not given.
-var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials or uploaded certificate keys exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
+var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, uploaded certificate keys or build credentials exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
 
 // ErrKeyUnusable is returned when app ciphertexts exist and the key file is
 // damaged, the wrong size or too open: nothing is changed.
-var ErrKeyUnusable = errors.New("app environment variables, registry credentials or uploaded certificate keys exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
+var ErrKeyUnusable = errors.New("app environment variables, registry credentials, uploaded certificate keys or build credentials exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
 
 // LostService is one service whose environment versions the master key protected.
 type LostService struct {
@@ -125,6 +125,10 @@ type ResetResult struct {
 	// Uploaded certificates (plan 0006): rows deleted, and the domains flagged cert_key_lost.
 	CertificatesDeleted int64 `json:"certificates_deleted,omitempty"`
 	DomainsFlagged      int64 `json:"domains_flagged,omitempty"`
+	// Builds (plan 0007): git tokens cleared, webhooks deleted, the GitHub App forgotten.
+	GitTokensCleared int64 `json:"git_tokens_cleared,omitempty"`
+	WebhooksDeleted  int64 `json:"webhooks_deleted,omitempty"`
+	GitHubAppDeleted int64 `json:"github_app_deleted,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -245,6 +249,20 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.CertificatesDeleted, _ = r.RowsAffected()
+			// Builds (plan 0007): a cleared token makes its builds fail with "the token
+			// was lost" until it is saved again; a webhook or the GitHub App is created again.
+			if r, err = tx.ExecContext(ctx, `UPDATE git_credentials SET token = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE token IS NOT NULL`); err != nil {
+				return err
+			}
+			res.GitTokensCleared, _ = r.RowsAffected()
+			if r, err = tx.ExecContext(ctx, `DELETE FROM webhooks`); err != nil {
+				return err
+			}
+			res.WebhooksDeleted, _ = r.RowsAffected()
+			if r, err = tx.ExecContext(ctx, `DELETE FROM github_app`); err != nil {
+				return err
+			}
+			res.GitHubAppDeleted, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.

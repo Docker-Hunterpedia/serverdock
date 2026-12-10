@@ -1,0 +1,183 @@
+package jobs
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func newBuild(svc int64) NewBuild {
+	return NewBuild{ServiceID: svc, Ref: "main", Trigger: TriggerUser, Actor: testActor, TimeoutS: 1800}
+}
+
+func (e *env) buildStatus(t *testing.T, id int64) (status, reason string) {
+	t.Helper()
+	if err := e.st.R.QueryRow(`SELECT status, COALESCE(reason, '') FROM builds WHERE id = ?`, id).Scan(&status, &reason); err != nil {
+		t.Fatal(err)
+	}
+	return
+}
+
+func TestEnqueueBuildValidates(t *testing.T) {
+	e := newEnv(t)
+	svc := e.service(t, "a")
+	ctx := context.Background()
+	for name, mod := range map[string]func(*NewBuild){
+		"no service":       func(n *NewBuild) { n.ServiceID = 0 },
+		"no ref":           func(n *NewBuild) { n.Ref = "" },
+		"short commit":     func(n *NewBuild) { n.Commit = "abc" },
+		"upper commit":     func(n *NewBuild) { n.Commit = strings.Repeat("A", 40) },
+		"timeout too low":  func(n *NewBuild) { n.TimeoutS = 10 },
+		"unknown trigger":  func(n *NewBuild) { n.Trigger = "cron" },
+		"github no repo":   func(n *NewBuild) { n.Trigger = TriggerGitHub },
+		"repo not github":  func(n *NewBuild) { n.StatusRepo = "o/r" },
+		"system actor":     func(n *NewBuild) { n.Actor = Actor{Kind: "system", ID: "x", Blob: "x"} },
+		"timeout too high": func(n *NewBuild) { n.TimeoutS = MaxBuildTimeoutS + 1 },
+	} {
+		n := newBuild(svc)
+		mod(&n)
+		if _, err := e.js.EnqueueBuild(ctx, n); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// A newer build supersedes the queued ones (in the same transaction) and flags the
+// running one; each build gets the next number.
+func TestEnqueueBuildSupersedes(t *testing.T) {
+	e := newEnv(t)
+	svc := e.service(t, "a")
+	ctx := context.Background()
+	first, err := e.js.EnqueueBuild(ctx, newBuild(svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := e.js.EnqueueBuild(ctx, newBuild(svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Number != 1 || second.Number != 2 || len(second.Superseded) != 1 || second.Superseded[0] != first.JobID {
+		t.Fatalf("first %+v second %+v", first, second)
+	}
+	if st, reason := e.buildStatus(t, first.BuildID); st != "superseded" || !strings.Contains(reason, "newer build") {
+		t.Fatalf("first build %s %q", st, reason)
+	}
+	if e.state(t, first.JobID) != StateCancelled {
+		t.Fatal("the superseded job is not cancelled")
+	}
+	// The second is picked (running); a third flags it.
+	j, ok, err := e.js.Pick(ctx, "boot")
+	if err != nil || !ok || j.ID != second.JobID {
+		t.Fatalf("pick %v %v %v", j.ID, ok, err)
+	}
+	third, err := e.js.EnqueueBuild(ctx, newBuild(svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.CancelRunning) != 1 || third.CancelRunning[0] != second.JobID {
+		t.Fatalf("third %+v", third)
+	}
+	got, _ := e.js.Get(ctx, second.JobID)
+	if !got.CancelRequested || got.CancelReason != ReasonSuperseded {
+		t.Fatalf("running job not flagged: %+v", got)
+	}
+}
+
+// A commit already built or queued is not queued again when the caller asks.
+func TestEnqueueBuildSkipsASeenCommit(t *testing.T) {
+	e := newEnv(t)
+	svc := e.service(t, "a")
+	ctx := context.Background()
+	n := newBuild(svc)
+	n.Commit = strings.Repeat("a", 40)
+	n.SkipSeenCommit = true
+	first, err := e.js.EnqueueBuild(ctx, n)
+	if err != nil || first.Duplicate {
+		t.Fatal(first, err)
+	}
+	again, err := e.js.EnqueueBuild(ctx, n)
+	if err != nil || !again.Duplicate || again.BuildID != first.BuildID || again.JobID != 0 {
+		t.Fatalf("%+v %v", again, err)
+	}
+	if st, _ := e.buildStatus(t, first.BuildID); st != "queued" {
+		t.Fatalf("the first build was touched: %s", st)
+	}
+}
+
+// The build concurrency limit is enforced at pick: with limit 1 a second service's
+// build stays queued while the first runs, a deploy of a third service is not held
+// back, and the waiting build holds no worker.
+func TestPickHonoursTheBuildLimit(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a, b, c := e.service(t, "a"), e.service(t, "b"), e.service(t, "c")
+	ba, err := e.js.EnqueueBuild(ctx, newBuild(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bb, err := e.js.EnqueueBuild(ctx, newBuild(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc, err := e.js.EnqueueDeploy(ctx, deploy(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j1, ok, _ := e.js.Pick(ctx, "boot")
+	if !ok || j1.ID != ba.JobID {
+		t.Fatalf("first pick %d", j1.ID)
+	}
+	j2, ok, _ := e.js.Pick(ctx, "boot")
+	if !ok || j2.ID != dc.JobID {
+		t.Fatalf("second pick should be the deploy, got %d (%s)", j2.ID, j2.Kind)
+	}
+	if _, ok, _ := e.js.Pick(ctx, "boot"); ok {
+		t.Fatal("a second build started over the limit")
+	}
+	e.js.SetBuildLimit(2)
+	j3, ok, _ := e.js.Pick(ctx, "boot")
+	if !ok || j3.ID != bb.JobID {
+		t.Fatal("the limit of 2 did not let the second build start")
+	}
+	e.js.SetBuildLimit(99) // clamped to MaxBuildConcurrency
+	if e.js.buildMax() != MaxBuildConcurrency {
+		t.Fatal("not clamped")
+	}
+}
+
+// When a build job ends failed or cancelled, the same transaction ends its build row.
+func TestBuildBackstopEndsTheRow(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	svc := e.service(t, "a")
+	q, err := e.js.EnqueueBuild(ctx, newBuild(svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs atomic.Int32
+	s, _ := start(t, e, func(ctx context.Context, j Job) error {
+		runs.Add(1)
+		return context.DeadlineExceeded
+	}, nil)
+	s.OpenGate()
+	waitFor(t, "job end", func() bool { return e.state(t, q.JobID) == StateFailed })
+	st, reason := e.buildStatus(t, q.BuildID)
+	if st != "failed" || reason == "" {
+		t.Fatalf("build %s %q", st, reason)
+	}
+	// Cancel of a queued build ends it cancelled.
+	s.Pause()
+	q2, err := e.js.EnqueueBuild(ctx, newBuild(svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Cancel(ctx, q2.JobID, "cancelled by the user"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := e.buildStatus(t, q2.BuildID); st != "cancelled" {
+		t.Fatalf("queued build after cancel: %s", st)
+	}
+	_ = time.Now
+}
