@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
+	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import DnsResult from '../../../../../../../lib/DnsResult.svelte';
 	import DomainMessage from '../../../../../../../lib/DomainMessage.svelte';
@@ -275,8 +276,20 @@
 	<p>There is no domain <code>{domainName}</code> on <code>{ref}</code>. It may have been removed.</p>
 	<p><a class="button" href={domainsPath(ref)}>Back to Domains</a></p>
 {:else}
-	<PageHeading>{d?.unicode || domainName} {#if d}<span class="state"><DomainState domain={d} /></span>{/if}</PageHeading>
-	<p class="note"><a href="/services">Services</a> / {project} / <a href={servicePath({ project, name: svcName })}>{svcName}</a> / <a href={domainsPath(ref)}>Domains</a> / {domainName}</p>
+	<nav aria-label="Breadcrumb">
+		<ol class="crumbs" role="list">
+			<li><a href="/services">Services</a></li>
+			<li>{project}</li>
+			<li><a href={servicePath({ project, name: svcName })}>{svcName}</a></li>
+			<li><a href={domainsPath(ref)}>Domains</a></li>
+			<li><span aria-current="page">{domainName}</span></li>
+		</ol>
+	</nav>
+	<div class="head">
+		<div>
+			<PageHeading>{d?.unicode || domainName} {#if d}<DomainState domain={d} badge />{/if}</PageHeading>
+		</div>
+	</div>
 
 	<Alerts error={error} {links} {status} bind:this={alerts} />
 
@@ -296,142 +309,92 @@
 			<div class="toolbar"><button type="button" onclick={() => watch.refresh(true)}>Refresh</button></div>
 		{/if}
 
-		<section aria-labelledby="https-h" class="block">
-			<h2 id="https-h" tabindex="-1" data-subpage>HTTPS</h2>
-			<p class="big"><DomainState domain={d} /></p>
-			{#if d.message}<DomainMessage message={d.message} />{/if}
-			{#if d.detail}<p class="hint">From the certificate authority: {d.detail}</p>{/if}
-			<dl class="kv">
-				<dt>State</dt><dd><DomainState domain={d} /></dd>
-				{#each rows as [k, v] (k)}
-					<dt>{k}</dt><dd>{#if k === 'SHA-256'}<code class="hash">{v}</code>{:else}{v}{/if}</dd>
-				{/each}
-				{#if d.paused_until}<dt>Tries again</dt><dd>{absoluteUTC(d.paused_until)}</dd>{/if}
-			</dl>
+		<div class="row">
+			<Card id="https" title="HTTPS" subpage>
+				{#if d.message}<DomainMessage message={d.message} />{/if}
+				{#if d.detail}<p class="hint">From the certificate authority: {d.detail}</p>{/if}
+				<dl class="kv">
+					<dt>State</dt><dd><DomainState domain={d} /></dd>
+					{#each rows as [k, v] (k)}
+						<dt>{k}</dt><dd>{#if k === 'SHA-256'}<code class="hash">{v}</code>{:else}{v}{/if}</dd>
+					{/each}
+					{#if d.paused_until}<dt>Tries again</dt><dd>{absoluteUTC(d.paused_until)}</dd>{/if}
+				</dl>
 
-			{#if isPausedName(d)}
-				{#if retryAvailable(d)}
-					<div class="actions"><button type="button" onclick={retry} aria-disabled={busy ? 'true' : undefined} aria-describedby={d.code === 'acme_identifier_paused' ? 'retry-h' : undefined}>Try again now<span class="sr"> for {d.name}</span></button></div>
-					{#if d.code === 'acme_identifier_paused'}<p id="retry-h" class="hint">Press this after unpausing the name at Let's Encrypt.</p>{/if}
-				{:else if d.retry_available_at}
-					<div class="actions"><button type="button" aria-disabled="true" aria-describedby="retry-h">Try again now<span class="sr"> for {d.name}</span></button></div>
-					<p id="retry-h" class="hint">Available from {absoluteUTC(d.retry_available_at)}.</p>
+				{#if isPausedName(d)}
+					{#if retryAvailable(d)}
+						<div class="actions"><button type="button" onclick={retry} aria-disabled={busy ? 'true' : undefined} aria-describedby={d.code === 'acme_identifier_paused' ? 'retry-h' : undefined}>Try again now<span class="sr"> for {d.name}</span></button></div>
+						{#if d.code === 'acme_identifier_paused'}<p id="retry-h" class="hint">Press this after unpausing the name at Let's Encrypt.</p>{/if}
+					{:else if d.retry_available_at}
+						<div class="actions"><button type="button" aria-disabled="true" aria-describedby="retry-h">Try again now<span class="sr"> for {d.name}</span></button></div>
+						<p id="retry-h" class="hint">Available from {absoluteUTC(d.retry_available_at)}.</p>
+					{/if}
 				{/if}
-			{/if}
 
-			{#if !upload}
-				<div class="sw">
-					<label class="chk">
-						<input type="checkbox" role="switch" id="test-switch" checked={testOn} aria-disabled={testApplying ? 'true' : undefined} aria-describedby="test-switch-h" onchange={toggleTest} onclick={(e) => { if (testApplying) e.preventDefault(); }} />
-						Use test certificates <span aria-hidden="true" class="onoff">: {testOn ? 'On' : 'Off'}</span>
-						{#if testApplying}<span class="applying">Applying…</span>{/if}
-					</label>
+				{#if !upload}
+					<div class="sw">
+						<label class="chk">
+							<input type="checkbox" role="switch" id="test-switch" checked={testOn} aria-disabled={testApplying ? 'true' : undefined} aria-describedby="test-switch-h" onchange={toggleTest} onclick={(e) => { if (testApplying) e.preventDefault(); }} />
+							Use test certificates <span aria-hidden="true">: {testOn ? 'On' : 'Off'}</span>
+							{#if testApplying}<span>Applying…</span>{/if}
+						</label>
+					</div>
+					<p class="hint" id="test-switch-h">
+						{#if testOn}While on, browsers warn about this domain. Turning it off asks Let's Encrypt for a real certificate: two proxy loads, a few minutes.{:else}While on, browsers warn about this domain. Turn it off when you are done testing; ServerDock then asks Let's Encrypt for a real certificate.{/if}
+					</p>
+				{/if}
+			</Card>
+
+			<Card id="dns" title="DNS">
+				{#snippet actions()}<button type="button" onclick={checkAgain} aria-disabled={checking ? 'true' : undefined}>Check again<span class="sr"> for {d.name}</span></button>{/snippet}
+				{#if checked}
+					<p class="hint">Checked at {absoluteUTC(checked.checked_at)}. A lookup is only made when you press Check again.</p>
+					<DnsResult result={checked} />
+				{:else if d.dns}
+					<p class="hint">Checked at {absoluteUTC(d.dns.checked_at)}. A lookup is only made when you press Check again.</p>
+					<DomainMessage message={d.dns.message} />
+				{:else}
+					<p class="hint">Not checked yet. A lookup is only made when you press Check again.</p>
+				{/if}
+			</Card>
+		</div>
+
+		<div class="stack">
+			<Card id="serves" title="What this server serves" landmark={false}>
+				<div class="cardtext"><p>{servesText(d, svc?.active_deploy, svcName)}</p></div>
+			</Card>
+		</div>
+
+		<div class="stack">
+			<Card id="cert" title="Certificate" landmark={false}>
+				{#if upload}
+					<div class="acts">
+						<a class="button" href="{domainPath(ref, d.name)}/certificate">{hasCert ? 'Replace certificate' : 'Upload certificate'}<span class="sr"> for {d.name}</span></a>
+						<button type="button" onclick={useAutomatic} aria-disabled={busy ? 'true' : undefined}>Switch {d.name} to automatic HTTPS</button>
+					</div>
+				{:else}
+					<div class="acts"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload my own certificate<span class="sr"> for {d.name}</span></a></div>
+					<p class="hint cardtext">Uses a certificate you provide, for example a Cloudflare Origin certificate, instead of Let's Encrypt.</p>
+				{/if}
+			</Card>
+		</div>
+
+		<div class="stack">
+			<Card id="remove" title="Remove domain" landmark={false} strong>
+				<div class="cardtext">
+					<p>Visitors can no longer reach <strong>{svcName}</strong> at {d.name}. {upload ? (hasCert ? 'The uploaded certificate and its private key are deleted.' : '') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'}</p>
 				</div>
-				<p class="hint" id="test-switch-h">
-					{#if testOn}While on, browsers warn about this domain. Turning it off asks Let's Encrypt for a real certificate: two proxy loads, a few minutes.{:else}While on, browsers warn about this domain. Turn it off when you are done testing; ServerDock then asks Let's Encrypt for a real certificate.{/if}
-				</p>
-			{/if}
-		</section>
-
-		<section aria-labelledby="dns-h" class="block">
-			<h2 id="dns-h" tabindex="-1">DNS</h2>
-			{#if checked}
-				<p class="hint">Checked at {absoluteUTC(checked.checked_at)}. A lookup is only made when you press Check again.</p>
-				<DnsResult result={checked} />
-			{:else if d.dns}
-				<p class="hint">Checked at {absoluteUTC(d.dns.checked_at)}. A lookup is only made when you press Check again.</p>
-				<DomainMessage message={d.dns.message} />
-			{:else}
-				<p class="hint">Not checked yet. A lookup is only made when you press Check again.</p>
-			{/if}
-			<div class="actions tight"><button type="button" onclick={checkAgain} aria-disabled={checking ? 'true' : undefined}>Check again<span class="sr"> for {d.name}</span></button></div>
-		</section>
-
-		<section aria-labelledby="serves-h" class="block">
-			<h2 id="serves-h" tabindex="-1">What this server serves</h2>
-			<p>{servesText(d, svc?.active_deploy, svcName)}</p>
-		</section>
-
-		<section aria-labelledby="cert-h" class="block">
-			<h2 id="cert-h" tabindex="-1">Certificate</h2>
-			{#if upload}
-				<div class="actions tight">
-					<a class="button" href="{domainPath(ref, d.name)}/certificate">{hasCert ? 'Replace certificate' : 'Upload certificate'}<span class="sr"> for {d.name}</span></a>
-					<button type="button" onclick={useAutomatic} aria-disabled={busy ? 'true' : undefined}>Switch {d.name} to automatic HTTPS</button>
-				</div>
-			{:else}
-				<div class="actions tight"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload my own certificate<span class="sr"> for {d.name}</span></a></div>
-				<p class="hint">Uses a certificate you provide, for example a Cloudflare Origin certificate, instead of Let's Encrypt.</p>
-			{/if}
-		</section>
-
-		<section aria-labelledby="remove-h" class="block danger">
-			<h2 id="remove-h" tabindex="-1">Remove domain</h2>
-			<p>Visitors can no longer reach <strong>{svcName}</strong> at {d.name}. {upload ? (hasCert ? 'The uploaded certificate and its private key are deleted.' : '') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'}</p>
-			<button type="button" class="danger-confirm" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove {d.name}</button>
-		</section>
+				<div class="actions"><button type="button" class="danger-confirm" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove {d.name}</button></div>
+			</Card>
+		</div>
 	{/if}
 {/if}
 
 <style>
-	.tight {
-		margin-top: 0;
-	}
-	.state {
-		font-size: 1rem;
-		margin-left: 0.5rem;
-	}
-	.block {
-		margin: 0 0 1.5rem;
-		max-width: 48rem;
-	}
-	.block h2 {
-		margin-bottom: 0.5rem;
-	}
-	.big {
-		margin: 0 0 0.75rem;
-		font-weight: 600;
-	}
-	.kv {
-		display: grid;
-		grid-template-columns: minmax(7rem, 11rem) 1fr;
-		gap: 0.25rem 1rem;
-		margin: 0 0 1rem;
-	}
-	.kv dt {
-		font-weight: 600;
-	}
-	.kv dd {
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
-	.hash {
-		word-break: break-all;
-	}
 	.sw {
 		margin-top: 0.5rem;
 	}
-	.chk {
-		display: inline-flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.25rem 0.5rem;
-		min-height: var(--target);
-		font-weight: 600;
-	}
-	.chk input {
-		width: 1.25rem;
-		height: 1.25rem;
-		margin: 0;
-	}
-	.onoff {
-		font-weight: 700;
-	}
-	.applying {
-		font-weight: 400;
-	}
-	.danger {
-		border-top: 2px solid var(--field);
-		padding-top: 1rem;
+	.hash {
+		overflow-wrap: anywhere;
 	}
 </style>

@@ -531,8 +531,8 @@ test.describe('desktop views', () => {
 			await page.goto(`${server.baseURL}/services/new`);
 			await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeVisible();
 			await page.getByLabel('Project').fill(DEMO.project);
-			await page.getByLabel('Name').fill('web');
-			await page.getByLabel('Image').fill(`${DEMO.registry}/web:2.1.0`);
+			await page.getByLabel('Name', { exact: true }).fill('web');
+			await page.getByLabel('Image', { exact: true }).fill(`${DEMO.registry}/web:2.1.0`);
 			await page.getByLabel('Port your app listens on (optional)').fill('8080');
 			await capture(page, server, secrets, byId('new-service'));
 		} finally {

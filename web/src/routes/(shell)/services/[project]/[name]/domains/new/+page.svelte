@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
+	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import DnsResult from '../../../../../../../lib/DnsResult.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
@@ -161,13 +162,21 @@
 
 <ConfirmDialog bind:this={confirm} />
 
-<PageHeading>Add domain</PageHeading>
-<p class="note"><a href="/services">Services</a> / {project} / <a href={servicePath({ project, name: svcName })}>{svcName}</a> / <a href={domainsPath(ref)}>Domains</a> / Add domain</p>
+<nav aria-label="Breadcrumb">
+	<ol class="crumbs" role="list">
+		<li><a href="/services">Services</a></li>
+		<li>{project}</li>
+		<li><a href={servicePath({ project, name: svcName })}>{svcName}</a></li>
+		<li><a href={domainsPath(ref)}>Domains</a></li>
+		<li><span aria-current="page">Add domain</span></li>
+	</ol>
+</nav>
+<div class="head"><div><PageHeading>Add domain</PageHeading></div></div>
 
 <Alerts error={summary} {links} {status} bind:this={alerts} />
 
-<form novalidate onsubmit={submit} class="form" aria-busy={busy}>
-	<h2>Add domain to {svcName}</h2>
+<form novalidate onsubmit={submit} class="narrow" aria-busy={busy}>
+	<Card id="add" title="Add domain to {svcName}" landmark={false}>
 	<Field id="f-name" label="Domain name" bind:value={name} autocomplete="off" error={nameError} {hint} />
 
 	<fieldset aria-describedby="cert-hint">
@@ -204,48 +213,10 @@
 		<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Adding the domain…' : 'Add domain'}</button>
 		<a class="button" href={domainsPath(ref)}>Cancel</a>
 	</div>
+	</Card>
 </form>
 
 <style>
-	.form {
-		max-width: 40rem;
-	}
-	h2 {
-		font-size: 1.125rem;
-	}
-	fieldset {
-		border: 1px solid var(--field);
-		border-radius: 0.5rem;
-		margin: 0 0 1rem;
-		padding: 0.75rem 1rem;
-		min-width: 0;
-	}
-	legend {
-		font-weight: 600;
-		padding: 0 0.25rem;
-	}
-	.choices {
-		display: grid;
-		gap: 0.25rem;
-	}
-	.choice {
-		padding: 0.25rem 0;
-	}
-	.choice input,
-	.chk input {
-		width: 1.25rem;
-		height: 1.25rem;
-		margin: 0 0.5rem 0 0;
-		vertical-align: middle;
-	}
-	.choice label,
-	.chk {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--target);
-		font-weight: 600;
-	}
-	.choice .hint,
 	.indent {
 		margin: 0 0 0 1.75rem;
 	}

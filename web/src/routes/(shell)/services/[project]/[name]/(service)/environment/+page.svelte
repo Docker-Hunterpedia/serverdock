@@ -5,6 +5,8 @@
 	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import Badge from '../../../../../../../lib/Badge.svelte';
+	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import EnvEditor from '../../../../../../../lib/EnvEditor.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
@@ -294,125 +296,99 @@
      button that was pressed is gone and "Loaded version N" is said here, so the focused element is what is read). -->
 <div role="status" class="sr" id="env-live" tabindex="-1" bind:this={liveEl}>{live}</div>
 
-<section aria-labelledby="env-h" class="block">
-	<h2 id="env-h" tabindex="-1" data-subpage>Environment variables</h2>
+{#if env && saved && !dirty && !saved.applied}
+	<!-- What is saved is not live yet: the way to deploy it is the first thing on the page. -->
+	<div class="saved panel strong" data-testid="env-saved">
+		<Badge symbol="○" word="Not applied yet" />
+		<button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined} aria-describedby="deploy-now-why">Deploy now</button>
+		<p id="deploy-now-why" class="hint">{liveDeploy ? `Starts a redeploy of the live version with these variables. ${strategyConsequence(svc.effective_strategy ?? svc.strategy)}` : 'Starts the first deploy with these variables.'}</p>
+	</div>
+{/if}
 
-	{#if loadError}
-		<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Use Refresh above, then reopen this page.</p>
-	{:else if !env}
-		<p class="note">Loading the variables…</p>
-	{:else}
-		{#if lost}
-			<div role="alert" class="banner lost" data-testid="env-lost">
-				<h3>▲ The saved variables of this service are lost</h3>
-				<p>ServerDock cannot read them: the key that sealed them is missing or changed, or the stored data is damaged. Deploys that need them are refused until you enter the variables again and save. Secrets cannot be recovered; get them from where you keep them.</p>
-				<p><a class="docs" href={ENV_RECOVER_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about recovering variables (opens GitHub)</a></p>
-			</div>
-		{/if}
-		<p class="note" data-testid="env-intro">{intro}</p>
-
-		{#if saved && !dirty && !saved.applied}
-			<div class="saved" data-testid="env-saved">
-				<button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined} aria-describedby="deploy-now-why">Deploy now</button>
-				<p id="deploy-now-why" class="hint">{liveDeploy ? `Starts a redeploy of the live version with these variables. ${strategyConsequence(svc.effective_strategy ?? svc.strategy)}` : 'Starts the first deploy with these variables.'}</p>
-			</div>
-		{/if}
-
-		<form novalidate onsubmit={save}>
-			{#if rows.length === 0}
-				<div class="empty-state" data-testid="env-empty">
-					<h3>No variables yet</h3>
-					<p>Variables are the settings your app reads from its environment, such as <code>DATABASE_URL</code>. Mark passwords and tokens as secret: they are hidden after you save, and only revealed with a fresh code.</p>
-					<p><a class="docs" href={ENV_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about environment variables (opens GitHub)</a></p>
+<div class="stack">
+	<Card id="env" title="Environment variables" subpage>
+		{#if loadError}
+			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Use Refresh above, then reopen this page.</p>
+		{:else if !env}
+			<p class="note">Loading the variables…</p>
+		{:else}
+			{#if lost}
+				<div role="alert" class="banner cardtext lost" data-testid="env-lost">
+					<h3>▲ The saved variables of this service are lost</h3>
+					<p>ServerDock cannot read them: the key that sealed them is missing or changed, or the stored data is damaged. Deploys that need them are refused until you enter the variables again and save. Secrets cannot be recovered; get them from where you keep them.</p>
+					<p><a class="docs" href={ENV_RECOVER_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about recovering variables (opens GitHub)</a></p>
 				</div>
 			{/if}
-			{#if formError}<p class="error big" id="env-form-error"><span aria-hidden="true">▲</span> {formError}</p>{/if}
-			<EnvEditor
-				bind:rows
-				bind:showTyped
-				idp="env"
-				caption="Environment variables of {ctx.ref}"
-				{errors}
-				{revealed}
-				onreveal={reveal}
-				onhide={hide}
-				oncopy={copyValue}
-				onedit={edited}
-				{say}
-				onfielderror={fieldError}
-				onclearerror={clearError}
-				onreplace={(r) => delete revealed[r.name]}
-			>
-				<button type="submit" id="env-save" class="primary" aria-disabled={busy || ctx.busy || nothingToSave ? 'true' : undefined} aria-describedby={nothingToSave ? 'env-why' : undefined}>{busy ? 'Saving…' : lost ? 'Save these variables' : 'Save variables'}</button>
-				{#if conflictAt !== undefined}
-					<button type="button" id="env-reload" onclick={reload}>Reload variables…</button>
-					<button type="button" onclick={copyChanges}>Copy my changes (secrets not included)</button>
-				{/if}
-			</EnvEditor>
-			{#if nothingToSave}<p id="env-why" class="hint">Nothing to save yet.</p>{/if}
-			{#if conflictAt !== undefined}
-				<p class="hint">Reload asks first, because it discards what you typed. Copy my changes copies the names and plain values you typed as text; typed secrets are left out of the copy and are lost on reload.</p>
-			{/if}
-		</form>
-	{/if}
-</section>
+			<p class="note" data-testid="env-intro">{intro}</p>
 
-<section aria-labelledby="env-ctx" class="block">
-	<h3 id="env-ctx">Set by ServerDock</h3>
-	<p class="hint">Read-only. These are added to every container after your variables, and cannot be changed or removed. Names starting with <code>SD_</code> are reserved.</p>
-	<ResponsiveTable caption="Variables set by ServerDock" columns={contextColumns} rows={contextRows} rowKey={(r: { name: string }) => r.name} rowLabel={(r: { name: string }) => r.name} empty="None.">
-		{#snippet cell(r: { name: string; value: string }, key: string)}
-			{#if key === 'name'}<code>{r.name}</code>{:else if r.name === 'SD_ENV'}<code>{r.value}</code>{:else}{r.value}{/if}
-		{/snippet}
-	</ResponsiveTable>
-</section>
+			<form novalidate onsubmit={save}>
+				{#if rows.length === 0}
+					<div class="unknown-note cardtext" data-testid="env-empty">
+						<h3>No variables yet</h3>
+						<p>Variables are the settings your app reads from its environment, such as <code>DATABASE_URL</code>. Mark passwords and tokens as secret: they are hidden after you save, and only revealed with a fresh code.</p>
+						<p><a class="docs" href={ENV_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about environment variables (opens GitHub)</a></p>
+					</div>
+				{/if}
+				{#if formError}<p class="error" id="env-form-error"><span aria-hidden="true">▲</span> {formError}</p>{/if}
+				<EnvEditor
+					bind:rows
+					bind:showTyped
+					idp="env"
+					caption="Environment variables of {ctx.ref}"
+					{errors}
+					{revealed}
+					onreveal={reveal}
+					onhide={hide}
+					oncopy={copyValue}
+					onedit={edited}
+					{say}
+					onfielderror={fieldError}
+					onclearerror={clearError}
+					onreplace={(r) => delete revealed[r.name]}
+				>
+					<button type="submit" id="env-save" class="primary" aria-disabled={busy || ctx.busy || nothingToSave ? 'true' : undefined} aria-describedby={nothingToSave ? 'env-why' : undefined}>{busy ? 'Saving…' : lost ? 'Save these variables' : 'Save variables'}</button>
+					{#if conflictAt !== undefined}
+						<button type="button" id="env-reload" onclick={reload}>Reload variables…</button>
+						<button type="button" onclick={copyChanges}>Copy my changes (secrets not included)</button>
+					{/if}
+				</EnvEditor>
+				{#if nothingToSave}<p id="env-why" class="hint">Nothing to save yet.</p>{/if}
+				{#if conflictAt !== undefined}
+					<p class="hint">Reload asks first, because it discards what you typed. Copy my changes copies the names and plain values you typed as text; typed secrets are left out of the copy and are lost on reload.</p>
+				{/if}
+			</form>
+		{/if}
+	</Card>
+</div>
+
+<div class="stack">
+	<Card id="env-ctx" title="Set by ServerDock" landmark={false}>
+		<p class="hint">Read-only. These are added to every container after your variables, and cannot be changed or removed. Names starting with <code>SD_</code> are reserved.</p>
+		<ResponsiveTable caption="Variables set by ServerDock" hideCaption columns={contextColumns} rows={contextRows} rowKey={(r: { name: string }) => r.name} rowLabel={(r: { name: string }) => r.name} empty="None.">
+			{#snippet cell(r: { name: string; value: string }, key: string)}
+				{#if key === 'name'}<code>{r.name}</code>{:else if r.name === 'SD_ENV'}<code>{r.value}</code>{:else}{r.value}{/if}
+			{/snippet}
+		</ResponsiveTable>
+	</Card>
+</div>
 
 <style>
-	.block {
-		margin: 0 0 1.5rem;
-		max-width: 56rem;
-	}
-	h3 {
-		font-size: 1.0625rem;
-		margin: 0 0 0.5rem;
-	}
-	.empty-state {
-		border: 1px dashed var(--field);
-		border-radius: 0.75rem;
-		padding: 1.5rem;
-		max-width: 40rem;
-		margin: 0 0 1rem;
-	}
-	.empty-state h3 {
-		margin-top: 0;
-	}
-	.empty-state p {
-		margin: 0 0 0.75rem;
-	}
-	.lost h3 {
-		margin: 0 0 0.5rem;
-	}
-	.lost p {
-		margin: 0 0 0.5rem;
-	}
 	.saved {
-		margin: 0 0 1rem;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+		padding: 0.875rem 1.125rem;
+		margin: 0 0 1.125rem;
 	}
 	.saved .hint {
-		margin: 0.5rem 0 0;
-		max-width: 40rem;
+		margin: 0;
+		flex: 1 1 100%;
 	}
 	.docs {
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target);
-	}
-	.error {
-		color: var(--danger);
-		font-weight: 600;
-	}
-	.big {
-		margin: 0 0 0.75rem;
 	}
 	#env-live:focus {
 		outline: none;

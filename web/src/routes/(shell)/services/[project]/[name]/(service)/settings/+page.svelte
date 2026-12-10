@@ -572,40 +572,6 @@
 </div>
 
 <style>
-	fieldset {
-		border: 1px solid var(--field);
-		border-radius: 0.5rem;
-		margin: 0 0 1rem;
-		padding: 0.75rem 1rem;
-		min-width: 0;
-	}
-	legend {
-		font-weight: 600;
-		padding: 0 0.25rem;
-	}
-	.choices {
-		display: grid;
-		gap: 0.25rem;
-	}
-	.choice {
-		display: block;
-		padding: 0.5rem 0;
-		min-height: var(--target);
-	}
-	.choice input {
-		width: 1.25rem;
-		height: 1.25rem;
-		margin: 0 0.5rem 0 0;
-		vertical-align: middle;
-	}
-	.choice label {
-		display: inline-block;
-		min-height: var(--target);
-		line-height: var(--target);
-	}
-	.choice .hint {
-		margin: 0 0 0 1.75rem;
-	}
 	.inline {
 		align-self: center;
 		color: var(--muted);

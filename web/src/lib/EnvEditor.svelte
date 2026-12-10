@@ -156,7 +156,7 @@
 								{:else}
 									<input id={id(r, 'val')} type="text" class="mono" readonly spellcheck="false" autocomplete="off" value={revealed![r.name]} />
 								{/if}
-								<div class="row"><button type="button" onclick={() => oncopy?.(r)}>Copy<span class="sr"> {r.name}</span></button></div>
+								<div class="acts"><button type="button" onclick={() => oncopy?.(r)}>Copy<span class="sr"> {r.name}</span></button></div>
 								<p class="hint" id={id(r, 'copy-hint')}>Clipboard history apps may keep a copy of what you copy here. Typing the value into your app is safer.</p>
 								<p class="hint"><span aria-hidden="true">◆</span> Shown until you choose Hide or leave this page. Never stored in the browser.</p>
 							</div>
@@ -256,11 +256,7 @@
 		text-align: left;
 		vertical-align: top;
 		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--field);
 		overflow-wrap: break-word;
-	}
-	thead th {
-		background: var(--surface);
 	}
 	code {
 		overflow-wrap: anywhere;
@@ -275,27 +271,23 @@
 		padding: 0.5rem 0.75rem;
 		font: inherit;
 		color: var(--text);
-		background: var(--bg);
-		border: 2px solid var(--field);
-		border-radius: 0.5rem;
+		background: var(--surface);
+		border: 1px solid var(--field);
+		border-radius: 0.5625rem;
 	}
 	input.mono,
 	textarea.mono {
 		font-family: var(--mono);
 		font-size: 0.9375rem;
 	}
+	/* An invalid field: a 2 px text-coloured border and the error text, never colour alone. */
 	input[aria-invalid='true'],
 	textarea[aria-invalid='true'] {
-		border-color: var(--danger);
+		border: 2px solid var(--text);
 	}
 	input[readonly],
 	textarea[readonly] {
-		background: var(--surface);
-	}
-	.error {
-		margin: 0.375rem 0 0;
-		color: var(--danger);
-		font-weight: 600;
+		background: var(--surface-soft);
 	}
 	.vlabel {
 		display: block;
@@ -303,17 +295,11 @@
 		margin-bottom: 0.25rem;
 	}
 	.chk {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		min-height: var(--target);
 		padding: 0 0.25rem;
-		font-weight: 400;
+		flex-wrap: nowrap;
 	}
-	.chk input {
-		width: 1.25rem;
-		height: 1.25rem;
-		margin: 0;
+	.acts {
+		gap: 0.375rem 0.5rem;
 	}
 	.hiddenval {
 		display: inline-flex;
@@ -326,11 +312,6 @@
 		display: grid;
 		gap: 0.5rem;
 	}
-	.shownval .row {
-		display: flex;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-	}
 	.shownval .hint,
 	td .hint {
 		margin: 0;
@@ -338,13 +319,8 @@
 	td > button.link {
 		display: block;
 	}
-	.acts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem;
-	}
 	.typed {
-		margin: 0 0 0.5rem;
+		margin: 0.75rem 0 0.5rem;
 	}
 	.typed .hint {
 		margin: 0 0 0 2rem;
@@ -371,8 +347,8 @@
 			clip-path: inset(50%);
 		}
 		tr {
-			border: 1px solid var(--field);
-			border-radius: 0.5rem;
+			border: 1px solid var(--line);
+			border-radius: 0.75rem;
 			padding: 0.75rem 1rem;
 			background: var(--surface);
 			margin: 0 0 0.75rem;
@@ -390,32 +366,25 @@
 		th[data-label]::before {
 			content: attr(data-label);
 			display: block;
-			color: var(--muted);
+			color: var(--faint);
 			font-weight: 400;
 		}
 		td.secret::before,
 		td.acts-c::before {
 			display: none;
 		}
-		.acts {
-			flex-direction: row;
-		}
 	}
 	@media (min-width: 64rem) {
 		th[scope='row'],
 		td.namecell {
-			width: 9.5rem;
+			width: 12.5rem;
 		}
 		th.c-secret,
 		td.secret {
 			width: 5.5rem;
 		}
 		td.acts-c {
-			width: 6.5rem;
-		}
-		.acts {
-			flex-direction: column;
-			align-items: stretch;
+			width: 13.5rem;
 		}
 		.chk {
 			padding: 0;
