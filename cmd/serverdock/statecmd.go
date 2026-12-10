@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"golang.org/x/term"
 )
 
 // `serverdock state restore [--rehearse] ARCHIVE` (plan 0002 M7b; plan 0010 D9): the
@@ -185,36 +185,32 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	return 0
 }
 
-// readPassphrase reads one line. On a terminal it prompts and turns echo off with
-// stty for the read.
+// readPassphrase reads one line. On a terminal it prompts and reads with echo off
+// (x/term turns echo off with an ioctl on fd 0; no child process is started, so no
+// child is handed this process's stdin). Nothing has been read through in before,
+// so reading the terminal directly loses no buffered input.
 func readPassphrase(in *bufio.Reader, tty bool, stdout io.Writer) (string, error) {
+	var line string
 	if tty {
 		fmt.Fprint(stdout, "Backup passphrase: ")
-		if echoOff() {
-			defer func() { echoOn(); fmt.Fprintln(stdout) }()
+		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(stdout)
+		if err != nil {
+			return "", errors.New("the passphrase could not be read from the terminal")
 		}
-	}
-	line, err := in.ReadString('\n')
-	if err != nil && line == "" {
-		return "", errors.New("no passphrase was given on standard input")
+		line = string(b)
+	} else {
+		var err error
+		line, err = in.ReadString('\n')
+		if err != nil && line == "" {
+			return "", errors.New("no passphrase was given on standard input")
+		}
 	}
 	p := strings.TrimRight(line, "\r\n")
 	if p == "" {
 		return "", errors.New("the passphrase is empty")
 	}
 	return p, nil
-}
-
-func echoOff() bool {
-	c := exec.Command("stty", "-echo")
-	c.Stdin = os.Stdin
-	return c.Run() == nil
-}
-
-func echoOn() {
-	c := exec.Command("stty", "echo")
-	c.Stdin = os.Stdin
-	_ = c.Run()
 }
 
 func printRehearsal(w io.Writer, archive string, r statebackup.Report) {
