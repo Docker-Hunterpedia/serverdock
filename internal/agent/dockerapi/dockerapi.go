@@ -49,7 +49,8 @@ const (
 // context); there is no transport-wide ResponseHeaderTimeout, which would cut
 // legitimate long calls such as stop?t=N.
 type Client struct {
-	hc *http.Client
+	hc     *http.Client
+	socket string // the daemon's socket (ExecStdin dials it itself to half-close stdin)
 
 	short time.Duration // deadline for short calls; DefaultCallTimeout, shortened in tests
 	slack time.Duration // added to a stop or restart grace period; stopMargin, shortened in tests
@@ -86,7 +87,7 @@ func New(socket string) *Client {
 	// A redirect is never followed: the daemon does not redirect, and a followed
 	// one could carry a request header (X-Registry-Auth) to another place.
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &Client{hc: hc, short: DefaultCallTimeout, slack: stopMargin, volRemove: VolumeRemoveTimeout}
+	return &Client{hc: hc, socket: socket, short: DefaultCallTimeout, slack: stopMargin, volRemove: VolumeRemoveTimeout}
 }
 
 // Close releases the client's idle connections. In-flight calls are not

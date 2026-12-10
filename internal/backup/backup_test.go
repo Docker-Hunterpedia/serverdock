@@ -396,7 +396,7 @@ func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	r := g.ops.restores[0]
-	if strings.Join(r.Dump.Cmd, " ") != "pg_restore --clean --if-exists --no-owner -U app -d app /tmp/sd-restore" || r.RawBytes != 400 || len(r.DataKey) == 0 {
+	if strings.Join(r.Dump.Cmd, " ") != "pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error -U app -d app" || r.RawBytes != 400 || len(r.DataKey) == 0 {
 		t.Fatalf("%v", r.Dump.Cmd)
 	}
 }

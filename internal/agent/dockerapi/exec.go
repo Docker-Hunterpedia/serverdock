@@ -2,110 +2,29 @@ package dockerapi
 
 import (
 	"archive/tar"
+	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Exec and archive upload (plan 0008): the database dump and restore run as argv
-// inside the database's own container, never through a shell, and the restore's file
-// is copied in with the archive API. Env values passed to an exec can be secrets
+// inside the database's own container, never through a shell; a SQL restore's dump is
+// streamed into its stdin, and Redis's file is copied in with the archive API. Env values passed to an exec can be secrets
 // (MYSQL_PWD, REDISCLI_AUTH): they are never put in an error.
 
-// ExecSpec is an exec create body: argv, extra environment, stdout and stderr only.
-type ExecSpec struct {
-	Cmd []string
-	Env []string // NAME=value; may hold secrets
-}
-
 // The exec is created by ExecCreate (builder.go, plan 0007): it checks the argv and
-// the environment names and keeps env values out of its errors. ExecSpec carries
-// the same argv and environment for the backup ops.
-
-// ExecStream starts an exec and returns its stdout as a stream. stderr is kept, up
-// to 4 KiB, for the caller's error text (Stderr after the stream ended). The stream
-// ends when the process does; ExecExitCode then tells how it ended.
-func (c *Client) ExecStream(ctx context.Context, id string) (*ExecOutput, error) {
-	if !isHex64(id) {
-		return nil, errors.New("dockerapi: exec start: a full exec id is required")
-	}
-	resp, err := c.stream(ctx, http.MethodPost, "/exec/"+id+"/start", []byte(`{"Detach":false,"Tty":false}`))
-	if err != nil {
-		return nil, err
-	}
-	return &ExecOutput{body: resp.Body}, nil
-}
-
-// ExecOutput demultiplexes an exec's output: Read returns stdout, stderr is kept.
-type ExecOutput struct {
-	body   io.ReadCloser
-	left   int // bytes of the current stdout frame still to read
-	stderr []byte
-	err    error
-}
-
-// Read implements io.Reader (stdout only).
-func (o *ExecOutput) Read(p []byte) (int, error) {
-	for o.left == 0 {
-		if o.err != nil {
-			return 0, o.err
-		}
-		var hdr [8]byte
-		if _, err := io.ReadFull(o.body, hdr[:]); err != nil {
-			if errors.Is(err, io.EOF) {
-				o.err = io.EOF
-			} else {
-				o.err = fmt.Errorf("dockerapi: exec output: %w", err)
-			}
-			return 0, o.err
-		}
-		n := int(binary.BigEndian.Uint32(hdr[4:]))
-		if n > maxFrame {
-			o.err = errors.New("dockerapi: exec output: frame too large")
-			return 0, o.err
-		}
-		switch hdr[0] {
-		case 1:
-			o.left = n
-		case 2:
-			buf := make([]byte, n)
-			if _, err := io.ReadFull(o.body, buf); err != nil {
-				o.err = fmt.Errorf("dockerapi: exec output: %w", err)
-				return 0, o.err
-			}
-			if room := 4096 - len(o.stderr); room > 0 {
-				o.stderr = append(o.stderr, buf[:min(room, len(buf))]...)
-			}
-		default:
-			o.err = errors.New("dockerapi: exec output: bad stream type")
-			return 0, o.err
-		}
-	}
-	k, err := o.body.Read(p[:min(len(p), o.left)])
-	o.left -= k
-	if err != nil && !errors.Is(err, io.EOF) {
-		o.err = fmt.Errorf("dockerapi: exec output: %w", err)
-		return k, o.err
-	}
-	if errors.Is(err, io.EOF) && o.left > 0 {
-		o.err = io.ErrUnexpectedEOF
-		return k, o.err
-	}
-	return k, nil
-}
-
-// Stderr is what the process wrote to stderr (at most 4 KiB), raw.
-func (o *ExecOutput) Stderr() string { return string(o.stderr) }
-
-// Close ends the stream.
-func (o *ExecOutput) Close() error { return o.body.Close() }
+// the environment names and keeps env values out of its errors. One path runs it:
+// ExecStart (builder.go) copies its output to writers, ExecStdin also feeds its stdin,
+// and both read the exit code with ExecExitCode.
 
 // ExecExitCode waits (up to 30 s, polling every 200 ms) for the exec to stop and
 // returns its exit code. It is called after the output stream ended, so the wait
@@ -144,24 +63,86 @@ func (c *Client) ExecExitCode(ctx context.Context, id string) (int, error) {
 	}
 }
 
-// ExecRun runs argv to completion, discarding stdout, and returns the exit code and
-// the start of stderr.
-func (c *Client) ExecRun(ctx context.Context, container string, spec ExecSpec) (int, string, error) {
-	id, err := c.ExecCreate(ctx, container, spec.Cmd, spec.Env)
+// ExecStdin starts an exec made by ExecCreateStdin, copies stdin into the process and
+// its stdout and stderr out (demultiplexed) until it ends. It dials the socket itself
+// (the attach is a hijacked connection whose write side it must half-close): when
+// stdin ends cleanly (io.EOF) the process sees end of input; when stdin fails, the
+// connection is closed at once, so the process sees its input cut short (a restore
+// tool then fails instead of taking a partial stream as complete), and that error is
+// returned. The exit code comes from ExecExitCode afterwards.
+func (c *Client) ExecStdin(ctx context.Context, id string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if !isHex64(id) {
+		return errors.New("dockerapi: exec start: a full exec id is required")
+	}
+	if c.socket == "" {
+		return errors.New("dockerapi: exec with stdin needs a socket client")
+	}
+	prefix, err := c.negotiate(ctx)
 	if err != nil {
-		return 0, "", err
+		return err
 	}
-	out, err := c.ExecStream(ctx, id)
+	d := net.Dialer{Timeout: dialTimeout}
+	conn, err := d.DialContext(ctx, "unix", c.socket)
 	if err != nil {
-		return 0, "", err
+		return fmt.Errorf("dockerapi: %w", err)
 	}
-	_, cerr := io.Copy(io.Discard, out)
-	out.Close()
-	if cerr != nil {
-		return 0, out.Stderr(), cerr
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	body := `{"Detach":false,"Tty":false}`
+	req := "POST " + prefix + "/exec/" + id + "/start HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
+	_ = conn.SetDeadline(time.Now().Add(c.short))
+	if _, err := io.WriteString(conn, req); err != nil {
+		return fmt.Errorf("dockerapi: exec start: %w", err)
 	}
-	code, err := c.ExecExitCode(ctx, id)
-	return code, out.Stderr(), err
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return fmt.Errorf("dockerapi: exec start: %w", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols && resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return newAPIError("exec start", resp.StatusCode, b)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	src := &srcReader{r: stdin}
+	in := make(chan struct{})
+	go func() {
+		defer close(in)
+		if _, err := io.Copy(conn, src); err != nil {
+			conn.Close() // cut the input short: never a clean end of input
+			return
+		}
+		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+	}()
+	derr := DemuxSplit(stdout, stderr, br)
+	conn.Close() // the process ended: stop feeding it
+	<-in
+	switch {
+	case src.err != nil:
+		return src.err // the input failed (the process saw it cut short)
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case derr != nil:
+		return fmt.Errorf("dockerapi: exec stream: %w", derr)
+	}
+	return nil // a process that stopped reading early tells it by its exit code
+}
+
+// srcReader remembers an error of the input itself (not of the connection).
+type srcReader struct {
+	r   io.Reader
+	err error
+}
+
+func (s *srcReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && err != io.EOF {
+		s.err = err
+	}
+	return n, err
 }
 
 // ArchiveFile is one file to copy into a container.

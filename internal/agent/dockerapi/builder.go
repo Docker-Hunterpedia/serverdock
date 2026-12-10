@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -186,6 +187,15 @@ func execEnvName(n string) bool {
 // far as this client is concerned: it is never put in an error, and Docker's exec
 // inspect does not return it.
 func (c *Client) ExecCreate(ctx context.Context, container string, argv, env []string) (string, error) {
+	return c.execCreate(ctx, container, argv, env, false)
+}
+
+// ExecCreateStdin is ExecCreate with stdin attached: ExecStdin then feeds it.
+func (c *Client) ExecCreateStdin(ctx context.Context, container string, argv, env []string) (string, error) {
+	return c.execCreate(ctx, container, argv, env, true)
+}
+
+func (c *Client) execCreate(ctx context.Context, container string, argv, env []string, stdin bool) (string, error) {
 	if !ValidFullID(container) {
 		return "", errors.New("dockerapi: invalid container id")
 	}
@@ -204,12 +214,13 @@ func (c *Client) ExecCreate(ctx context.Context, container string, argv, env []s
 		}
 	}
 	body, _ := json.Marshal(struct {
+		AttachStdin  bool     `json:"AttachStdin,omitempty"`
 		AttachStdout bool     `json:"AttachStdout"`
 		AttachStderr bool     `json:"AttachStderr"`
 		Tty          bool     `json:"Tty"`
 		Cmd          []string `json:"Cmd"`
 		Env          []string `json:"Env,omitempty"`
-	}{true, true, false, argv, env})
+	}{stdin, true, true, false, argv, env})
 	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/"+container+"/exec", body)
 	if err != nil {
 		return "", err
@@ -247,23 +258,13 @@ func (c *Client) ExecStart(ctx context.Context, id string, stdout, stderr io.Wri
 	if derr != nil {
 		return -1, fmt.Errorf("dockerapi: exec stream: %w", derr)
 	}
-	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.short)
+	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.short+30*time.Second)
 	defer cancel()
-	st, ib, err := c.call(ictx, c.short, http.MethodGet, "/exec/"+id+"/json", nil)
+	code, err := c.ExecExitCode(ictx, id)
 	if err != nil {
 		return -1, err
 	}
-	if err := statusErr("exec inspect", st, ib, http.StatusOK); err != nil {
-		return -1, err
-	}
-	var r struct {
-		Running  bool
-		ExitCode *int
-	}
-	if err := json.Unmarshal(ib, &r); err != nil || r.ExitCode == nil {
-		return -1, errors.New("dockerapi: exec inspect: no exit code")
-	}
-	return *r.ExitCode, nil
+	return code, nil
 }
 
 // DemuxSplit is Demux with stdout (type 1) and stderr (type 2) sent to their own

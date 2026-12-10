@@ -85,6 +85,8 @@ type fakeDocker struct {
 	execStderr string            // and to stderr
 	execCode   int               // its exit code
 	execs      []execCall        // every exec created
+	execStdin  [][]byte          // what each exec started with stdin attached received (until a clean end of input)
+	execCut    int               // execs whose input was cut short (the connection closed without a clean end)
 	archives   map[string][]byte // "<dir>/<name>" -> content, from PUT archive
 }
 
@@ -437,6 +439,29 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(204)
 		default:
 			jerr(400, "unsupported")
+		}
+	case strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/start") && r.Header.Get("Upgrade") == "tcp":
+		// An attach with stdin: hijack, read stdin to its end, then answer like a process
+		// that ran on it. A connection closed without a half-close is an input cut short.
+		conn, brw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		brw.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+		brw.Flush()
+		in, err := io.ReadAll(brw)
+		if err != nil {
+			f.execCut++
+			return
+		}
+		if _, werr := conn.Write(dockerFrame(1, f.execOut)); werr != nil {
+			f.execCut++ // the client went away: it closed the whole connection
+			return
+		}
+		f.execStdin = append(f.execStdin, in)
+		if f.execStderr != "" {
+			conn.Write(dockerFrame(2, []byte(f.execStderr)))
 		}
 	case strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/start"):
 		w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")

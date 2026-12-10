@@ -769,7 +769,9 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			s.Env = []string{"PGPASSWORD=" + pw}
 		}
 		if restore {
-			s.Cmd = []string{"pg_restore", "--clean", "--if-exists", "--no-owner", "-U", p.info.User, "-d", p.info.DBName, "/tmp/sd-restore"}
+			// The dump arrives on stdin; one transaction, stopped at the first error, so
+			// a failed or cut-short restore commits nothing.
+			s.Cmd = []string{"pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "-U", p.info.User, "-d", p.info.DBName}
 		} else {
 			s.Cmd = []string{"pg_dump", "-Fc", "-U", p.info.User, "-d", p.info.DBName}
 		}
@@ -780,7 +782,9 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 		}
 		s.Env = []string{"MYSQL_PWD=" + root}
 		if restore {
-			s.Cmd = []string{"mysql", "-uroot", p.info.DBName, "-e", "source /tmp/sd-restore"}
+			// The dump arrives on stdin (mysqldump output is not one transaction: a
+			// failure leaves it part-restored, and the service is flagged).
+			s.Cmd = []string{"mysql", "-uroot", p.info.DBName}
 		} else {
 			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
 		}

@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -202,24 +201,21 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	}
 	dump := &counter{h: sha256.New()}
 	gz, _ := gzip.NewWriterLevel(io.MultiWriter(enc, dump), gzip.BestSpeed)
-	out, err := h.Docker.ExecStream(ctx, execID)
+	rawCount := &counter{}
+	var stderr stderrTail
+	code, err := h.Docker.ExecStart(ctx, execID, io.MultiWriter(gz, rawCount), &stderr)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "exec stream") {
+			return nil, uploadErr("the dump could not be read or uploaded", err)
+		}
 		return nil, h.fail("exec_start", err)
 	}
-	rawN, cerr := io.Copy(gz, out)
-	out.Close()
-	if cerr != nil {
-		return nil, uploadErr("the dump could not be read or uploaded", cerr)
-	}
-	code, err := h.Docker.ExecExitCode(ctx, execID)
-	if err != nil {
-		return nil, h.fail("exec_inspect", err)
-	}
+	rawN := rawCount.n
 	if code != 0 {
-		return nil, opErr(agent.CodeDocker, "the dump command failed (exit %d): %s", code, execText(out.Stderr()))
+		return nil, opErr(agent.CodeDocker, "the dump command failed (exit %d): %s", code, execText(stderr.String()))
 	}
 	if rawN == 0 {
-		return nil, opErr(agent.CodeDocker, "the dump command wrote nothing: %s", execText(out.Stderr()))
+		return nil, opErr(agent.CodeDocker, "the dump command wrote nothing: %s", execText(stderr.String()))
 	}
 	if err := gz.Close(); err != nil {
 		return nil, uploadErr("the backup could not be compressed", err)
@@ -320,9 +316,6 @@ func (h *handlers) backupVerify(ctx context.Context, raw json.RawMessage, _ *age
 	return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: n, StoredBytes: stored.n}, nil
 }
 
-// restoreFile is where a SQL restore's dump is copied inside the container.
-const restoreDir, restoreName = "/tmp", "sd-restore"
-
 func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a BackupArgs
 	if err := decode(raw, &a); err != nil {
@@ -347,49 +340,92 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 	}
 	defer closeAll()
 	counted := &counter{}
-	src := io.TeeReader(r, counted)
-	file := dockerapi.ArchiveFile{Name: restoreName, Size: a.RawBytes, Mode: 0o600}
-	dir := restoreDir
+	// checked ends with io.EOF only once the whole stream was read, authenticated and
+	// matches what the upload recorded; otherwise it fails, and the consumer sees its
+	// input cut short rather than complete.
+	checked := &checkedReader{r: io.TeeReader(r, counted), done: func() error { return a.matches(dump, counted.n) }}
 	if a.Dump.Engine == "redis" {
 		// Redis loads /data/dump.rdb at start: stop it (its own save on shutdown is
-		// overwritten next), copy the file in as the redis user, start it.
-		file = dockerapi.ArchiveFile{Name: "dump.rdb", Size: a.RawBytes, Mode: 0o600, UID: 999, GID: 1000}
-		dir = "/data"
+		// overwritten next), copy the file in as the redis user, start it. A failed copy
+		// leaves it stopped: a half-written file must not be loaded (the control plane
+		// flags the service restore_interrupted).
+		file := dockerapi.ArchiveFile{Name: "dump.rdb", Size: a.RawBytes, Mode: 0o600, UID: 999, GID: 1000}
 		if err := h.Docker.Stop(ctx, a.Container, 30); err != nil {
 			return nil, h.fail("container_stop", err)
 		}
-	}
-	perr := h.Docker.PutFile(ctx, a.Container, dir, file, src)
-	if perr == nil {
-		// The whole stream must have been read and authenticated before the file counts.
-		if _, err := io.Copy(io.Discard, r); err != nil {
-			perr = err
-		} else if err := a.matches(dump, counted.n); err != nil {
-			perr = err
-		}
-	}
-	if a.Dump.Engine == "redis" {
-		if err := h.Docker.ContainerStart(ctx, a.Container); err != nil && perr == nil {
-			return nil, h.fail("container_start", err)
+		perr := h.Docker.PutFile(ctx, a.Container, "/data", file, checked)
+		if perr == nil {
+			_, perr = io.Copy(io.Discard, checked) // the end of the stream must authenticate too
 		}
 		if perr != nil {
-			return nil, restoreErr(perr)
+			return nil, restoreErr(fmt.Errorf("%w; the database is left stopped so the partial file is not loaded", perr))
+		}
+		if err := h.Docker.ContainerStart(ctx, a.Container); err != nil {
+			return nil, h.fail("container_start", err)
 		}
 		return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
 	}
-	defer h.removeRestoreFile(a.Container)
-	if perr != nil {
-		return nil, restoreErr(perr)
-	}
-	code, stderr, err := h.Docker.ExecRun(ctx, a.Container, dockerapi.ExecSpec{Cmd: a.Dump.Cmd, Env: a.Dump.Env})
+	// Postgres and MySQL: the dump is streamed into the restore command's stdin; no
+	// file is written in the container.
+	execID, err := h.Docker.ExecCreateStdin(ctx, a.Container, a.Dump.Cmd, a.Dump.Env)
 	if err != nil {
+		return nil, h.fail("exec_create", err)
+	}
+	var stderr stderrTail
+	if err := h.Docker.ExecStdin(ctx, execID, checked, io.Discard, &stderr); err != nil {
+		var oe *agent.OpError
+		if errors.As(err, &oe) || errors.Is(err, stream.ErrTampered) || errors.Is(err, stream.ErrTruncated) || errors.Is(err, stream.ErrFormat) ||
+			errors.Is(err, gzip.ErrChecksum) || errors.Is(err, gzip.ErrHeader) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, restoreErr(err)
+		}
 		return nil, h.fail("exec", err)
 	}
+	code, err := h.Docker.ExecExitCode(ctx, execID)
+	if err != nil {
+		return nil, h.fail("exec_inspect", err)
+	}
 	if code != 0 {
-		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d): %s", code, execText(stderr))
+		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d): %s", code, execText(stderr.String()))
 	}
 	return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
 }
+
+// checkedReader runs done at the end of r: io.EOF is returned only when done says the
+// stream is the one that was uploaded.
+type checkedReader struct {
+	r    io.Reader
+	done func() error
+	err  error
+}
+
+func (c *checkedReader) Read(p []byte) (int, error) {
+	if c.err != nil {
+		return 0, c.err
+	}
+	n, err := c.r.Read(p)
+	if err == io.EOF {
+		if derr := c.done(); derr != nil {
+			c.err = derr
+			return n, derr
+		}
+	}
+	if err != nil {
+		c.err = err
+	}
+	return n, err
+}
+
+// stderrTail keeps the first 4 KiB written to it (a command's stderr, for the error text).
+type stderrTail struct{ b []byte }
+
+func (c *stderrTail) Write(p []byte) (int, error) {
+	if room := 4096 - len(c.b); room > 0 {
+		c.b = append(c.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (c *stderrTail) String() string { return string(c.b) }
 
 func restoreErr(err error) error {
 	var oe *agent.OpError
@@ -397,15 +433,6 @@ func restoreErr(err error) error {
 		return oe
 	}
 	return verifyErr(err)
-}
-
-// removeRestoreFile deletes the copied dump (argv rm, bounded on its own context).
-func (h *handlers) removeRestoreFile(container string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, _, err := h.Docker.ExecRun(ctx, container, dockerapi.ExecSpec{Cmd: []string{"rm", "-f", restoreDir + "/" + restoreName}}); err != nil {
-		h.Log.Warn("the restore file could not be removed from the container", "err", agent.CleanText(err.Error(), 200))
-	}
 }
 
 // ---- client side ----

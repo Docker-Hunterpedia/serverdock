@@ -107,17 +107,32 @@ func TestBackupOpsRoundTrip(t *testing.T) {
 	bucket.Corrupt = false
 
 	rs := v
-	rs.Dump = DumpSpec{Engine: "postgres", Cmd: []string{"pg_restore", "--clean", "-U", "app", "-d", "app", "/tmp/sd-restore"}}
+	rs.Dump = DumpSpec{Engine: "postgres", Cmd: []string{"pg_restore", "--clean", "--single-transaction", "--exit-on-error", "-U", "app", "-d", "app"}}
 	r.fd.execOut = nil
 	if _, err := r.cl.BackupRestore(ctx, rs); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if !bytes.Equal(r.fd.archives["/tmp/sd-restore"], dump) {
-		t.Fatalf("the restored file is %d bytes, want %d", len(r.fd.archives["/tmp/sd-restore"]), len(dump))
+	// The dump went through the restore command's stdin; no file was copied in.
+	if n := len(r.fd.execStdin); n != 1 || !bytes.Equal(r.fd.execStdin[0], dump) {
+		t.Fatalf("the restore's stdin got %d streams", n)
 	}
-	n := len(r.fd.execs)
-	if strings.Join(r.fd.execs[n-2].Cmd, " ") != "pg_restore --clean -U app -d app /tmp/sd-restore" || strings.Join(r.fd.execs[n-1].Cmd, " ") != "rm -f /tmp/sd-restore" {
-		t.Fatalf("%+v", r.fd.execs[n-2:])
+	if len(r.fd.archives) != 0 {
+		t.Fatalf("a file was copied into the container: %v", r.fd.archives)
+	}
+	last := r.fd.execs[len(r.fd.execs)-1]
+	if strings.Join(last.Cmd, " ") != "pg_restore --clean --single-transaction --exit-on-error -U app -d app" {
+		t.Fatalf("%+v", last)
+	}
+	// A damaged object is refused, and no restore command ever saw a clean end of input
+	// (here the first chunk fails, before the command starts; a later failure cuts the
+	// input short: dockerapi TestExecStdinCutsTheInputShortOnASourceError).
+	bucket.Corrupt = true
+	if _, err := r.cl.BackupRestore(ctx, rs); err == nil {
+		t.Fatal("a damaged backup was restored")
+	}
+	bucket.Corrupt = false
+	if len(r.fd.execStdin) != 1 {
+		t.Fatalf("the damaged stream was ended cleanly (%d clean streams)", len(r.fd.execStdin))
 	}
 }
 
