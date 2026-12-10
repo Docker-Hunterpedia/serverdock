@@ -1,5 +1,5 @@
 // The size gates (plans 0003 and 0016). The gzip size of everything under build/_app/immutable:
-//  - JS must stay within 250 KB (plan 0003) and within the baseline plus 12 KB (plan 0016 R5);
+//  - JS must stay within 250 KB (plan 0003) and within the baseline plus the per-track allowance;
 //  - CSS must stay within its baseline plus 8 KB (plan 0016 R5).
 // Prints the first-load JS (the files index.html preloads), the total JS and the total CSS.
 // Exits 1 over any limit. The limits are in size-limits.mjs. SIZE_ROOT points the check at another

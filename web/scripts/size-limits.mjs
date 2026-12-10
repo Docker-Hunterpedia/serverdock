@@ -1,23 +1,38 @@
 // The size limits (plans 0003 and 0016), apart from the check so the tests can read them.
 //
-// The baselines are the figures measured on main (eb1c317) before plan 0016 changed anything:
-// total gzip of everything under build/_app/immutable (CSS summed per file).
+// Sizes are the total gzip of everything under build/_app/immutable (each file compressed on its
+// own, CSS summed per file); 1 KB = 1000 bytes like the bench.
 // Raising one needs a written reason in the plan or an ADR, and a `footprint` review.
-export const BUDGET = 250 * 1000; // 250 KB of gzip, 1 KB = 1000 bytes like the bench
-// Raised by 7,000 bytes for the ShieldDock track (plan 0015 P1-4): the ShieldDock page, its Overview
-// card and the shared chunk the step-up dialog moved into measured +7.0 KB gzip over main 8321899
-// (186.5 KB -> 193.5 KB). Needs the `footprint` review (a maintainer item).
-// Raised by 5,400 bytes for the Phase 1 completion track (plans 0011 and 0013): the passkey screens
-// (M4b) and the Usage card (M8) measured +5.4 KB gzip over main 8321899 (186.5 KB -> 191.9 KB).
-// Raised by 15,100 bytes more for the rest of M8 (plan 0011 steps 2 to 4): Settings > Notifications,
-// Settings > Housekeeping, the service's Logs tab and the Image updates card measured +15.0 KB gzip.
-export const JS_BASELINE = 178_418 + 7_000 + 5_400 + 15_100;
-// Plan 0010 (M7b) raised the JS allowance from 12 to 16 KB: the Backups and updates page and its Overview items add
-// about 6.5 KB of gzip, and main had 3.9 KB left. Written reason: plan 0010, Footprint budget (footprint review open).
-// Plan 0008 (M6) adds four screens (Databases, one database, Settings › Backups, Compose stack), measured at
-// 13.9 KB gzip on 2026-12-10; the written reason is in plan 0008 "Footprint budget" (footprint review pending).
-// Phase 1 integration: every track entry kept as written; no new raise.
-export const M6_SCREENS = 15 * 1000;
-export const JS_ALLOWANCE = 16 * 1000 + M6_SCREENS;
+export const BUDGET = 250 * 1000; // the hard JS budget (plan 0003); never raised
+
+// The JS baseline: main (eb1c317) before plan 0016 changed anything.
+export const JS_BASELINE = 178_418;
+
+// The JS allowance over that baseline, one entry per track, consolidated at the Phase 1 integration
+// (raises approved by the maintainer). Each track's growth is in lazy route chunks (its own screens),
+// loaded only when a screen is opened; none of it is in the first load (index.html's preloads).
+export const JS_TRACKS = {
+	// Plan 0016 R5 (Panel v2): tokens, components, shell, Overview, Services and Deploy pages.
+	panelV2: 12_000,
+	// Plan 0010 (M7b): the Backups and updates page and its Overview items, measured +6.5 KB.
+	m7b: 6_500,
+	// Plan 0008 (M6): Databases, one database, Settings > Backups, Compose stack, measured +15.2 KB.
+	m6: 15_200,
+	// Plan 0015 P1-4 (ShieldDock): the ShieldDock page, its Overview card and the step-up dialog's
+	// shared chunk, measured +7.0 KB.
+	shieldDock: 7_000,
+	// Plans 0011, 0012 and 0013 (M8, M9, M4b): passkey screens, Usage card, Settings > Notifications and
+	// Housekeeping, the service's Logs tab and the Image updates card, measured +20.4 KB.
+	m8m4bM9: 20_400,
+	// Plan 0007 (M5, Git builds and push-to-deploy): Settings > Builds, the service's
+	// Builds tab, the Git source form and the build log, measured +18.3 KB.
+	m5: 18_300,
+	// Phase 1 integration: the src/lib modules three or more routes share now ship as one chunk
+	// (vite.config.ts) instead of about 40 small ones, measured -9.2 KB. Kept as a credit so the
+	// allowance follows the build and stays below the hard budget.
+	sharedLibChunk: -9_200
+};
+export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
+
 export const CSS_BASELINE = 12_567;
 export const CSS_ALLOWANCE = 8 * 1000;
