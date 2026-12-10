@@ -91,6 +91,9 @@ type Store struct {
 
 	lastWarn atomic.Int64 // unix nanoseconds of the last rate-limited warning
 
+	// passkeyChallenges are the live WebAuthn challenges (plan 0013 D3): in memory, single use.
+	passkeyChallenges challenges
+
 	// Test hooks.
 	write     func(ctx context.Context, fn func(*sql.Tx) error) error // default st.WriteTx
 	touchTx   func(ctx context.Context, fn func(*sql.Tx) error) error // default write; the best-effort writes

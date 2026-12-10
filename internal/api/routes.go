@@ -92,6 +92,8 @@ type Config struct {
 // AuthHandlers are the pre-session endpoints.
 type AuthHandlers struct {
 	SetupStatus, SetupEnroll, SetupComplete, Login, TwoFA, SessionInfo, Reauth, Logout http.Handler
+	// Passkey sign-in (plan 0013).
+	PasskeyBegin, PasskeyLogin, TwoFAPasskeyBegin http.Handler
 }
 
 // Server is the control-plane handler plus the debug handler.
@@ -155,6 +157,9 @@ func (s *Server) table() []Route {
 		{Method: "POST", Pattern: "/api/v1/setup/complete", Auth: SetupOpen, Handler: or(a.SetupComplete)},
 		{Method: "POST", Pattern: "/api/v1/auth/login", Auth: Public, Handler: or(a.Login)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa", Auth: Pending2FA, Handler: or(a.TwoFA)},
+		{Method: "POST", Pattern: "/api/v1/auth/2fa/passkey/begin", Auth: Pending2FA, Handler: or(a.TwoFAPasskeyBegin)},
+		{Method: "POST", Pattern: "/api/v1/auth/passkey/begin", Auth: Public, Handler: or(a.PasskeyBegin)},
+		{Method: "POST", Pattern: "/api/v1/auth/passkey/login", Auth: Public, Handler: or(a.PasskeyLogin)},
 		{Method: "GET", Pattern: "/api/v1/auth/session", Auth: Session, Handler: or(a.SessionInfo)},
 		{Method: "POST", Pattern: "/api/v1/auth/reauth", Auth: Session, Handler: or(a.Reauth)},
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Auth: Session, Handler: or(a.Logout)},

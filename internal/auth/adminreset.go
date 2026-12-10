@@ -115,6 +115,8 @@ type ResetResult struct {
 	SessionsDeleted int64 `json:"sessions_deleted"`
 	PendingDeleted  int64 `json:"pending_deleted"`
 	TokensRevoked   int64 `json:"tokens_revoked"`
+	// PasskeysDeleted: every passkey goes with the reset (plan 0013).
+	PasskeysDeleted int64 `json:"passkeys_deleted"`
 	KeyCreated      bool  `json:"key_created"`
 	// AppSecretsKept: app ciphertexts exist and the key matched, so they were not touched.
 	AppSecretsKept bool `json:"app_secrets_kept,omitempty"`
@@ -201,7 +203,7 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 		for _, t := range []struct {
 			name string
 			out  *int64
-		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}} {
+		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"passkeys", &res.PasskeysDeleted}} {
 			if err := del(t.name, t.out); err != nil {
 				return err
 			}

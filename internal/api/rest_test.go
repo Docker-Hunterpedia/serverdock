@@ -266,8 +266,10 @@ func validInput(name string) string {
 		return `{"all_others":true}`
 	case "tokens.create":
 		return `{"name":"n","scope":"read"}`
-	case "tokens.revoke":
+	case "tokens.revoke", "auth.passkey_remove":
 		return `{"id":1}`
+	case "auth.passkey_register":
+		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
 	case "services.get", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
 		return `{"service":"p/x"}`

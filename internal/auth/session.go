@@ -274,6 +274,10 @@ type LoginInput struct {
 	// Exactly one of Code (a 6-digit TOTP code) and RecoveryCode is set.
 	Code         string
 	RecoveryCode string
+	// Passkey is a passkey assertion (plan 0013) used as the second factor; then
+	// PasskeyRPID and PasskeyOrigin are what the request's Host allows.
+	Passkey                    *PasskeyAssertion
+	PasskeyRPID, PasskeyOrigin string
 	// OldSessionSecret is a session cookie presented with the request, if any: it
 	// is revoked when the new session is minted.
 	OldSessionSecret string
@@ -315,7 +319,13 @@ func (e *LoginError) Unwrap() error { return e.Err }
 // the notice, and the pending row is deleted when no tries are left.
 func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, error) {
 	var out LoginResult
-	if (in.Code == "") == (in.RecoveryCode == "") {
+	set := 0
+	for _, b := range []bool{in.Code != "", in.RecoveryCode != "", in.Passkey != nil} {
+		if b {
+			set++
+		}
+	}
+	if set != 1 {
 		return out, &LoginError{Err: ErrBadCode}
 	}
 	info, err := s.PendingAttempt(ctx, in.PendingSecret)
@@ -335,7 +345,17 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 	}
 	var counter int64
 	var norm string
-	if in.Code != "" {
+	var pk *passkeyUse
+	if in.Passkey != nil {
+		u, err := s.checkPasskey(ctx, *in.Passkey, PurposeSecondFactor, info.UserID, in.PasskeyRPID, in.PasskeyOrigin)
+		if err != nil {
+			if errors.Is(err, ErrPasskeyCounter) {
+				return fail(err)
+			}
+			return fail(ErrBadCode)
+		}
+		pk = &u
+	} else if in.Code != "" {
 		seed, err := s.UserSeed(ctx, info.UserID)
 		if err != nil {
 			if errors.Is(err, ErrKeyMismatch) {
@@ -371,7 +391,11 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrPendingInvalid
 		}
-		if norm == "" {
+		if pk != nil {
+			if err := pk.record(ctx, tx, now); err != nil {
+				return err
+			}
+		} else if norm == "" {
 			if err := acceptTOTP(ctx, tx, info.UserID, counter); err != nil {
 				return err
 			}
@@ -380,39 +404,8 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 		} else if !used {
 			return ErrBadCode
 		}
-		if in.OldSessionSecret != "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash = ?`, hashSecret(in.OldSessionSecret)); err != nil {
-				return err
-			}
-		}
-		var fails int
-		var failAt sql.NullInt64
-		var failIP sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT totp_fail_since_login, totp_fail_last_at, totp_fail_last_ip FROM users WHERE id = ?`, info.UserID).Scan(&fails, &failAt, &failIP); err != nil {
-			return err
-		}
-		notice := Notice{}
-		if fails > 0 {
-			notice = Notice{TOTPFailures: fails, LastFailureAt: failAt.Int64, LastFailureIP: failIP.String}
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET totp_fail_since_login = 0, totp_fail_last_at = NULL, totp_fail_last_ip = NULL WHERE id = ?`, info.UserID); err != nil {
-				return err
-			}
-		}
-		nj, _ := json.Marshal(notice)
-		secret, sess, err := s.createSession(ctx, tx, info.UserID, in.IPKey, in.UserAgent, string(nj), nil)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO auth_known_ips (user_id, ip_key, last_ok_at) VALUES (?, ?, ?)
-			ON CONFLICT(user_id, ip_key) DO UPDATE SET last_ok_at = excluded.last_ok_at`, info.UserID, in.IPKey, now); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_known_ips WHERE user_id = ? AND ip_key NOT IN
-			(SELECT ip_key FROM auth_known_ips WHERE user_id = ? ORDER BY last_ok_at DESC, rowid DESC LIMIT ?)`, info.UserID, info.UserID, maxKnownIPs); err != nil {
-			return err
-		}
-		out = LoginResult{SessionSecret: secret, Session: sess}
-		return nil
+		out, err = s.finishLoginTx(ctx, tx, info.UserID, in.OldSessionSecret, in.IPKey, in.UserAgent, now)
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, ErrBadCode) {
@@ -421,6 +414,44 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 		return LoginResult{}, &LoginError{Err: err, UserID: info.UserID, TriesLeft: info.TriesLeft}
 	}
 	return out, nil
+}
+
+// finishLoginTx is the common end of every sign-in, inside the caller's
+// transaction: it revokes a presented old session, moves the failed-second-factor
+// notice into a NEW session, and remembers the IP as known.
+func (s *Store) finishLoginTx(ctx context.Context, tx *sql.Tx, userID int64, oldSession, ipKey, userAgent string, now int64) (LoginResult, error) {
+	if oldSession != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash = ?`, hashSecret(oldSession)); err != nil {
+			return LoginResult{}, err
+		}
+	}
+	var fails int
+	var failAt sql.NullInt64
+	var failIP sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT totp_fail_since_login, totp_fail_last_at, totp_fail_last_ip FROM users WHERE id = ?`, userID).Scan(&fails, &failAt, &failIP); err != nil {
+		return LoginResult{}, err
+	}
+	notice := Notice{}
+	if fails > 0 {
+		notice = Notice{TOTPFailures: fails, LastFailureAt: failAt.Int64, LastFailureIP: failIP.String}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET totp_fail_since_login = 0, totp_fail_last_at = NULL, totp_fail_last_ip = NULL WHERE id = ?`, userID); err != nil {
+			return LoginResult{}, err
+		}
+	}
+	nj, _ := json.Marshal(notice)
+	secret, sess, err := s.createSession(ctx, tx, userID, ipKey, userAgent, string(nj), nil)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO auth_known_ips (user_id, ip_key, last_ok_at) VALUES (?, ?, ?)
+		ON CONFLICT(user_id, ip_key) DO UPDATE SET last_ok_at = excluded.last_ok_at`, userID, ipKey, now); err != nil {
+		return LoginResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_known_ips WHERE user_id = ? AND ip_key NOT IN
+		(SELECT ip_key FROM auth_known_ips WHERE user_id = ? ORDER BY last_ok_at DESC, rowid DESC LIMIT ?)`, userID, userID, maxKnownIPs); err != nil {
+		return LoginResult{}, err
+	}
+	return LoginResult{SessionSecret: secret, Session: sess}, nil
 }
 
 // RecordSecondFactorFailure counts a wrong second factor after a correct
