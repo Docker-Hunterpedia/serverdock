@@ -4,6 +4,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### ShieldDock (plan 0015 Phase 1)
+- **Host checks on the Overview and a new ShieldDock page.** The read action `shield.status` (read scope, kept for 60 seconds on read, no timer) returns four checks (SSH password sign-in, system updates, open ports, firewall), whether the panel IP allowlist is on, and the open alerts. The service reads files only (`sshd_config` and its drop-ins, Ubuntu's update-notifier and `20auto-upgrades`, `/proc/net/tcp{,6}`); a file it cannot read gives "unknown", never "off". It carries no address.
+- **`serverdock doctor`** gains the checks `ssh-password` (from `sshd -T`) and `host-firewall` (ufw, firewalld). Run as root, it also writes `/var/lib/serverdock-host/status.json` (root 0755/0644, temp file then rename), which the panel reads strictly. Run as another user it writes nothing.
+- **Panel IP allowlist.** `access.get`, `access.set`, `access.confirm`, `access.disable` (session only; the writes need a fresh two-factor code; API tokens and MCP clients can use none of them). A new list must include your own address, cannot include Cloudflare's ranges, and is on trial for 5 minutes: keep it from an address on the list, or the previous list comes back by itself. Loopback (an SSH tunnel) is never blocked. A restart drops a list that was not kept. With the list off, each panel request costs one atomic load.
+- **`sudo -u serverdock serverdock access reset --data /var/lib/serverdock`** clears the list from the console without stopping the server: with the data directory free it writes the database; while the server runs it leaves `DATA/run/access-reset`, acted on at the next refused request.
+- **Alerts once per episode** for a host check turning bad, 50 failed sign-ins in 10 minutes, and an allowlist that reverted or was reset. They show on the Overview and in the audit log (`shield.alert_opened`, `shield.alert_closed`); sending them waits for M8's notification channels.
+- No migration (the allowlist and the open alerts are JSON meta rows), no new dependency, no new goroutine or timer. The panel's JS grows by 7.0 KB gzip (the size baseline is raised by that, pending the `footprint` review).
+
 ### Fixed
 - **A domain paused before any check ran now says so (M4a Y4).** When several setting changes in a short time used up a name's restart budget before any certificate check had run or failed, the name was shown as "Paused" with "Several attempts failed recently", which was untrue. It now shows a reason of its own, `acme_paused_untried`: "Paused before a check could run: several setting changes in a short time restarted it. It retries by itself at <time>." The budget and the retry times are unchanged, and a name paused after recorded failures keeps the old reason and wording.
 

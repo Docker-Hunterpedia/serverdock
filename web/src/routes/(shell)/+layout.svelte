@@ -22,6 +22,7 @@
 	const onOverview = $derived(path === '/');
 	const onServices = $derived(path.startsWith('/services'));
 	const onSettings = $derived(path.startsWith('/settings'));
+	const onShield = $derived(path.startsWith('/shield'));
 
 	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
 	// as before); Escape closes it and returns focus to Menu; a click or tap outside the panel closes it and
@@ -145,6 +146,7 @@
 		<ul>
 			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
 			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="services" />Services</a></li>
+			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" />ShieldDock</a></li>
 			<li>
 				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
 			</li>

@@ -1,0 +1,82 @@
+// ShieldDock in the panel (plan 0015 P1-4): the Overview card and the ShieldDock page.
+// Everything the server sends is shown as text, never as HTML.
+import { runAction } from './api';
+import type { components } from './api-types';
+import { checkState } from './labels';
+
+type Schemas = components['schemas'];
+export type ShieldStatus = Schemas['ShieldStatusOutput'];
+export type HostCheck = ShieldStatus['checks'][number];
+export type ShieldAlert = ShieldStatus['alerts'][number];
+export type AccessGet = Schemas['AccessGetOutput'];
+export type AccessEntry = AccessGet['active'][number];
+export type AccessSet = Schemas['AccessSetOutput'];
+
+export const DOCS = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md';
+
+export const getShield = (signal?: AbortSignal) => runAction<ShieldStatus>('shield.status', {}, signal);
+export const getAccess = (signal?: AbortSignal) => runAction<AccessGet>('access.get', {}, signal);
+export const setAccess = (entries: { cidr: string; label?: string }[]) => runAction<AccessSet>('access.set', { entries });
+export const confirmAccess = () => runAction<{ active: AccessEntry[] }>('access.confirm', {});
+export const disableAccess = () => runAction<{ removed: number }>('access.disable', {});
+
+/** The glyph and word of a check state (unknown for anything else). */
+export { checkState };
+
+const COMMANDS = /(sudo serverdock doctor|sudo -u serverdock serverdock access reset --data \/var\/lib\/serverdock|sudo apt upgrade|apt list --upgradable|sudo ss -tlnp)/;
+/** A text in pieces: the commands in it are shown as code. */
+export const withCommands = (text: string): { text: string; code: boolean }[] => text.split(COMMANDS).map((t, i) => ({ text: t, code: i % 2 === 1 })).filter((p) => p.text !== '');
+
+/** Only an https link from the server is ever used. */
+export const safeDocs = (u: string | undefined): string | undefined => (u && u.startsWith('https://') ? u : undefined);
+
+/** How a check got its answer, in words. */
+export function sourceText(c: HostCheck): string {
+	if (c.source === 'doctor') return c.checked_at ? `From sudo serverdock doctor, ${clock(c.checked_at)}` : 'From sudo serverdock doctor';
+	return 'Read by ServerDock just now';
+}
+
+/** "2026-12-10 09:00 UTC" for an RFC 3339 time; the input itself when it does not parse. */
+export function clock(iso: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return iso;
+	return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+/** The summary line of the Overview card. */
+export function summary(s: ShieldStatus): { symbol: string; word: string; text: string } {
+	const bad = s.checks.filter((c) => c.state === 'warning' || c.state === 'problem').length;
+	const unknown = s.checks.filter((c) => c.state !== 'ok' && c.state !== 'warning' && c.state !== 'problem').length;
+	if (bad > 0) return { ...checkState('warning'), text: `${bad} of ${s.checks.length} host checks ${bad === 1 ? 'needs' : 'need'} attention.` };
+	if (unknown > 0) return { ...checkState('unknown'), text: `${unknown} of ${s.checks.length} host checks could not be read.` };
+	return { ...checkState('ok'), text: `All ${s.checks.length} host checks are OK.` };
+}
+
+/** The panel allowlist in words for the Overview card. */
+export function accessText(a: ShieldStatus['access']): string {
+	if (a.unreadable) return 'The stored allowlist could not be read: only an SSH tunnel reaches the panel until it is reset.';
+	if (a.pending) return `A new allowlist is on trial until ${a.deadline ? clock(a.deadline) : 'its deadline'}: confirm it, or the previous one comes back.`;
+	if (a.enabled) return `On: ${a.entries} ${a.entries === 1 ? 'address range' : 'address ranges'} may reach the panel.`;
+	return 'Off: any address can reach the sign-in page.';
+}
+
+/** One line per entry the admin types: "203.0.113.7 office" (address, then an optional label). */
+export function parseEntries(text: string): { entries: { cidr: string; label?: string }[]; error?: string } {
+	const entries: { cidr: string; label?: string }[] = [];
+	for (const raw of text.split('\n')) {
+		const line = raw.trim();
+		if (!line) continue;
+		const [cidr, ...rest] = line.split(/\s+/);
+		const label = rest.join(' ');
+		entries.push(label ? { cidr, label } : { cidr });
+	}
+	if (entries.length === 0) return { entries, error: 'Add at least one address.' };
+	if (entries.length > 64) return { entries, error: 'At most 64 addresses.' };
+	return { entries };
+}
+
+/** The list as the text box shows it. */
+export const entriesText = (list: AccessEntry[]) => list.map((e) => (e.label ? `${e.cidr} ${e.label}` : e.cidr)).join('\n');
+
+/** Seconds until an RFC 3339 deadline (never negative). */
+export const secondsLeft = (iso: string | undefined, now = Date.now()) => (iso ? Math.max(0, Math.round((new Date(iso).getTime() - now) / 1000)) : 0);
