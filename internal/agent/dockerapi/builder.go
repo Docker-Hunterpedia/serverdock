@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -375,17 +374,4 @@ func (c *Client) upload(ctx context.Context, method, path, contentType string, b
 		return nil, fmt.Errorf("dockerapi: %w", err)
 	}
 	return resp, nil
-}
-
-// ImageRemove removes an image by reference or id, without forcing and keeping
-// parent layers other images use. A missing image is not an error.
-func (c *Client) ImageRemove(ctx context.Context, ref string) error {
-	if !validRef(ref) && !strings.HasPrefix(ref, "sha256:") {
-		return errors.New("dockerapi: invalid image reference")
-	}
-	st, body, err := c.call(ctx, time.Minute, http.MethodDelete, "/images/"+url.PathEscape(ref), nil)
-	if err != nil {
-		return err
-	}
-	return statusErr("image remove", st, body, http.StatusOK, http.StatusNotFound)
 }
