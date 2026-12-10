@@ -16,7 +16,7 @@ async function open(page: Page, baseURL: string, ref: string, sub = '') {
 }
 
 test.describe('Service detail: seeded history', () => {
-	test('the section tabs are links in a navigation, not tab roles; the heading outline is h1 then four h2', async ({ page, server, admin }) => {
+	test('the section tabs are links in a navigation, not tab roles; the heading outline is h1 then five h2', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
@@ -29,7 +29,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys', 'Usage']);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {

@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
+	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
@@ -711,6 +712,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
+	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
+	collector := metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log})
+	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
 	// certificate-event callback, the restart budget, then the part the database says
 	// (every domain "not running" until the first route apply). No Docker call.
@@ -777,6 +781,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	defer schedCancel()
 	schedDone := make(chan struct{})
 	go func() { sched.Run(schedCtx); close(schedDone) }()
+	// The metrics collector stops with the process; it holds no lock and no Docker stream.
+	metricsCtx, metricsCancel := context.WithCancel(context.Background())
+	var metricsRun sync.WaitGroup
+	metricsRun.Go(func() { collector.Run(metricsCtx) })
+	defer func() { metricsCancel(); metricsRun.Wait() }()
 	// The reconciler (the watcher, the resync and the start gate) stops right after
 	// the scheduler and before the local agent: its container work goes through it.
 	recCtx, recCancel := context.WithCancel(context.Background())

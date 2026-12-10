@@ -44,6 +44,12 @@ The admin can sign in with a passkey on the panel domain, either instead of the 
 - No new goroutine, no timer, no dependency. The challenge map is at most 64 small entries (well under 64 KB).
 - S4: the verifier lives in `internal/auth`, which agent mode already links but never calls; the only new package-level state is one `sync.Mutex` and a map, created lazily. Binary delta and S2/S4 are measured once at the end of the track (see "Measurements").
 
+## Measurements
+
+- No new module in `go.mod`; no goroutine, no timer. The challenge map holds at most 64 entries of about 100 bytes.
+- SPA: the passkey screens are part of the track's +5.4 KB gzip JS (see plan 0011 "As built"; the baseline is raised in `web/scripts/size-limits.mjs` with that reason).
+- Not measured here: the binary delta and the full, non-QUICK S4 run (CI; maintainer item). S4 is expected unchanged: no package-level work was added (`TestNoPackageLevelWorkInNewPackages` covers `internal/auth` and the new `internal/mcp`).
+
 ## Security notes
 
 - Challenges single-use and expiring (D3); origin, RP ID hash, type (`webauthn.create` / `webauthn.get`), UP/UV and signature checked on the server; counter regression refused (D6).

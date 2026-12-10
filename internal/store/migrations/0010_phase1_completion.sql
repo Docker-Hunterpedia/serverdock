@@ -1,5 +1,5 @@
--- 0010: Phase 1 completion track: passkeys (plan 0013, M4b), and the M8 and M9
--- tables below. The orchestrator renumbers this file at the merge. Never edited
+-- 0010: Phase 1 completion track: passkeys (plan 0013, M4b) and the metrics
+-- rollups (plan 0011, M8). The orchestrator renumbers this file at the merge. Never edited
 -- once merged: later changes get the next number.
 --
 -- Additive only (no table rebuild). Times are INTEGER unix seconds (UTC).
@@ -24,3 +24,16 @@ CREATE TABLE passkeys (
 	last_used_at    INTEGER
 ) STRICT;
 CREATE INDEX passkeys_user ON passkeys(user_id, rp_id);
+
+-- Metrics (plan 0011, M8): 10-minute averages for 30 days, one row per service per
+-- bucket. The 15 s tier lives in memory only. Pruned in the rollup's own transaction.
+CREATE TABLE metrics_10m (
+	service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+	ts         INTEGER NOT NULL,                               -- the bucket start
+	cpu_pct    REAL,                                           -- NULL: no CPU sample in the bucket
+	mem_bytes  INTEGER,                                        -- NULL: no memory sample in the bucket
+	samples    INTEGER NOT NULL,
+	PRIMARY KEY (service_id, ts)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX metrics_10m_ts ON metrics_10m(ts);
+

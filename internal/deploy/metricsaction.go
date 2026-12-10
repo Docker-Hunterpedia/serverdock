@@ -1,0 +1,161 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// RunningTargets lists the running containers of the state map: what the metrics
+// collector reads (plan 0011). A container being replaced and its candidate are both
+// running during a switch; their figures add up, as both use the host.
+func (r *Routes) RunningTargets() []metrics.Target {
+	var out []metrics.Target
+	for _, c := range r.state.snapshot() {
+		if c.State == StateRunning || c.State == StateRestarting {
+			out = append(out, metrics.Target{ID: c.ID, Service: c.Service})
+		}
+	}
+	return out
+}
+
+// MetricsIn is the input of metrics.service.
+type MetricsIn struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	Range   string `json:"range,omitempty" doc:"1h (default), 24h or 30d"`
+}
+
+// Validate implements actions.Validator.
+func (in MetricsIn) Validate() error {
+	if _, _, err := splitRef(in.Service); err != nil {
+		return err
+	}
+	switch in.Range {
+	case "", "1h", "24h", "30d":
+		return nil
+	}
+	return errors.New("range must be 1h, 24h or 30d")
+}
+
+// MetricPoint is one sample; a figure that was not read is null, never 0.
+type MetricPoint struct {
+	T        time.Time `json:"t"`
+	CPUPct   *float64  `json:"cpu_pct"`
+	MemBytes *int64    `json:"mem_bytes"`
+}
+
+// MetricsOut is the output of metrics.service.
+type MetricsOut struct {
+	Service string `json:"service"`
+	Range   string `json:"range"`
+	StepS   int    `json:"step_s" doc:"15 for 1h, 60 for 24h, 600 for 30d"`
+	// Collected is false when the collector is off or the service is over the series cap.
+	Collected bool          `json:"collected"`
+	Points    []MetricPoint `json:"points"`
+	// Latest is the newest sample of the last minute, if any.
+	Latest        *MetricPoint `json:"latest,omitempty"`
+	MemLimitBytes *int64       `json:"mem_limit_bytes,omitempty"`
+	Note          string       `json:"note,omitempty"`
+}
+
+// MetricsDeps are what metrics.service needs. Collector nil means metrics are off.
+type MetricsDeps struct {
+	DB        *store.Store
+	Collector *metrics.Collector
+	Now       func() time.Time
+}
+
+func toPoint(p metrics.Point) MetricPoint {
+	mp := MetricPoint{T: time.Unix(p.T, 0).UTC()}
+	if !math.IsNaN(float64(p.CPU)) {
+		v := math.Round(float64(p.CPU)*10) / 10
+		mp.CPUPct = &v
+	}
+	if p.Mem >= 0 {
+		m := p.Mem
+		mp.MemBytes = &m
+	}
+	return mp
+}
+
+// RegisterMetricsActions adds metrics.service (plan 0011): a plain read with read
+// scope, so read tokens and MCP see it too (CPU and memory are not secret).
+func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	actions.Register(r, actions.Def[MetricsIn, MetricsOut]{
+		Name: "metrics.service", Summary: "A service's CPU (% of one core) and memory over the last hour, day or 30 days. Unknown samples are null.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, in MetricsIn) (MetricsOut, error) {
+			project, name, _ := splitRef(in.Service)
+			var id int64
+			var memMB sql.NullInt64
+			err := d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.memory_mb FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &memMB)
+			if errors.Is(err, sql.ErrNoRows) {
+				return MetricsOut{}, actions.NotFound("no service %s/%s", project, name)
+			}
+			if err != nil {
+				return MetricsOut{}, err
+			}
+			rng := in.Range
+			if rng == "" {
+				rng = "1h"
+			}
+			out := MetricsOut{Service: project + "/" + name, Range: rng, StepS: 15, Points: []MetricPoint{}}
+			if memMB.Valid {
+				b := memMB.Int64 << 20
+				out.MemLimitBytes = &b
+			}
+			if d.Collector == nil {
+				out.Note = "Metrics are not collected on this server."
+				return out, nil
+			}
+			now := d.Now()
+			fine, collected := d.Collector.Fine(id, now.Add(-time.Minute))
+			if !collected {
+				out.Note = fmt.Sprintf("Not collected: ServerDock collects at most %d services.", metrics.MaxSeries)
+				return out, nil
+			}
+			out.Collected = true
+			if len(fine) > 0 {
+				lp := toPoint(fine[len(fine)-1])
+				out.Latest = &lp
+			}
+			var pts []metrics.Point
+			switch rng {
+			case "30d":
+				out.StepS = 600
+				if pts, err = d.Collector.Coarse(ctx, id, now.Add(-30*24*time.Hour)); err != nil {
+					return MetricsOut{}, err
+				}
+			case "24h":
+				// One point a minute (every 4th sample) keeps the answer near 100 KB.
+				out.StepS = 60
+				all, _ := d.Collector.Fine(id, now.Add(-24*time.Hour))
+				for i := len(all) - 1; i >= 0; i -= 4 {
+					pts = append(pts, all[i])
+				}
+				for a, b := 0, len(pts)-1; a < b; a, b = a+1, b-1 {
+					pts[a], pts[b] = pts[b], pts[a]
+				}
+			default:
+				pts, _ = d.Collector.Fine(id, now.Add(-time.Hour))
+			}
+			for _, p := range pts {
+				out.Points = append(out.Points, toPoint(p))
+			}
+			if len(out.Points) == 0 {
+				out.Note = "No samples yet: the service has not run in this period, or ServerDock started less than 15 seconds ago."
+			}
+			return out, nil
+		},
+	})
+}
