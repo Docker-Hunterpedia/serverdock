@@ -1,6 +1,6 @@
 <script lang="ts">
-	// The sub-navigation of Settings: Security, Registries, Builds, HTTPS, Panel address, Backups and updates. The current page is marked, not just coloured.
-	let { current }: { current: 'security' | 'registries' | 'builds' | 'https' | 'panel' | 'maintenance' } = $props();
+	// The sub-navigation of Settings: Security, Registries, Builds, HTTPS, Panel address, Backups, Backups and updates. The current page is marked, not just coloured.
+	let { current }: { current: 'security' | 'registries' | 'builds' | 'https' | 'panel' | 'backups' | 'maintenance' } = $props();
 </script>
 
 <nav class="subnav" aria-label="Settings">
@@ -10,6 +10,7 @@
 		<li><a href="/settings/builds" aria-current={current === 'builds' ? 'page' : undefined}>Builds</a></li>
 		<li><a href="/settings/https" aria-current={current === 'https' ? 'page' : undefined}>HTTPS</a></li>
 		<li><a href="/settings/panel" aria-current={current === 'panel' ? 'page' : undefined}>Panel address</a></li>
+		<li><a href="/settings/backups" aria-current={current === 'backups' ? 'page' : undefined}>Backups</a></li>
 		<li><a href="/settings/maintenance" aria-current={current === 'maintenance' ? 'page' : undefined}>Backups and updates</a></li>
 	</ul>
 </nav>

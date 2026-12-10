@@ -1,0 +1,473 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+const secretSentinel = "S3-SECRET-sentinel-123456"
+
+type nopProxy struct{}
+
+func (nopProxy) ProxyApply(context.Context, []agentops.Route, bool) (agentops.ApplyResult, error) {
+	return agentops.ApplyResult{}, nil
+}
+
+type hostFacts struct{}
+
+func (hostFacts) Facts(context.Context) (dockerapi.HostFacts, error) {
+	return dockerapi.HostFacts{Version: "29.9.3", MemTotal: 4 << 30, NCPU: 4}, nil
+}
+
+// fakeOps is the local agent: it records the args and answers as told.
+type fakeOps struct {
+	mu        sync.Mutex
+	deploy    string
+	runs      []agentops.BackupArgs
+	verifies  int
+	restores  []agentops.BackupArgs
+	runErr    error
+	verifyErr error
+	restErr   error
+}
+
+func (f *fakeOps) BackupRun(_ context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs = append(f.runs, a)
+	if f.runErr != nil {
+		return agentops.BackupResult{}, f.runErr
+	}
+	return agentops.BackupResult{DumpBytes: 100, DumpSHA256: strings.Repeat("ab", 32), RawBytes: 400, StoredBytes: 180}, nil
+}
+
+func (f *fakeOps) BackupVerify(_ context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.verifies++
+	if a.DumpBytes != 100 || a.RawBytes != 400 || a.Wrapped != "" || a.Dump.Env != nil {
+		return agentops.BackupResult{}, errors.New("verify got the wrong args")
+	}
+	return agentops.BackupResult{}, f.verifyErr
+}
+
+func (f *fakeOps) BackupRestore(_ context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.restores = append(f.restores, a)
+	return agentops.BackupResult{}, f.restErr
+}
+
+func (f *fakeOps) ContainerList(context.Context) (agentops.ListResult, error) {
+	return agentops.ListResult{Containers: []agentops.ListedContainer{{ID: strings.Repeat("c", 64), Labels: agentops.ListedLabels{Service: "1", Deploy: f.deploy}}}}, nil
+}
+
+func (f *fakeOps) ContainerInspect(_ context.Context, id string) (agentops.ContainerState, error) {
+	return agentops.ContainerState{ID: id, Owned: true, Running: true}, nil
+}
+
+type refresher struct{}
+
+func (refresher) RefreshJobActor(_ context.Context, a actions.Actor, _ time.Time) (actions.Actor, error) {
+	return a, nil
+}
+
+type rig struct {
+	t     *testing.T
+	st    *store.Store
+	reg   *actions.Registry
+	ops   *fakeOps
+	sched *jobs.Scheduler
+	run   *Runner
+	deps  *Deps
+	now   time.Time
+}
+
+var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	al, err := audit.New(st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(al, log)
+	box, _ := secretbox.New(bytes.Repeat([]byte{5}, 32))
+	sched, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, nopProxy{}, log), Box: box, Jobs: sched, Host: hostFacts{}, Log: log})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
+	ops := &fakeOps{}
+	g := &rig{t: t, st: st, reg: reg, ops: ops, sched: sched, now: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
+	g.deps = &Deps{DB: st, Box: box, Ops: ops, Jobs: sched, Locks: &deploy.ServiceLocks{}, Refresh: refresher{}, Log: log, Now: func() time.Time { return g.now }}
+	g.run = Register(reg, g.deps)
+	g.run.SetInvoker(reg.SystemInvoker())
+	g.run.openKeyFn = func(_ context.Context, _ target, key string) ([]byte, error) {
+		for _, a := range ops.runs {
+			if a.Key == key {
+				w, _ := base64.StdEncoding.DecodeString(a.Wrapped)
+				return box.Open("backups/"+key, w)
+			}
+		}
+		return nil, errors.New("no such object")
+	}
+	return g
+}
+
+func (g *rig) call(a actions.Actor, name string, in any, confirm ...string) (any, error) {
+	g.t.Helper()
+	raw, _ := json.Marshal(in)
+	opts := actions.Options{}
+	if len(confirm) > 0 {
+		opts.Confirm = confirm[0]
+	}
+	res, err := g.reg.Invoke(context.Background(), a, name, raw, opts)
+	return res.Out, err
+}
+
+// database creates shop/db (postgres) and makes a live deploy whose snapshot names
+// its env version, as a real first deploy would.
+func (g *rig) database(engine string) {
+	g.t.Helper()
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "db", "engine": engine}); err != nil {
+		g.t.Fatal(err)
+	}
+	var envID int64
+	g.st.R.QueryRow(`SELECT env_version_id FROM services WHERE id = 1`).Scan(&envID)
+	snap := deploy.Snapshot{ImageRef: "postgres:17.6-alpine", Health: deploy.SnapHealth{Kind: "running", TimeoutS: 60, Passes: 3}, Strategy: "stop_first", DrainS: 10, StopGraceS: 30,
+		EnvVersion: 1, EnvVersionID: envID}
+	raw, err := snap.Marshal()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	if _, err := g.st.W.Exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, committed_at) VALUES (7, 1, 1, 'deploy', ?, 'succeeded', 'user', '1', 'x', 'x')`, string(raw)); err != nil {
+		g.t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE services SET active_deploy_id = 7 WHERE id = 1`)
+	g.ops.deploy = "7"
+}
+
+func (g *rig) target() {
+	g.t.Helper()
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "https://s3.example.com", "region": "eu-central-1", "bucket": "backups",
+		"prefix": "web1/", "access_key": "AKIDEXAMPLE", "secret_key": secretSentinel}); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// runJob picks the queued job of the given id and runs it through the runner.
+func (g *rig) runJob(id int64) error {
+	g.t.Helper()
+	j, err := g.sched.Store().Get(context.Background(), id)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return g.run.Run(context.Background(), j)
+}
+
+func TestTargetIsSealedAndNeverReturned(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	out, err := g.call(admin(), "backups.target_get", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), secretSentinel) || !out.(TargetOut).HasSecret || out.(TargetOut).Bucket != "backups" {
+		t.Fatalf("%s", raw)
+	}
+	// keep_secret keeps it; tokens cannot set it.
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "https://s3.example.com", "region": "eu-central-1", "bucket": "other",
+		"access_key": "AKIDEXAMPLE", "keep_secret": true}); err != nil {
+		t.Fatal(err)
+	}
+	tg, _, err := g.deps.loadTarget(context.Background())
+	if err != nil || tg.SecretKey != secretSentinel || tg.Bucket != "other" {
+		t.Fatalf("%v %v", err, tg.Bucket)
+	}
+	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "backups.target_set", map[string]any{"endpoint": "https://x.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"}); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("token: %v", err)
+	}
+	for _, bad := range []map[string]any{
+		{"endpoint": "http://s3.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"},
+		{"endpoint": "https://s3.example.com/path", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"},
+		{"endpoint": "https://s3.example.com", "region": "r", "bucket": "B", "access_key": "abc", "secret_key": "12345678"},
+		{"endpoint": "https://s3.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "short"},
+	} {
+		if _, err := g.call(admin(), "backups.target_set", bad); !errors.Is(err, actions.ErrInvalidInput) {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	// The secret is in no audit row and stored only as ciphertext.
+	var args string
+	g.st.R.QueryRow(`SELECT group_concat(args_json, '|') FROM audit_log`).Scan(&args)
+	var plain int
+	g.st.R.QueryRow(`SELECT count(*) FROM backup_target WHERE instr(secret, ?) > 0`, secretSentinel).Scan(&plain)
+	if strings.Contains(args, secretSentinel) || plain != 0 {
+		t.Fatal("the secret key leaked")
+	}
+}
+
+func TestScheduleQueuesOnTheSchedulerAndRequeues(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, err := g.call(admin(), "backups.schedule_set", map[string]any{"service": "shop/db", "schedule": "30 3 * * *", "timezone": "UTC", "keep": 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.(ScheduleOut).NextRun != "2026-12-11T03:30:00.000Z" {
+		t.Fatalf("%+v", out)
+	}
+	var id int64
+	var kind, actor, runAfter string
+	g.st.R.QueryRow(`SELECT id, kind, actor_kind, run_after FROM jobs WHERE state = 'queued'`).Scan(&id, &kind, &actor, &runAfter)
+	if kind != jobs.KindBackupScheduled || actor != "system" || runAfter != "2026-12-11T03:30:00.000Z" {
+		t.Fatalf("%s %s %s", kind, actor, runAfter)
+	}
+	// Setting it again moves the one queued run; it never queues a second.
+	g.call(admin(), "backups.schedule_set", map[string]any{"service": "shop/db", "schedule": "0 4 * * *"})
+	var n int
+	g.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE state = 'queued'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("%d queued", n)
+	}
+	// Running it backs up as the system and queues the next run.
+	g.st.R.QueryRow(`SELECT id FROM jobs WHERE state = 'queued'`).Scan(&id)
+	g.st.W.Exec(`UPDATE jobs SET state = 'running' WHERE id = ?`, id)
+	g.now = time.Date(2026, 12, 11, 4, 0, 0, 0, time.UTC)
+	if err := g.runJob(id); err != nil {
+		t.Fatal(err)
+	}
+	var state, bkind string
+	g.st.R.QueryRow(`SELECT state, kind FROM backups ORDER BY id DESC LIMIT 1`).Scan(&state, &bkind)
+	if state != "verified" || bkind != "scheduled" {
+		t.Fatalf("%s %s", state, bkind)
+	}
+	g.st.R.QueryRow(`SELECT run_after FROM jobs WHERE state = 'queued' AND kind = ?`, jobs.KindBackupScheduled).Scan(&runAfter)
+	if runAfter != "2026-12-12T04:00:00.000Z" {
+		t.Fatalf("next %q", runAfter)
+	}
+	// Clearing the schedule drops the queued run.
+	g.call(admin(), "backups.schedule_set", map[string]any{"service": "shop/db", "schedule": ""})
+	g.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE state = 'queued'`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d queued after clearing", n)
+	}
+	if _, err := g.call(admin(), "backups.schedule_set", map[string]any{"service": "shop/db", "schedule": "0 0 31 2 *"}); !errors.Is(err, actions.ErrInvalidInput) {
+		t.Fatalf("never: %v", err)
+	}
+}
+
+func TestManualBackupRecordsAVerifiedBackup(t *testing.T) {
+	g := newRig(t)
+	g.database("mysql")
+	if _, err := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"}); !errors.Is(err, actions.ErrConflict) {
+		t.Fatalf("no target: %v", err)
+	}
+	g.target()
+	out, err := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.runJob(out.(QueuedOut).Job); err != nil {
+		t.Fatal(err)
+	}
+	a := g.ops.runs[0]
+	// The dump is argv only; the root password goes in the exec environment.
+	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --single-transaction --routines --triggers --no-tablespaces -uroot --databases app" ||
+		len(a.Dump.Env) != 1 || !strings.HasPrefix(a.Dump.Env[0], "MYSQL_PWD=") || len(a.Dump.Env[0]) < 20 {
+		t.Fatalf("%v %d", a.Dump.Cmd, len(a.Dump.Env))
+	}
+	if !strings.HasPrefix(a.Key, "web1/serverdock/shop-db/20261210T120000Z-manual-") || a.Target.SecretKey != secretSentinel {
+		t.Fatalf("key %s", a.Key)
+	}
+	// The wrapped key in the header opens with the master key to the data key sent.
+	wrapped, _ := base64.StdEncoding.DecodeString(a.Wrapped)
+	dk, err := g.deps.Box.Open("backups/"+a.Key, wrapped)
+	if err != nil || base64.StdEncoding.EncodeToString(dk) != a.DataKey {
+		t.Fatalf("wrapped key: %v", err)
+	}
+	// The args never print a secret.
+	if s := fmt.Sprintf("%v %+v %#v %s", a, a, a, a); strings.Contains(s, secretSentinel) || strings.Contains(s, a.DataKey) || strings.Contains(s, "MYSQL_PWD") {
+		t.Fatalf("args print a secret: %s", s)
+	}
+	lo, _ := g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
+	b := lo.(ListOut).Backups[0]
+	if b.State != "verified" || b.Kind != "manual" || b.DumpBytes != 100 || g.ops.verifies != 1 {
+		t.Fatalf("%+v", b)
+	}
+}
+
+func TestFailedOrUnverifiedBackupIsRecordedFailedAndRedacted(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	// An agent error that echoes the secret key is redacted before it is stored.
+	g.ops.runErr = &agent.OpError{Code: agent.CodeDocker, Msg: "upload failed for key " + secretSentinel}
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	if err := g.runJob(out.(QueuedOut).Job); err == nil {
+		t.Fatal("no error")
+	}
+	var state, msg string
+	g.st.R.QueryRow(`SELECT state, error FROM backups ORDER BY id DESC LIMIT 1`).Scan(&state, &msg)
+	if state != "failed" || strings.Contains(msg, secretSentinel) || !strings.Contains(msg, "upload failed") {
+		t.Fatalf("%s %q", state, msg)
+	}
+	// A backup that does not verify is failed (and its object deleted).
+	g.ops.runErr = nil
+	g.ops.verifyErr = &agent.OpError{Code: agent.CodeInvalid, Msg: "backup: the backup is damaged"}
+	out, _ = g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	g.st.R.QueryRow(`SELECT state, error FROM backups ORDER BY id DESC LIMIT 1`).Scan(&state, &msg)
+	if state != "failed" || !strings.Contains(msg, "did not verify") {
+		t.Fatalf("%s %q", state, msg)
+	}
+	// Redis dumps with redis-cli --rdb - and the password in REDISCLI_AUTH.
+	if strings.Join(g.ops.runs[0].Dump.Cmd, " ") != "redis-cli --no-auth-warning --rdb -" || !strings.HasPrefix(g.ops.runs[0].Dump.Env[0], "REDISCLI_AUTH=") {
+		t.Fatalf("%v", g.ops.runs[0].Dump.Cmd)
+	}
+}
+
+func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	in := map[string]any{"service": "shop/db", "backup": 1}
+	// Destructive: the exact service as Confirm and fresh two-factor; tokens never.
+	if _, err := g.call(admin(), "backups.restore", in); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("no confirm: %v", err)
+	}
+	if _, err := g.call(actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute)), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("stale 2FA: %v", err)
+	}
+	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 99}, "shop/db"); !errors.Is(err, actions.ErrNotFound) {
+		t.Fatalf("missing backup: %v", err)
+	}
+	q, err := g.call(admin(), "backups.restore", in, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.runJob(q.(QueuedOut).Job); err != nil {
+		t.Fatal(err)
+	}
+	lo, _ := g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
+	l := lo.(ListOut)
+	if len(l.Restores) != 1 || l.Restores[0].State != "succeeded" || l.Restores[0].PreBackup != 2 || l.Backups[0].Kind != "pre_restore" || l.Backups[0].State != "verified" {
+		t.Fatalf("%+v", l)
+	}
+	r := g.ops.restores[0]
+	if strings.Join(r.Dump.Cmd, " ") != "pg_restore --clean --if-exists --no-owner -U app -d app /tmp/sd-restore" || r.RawBytes != 400 || len(r.DataKey) == 0 {
+		t.Fatalf("%v", r.Dump.Cmd)
+	}
+}
+
+func TestFailedPreRestoreBackupRestoresNothing(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	g.ops.runErr = errors.New("disk full")
+	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	if err := g.runJob(q.(QueuedOut).Job); err == nil || !strings.Contains(err.Error(), "nothing was restored") {
+		t.Fatalf("%v", err)
+	}
+	if len(g.ops.restores) != 0 {
+		t.Fatal("restored without a pre-restore backup")
+	}
+}
+
+func TestFailedRestoreFlagsTheService(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	g.ops.restErr = &agent.OpError{Code: agent.CodeDocker, Msg: "the restore command failed"}
+	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	g.runJob(q.(QueuedOut).Job)
+	lo, _ := g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
+	if l := lo.(ListOut); l.Attention != deploy.AttentionRestoreInterrupted || !strings.Contains(l.Restores[0].Error, "partly restored") {
+		t.Fatalf("%+v", l)
+	}
+}
+
+// The boot pass: a restore cut off by a restart is failed and flags its service.
+func TestInterruptedRestoreIsFlaggedAtBoot(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	job := q.(QueuedOut).Job
+	g.st.W.Exec(`UPDATE jobs SET state = 'running', boot_id = 'old' WHERE id = ?`, job)
+	g.st.W.Exec(`INSERT INTO restores(service_id, backup_id, state, job_id, started_at) VALUES (1, 1, 'running', ?, 'x')`, job)
+	g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (1, 'shop/db', 'postgres', 'pre_restore', 'running', 'k-pre', ?, 'x')`, job)
+	n, err := deploy.ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil)
+	if err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	var att, rstate, bstate, jerr string
+	g.st.R.QueryRow(`SELECT needs_attention FROM services WHERE id = 1`).Scan(&att)
+	g.st.R.QueryRow(`SELECT state FROM restores WHERE job_id = ?`, job).Scan(&rstate)
+	g.st.R.QueryRow(`SELECT state FROM backups WHERE object_key = 'k-pre'`).Scan(&bstate)
+	g.st.R.QueryRow(`SELECT error FROM jobs WHERE id = ?`, job).Scan(&jerr)
+	if att != deploy.AttentionRestoreInterrupted || rstate != "failed" || bstate != "failed" || jerr != "interrupted by restart" {
+		t.Fatalf("%q %q %q %q", att, rstate, bstate, jerr)
+	}
+}
+
+func TestEnsureSchedulesQueuesMissingRuns(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.st.W.Exec(`UPDATE databases SET schedule_cron = '0 2 * * *' WHERE service_id = 1`)
+	if err := g.deps.EnsureSchedules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.deps.EnsureSchedules(context.Background()); err != nil { // idempotent
+		t.Fatal(err)
+	}
+	var n int
+	var at string
+	g.st.R.QueryRow(`SELECT count(*), max(run_after) FROM jobs WHERE state = 'queued' AND kind = ?`, jobs.KindBackupScheduled).Scan(&n, &at)
+	if n != 1 || at != "2026-12-11T02:00:00.000Z" {
+		t.Fatalf("%d %s", n, at)
+	}
+}

@@ -72,6 +72,8 @@ type ExactCreate struct {
 	NoNewPrivileges bool          // SecurityOpt = ["no-new-privileges:true"]; false: absent
 	ProjectNetwork  string        // the second endpoint's network name; "": none
 	Alias           string        // that endpoint's one alias (the service name)
+	// Cmd is the expanded argv (plan 0008); empty: Cmd absent (the image's own command).
+	Cmd []string
 }
 
 // Limits on the body the checker is willing to parse. The one allowed shape is
@@ -118,7 +120,7 @@ func checkCreate(body []byte, exp CreateExpect, agent bool) error {
 	if err != nil {
 		return err
 	}
-	if err := keysOf(root, "body", []string{"Image", "Labels", "HostConfig", "NetworkingConfig"}, []string{"ExposedPorts", "Env"}); err != nil {
+	if err := keysOf(root, "body", []string{"Image", "Labels", "HostConfig", "NetworkingConfig"}, []string{"ExposedPorts", "Env", "Cmd"}); err != nil {
 		return err
 	}
 	if s, ok := root["Image"].(string); !ok || s != exp.ImageID {
@@ -137,6 +139,9 @@ func checkCreate(body []byte, exp CreateExpect, agent bool) error {
 		}
 	}
 	if err := checkEnv(root, ids, exp.Exact); err != nil {
+		return err
+	}
+	if err := checkCmd(root, exp.Exact); err != nil {
 		return err
 	}
 	if err := checkHostConfig(root["HostConfig"], exp, ids); err != nil {

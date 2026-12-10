@@ -24,10 +24,14 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -178,6 +182,14 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
+	compose.Register(reg, compose.Deps{Registry: reg})
+	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	bq, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
+	if err != nil {
+		panic(err)
+	}
+	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
+	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -321,6 +333,20 @@ func validInput(name string) string {
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
+	case "services.set_command":
+		return `{"service":"p/x","command":["app"]}`
+	case "backups.target_set":
+		return `{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"bkt","access_key":"AKID","secret_key":"12345678"}`
+	case "backups.schedule_set":
+		return `{"service":"p/x","schedule":"@daily"}`
+	case "backups.list", "backups.run":
+		return `{"service":"p/x"}`
+	case "backups.restore":
+		return `{"service":"p/x","backup":1}`
+	case "databases.create":
+		return `{"project":"p","name":"db","engine":"postgres"}`
+	case "compose.check", "compose.deploy":
+		return `{"project":"p","file":"services:\n  x:\n    image: nginx:1\n"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
 	// Builds (plan 0007).

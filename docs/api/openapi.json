@@ -443,6 +443,887 @@
         ],
         "type": "object"
       },
+      "BackupsListInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "BackupsListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "attention": {
+            "type": "string"
+          },
+          "backups": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "dump_bytes": {
+                  "type": "integer"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "finished_at": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "description": "scheduled, manual or pre_restore",
+                  "type": "string"
+                },
+                "sha256": {
+                  "description": "of the compressed dump inside the encrypted object",
+                  "type": "string"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "state": {
+                  "description": "running, verified, failed or deleted (by retention)",
+                  "type": "string"
+                },
+                "stored_bytes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "state",
+                "started_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "keep": {
+            "type": "integer"
+          },
+          "next_run": {
+            "type": "string"
+          },
+          "restores": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "backup": {
+                  "type": "integer"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "finished_at": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "pre_backup": {
+                  "description": "the backup taken just before it",
+                  "type": "integer"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "state": {
+                  "description": "running, succeeded or failed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "backup",
+                "state",
+                "started_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "target": {
+            "description": "whether an S3 target is saved",
+            "type": "boolean"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "engine",
+          "timezone",
+          "keep",
+          "target",
+          "backups",
+          "restores"
+        ],
+        "type": "object"
+      },
+      "BackupsRestoreInput": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "description": "the id of a verified backup of this database",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of the database (also what Confirm must say)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "backup"
+        ],
+        "type": "object"
+      },
+      "BackupsRestoreOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: poll backups.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "BackupsRunInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "BackupsRunOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: poll backups.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "BackupsScheduleSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "keep": {
+            "description": "how many scheduled and manual backups to keep, 1 to 90 (default 7)",
+            "type": "integer"
+          },
+          "schedule": {
+            "description": "5-field cron (minute hour day-of-month month day-of-week) or @daily, @weekly...; empty clears the schedule",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "IANA timezone the schedule is read in (default UTC)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "schedule"
+        ],
+        "type": "object"
+      },
+      "BackupsScheduleSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "keep": {
+            "type": "integer"
+          },
+          "next_run": {
+            "description": "UTC; empty when there is no schedule",
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "schedule",
+          "timezone",
+          "keep"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetGetInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "BackupsTargetGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "access_key": {
+            "type": "string"
+          },
+          "allow_http": {
+            "type": "boolean"
+          },
+          "allow_private": {
+            "type": "boolean"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "has_secret": {
+            "description": "whether a secret key is stored (it is never returned)",
+            "type": "boolean"
+          },
+          "path_style": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "has_secret",
+          "path_style",
+          "allow_http",
+          "allow_private"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "access_key": {
+            "type": "string"
+          },
+          "allow_http": {
+            "description": "allow a plain-http endpoint (only for a local or LAN test service: the keys and backups would cross the network unencrypted at the transport level)",
+            "type": "boolean"
+          },
+          "allow_private": {
+            "description": "allow the endpoint to resolve to a private or this host's own address (a LAN MinIO); audited",
+            "type": "boolean"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "https://host[:port] of the S3 service (for example https://s3.eu-central-1.amazonaws.com or a MinIO address)",
+            "type": "string"
+          },
+          "keep_secret": {
+            "type": "boolean"
+          },
+          "path_style": {
+            "description": "https://host/bucket/key addressing (MinIO and most non-AWS services need it)",
+            "type": "boolean"
+          },
+          "prefix": {
+            "description": "a folder in the bucket, ending in / (for example servers/web1/)",
+            "type": "string"
+          },
+          "region": {
+            "description": "the bucket's region (MinIO: us-east-1)",
+            "type": "string"
+          },
+          "secret_key": {
+            "description": "sealed with the master key and never returned; omit with keep_secret to keep the stored one",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "endpoint",
+          "region",
+          "bucket",
+          "access_key"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "access_key": {
+            "type": "string"
+          },
+          "allow_http": {
+            "type": "boolean"
+          },
+          "allow_private": {
+            "type": "boolean"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "has_secret": {
+            "description": "whether a secret key is stored (it is never returned)",
+            "type": "boolean"
+          },
+          "path_style": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "has_secret",
+          "path_style",
+          "allow_http",
+          "allow_private"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetTestInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "BackupsTargetTestOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ComposeCheckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "compose.deploy: queue a deploy of every service once its settings are saved",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "project": {
+            "description": "the stack's name: one ServerDock project with one service per Compose service",
+            "type": "string"
+          },
+          "variables": {
+            "description": "the only values the file can interpolate (ServerDock never reads its own environment)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "description": "environment entries that use it become secret variables of the service",
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "never recorded; a secret variable's value is never returned",
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "file"
+        ],
+        "type": "object"
+      },
+      "ComposeCheckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "description": "services of the project that the file does not list: compose.deploy leaves them as they are",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "problems": {
+            "description": "every refused key with its reason (empty when ok)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "services": {
+            "description": "in deploy order",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "container_port": {
+                  "type": "integer"
+                },
+                "cpus_milli": {
+                  "type": "integer"
+                },
+                "depends_on": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "env": {
+                  "description": "variable names; secret ones end in \" (secret)\"",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "exists": {
+                  "description": "a service of this name already exists and will be updated",
+                  "type": "boolean"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "memory_mb": {
+                  "type": "integer"
+                },
+                "public_port": {
+                  "type": "integer"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                },
+                "volumes": {
+                  "description": "name:target[:ro]",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "service",
+                "image",
+                "exists"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "problems",
+          "services"
+        ],
+        "type": "object"
+      },
+      "ComposeDeployInput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "compose.deploy: queue a deploy of every service once its settings are saved",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "project": {
+            "description": "the stack's name: one ServerDock project with one service per Compose service",
+            "type": "string"
+          },
+          "variables": {
+            "description": "the only values the file can interpolate (ServerDock never reads its own environment)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "description": "environment entries that use it become secret variables of the service",
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "never recorded; a secret variable's value is never returned",
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "file"
+        ],
+        "type": "object"
+      },
+      "ComposeDeployOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "the actions that were run for it",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "created": {
+                  "type": "boolean"
+                },
+                "job": {
+                  "description": "the queued deploy's job (with deploy: true)",
+                  "type": "integer"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "created",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "services",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "DatabasesCreateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "db_name": {
+            "description": "postgres and mysql: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most)",
+            "type": "string"
+          },
+          "deploy": {
+            "description": "queue the first deploy right away",
+            "type": "boolean"
+          },
+          "engine": {
+            "description": "postgres, mysql or redis",
+            "type": "string"
+          },
+          "name": {
+            "description": "the service name, which is also the host name other services of the project connect to",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "name",
+          "engine"
+        ],
+        "type": "object"
+      },
+      "DatabasesCreateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "database": {
+            "additionalProperties": false,
+            "properties": {
+              "created_at": {
+                "type": "string"
+              },
+              "db_name": {
+                "type": "string"
+              },
+              "engine": {
+                "type": "string"
+              },
+              "host": {
+                "description": "the name other services of the same project connect to",
+                "type": "string"
+              },
+              "image": {
+                "type": "string"
+              },
+              "keep": {
+                "description": "how many scheduled and manual backups are kept",
+                "type": "integer"
+              },
+              "password_variable": {
+                "description": "the secret variable of the database service that holds the password (reveal it with services.env_reveal)",
+                "type": "string"
+              },
+              "port": {
+                "type": "integer"
+              },
+              "schedule": {
+                "description": "the backup schedule (5-field cron), empty when none",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "url": {
+                "description": "the connection string with the password left as \u003cpassword\u003e",
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "engine",
+              "image",
+              "host",
+              "port",
+              "password_variable",
+              "url",
+              "timezone",
+              "keep",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "job": {
+            "description": "the first deploy's job (with deploy: true)",
+            "type": "integer"
+          },
+          "notice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "database",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "DatabasesListInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "DatabasesListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "databases": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "created_at": {
+                  "type": "string"
+                },
+                "db_name": {
+                  "type": "string"
+                },
+                "engine": {
+                  "type": "string"
+                },
+                "host": {
+                  "description": "the name other services of the same project connect to",
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "keep": {
+                  "description": "how many scheduled and manual backups are kept",
+                  "type": "integer"
+                },
+                "password_variable": {
+                  "description": "the secret variable of the database service that holds the password (reveal it with services.env_reveal)",
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "schedule": {
+                  "description": "the backup schedule (5-field cron), empty when none",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                },
+                "timezone": {
+                  "type": "string"
+                },
+                "url": {
+                  "description": "the connection string with the password left as \u003cpassword\u003e",
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "engine",
+                "image",
+                "host",
+                "port",
+                "password_variable",
+                "url",
+                "timezone",
+                "keep",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "databases"
+        ],
+        "type": "object"
+      },
       "DeploysCancelInput": {
         "additionalProperties": false,
         "properties": {
@@ -3254,6 +4135,13 @@
                   "null"
                 ]
               },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "container_port": {
                 "description": "the port the app listens on; null for a worker",
                 "type": [
@@ -4050,6 +4938,13 @@
               "null"
             ]
           },
+          "command": {
+            "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "container_port": {
             "description": "the port the app listens on; null for a worker",
             "type": [
@@ -4512,6 +5407,13 @@
                     "integer",
                     "null"
                   ]
+                },
+                "command": {
+                  "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "container_port": {
                   "description": "the port the app listens on; null for a worker",
@@ -5109,6 +6011,13 @@
                   "null"
                 ]
               },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "container_port": {
                 "description": "the port the app listens on; null for a worker",
                 "type": [
@@ -5608,6 +6517,538 @@
         ],
         "type": "object"
       },
+      "ServicesSetCommandInput": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "description": "the argv, one string per argument, never run through a shell (at most 64 arguments). $(NAME) is replaced at container create with the value of the service's variable NAME; $$( writes a literal $(. An empty list goes back to the image's own command",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "command"
+        ],
+        "type": "object"
+      },
+      "ServicesSetCommandOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy's routes reflect this change (nothing route-related is waiting)",
+            "type": "boolean"
+          },
+          "deploy": {
+            "additionalProperties": false,
+            "properties": {
+              "deploy": {
+                "description": "the deploy's number within the service",
+                "type": "integer"
+              },
+              "job": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "status": {
+                "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
+                "type": "string"
+              },
+              "superseded": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "service",
+              "deploy",
+              "job",
+              "status"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "additionalProperties": false,
+            "properties": {
+              "active_deploy": {
+                "description": "the number of the live deploy, if any",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "container_port": {
+                "description": "the port the app listens on; null for a worker",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
+                "type": "string"
+              },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "drain_s": {
+                "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
+              "health": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "passes": {
+                    "type": "integer"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "timeout_s": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "timeout_s",
+                  "passes"
+                ],
+                "type": "object"
+              },
+              "image_ref": {
+                "description": "the image the next deploy uses",
+                "type": "string"
+              },
+              "last_deploy": {
+                "additionalProperties": false,
+                "description": "the newest deploy of any kind and result; null when the service was never deployed",
+                "properties": {
+                  "app_safe": {
+                    "description": "yes, no or unknown: did the previous version keep serving?",
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "image_ref": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "deploy, redeploy or rollback",
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "reason_code": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "queued, running, succeeded, failed, cancelled or superseded",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "number",
+                  "kind",
+                  "status",
+                  "created_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "needs_attention": {
+                "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "project": {
+                "type": "string"
+              },
+              "public_port": {
+                "description": "the host port the proxy serves; null when not exposed",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "route_error": {
+                "description": "set when the proxy could not open the public port",
+                "type": "string"
+              },
+              "routes_ready": {
+                "description": "false until the first container list has finished: no app route is served before that",
+                "type": "boolean"
+              },
+              "routes_stale": {
+                "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
+                "type": "boolean"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
+                "type": "string"
+              },
+              "state": {
+                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
+                "type": "string"
+              },
+              "stop_grace_s": {
+                "type": "integer"
+              },
+              "strategy": {
+                "description": "blue_green or stop_first",
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "warnings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "service",
+              "project",
+              "name",
+              "image_ref",
+              "health",
+              "strategy",
+              "drain_s",
+              "stop_grace_s",
+              "state",
+              "routes_stale",
+              "routes_ready",
+              "warnings",
+              "created_at",
+              "updated_at"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "service",
+          "applied"
+        ],
+        "type": "object"
+      },
       "ServicesSetPublicPortInput": {
         "additionalProperties": false,
         "properties": {
@@ -5684,6 +7125,13 @@
                   "integer",
                   "null"
                 ]
+              },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "container_port": {
                 "description": "the port the app listens on; null for a worker",
@@ -6223,6 +7671,13 @@
                   "null"
                 ]
               },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "container_port": {
                 "description": "the port the app listens on; null for a worker",
                 "type": [
@@ -6744,6 +8199,13 @@
                   "integer",
                   "null"
                 ]
+              },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "container_port": {
                 "description": "the port the app listens on; null for a worker",
@@ -7295,6 +8757,13 @@
                   "integer",
                   "null"
                 ]
+              },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "container_port": {
                 "description": "the port the app listens on; null for a worker",
@@ -7877,6 +9346,13 @@
                   "integer",
                   "null"
                 ]
+              },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "container_port": {
                 "description": "the port the app listens on; null for a worker",
@@ -11347,6 +12823,2005 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
         "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/backups.list": {
+      "post": {
+        "operationId": "backups.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A database's backups and restores, newest first, and when the next scheduled backup is due. Sizes and digests only: never a key.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.restore": {
+      "post": {
+        "operationId": "backups.restore",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsRestoreInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsRestoreOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. Destructive: needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens and MCP are always denied.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.run": {
+      "post": {
+        "operationId": "backups.run",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsRunInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsRunOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Queue a backup of a database now. It runs when the database has no other job; poll backups.list.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.schedule_set": {
+      "post": {
+        "operationId": "backups.schedule_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsScheduleSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsScheduleSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep. The next run is queued on the job scheduler; no timer of its own.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.target_get": {
+      "post": {
+        "operationId": "backups.target_get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The S3 target backups go to: endpoint, region, bucket, folder, access key and whether a secret key is stored (never the key).",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.target_set": {
+      "post": {
+        "operationId": "backups.target_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited). Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.target_test": {
+      "post": {
+        "operationId": "backups.target_test",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetTestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetTestOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Test the saved S3 target: write a small object, read it back and delete it.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/compose.check": {
+      "post": {
+        "operationId": "compose.check",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComposeCheckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ComposeCheckOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read a Compose file and report every key ServerDock refuses, with the reason, and what each service would become. Nothing is changed. The file can interpolate only the variables sent with it.",
+        "tags": [
+          "compose"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/compose.deploy": {
+      "post": {
+        "operationId": "compose.deploy",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComposeDeployInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ComposeDeployOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+        "tags": [
+          "compose"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.create": {
+      "post": {
+        "operationId": "databases.create",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesCreateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesCreateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Create a Postgres, MySQL or Redis database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.list": {
+      "post": {
+        "operationId": "databases.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The databases created with databases.create: engine, connection details (never a password) and backup schedule.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
       }
     },
     "/api/v1/actions/deploys.cancel": {
@@ -17709,6 +21184,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.set_command": {
+      "post": {
+        "operationId": "services.set_command",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesSetCommandInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesSetCommandOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set the command a service runs instead of its image's own (an argv list, never a shell). $(NAME) references one of the service's variables and is filled in at container create. Takes effect at the next deploy.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

@@ -159,6 +159,9 @@ export function attentionOf(s: Service): Attention[] {
 		case 'delete_confirm_again':
 			out.push({ symbol: '▲', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
 			break;
+		case 'restore_interrupted':
+			out.push({ symbol: '▲', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });
+			break;
 		case 'previous_version_down':
 			out.push({ symbol: '▲', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
 			break;

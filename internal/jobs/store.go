@@ -69,7 +69,7 @@ type NewJob struct {
 
 func (n NewJob) validate() error {
 	switch n.Kind {
-	case KindDeploy, KindRestart, KindServiceDelete, KindBuild:
+	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore:
 	default:
 		return invalid("unknown job kind %q", n.Kind)
 	}

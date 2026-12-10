@@ -28,7 +28,10 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -662,6 +665,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
+	var backupRunner *backup.Runner   // set below, before the scheduler runs (plan 0008)
+	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
+	s3Dial := s3Dialer(st, docker)
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -672,8 +678,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
 		}
-		if j.Kind == jobs.KindBuild {
+		switch j.Kind {
+		case jobs.KindBuild:
 			return builds.engine.Run(ctx, j)
+		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled:
+			return backupRunner.Run(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
@@ -766,6 +775,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
 	})
+	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
+	compose.Register(reg, compose.Deps{Registry: reg})
+	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
+	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
+	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
+	// the deploy runner's, set below once it exists.
+	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log}
+	backupRunner = backup.Register(reg, backupDeps)
 	// The one-time system invoker belongs to the deploy runner: it runs each job as
 	// the actor that queued it (never as the system).
 	// The one system invoker serves the job runner (it runs each job as the actor that
@@ -773,12 +790,18 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	inv := reg.SystemInvoker()
 	sysInv = inv
 	builds.engine.Inv, builds.engine.Refresh = inv, authStore
+	backupRunner.SetInvoker(inv)
 	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
 	recordLifecycle(ctx, cfg.Data, version, st, inv, log)
 	// The update steps that need the database: record a rollback, finish a "done"
 	// update, settle update jobs older boots left running (before the scheduler runs).
 	maint.afterOpen(ctx, inv)
 	locks := &deploy.ServiceLocks{}
+	backupDeps.Locks = locks
+	// Queue the next run of every backup schedule that has none (one pass at start).
+	if err := backupDeps.EnsureSchedules(ctx); err != nil {
+		log.Warn("backup schedules could not be queued", "err", err.Error())
+	}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
 	// removes a network whose project is gone. The runner and the reconciler share the
@@ -822,7 +845,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 		})
 	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, log)
+	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, log)
 	if err != nil {
 		return err
 	}

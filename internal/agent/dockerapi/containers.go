@@ -29,6 +29,7 @@ type CreateSpec struct {
 	Labels           map[string]string   `json:"Labels"`
 	ExposedPorts     map[string]struct{} `json:"ExposedPorts,omitempty"`
 	Env              []string            `json:"Env,omitempty"` // NAME=value; values are never put in errors
+	Cmd              []string            `json:"Cmd,omitempty"` // argv (plan 0008); may hold expanded variable values, never put in errors
 	HostConfig       HostConfig          `json:"HostConfig"`
 	NetworkingConfig NetworkingConfig    `json:"NetworkingConfig"`
 }

@@ -65,6 +65,8 @@ type Snapshot struct {
 	// Commit is the git commit a build made the image from (plan 0007), when known: it
 	// becomes SD_COMMIT. Empty for image deploys and for a build of a branch head.
 	Commit string `json:"commit,omitempty"`
+	// Command is the stored argv (plan 0008), unexpanded: $(NAME) references only.
+	Command []string `json:"command,omitempty"`
 }
 
 // HasWritableMount reports whether any recorded mount is writable.
@@ -79,7 +81,7 @@ func (s Snapshot) HasWritableMount() bool {
 
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
-		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != ""
+		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0
 }
 
 // Settings are the values that decide the job's timeout.
@@ -169,6 +171,9 @@ func (s Snapshot) Validate() error {
 }
 
 func (s Snapshot) validateV2() error {
+	if err := policy.ValidateCommand(s.Command); err != nil {
+		return err
+	}
 	if (s.EnvVersion == 0) != (s.EnvVersionID == 0) || s.EnvVersion < 0 || s.EnvVersionID < 0 {
 		return errors.New("env_version and env_version_id are both set or both absent")
 	}

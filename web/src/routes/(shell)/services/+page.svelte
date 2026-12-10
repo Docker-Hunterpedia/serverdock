@@ -130,6 +130,7 @@
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+		<a class="button" href="/compose">Compose stack</a>
 		<a class="primary" href="/services/new">New service</a>
 	</div>
 </div>

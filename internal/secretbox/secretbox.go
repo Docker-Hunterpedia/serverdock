@@ -391,6 +391,7 @@ func AppColumns() []Column {
 		{"github_app", "private_key"},
 		{"github_app", "webhook_secret"},
 		{"github_app", "client_secret"},
+		{"backup_target", "secret"},
 	}
 }
 

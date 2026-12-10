@@ -911,6 +911,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).
 		"services.set_resources": {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0008: the command is admin, mutate, not Sensitive (it holds $(NAME) references, never a value).
+		"services.set_command": {actions.RiskMutate, actions.ScopeAdmin},
 	}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)

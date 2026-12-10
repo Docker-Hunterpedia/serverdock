@@ -27,6 +27,11 @@ const (
 	// KindBuild builds a service's git source and, on success, queues a deploy of the
 	// built image (plan 0007). Its lock key is the service's.
 	KindBuild = "build"
+	// Plan 0008: a database backup run by a user ("run now"), its restore, and a
+	// scheduled backup (queued by the schedule, run as the system).
+	KindBackup          = "backup"
+	KindRestore         = "restore"
+	KindBackupScheduled = "backup_scheduled"
 )
 
 // MaxBuildConcurrency bounds the build concurrency setting (plan 0007 D13). The

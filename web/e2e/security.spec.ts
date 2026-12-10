@@ -63,7 +63,7 @@ test.describe('Settings > Security: the page', () => {
 		await expect(page).toHaveTitle('Security · ServerDock');
 		await expect(h1(page, 'Security')).toHaveCount(1);
 		const sub = page.getByRole('navigation', { name: 'Settings' });
-		await expect(sub.getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Backups and updates']); // Registries joined in plan 0005 step 14; HTTPS and Panel address in plan 0006 step 13; Builds in plan 0007; Backups and updates in plan 0010
+		await expect(sub.getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Backups', 'Backups and updates']); // Registries joined in plan 0005 step 14; HTTPS and Panel address in plan 0006 step 13; Builds in plan 0007; Backups in plan 0008; Backups and updates in plan 0010
 		await expect(sub.getByRole('link', { name: 'Security' })).toHaveAttribute('aria-current', 'page');
 		// The panel certificate and where/when the admin was created.
 		await expect(page.locator('#fingerprint')).toHaveText(/^[0-9A-Fa-f:]{20,}$|^[0-9a-f]{64}$/i);

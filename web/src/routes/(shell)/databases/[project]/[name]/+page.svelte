@@ -1,0 +1,277 @@
+<script lang="ts">
+	// One database (plan 0008): how to connect, the backup schedule, the backups and restores. A restore is
+	// destructive: it needs the typed <project>/<service> and a fresh authenticator code, and a verified backup is
+	// taken first. States are a glyph and a word; a size that was not recorded says unknown.
+	import { page } from '$app/state';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../lib/api';
+	import Alerts from '../../../../../lib/Alerts.svelte';
+	import Badge from '../../../../../lib/Badge.svelte';
+	import Card from '../../../../../lib/Card.svelte';
+	import Field from '../../../../../lib/Field.svelte';
+	import FormDialog from '../../../../../lib/FormDialog.svelte';
+	import PageHeading from '../../../../../lib/PageHeading.svelte';
+	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
+	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
+	import { backupState, engineLabel, kindWord, listDatabases, size, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
+	import { loadErrorMessage } from '../../../../../lib/services';
+	import { absolute } from '../../../../../lib/time';
+
+	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
+	let db: Database | undefined = $state();
+	let list: BackupList | undefined = $state();
+	let loadError: string | null = $state(null);
+	let status = $state('');
+	let alert: string | null = $state(null);
+	let alerts: Alerts | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	let formDialog: FormDialog | undefined = $state();
+	let stepWhy = $state('');
+	let ctrl: AbortController | undefined;
+
+	let cron = $state('');
+	let tz = $state('UTC');
+	let keep = $state('7');
+	let schedErrors: Record<string, string> = $state({});
+	let busy = $state(false);
+
+	async function load(announce = false) {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		try {
+			const [all, l] = await Promise.all([listDatabases(c.signal), runAction<BackupList>('backups.list', { service: ref }, c.signal)]);
+			if (c !== ctrl) return;
+			db = all.find((d) => d.service === ref);
+			list = l;
+			loadError = null;
+			if (!busy) {
+				cron = l.schedule ?? '';
+				tz = l.timezone || 'UTC';
+				keep = String(l.keep);
+			}
+			if (announce) status = `Updated. ${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}.`;
+		} catch (e) {
+			if (c !== ctrl) return;
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) loadError = msg;
+		}
+	}
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Restore'));
+		void load();
+	});
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
+
+	async function saveSchedule(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy) return;
+		const errs: Record<string, string> = {};
+		const k = Number(keep);
+		if (!/^\d+$/.test(keep.trim()) || k < 1 || k > 90) errs.keep = 'A whole number from 1 to 90.';
+		if (cron.trim() !== '' && cron.trim().split(/\s+/).length !== 5 && !cron.trim().startsWith('@')) errs.cron = 'Five fields: minute hour day-of-month month day-of-week, for example 30 3 * * * (03:30 every day).';
+		schedErrors = errs;
+		if (Object.keys(errs).length) {
+			alert = 'The schedule was not saved. Check the fields marked below.';
+			await tick();
+			alerts?.focus();
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = 'Saving…';
+		try {
+			const out = await runAction<ScheduleOutput>('backups.schedule_set', { service: ref, schedule: cron.trim(), timezone: tz.trim() || 'UTC', keep: k });
+			status = out.schedule ? `Saved. The next backup runs at ${absolute(out.next_run)} UTC.` : 'Saved. Scheduled backups are off.';
+			busy = false;
+			await load();
+		} catch (err) {
+			status = '';
+			alert = err instanceof ApiError ? err.message : 'The schedule could not be saved.';
+			busy = false;
+			await tick();
+			alerts?.focus();
+		}
+	}
+
+	async function backupNow() {
+		if (busy) return;
+		busy = true;
+		alert = null;
+		status = 'Queuing a backup…';
+		try {
+			const out = await runAction<Queued>('backups.run', { service: ref });
+			status = `Backup queued (job ${out.job}). It runs when the database has no other job; choose Refresh to see it.`;
+			busy = false;
+			await load();
+		} catch (err) {
+			status = '';
+			busy = false;
+			alert = err instanceof ApiError ? err.message : 'The backup could not be queued.';
+			await tick();
+			alerts?.focus();
+		}
+	}
+
+	async function restore(b: Backup) {
+		const r = await formDialog?.ask({
+			title: `Restore ${ref} from backup ${b.id}?`,
+			lines: [
+				`The database's current data is replaced by the backup from ${absolute(b.started_at)} UTC. A new backup of the current data is taken first and verified; if that fails, nothing is restored.`,
+				'Connections may fail while the restore runs. Your next step is a fresh authenticator code.'
+			],
+			label: `Type ${ref} to confirm`,
+			value: '',
+			confirm: `Restore ${ref}`,
+			match: ref,
+			invalid: `Type ${ref} exactly as shown, then choose Restore ${ref}.`,
+			confirmHint: `Restore ${ref} works once the name above matches exactly.`,
+			danger: true
+		});
+		if (!r?.ok) {
+			status = 'Cancelled. Nothing was restored.';
+			return;
+		}
+		stepWhy = `to restore ${ref}`;
+		status = 'Queuing the restore…';
+		try {
+			const out = await withStepUp(() => runAction<Queued>('backups.restore', { service: ref, backup: b.id }, undefined, ref));
+			status = `Restore queued (job ${out.job}). A backup of the current data runs first. Choose Refresh to follow it.`;
+			await load();
+		} catch (err) {
+			status = '';
+			if (err instanceof Cancelled) {
+				status = 'Cancelled. Nothing was restored.';
+				return;
+			}
+			alert = err instanceof ApiError ? err.message : 'The restore could not be queued.';
+			await tick();
+			alerts?.focus();
+		}
+	}
+</script>
+
+<svelte:head>
+	<title>{ref} · Databases · ServerDock</title>
+</svelte:head>
+
+<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/databases">Databases</a></li><li aria-current="page">{ref}</li></ol></nav>
+
+<div class="head">
+	<div>
+		<PageHeading>{ref}</PageHeading>
+		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
+	</div>
+	<div class="actions">
+		<button type="button" onclick={() => load(true)}>Refresh</button>
+	</div>
+</div>
+
+<Alerts error={alert ?? loadError} {status} bind:this={alerts} />
+
+{#if list?.attention === 'restore_interrupted'}
+	<p class="banner" role="note"><span aria-hidden="true">▲ </span>A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
+{/if}
+
+<div class="stack">
+	{#if db}
+		<Card id="connect" title="Connect">
+			<dl class="kv">
+				<dt>Host</dt>
+				<dd><code>{db.host}</code> (from services of project {page.params.project})</dd>
+				<dt>Port</dt>
+				<dd><code>{db.port}</code></dd>
+				{#if db.db_name}<dt>Database</dt><dd><code>{db.db_name}</code></dd>{/if}
+				{#if db.user}<dt>User</dt><dd><code>{db.user}</code></dd>{/if}
+				<dt>Password</dt>
+				<dd>In the secret variable <code>{db.password_variable}</code>: <a href="/services/{ref}/environment">reveal it on the service's Environment page</a></dd>
+				<dt>Connection string</dt>
+				<dd><code class="wrap">{db.url}</code></dd>
+			</dl>
+		</Card>
+	{/if}
+
+	<Card id="schedule" title="Backup schedule">
+		{#if list && !list.target}
+			<p><span aria-hidden="true">▲ </span>No S3 target is saved, so backups cannot run. <a href="/settings/backups">Set one in Settings › Backups</a>.</p>
+		{/if}
+		<form onsubmit={saveSchedule} novalidate>
+			<Field id="sch-cron" label="Schedule (cron)" bind:value={cron} error={schedErrors.cron} hint="Five fields, for example 30 3 * * * for 03:30 every day, or @daily. Leave empty for no scheduled backups." autocomplete="off" />
+			<Field id="sch-tz" label="Timezone" bind:value={tz} hint="An IANA name, for example UTC or Europe/Berlin." autocomplete="off" />
+			<Field id="sch-keep" label="Backups to keep" bind:value={keep} error={schedErrors.keep} inputmode="numeric" hint="Scheduled and manual backups beyond this number are deleted from the bucket after each backup." />
+			{#if list?.next_run}<p>Next scheduled backup: {absolute(list.next_run)} UTC.</p>{/if}
+			<div class="actions">
+				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save schedule</button>
+				<button type="button" onclick={backupNow} aria-disabled={busy || (list && !list.target) ? 'true' : undefined}>Back up now</button>
+			</div>
+		</form>
+	</Card>
+
+	<Card id="backups" title="Backups">
+		{#if list}
+			<ResponsiveTable
+				caption="Backups"
+				hideCaption
+				columns={[
+					{ key: 'id', label: 'Backup' },
+					{ key: 'state', label: 'State' },
+					{ key: 'kind', label: 'Kind' },
+					{ key: 'size', label: 'Size' },
+					{ key: 'when', label: 'Started' },
+					{ key: 'action', label: 'Action' }
+				]}
+				rows={list.backups}
+				rowKey={(b) => b.id}
+				rowLabel={(b) => `Backup ${b.id}`}
+				empty="No backups yet. Choose Back up now, or save a schedule."
+			>
+				{#snippet cell(b, key)}
+					{#if key === 'id'}
+						{b.id}
+					{:else if key === 'state'}
+						{@const s = backupState(b.state)}
+						<Badge symbol={s.symbol} word={s.word} tone={s.tone} />
+						{#if b.error}<p class="small">{b.error}</p>{/if}
+					{:else if key === 'kind'}
+						{kindWord(b.kind)}
+					{:else if key === 'size'}
+						{size(b.stored_bytes)}
+					{:else if key === 'when'}
+						{absolute(b.started_at)}
+					{:else if b.state === 'verified'}
+						<button type="button" onclick={() => restore(b)}>Restore<span class="sr"> backup {b.id}</span></button>
+					{:else}
+						<span class="small">none</span>
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+		{:else if !loadError}
+			<p>Loading…</p>
+		{/if}
+	</Card>
+
+	{#if list && list.restores.length > 0}
+		<Card id="restores" title="Restores">
+			<ul class="rows">
+				{#each list.restores as r (r.id)}
+					{@const s = backupState(r.state)}
+					<li>
+						<Badge symbol={s.symbol} word={s.word} tone={s.tone} /> From backup {r.backup}, {absolute(r.started_at)}{#if r.pre_backup}; backup {r.pre_backup} was taken just before{/if}.
+						{#if r.error}<p class="small">{r.error}</p>{/if}
+					</li>
+				{/each}
+			</ul>
+		</Card>
+	{/if}
+</div>
+
+<FormDialog bind:this={formDialog} />
+<StepUpDialog bind:this={stepUp} />
+
+<style>
+	.wrap {
+		overflow-wrap: anywhere;
+	}
+</style>

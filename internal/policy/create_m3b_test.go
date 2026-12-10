@@ -529,6 +529,7 @@ type fuzzShape struct {
 	Labels       map[string]string   `json:"Labels"`
 	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
 	Env          *[]string           `json:"Env,omitempty"`
+	Cmd          *[]string           `json:"Cmd,omitempty"`
 	HostConfig   struct {
 		RestartPolicy struct {
 			Name              string `json:"Name"`
