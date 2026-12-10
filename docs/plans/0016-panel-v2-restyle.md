@@ -37,6 +37,16 @@
 - **Plan 0009 step 12** (`system.checks` on the Overview) and plan 0005 step 11 (`system.docker`).
 - **Code at `main` (`0620203`)**: `web/src/app.css` (tokens), `web/src/routes/(shell)/+layout.svelte` (shell, footer, 48 rem breakpoint), `web/src/routes/(shell)/+page.svelte` (Overview), `web/src/lib/status.ts` (footer polling), `internal/actions/builtin.go` (`system.info`), `internal/memstat`, `internal/deploy/syschecks.go`, `internal/audit`.
 
+## Revision (as built)
+
+2026-12-10. What shipped differs from the steps above in these ways. Each is a restyle-only choice; none changes an API or a flow.
+
+- **Step 12, failed-deploy phone layout.** The incident card, log tail, stacked actions and "Also needs attention" order of mockup 10 is not built. Reordering with CSS would put the visual order out of step with the tab and reading order (WCAG 1.3.2, 2.4.3), and "Also needs attention" needs data the deploy page does not load. The existing "What happened" card already leads for a failed deploy, and its actions stack at full width and 44 px on a phone. The phone top bar shows `project/name` (a `<p>`) and the state badge, which is `aria-hidden` because the page's h1 carries the state.
+- **Step 10, Settings.** The Password and Authenticator forms keep their form layout; no `srow` rows. Only the "This server" facts use label and value rows. The mockup's certificate pill card is left out.
+- **Steps 8 and 9 (batch E).** The Docker image kind radio adds one tab stop; "Version N" is not repeated in the Environment card head; fields follow the DOM order, not the mockup's; the detail page has no duplicate state line; crumb links are 44 px rows on phones.
+- **Step 11 (batch F).** The setup stepper's numbers are CSS counters with empty alternative text, so the step words still read "Step 1 of 2". The countdown text reads "(minutes:seconds)".
+- **Step 13.** `site/src/data/screens.json` has an `overview` entry before the committed manifest has one, so site gate 10 reports it until the CI `site-screens` artifact is committed. The orchestrator commits that artifact from the integration PR's CI run before merge; the entry stays in place. No image under `site/public/screens/` is committed by this series.
+
 ## Context
 
 The panel works and passes its gates, but it is styled as a plain document: blue links and buttons, a grey sidebar with text only, and an Overview that is a column of headings and bullet lists. The maintainer approved a set of mockups that bring it to the wireframes' style: a light grey page, white cards, black primary buttons, outlined status badges with glyphs, a sidebar with icons and the black "D" logo, and a phone top bar below 900 px.

@@ -7,7 +7,6 @@
 	import Card from '../../../../lib/Card.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { DATABASES_DOCS_URL, type Target, type TargetInput, type TargetTest } from '../../../../lib/databases';
 	import { loadErrorMessage } from '../../../../lib/services';
@@ -145,7 +144,6 @@
 		<PageHeading>Settings</PageHeading>
 	</div>
 </div>
-<SettingsNav current="backups" />
 
 <Alerts error={alert ?? loadError} {links} {status} bind:this={alerts} />
 

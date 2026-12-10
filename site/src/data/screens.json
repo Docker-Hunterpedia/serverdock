@@ -1,4 +1,8 @@
 {
+  "overview": {
+    "alt": "ServerDock's Overview of a demo server called demo-server: a Needs attention card names demo/worker, This server shows memory, disk and Docker 29.7.2 with 2 of 3 services running, Server checks are all OK, and the Services card starts with web, api and worker.",
+    "shows": "The Overview page: the server's facts, its checks, the services and what happened lately."
+  },
   "deploy-live": {
     "alt": "Deploy #7 of demo/api in ServerDock: Pull the image, Checks and Start the new version are done, Health check is running, and the four stages from Switch traffic on are waiting.",
     "shows": "A deploy in progress: deploy #7 of the demo service api."

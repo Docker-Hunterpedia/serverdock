@@ -10,7 +10,6 @@
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import { ApiError, Cancelled, signedOutReason } from '../../../../lib/api';
 	import { MIN_PASSPHRASE, checkUpdate, getMaintenance, jobWords, releasePage, runNow, setPassphrase, setTask, sizeText, startUpdate, type Maintenance } from '../../../../lib/maintenance';
 	import { mutationMessage } from '../../../../lib/services';
@@ -154,7 +153,6 @@
 	<title>Backups and updates · ServerDock</title>
 </svelte:head>
 
-<SettingsNav current="maintenance" />
 <PageHeading>Backups and updates</PageHeading>
 
 <Alerts {error} {links} {status} bind:this={alerts} />

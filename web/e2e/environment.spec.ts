@@ -510,7 +510,7 @@ test.describe('New service: environment variables', () => {
 		await page.goto(`${server.baseURL}/services/new`);
 		await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeVisible();
 		await page.getByLabel('Name', { exact: true }).fill('api');
-		await page.getByLabel('Image').fill('registry.example.com/shop/api:1.4.2');
+		await page.getByLabel('Image', { exact: true }).fill('registry.example.com/shop/api:1.4.2');
 	}
 
 	test('the disclosure is optional and closed; variables are sent in services.create; a refusal opens it and marks the row', async ({ page, server, admin }) => {

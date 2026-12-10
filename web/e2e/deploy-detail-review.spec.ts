@@ -342,8 +342,8 @@ test.describe('moving to another deploy in place (Revision 18)', () => {
 		});
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByLabel('Port your app listens on (optional)').fill('80');
 		await page.getByLabel('Public port (optional)').fill('18090');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();

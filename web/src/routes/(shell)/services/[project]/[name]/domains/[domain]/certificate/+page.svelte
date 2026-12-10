@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../../../../../../lib/Alerts.svelte';
+	import Card from '../../../../../../../../lib/Card.svelte';
 	import PageHeading from '../../../../../../../../lib/PageHeading.svelte';
 	import PemField from '../../../../../../../../lib/PemField.svelte';
 	import StepUpDialog from '../../../../../../../../lib/StepUpDialog.svelte';
@@ -38,7 +39,6 @@
 	let stepUp: StepUpDialog | undefined = $state();
 	let existing: Domain | undefined = $state();
 	let done: DomainChange | undefined = $state();
-	let doneHeading: HTMLElement | undefined = $state();
 	const replacing = $derived(!!existing?.sha256);
 
 	/** The key text goes: the state, the box and (through the component) the file name. */
@@ -116,7 +116,7 @@
 			done = out;
 			status = out.applied ? `Certificate uploaded for ${name}. It is being served now.` : `Certificate uploaded for ${name}. ${out.notice ?? ''}`.trim();
 			await tick();
-			doneHeading?.focus();
+			document.getElementById('done-title')?.focus();
 		} catch (err) {
 			// Whatever happened, the key text goes before anything else is said or thrown.
 			wipeKey();
@@ -174,14 +174,23 @@
 
 <StepUpDialog bind:this={stepUp} />
 
-<PageHeading>{done ? 'Certificate uploaded' : replacing ? 'Replace certificate' : 'Upload certificate'}</PageHeading>
-<p class="note"><a href="/services">Services</a> / {project} / <a href={servicePath({ project, name: svcName })}>{svcName}</a> / <a href={domainsPath(ref)}>Domains</a> / <a href={domainPath(ref, name)}>{name}</a> / {replacing ? 'Replace certificate' : 'Upload certificate'}</p>
+<nav aria-label="Breadcrumb">
+	<ol class="crumbs" role="list">
+		<li><a href="/services">Services</a></li>
+		<li>{project}</li>
+		<li><a href={servicePath({ project, name: svcName })}>{svcName}</a></li>
+		<li><a href={domainsPath(ref)}>Domains</a></li>
+		<li><a href={domainPath(ref, name)}>{name}</a></li>
+		<li><span aria-current="page">{replacing ? 'Replace certificate' : 'Upload certificate'}</span></li>
+	</ol>
+</nav>
+<div class="head"><div><PageHeading>{done ? 'Certificate uploaded' : replacing ? 'Replace certificate' : 'Upload certificate'}</PageHeading></div></div>
 
 <Alerts error={summary} {links} {status} bind:this={alerts} />
 
 {#if done}
-	<section aria-labelledby="done-h" class="done" data-testid="upload-done">
-		<h2 id="done-h" tabindex="-1" bind:this={doneHeading}>Uploaded certificate</h2>
+	<div class="narrow" data-testid="upload-done">
+	<Card id="done" title="Uploaded certificate" landmark={false} subpage>
 		<dl class="kv">
 			<dt>Domain</dt><dd>{done.domain.name}</dd>
 			{#if done.domain.issuer}<dt>Issuer</dt><dd>{done.domain.issuer}</dd>{/if}
@@ -193,10 +202,11 @@
 		{#if cf}<p><span aria-hidden="true">◇</span> This is a Cloudflare Origin certificate. Only Cloudflare trusts it, so keep the orange cloud on for {done.domain.name}.</p>{/if}
 		{#each done.warnings ?? [] as w (w)}<p><span aria-hidden="true">◇</span> {w}</p>{/each}
 		<p><a class="button" href={domainPath(ref, name)}>Back to {name}<span class="sr"> details</span></a></p>
-	</section>
+	</Card>
+	</div>
 {:else}
-	<form novalidate onsubmit={submit} class="form" aria-busy={busy}>
-		<h2>{replacing ? `Replace the certificate for ${name}` : `Upload a certificate for ${name}`}</h2>
+	<form novalidate onsubmit={submit} class="narrow" aria-busy={busy}>
+		<Card id="up" title={replacing ? `Replace the certificate for ${name}` : `Upload a certificate for ${name}`} landmark={false}>
 		<div class="banner">
 			<p>
 				<strong>About Cloudflare Origin certificates.</strong> A Cloudflare Origin certificate is a free certificate that only Cloudflare trusts. Use it when this domain stays proxied through Cloudflare (orange cloud) with SSL/TLS set to <strong>Full (strict)</strong>. If you turn the proxy off, visitors' browsers will reject it. It doesn't stop anyone from reaching this server directly; ServerDock can't yet limit this domain to Cloudflare. Cloudflare doesn't remind you before it expires; ServerDock warns you 30, 14 and 3 days ahead.
@@ -232,31 +242,7 @@
 			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Uploading…' : replacing ? 'Replace certificate' : 'Upload certificate'}</button>
 			<a class="button" href={domainPath(ref, name)}>Cancel</a>
 		</div>
+		</Card>
 	</form>
 {/if}
 
-<style>
-	.form,
-	.done {
-		max-width: 48rem;
-	}
-	h2 {
-		font-size: 1.125rem;
-	}
-	.kv {
-		display: grid;
-		grid-template-columns: minmax(7rem, 11rem) 1fr;
-		gap: 0.25rem 1rem;
-		margin: 0 0 1rem;
-	}
-	.kv dt {
-		font-weight: 600;
-	}
-	.kv dd {
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
-	h2:focus {
-		outline: none;
-	}
-</style>

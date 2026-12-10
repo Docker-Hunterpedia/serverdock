@@ -33,6 +33,8 @@
 			overflows = box.scrollWidth > box.clientWidth + 1;
 		};
 		measure();
+		// the system font may arrive after the first measure
+		void document.fonts?.ready.then(measure);
 		const ro = new ResizeObserver(measure);
 		ro.observe(box);
 		const t = box.querySelector('table');
@@ -70,7 +72,7 @@
 	</div>
 	<ul class="cards" role="list" aria-label={caption}>
 		{#each rows as r (rowKey(r))}
-			<li role="listitem" data-row={rowKey(r)}>
+			<li data-row={rowKey(r)}>
 				<p class="card-title">{@render cell(r, columns[0].key)}</p>
 				<dl>
 					{#each columns.slice(1) as c (c.key)}
@@ -121,11 +123,14 @@
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
 	}
-	/* A long image reference has no spaces, so it may break anywhere; so may a really long name (the page sets
-	   class "long-name" above about 16 characters). Short names keep "break-word" so they are never split. */
-	td :global(code),
+	/* A really long name may break anywhere (the page sets class "long-name" above about 16 characters). Short names
+	   keep "break-word" so they are never split. Code wraps only where the page put a <wbr> (image references,
+	   domains); a code value with no break point keeps its width and the table scrolls inside its own box. */
 	th[scope='row'] :global(a.long-name) {
 		overflow-wrap: anywhere;
+	}
+	td :global(code) {
+		overflow-wrap: break-word;
 	}
 	thead th {
 		background: var(--surface);

@@ -21,7 +21,6 @@
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
-	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { byteLength } from '../../../../lib/env';
 	import { intField, loadErrorMessage, mutationMessage } from '../../../../lib/services';
@@ -362,7 +361,6 @@
 	<title>Builds · ServerDock</title>
 </svelte:head>
 
-<SettingsNav current="builds" />
 <PageHeading>Builds</PageHeading>
 <p class="note">How ServerDock builds services from git: the limits of the build container, the GitHub App for push-to-deploy, and the tokens for private repositories.</p>
 

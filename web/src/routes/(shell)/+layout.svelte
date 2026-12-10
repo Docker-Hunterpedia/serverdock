@@ -6,8 +6,10 @@
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
 	import Icon from '../../lib/Icon.svelte';
+	import { bar } from '../../lib/bar.svelte';
 	import Logo from '../../lib/Logo.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
+	import StateBadge from '../../lib/StateBadge.svelte';
 
 	let { children } = $props();
 
@@ -127,7 +129,11 @@
 
 <div class="shell">
 	<header class="bar" bind:this={barEl}>
-		<span class="brand"><Logo /> ServerDock</span>
+		{#if bar.title}
+			<div class="brand"><Logo /><p class="bar-title">{bar.title}</p>{#if bar.state}<span aria-hidden="true"><StateBadge state={bar.state} /></span>{/if}</div>
+		{:else}
+			<span class="brand"><Logo /> ServerDock</span>
+		{/if}
 		<button
 			bind:this={menuButton}
 			type="button"
@@ -309,6 +315,20 @@
 			padding: 0.25rem 0.75rem 0.25rem 1rem;
 			background: var(--surface);
 			border-bottom: 1px solid var(--line);
+		}
+		.bar .brand {
+			flex: 1 1 0;
+			min-width: 0;
+		}
+		.bar-title {
+			margin: 0;
+			min-width: 0;
+			overflow: hidden;
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			overflow-wrap: anywhere;
 		}
 		.menu-button {
 			gap: 0.5rem;

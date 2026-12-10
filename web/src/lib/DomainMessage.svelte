@@ -14,12 +14,16 @@
 </div>
 
 <style>
+	/* One finding: a rule above it when it follows another (decoration only; the heading words carry the meaning). */
 	.msg {
-		border-left: 4px solid var(--field);
-		padding: 0.25rem 0 0.25rem 0.75rem;
-		margin: 0 0 0.75rem;
+		border-top: 1px solid var(--line);
+		padding: 0.75rem 0;
 		max-width: 48rem;
 		overflow-wrap: anywhere;
+	}
+	.msg:first-child {
+		border-top: 0;
+		padding-top: 0.25rem;
 	}
 	.msg p {
 		margin: 0 0 0.5rem;

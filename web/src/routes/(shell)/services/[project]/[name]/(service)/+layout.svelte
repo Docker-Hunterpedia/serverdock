@@ -2,6 +2,7 @@
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
+	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
@@ -80,6 +81,15 @@
 	}
 
 	const svc = $derived(ctx.service);
+	// The phone top bar names the service and shows its state (it is the page's context when the h1 has scrolled away).
+	$effect(() => {
+		bar.title = ctx.notFound ? '' : `${ctx.project}/${ctx.name}`;
+		bar.state = ctx.notFound ? '' : (svc?.state ?? '');
+		return () => {
+			bar.title = '';
+			bar.state = '';
+		};
+	});
 	const live = $derived(ctx.live);
 	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : page.route.id?.endsWith('/domains') ? 'domains' : page.route.id?.endsWith('/builds') ? 'builds' : 'deploys');
 	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : section === 'builds' ? 'Builds' : 'Deploys');

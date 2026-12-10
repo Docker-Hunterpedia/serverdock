@@ -128,7 +128,7 @@
 
 <Alerts bind:this={alerts} {error} {links} {status} />
 {#if countdown.active}
-	<p class="banner">Try again in {countdown.text}</p>
+	<p class="banner countdown">Try again in {countdown.text} (minutes:seconds)</p>
 {/if}
 
 {#if expired}

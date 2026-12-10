@@ -277,7 +277,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(f).toHaveAccessibleDescription(/Serve this service on its own name.*automatic Let's Encrypt certificate/);
 		await f.fill('shop.example.com');
 		await page.getByLabel('Name', { exact: true }).fill('web');
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.getByLabel('Port your app listens on (optional)')).toHaveAttribute('aria-invalid', 'true');
 		await page.getByLabel('Port your app listens on (optional)').fill('80');

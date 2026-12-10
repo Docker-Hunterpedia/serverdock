@@ -317,6 +317,7 @@ export function gateLinks(dist) {
 
 /** The code-owned allowlist of captured route ids. Nothing under (auth)/ or settings/ may ever be added. */
 export const SCREEN_ROUTES = [
+	'(shell)',
 	'(shell)/services/[project]/[name]/deploys/[number]',
 	'(shell)/services',
 	'(shell)/services/[project]/[name]/(service)',
