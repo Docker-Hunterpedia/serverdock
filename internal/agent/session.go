@@ -171,6 +171,14 @@ func Serve(ctx context.Context, conn net.Conn, cfg Config, keepAlive time.Durati
 	defer stop()
 	table := opTable(cfg.handlerTable())
 	sem := make(chan struct{}, MaxAgentStreams)
+	// Every stream's handler is joined before Serve returns: in the server's local
+	// agent a handler can read the store (proxy_apply asks for the app subnet), and
+	// one still running when the server closes the store would hold a connection
+	// past that close (the last close could then not merge the write-ahead log).
+	// Closing the session first ends every stream (and with it each handler's
+	// context, through its watcher), so the handlers end soon.
+	var handlers sync.WaitGroup
+	defer func() { sess.Close(); handlers.Wait() }()
 	for {
 		st, err := sess.AcceptStream()
 		if err != nil {
@@ -190,10 +198,10 @@ func Serve(ctx context.Context, conn net.Conn, cfg Config, keepAlive time.Durati
 			st.Close()
 			continue
 		}
-		go func() {
+		handlers.Go(func() {
 			defer func() { <-sem }()
 			handleStream(ctx, st, cfg, table, log)
-		}()
+		})
 	}
 }
 

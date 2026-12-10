@@ -247,3 +247,57 @@ func TestExplainDialError(t *testing.T) {
 		t.Error("other errors must pass through")
 	}
 }
+
+// slowEndLogs blocks until its context ends, then keeps working a moment (like a
+// handler finishing a store read) before it records that it returned.
+type slowEndLogs struct{ started, ended *atomic.Int32 }
+
+func (s slowEndLogs) Logs(ctx context.Context, _ string, _ int, _ io.Writer) error {
+	s.started.Add(1)
+	<-ctx.Done()
+	time.Sleep(100 * time.Millisecond)
+	s.ended.Add(1)
+	return ctx.Err()
+}
+
+// Serve joins its stream handlers: when it returns, none is still running (the
+// server's local agent closes the store right after its session ends).
+func TestServeJoinsItsHandlersBeforeReturning(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a, b := net.Pipe()
+	var started, ended atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Serve(ctx, b, Config{Logs: slowEndLogs{&started, &ended}}, 0, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	hubSide, err := yamux.Client(a, YamuxConfig(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hubSide.Close()
+	for i := 0; i < 3; i++ {
+		st, err := hubSide.OpenStream()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Write([]byte(`{"op":"logs","container":"c","tail":5}` + "\n"))
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for started.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if started.Load() != 3 {
+		t.Fatalf("handlers started: %d", started.Load())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return")
+	}
+	if n := ended.Load(); n != 3 {
+		t.Fatalf("Serve returned with %d of 3 handlers still running", 3-n)
+	}
+}
