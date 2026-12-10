@@ -40,7 +40,7 @@ test.describe('Settings > HTTPS', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/https`);
 		await expect(page.getByRole('heading', { name: 'HTTPS', level: 1 })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link')).toHaveText(['Security', 'Registries', 'HTTPS', 'Panel address']);
+		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address']);
 		await expect(page.getByText("Let's Encrypt (production)")).toBeVisible();
 		await expect(page.getByText('Read only.')).toBeVisible();
 		await expectNoAxeViolations(page, 'Settings HTTPS');

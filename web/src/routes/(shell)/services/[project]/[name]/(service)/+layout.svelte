@@ -81,8 +81,8 @@
 
 	const svc = $derived(ctx.service);
 	const live = $derived(ctx.live);
-	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : page.route.id?.endsWith('/domains') ? 'domains' : 'deploys');
-	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : 'Deploys');
+	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : page.route.id?.endsWith('/domains') ? 'domains' : page.route.id?.endsWith('/builds') ? 'builds' : 'deploys');
+	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : section === 'builds' ? 'Builds' : 'Deploys');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const noLive = 'The service has no live version yet. Deploy it first.';
 	const pending = $derived(pendingText(svc?.pending_changes));
@@ -104,7 +104,37 @@
 		}
 	}
 
+	/** A git service has no image to name: Deploy builds the branch's newest commit (builds.start) and deploys it when it succeeds. */
+	async function buildAndDeploy() {
+		if (!svc?.git || !ctx.idle()) return;
+		const ref = ctx.ref;
+		const cur = svc;
+		const ok = await confirmDialog?.ask({
+			title: `Build and deploy ${ref}?`,
+			lines: [
+				`Builds the newest commit of ${cur.git?.branch} from ${cur.git?.repo_url}, then deploys it when the build succeeds. The build runs in the background; its log is on the Builds tab.`,
+				strategyConsequence(cur.strategy)
+			],
+			confirm: 'Build and deploy'
+		});
+		if (!ok || ctx.ref !== ref) return;
+		const end = ctx.begin('Build request sent, waiting for the answer…');
+		if (!end) return;
+		try {
+			const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
+			if (ctx.ref === ref) {
+				await ctx.load(false);
+				ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}. See the Builds tab.` : `Build #${out.build} queued. It builds, then deploys. See the Builds tab for its log.`);
+			}
+		} catch (e) {
+			if (ctx.ref === ref) await ctx.fail(e);
+		} finally {
+			end();
+		}
+	}
+
 	async function deploy() {
+		if (svc?.git) return buildAndDeploy();
 		if (!svc || !ctx.idle()) return;
 		const ref = ctx.ref; // what the dialog was opened for, whatever the page shows later
 		const cur = svc;
@@ -207,7 +237,7 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} />{/if}</PageHeading>
-			{#if svc}<p class="sub">Docker image · {strategyWord(svc.strategy)}</p>{/if}
+			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}</p>{/if}
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -272,7 +302,7 @@
 				{:else}
 					<div class="cardtext">
 						<p>Nothing is running: this service has no live version yet.</p>
-						<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>
+						{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
 					</div>
 				{/if}
 				{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
@@ -319,6 +349,7 @@
 				<li><a href={servicePath(svc)} aria-current={section === 'deploys' ? 'page' : undefined}>Deploys</a></li>
 				<li><a href="{servicePath(svc)}/environment" aria-current={section === 'environment' ? 'page' : undefined}>Environment</a></li>
 				<li><a href="{servicePath(svc)}/domains" aria-current={section === 'domains' ? 'page' : undefined}>Domains</a></li>
+				<li><a href="{servicePath(svc)}/builds" aria-current={section === 'builds' ? 'page' : undefined}>Builds</a></li>
 				<li><a href="{servicePath(svc)}/settings" aria-current={section === 'settings' ? 'page' : undefined}>Settings</a></li>
 			</ul>
 		</nav>
