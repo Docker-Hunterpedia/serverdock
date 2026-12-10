@@ -769,7 +769,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
 	builds.engine.Jobs = sched
 	builds.engine.ApplySettings(ctx)
-	builds.sweep()
+	// builds.sweep() (a Docker stop of a BuildKit container left running) waits for
+	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
@@ -907,6 +908,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return
 		}
 		cfg.hooks.trial("scheduler-start")
+		builds.sweep()
 		// One housekeeping row on the scheduler's timer (no new timer): queued only when
 		// none is, so a restart never moves the daily run.
 		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {
