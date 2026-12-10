@@ -8,6 +8,8 @@
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
+	import Badge from '../../../../../../../lib/Badge.svelte';
+	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../../../../../../lib/api';
@@ -15,6 +17,7 @@
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
 	import {
 		KIND_WORDS,
+		breakable,
 		SEC6_DOCS_URL,
 		appSafetyText,
 		cancelDeploy,
@@ -229,15 +232,26 @@
 	<p>There is no deploy #{page.params.number} of <a href={servicePath({ project, name })}>{ref}</a>. The service may have been deleted.</p>
 	<p><a class="button" href="/services">Back to Services</a></p>
 {:else}
-	<PageHeading>
-		Deploy #{page.params.number}
-		{#if !watch.loading || watch.unknown}
-			<span class="state" data-testid="deploy-status">
-				{#if watch.unknown || !result}<span aria-hidden="true">◌</span> Unknown{:else}<span aria-hidden="true">{result.symbol}</span> {result.word}{/if}
-			</span>
-		{/if}
-	</PageHeading>
-	<p class="note"><a href="/services">Services</a> / <a href={servicePath({ project, name })}>{ref}</a> / Deploy #{page.params.number}</p>
+	<nav aria-label="Breadcrumb">
+		<ol class="crumbs" role="list">
+			<li><a href="/services">Services</a></li>
+			<li><a href={servicePath({ project, name })}>{ref}</a></li>
+			<li><span aria-current="page">Deploy #{page.params.number}</span></li>
+		</ol>
+	</nav>
+	<div class="head">
+		<div>
+			<PageHeading>
+				Deploy #{page.params.number}
+				{#if !watch.loading || watch.unknown}
+					<span data-testid="deploy-status">
+						{#if watch.unknown || !result}<Badge symbol="◌" word="Unknown" tone="dashed" />{:else}<Badge symbol={result.symbol} word={result.word} tone={d?.status === 'failed' ? 'strong' : 'normal'} />{/if}
+					</span>
+				{/if}
+			</PageHeading>
+			{#if d}<p class="sub">{KIND_WORDS[d.kind] ?? d.kind} · {strategyWord(strategy)} · created {absolute(d.created_at)}</p>{/if}
+		</div>
+	</div>
 
 	{#if just}
 		<p class="note">This deploy was just queued and runs in the background.</p>
@@ -260,10 +274,10 @@
 	<Alerts error={watch.alert} status={watch.status} bind:this={alerts} />
 
 	{#if watch.refused}
-		<p class="note" data-testid="status-refused"><span aria-hidden="true">▲</span> The server refused to show this deploy: {watch.refused} This page does not ask again.</p>
+		<p class="unknown-note" data-testid="status-refused"><span aria-hidden="true">▲</span> The server refused to show this deploy: {watch.refused} This page does not ask again.</p>
 	{:else if watch.unknown || (!d && !watch.loading)}
 		<div data-vanishes>
-			<p class="note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not reach the server.{#if d} What is shown below may be out of date.{/if}</p>
+			<p class="unknown-note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not reach the server.{#if d} What is shown below may be out of date.{/if}</p>
 			<p class="hint">This page asks again by itself while it is open; you can also ask now.</p>
 			<p><button type="button" data-testid="check-again" onclick={() => void watch.refresh(true)}>Check again</button></p>
 		</div>
@@ -272,9 +286,9 @@
 	{/if}
 
 	{#if d && watch.data && safety}
-		<section aria-labelledby="h-what" class="block" data-testid="what-happened">
-			<h2 id="h-what">What happened</h2>
-			<dl>
+		<div class="row">
+		<Card id="what" title="What happened" testid="what-happened" strong={d.status === 'failed'}>
+			<dl class="kv">
 				<dt>Result</dt>
 				<dd data-testid="deploy-result"><span aria-hidden="true">{result?.symbol}</span> {result?.word}</dd>
 				<dt>Your app</dt>
@@ -292,6 +306,7 @@
 					<dd data-testid="deploy-reason">It was cancelled.</dd>
 				{/if}
 			</dl>
+			<div class="cardtext">
 			{#if d.reason_code === 'disk_full'}
 				<p class="warn" data-testid="disk-full"><span aria-hidden="true">▲</span> The server's disk is full. Free some space on the server (for example remove unused images and stopped containers), then deploy again. The app was not changed by running out of space.</p>
 			{/if}
@@ -301,15 +316,15 @@
 			{#if retrying && unfinished}
 				<p class="warn" data-testid="waiting-retry"><span aria-hidden="true">○</span> {stageLabel(retrying.stage)} did not succeed and is waiting to retry. The reason is in the stage list below.</p>
 			{/if}
-		</section>
+			</div>
+		</Card>
 
-		<section aria-labelledby="h-this" class="block" data-testid="this-deploy">
-			<h2 id="h-this">This deploy</h2>
-			<dl>
+		<Card landmark={false} id="this" title="This deploy" testid="this-deploy">
+			<dl class="kv wide">
 				<dt>Kind</dt>
 				<dd>{KIND_WORDS[d.kind] ?? d.kind}</dd>
 				<dt>Image</dt>
-				<dd><code>{d.image_ref || 'unknown'}</code></dd>
+				<dd><code>{#each breakable(d.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code></dd>
 				{#if d.repo_digest}<dt>Digest</dt><dd><code>{d.repo_digest}</code></dd>{/if}
 				{#if d.image_id}<dt>Image ID</dt><dd><code>{d.image_id}</code></dd>{/if}
 				<dt>Strategy</dt>
@@ -335,19 +350,21 @@
 				{#if d.started_at}<dt>Started</dt><dd>{absolute(d.started_at)}</dd>{/if}
 				{#if d.finished_at}<dt>Finished</dt><dd>{absolute(d.finished_at)}</dd>{/if}
 			</dl>
-		</section>
+		</Card>
+		</div>
 
-		<section aria-labelledby="h-stages" class="block">
-			<h2 id="h-stages">Stages</h2>
+		<section aria-labelledby="h-stages" class="stack">
+			<h2 id="h-stages" class="sr">Stages</h2>
 			{#if watch.data.stages.length === 0}
 				<p data-testid="no-stages">{d.status === 'queued' ? 'No stage has started: this deploy is queued and starts when the work ahead of it on this service has finished.' : 'No stage ran.'}</p>
 			{:else}
-				<ol class="stages" data-testid="stages">
-					{#each watch.data.stages as s (s.stage)}
+				<ol class="stagegrid" role="list" data-testid="stages">
+					{#each watch.data.stages as s, i (s.stage)}
 						{@const v = stageView(s, !unfinished)}
-						<li data-testid="stage-{s.stage}" data-state={s.state} aria-current={unfinished && s.stage === stage ? 'step' : undefined}>
-							<span class="stage-name">{stageLabel(s.stage)}</span>: <span class="stage-state"><span aria-hidden="true">{v.symbol}</span> {v.word}</span>
-							{#if s.detail}<span class="detail">{s.detail}</span>{/if}
+						<li data-testid="stage-{s.stage}" data-state={s.state} class:skip={v.word === 'Skipped'} aria-current={unfinished && s.stage === stage ? 'step' : undefined}>
+							<span class="small">{i + 1} · {stageLabel(s.stage)}<span class="sr">: </span></span>
+							<strong><span aria-hidden="true">{v.symbol}</span> {v.word}</strong>
+							{#if s.detail}<span class="small">{s.detail}</span>{/if}
 						</li>
 					{/each}
 				</ol>
@@ -386,8 +403,8 @@
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
 		{/if}
 
-		<section aria-labelledby="h-log" class="block" data-testid="log-section">
-			<h2 id="h-log">Container log ({fullLog ? 'full log' : 'last 40 lines'})</h2>
+		<div class="stack">
+		<Card id="log" title="Container log ({fullLog ? 'full log' : 'last 40 lines'})" testid="log-section">
 			{#if unfinished}
 				<p class="note" data-testid="log-message">There is no log while the deploy runs: it is kept when the deploy's container is removed.</p>
 			{:else if watch.log.kind === 'none' || watch.log.kind === 'loading'}
@@ -406,72 +423,55 @@
 					{#if fullLog && logParts.header}
 						<h3 id="h-loghead">Written by ServerDock</h3>
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrollable log must be reachable by keyboard: plan 0004 accessibility rules) -->
-						<pre class="log head" tabindex="0" role="group" aria-labelledby="h-loghead" data-testid="log-header">{logParts.header}</pre>
+						<pre class="log hdr" tabindex="0" role="group" aria-labelledby="h-loghead" data-testid="log-header">{logParts.header}</pre>
 						<h3 id="h-logout">Printed by the container</h3>
 					{/if}
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex (as above) -->
-					<pre class="log" tabindex="0" role="group" aria-labelledby={fullLog && logParts.header ? 'h-logout' : 'h-log'} data-testid={fullLog ? 'log-full' : 'log-tail'}>{out || '(the container printed nothing)'}</pre>
+					<pre class="log" tabindex="0" role="group" aria-labelledby={fullLog && logParts.header ? 'h-logout' : 'log-title'} data-testid={fullLog ? 'log-full' : 'log-tail'}>{out || '(the container printed nothing)'}</pre>
 				</div>
 				<p>
 					<button type="button" id="show-full-log" data-testid="show-full-log" onclick={toggleFull}>{fullLog ? 'Show last 40 lines only' : 'Show full log'}</button>
 				</p>
 				{#if !fullLog}<p class="hint">The header and stage lines ServerDock wrote are in the full log.</p>{/if}
 			{/if}
-		</section>
+		</Card>
+		</div>
 	{/if}
 
-	<p><a class="button" href={servicePath({ project, name })}>Back to {ref}</a> <a class="button" href="/services">Back to Services</a></p>
+	<div class="actions"><a class="button" href={servicePath({ project, name })}>Back to {ref}</a> <a class="button" href="/services">Back to Services</a></div>
 {/if}
 
 <style>
-	.state {
-		font-size: 1rem;
-		margin-left: 0.5rem;
-		white-space: nowrap;
-	}
-	.block {
-		margin: 0 0 1.5rem;
-		max-width: 48rem;
-	}
-	dl {
+	/* The stage grid (plan 0016 step 7): the current stage and a failed one have a 2 px border; a skipped one is
+	   dashed and says "Skipped" in words. Forced colours keep every border, so the word and the border carry it. */
+	.stagegrid {
 		display: grid;
-		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 0.25rem 1rem;
-		margin: 0 0 0.75rem;
-	}
-	dt {
-		font-weight: 600;
-	}
-	dd {
+		grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+		gap: 0.75rem;
+		list-style: none;
 		margin: 0;
+		padding: 0;
+	}
+	.stagegrid li {
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
+		padding: calc(0.75rem + 1px) calc(0.875rem + 1px);
+		min-width: 0;
 		overflow-wrap: anywhere;
 	}
-	@media (max-width: 30rem) {
-		dl {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		dd {
-			margin-bottom: 0.5rem;
-		}
+	.stagegrid li[aria-current='step'],
+	.stagegrid li[data-state='failed'] {
+		border: 2px solid var(--text);
+		padding: 0.75rem 0.875rem;
 	}
-	.stages {
-		margin: 0 0 1rem;
-		padding-left: 1.5rem;
+	.stagegrid li.skip {
+		background: var(--surface-soft);
+		border-style: dashed;
 	}
-	.stages li {
-		margin: 0.25rem 0;
-		overflow-wrap: anywhere;
-	}
-	.stages li[aria-current='step'] .stage-name {
-		font-weight: 700;
-	}
-	.stage-state {
-		white-space: nowrap;
-	}
-	.detail {
+	.stagegrid strong {
 		display: block;
-		color: var(--muted);
-		font-size: 0.9375rem;
+		margin: 0.125rem 0;
 	}
 	.pull progress {
 		display: block;
@@ -480,29 +480,27 @@
 		margin: 0.25rem 0;
 	}
 	.pull p {
-		margin: 0 0 0.5rem;
+		margin: 0.5rem 0 0;
 		color: var(--muted);
 	}
-	.warn {
+	.pull .label {
 		font-weight: 600;
-		border-left: 4px solid var(--field);
-		padding-left: 0.75rem;
 	}
+	/* The log: a dark block in every theme (--code-bg), its own focusable scroller; long lines scroll, never wrap. */
 	pre.log {
 		margin: 0 0 0.75rem;
-		padding: 0.75rem;
+		padding: 0.875rem 1rem;
 		max-height: 20rem;
-		overflow: auto; /* scrolls sideways: long lines are not wrapped or cut */
+		overflow: auto;
 		white-space: pre;
-		font-family: var(--mono);
-		font-size: 0.875rem;
-		background: var(--surface);
+		font: 0.8125rem/1.65 var(--mono);
+		background: var(--code-bg);
+		color: var(--code-text);
 		border: 1px solid var(--field);
-		border-left: 6px solid var(--field);
-		border-radius: 0.375rem;
+		border-radius: 0.625rem;
 	}
-	pre.log.head {
-		border-left-style: dashed;
+	pre.log.hdr {
+		border-style: dashed;
 		max-height: 12rem;
 	}
 	h3 {
@@ -517,12 +515,10 @@
 		position: absolute;
 		left: -100vw;
 	}
-	/* Over the log's corner while it has focus: nothing moves. */
+	/* Above the log while it has focus, in the flow, so it never covers a line of the log. */
 	.skip-log:focus {
-		left: auto;
-		right: 0.5rem;
-		top: 0.5rem;
-		z-index: 2;
+		position: static;
+		margin: 0 0 0.5rem;
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target);
@@ -531,10 +527,6 @@
 		color: var(--text);
 		border: 2px solid var(--field);
 		border-radius: 0.5rem;
-	}
-	.label {
-		margin: 0;
-		font-weight: 600;
 	}
 	.mounts {
 		margin: 0;

@@ -386,7 +386,8 @@ code,
 .code {
 	font-family: var(--mono);
 	font-size: 0.9375rem;
-	word-break: break-all;
+	overflow-wrap: anywhere;
+	word-break: normal;
 }
 /* A command or value to copy: a dark block in every theme. */
 .codeblock {
@@ -522,6 +523,12 @@ h2[tabindex='-1']:focus {
 .head .actions {
 	margin: 0;
 }
+.head h1 {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem 0.625rem;
+}
 .sub {
 	margin: 0.125rem 0 0;
 	color: var(--faint);
@@ -533,6 +540,72 @@ h2[tabindex='-1']:focus {
 	font-size: 0.8125rem;
 }
 /* Cards side by side while they fit, one column when they do not: no breakpoint of its own. */
+.panel,
+.settings > section {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 0.875rem;
+	min-width: 0;
+}
+.panel.strong,
+.settings > .danger {
+	border: 2px solid var(--text);
+}
+/* A service's Settings tab: each section is a card. */
+.settings {
+	max-width: 48rem;
+}
+.settings > section {
+	padding: 1rem 1.125rem 1.125rem;
+	margin: 0 0 1.125rem;
+}
+.stack {
+	margin: 0 0 1.125rem;
+}
+.crumbs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 0.375rem;
+	list-style: none;
+	margin: 0 0 0.5rem;
+	padding: 0;
+	color: var(--muted);
+	font-size: 0.8125rem;
+}
+.crumbs li + li::before {
+	content: '/';
+	margin-right: 0.375rem;
+}
+.crumbs a {
+	/* a 44 px target that takes little room: the negative margin gives the height back */
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--target);
+	margin-block: -0.75rem;
+}
+.crumbs [aria-current] {
+	color: var(--text);
+	font-weight: 600;
+}
+.kv + .cardtext {
+	margin-top: 0.75rem;
+}
+.cardtext p {
+	margin: 0 0 0.5rem;
+}
+.cardtext p:last-child {
+	margin-bottom: 0;
+}
+.warn {
+	font-weight: 600;
+}
+.sec6 {
+	border-left: 4px solid var(--field);
+	padding-left: 0.75rem;
+}
+.nw {
+	white-space: nowrap;
+}
 .row {
 	display: flex;
 	flex-wrap: wrap;
@@ -541,6 +614,9 @@ h2[tabindex='-1']:focus {
 }
 .row > .panel {
 	flex: 1 1 22rem;
+}
+.row.three > .panel {
+	flex: 1 1 17rem;
 }
 .row.wide > .panel:first-child {
 	flex: 1.7 1 30rem;
@@ -551,6 +627,9 @@ h2[tabindex='-1']:focus {
 	gap: 0.625rem 0.75rem;
 	margin: 0;
 	font-size: 0.875rem;
+}
+.kv.wide {
+	grid-template-columns: minmax(6rem, 9.5rem) minmax(0, 1fr);
 }
 .kv dt {
 	color: var(--faint);

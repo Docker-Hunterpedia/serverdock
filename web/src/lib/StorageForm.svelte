@@ -270,7 +270,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 
-<section aria-labelledby="h-storage" class="block">
+<section aria-labelledby="h-storage">
 	<h2 id="h-storage" tabindex="-1">Storage</h2>
 	<p class="note">Mounts keep data when the container is replaced. Nothing here is saved until you choose Save storage, which asks for a fresh code. Saved changes are used by the next deploy.</p>
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
@@ -349,9 +349,6 @@
 </section>
 
 <style>
-	.block {
-		margin: 0 0 2rem;
-	}
 	h3 {
 		font-size: 1.0625rem;
 		margin: 0 0 0.5rem;

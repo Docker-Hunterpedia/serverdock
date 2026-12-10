@@ -372,7 +372,7 @@ export function stageView(s: StageItem, deployFinished: boolean): { symbol: stri
 		case 'ok':
 			return { symbol: '✓', word: 'Done' };
 		case 'failed':
-			return { symbol: '✕', word: 'Failed' };
+			return { symbol: '▲', word: 'Failed' };
 		case 'skipped':
 			return { symbol: '—', word: 'Skipped' };
 		case 'running':
@@ -631,3 +631,6 @@ export function stopFirstReason(mounts: Mount[] | undefined): string {
 	const where = w.kind === 'bind' ? w.path : w.name;
 	return `Stop-first is forced: this service has a writable mount (${where} at ${w.target}), and two versions must never write to the same data. Make every mount read-only or remove them to use blue-green again.`;
 }
+
+/** An image reference as text parts, each ending at a "/", ":" or "." so the page can offer a line break (a wbr) after it: a long reference then wraps at those points, never in the middle of a word. */
+export const breakable = (s: string): string[] => s.match(/[^/:.]*[/:.]?/g)?.filter(Boolean) ?? [s];

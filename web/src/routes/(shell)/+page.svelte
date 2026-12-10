@@ -507,9 +507,6 @@
 {/if}
 
 <style>
-	.stack {
-		margin: 0 0 1.125rem;
-	}
 	.alist > li {
 		grid-template-columns: 1.375rem minmax(0, 1fr);
 	}

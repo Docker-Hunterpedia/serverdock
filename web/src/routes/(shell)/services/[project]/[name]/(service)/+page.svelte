@@ -1,10 +1,12 @@
 <script lang="ts">
+	import Badge from '../../../../../../lib/Badge.svelte';
+	import Card from '../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import ResponsiveTable from '../../../../../../lib/ResponsiveTable.svelte';
 	import { runAction } from '../../../../../../lib/api';
 	import { queuedMessage, useService } from '../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../lib/rollback';
-	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
+	import { KIND_WORDS, breakable, canRollBackTo, deployPath, deployResult, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 
 	const ctx = useService();
@@ -47,14 +49,14 @@
 
 <ConfirmDialog bind:this={dialog} />
 
-<section aria-labelledby="deploys-h">
-	<h2 id="deploys-h" tabindex="-1" data-subpage>Deploys</h2>
+<Card id="deploys" title="Deploys" subpage>
 	{#if ctx.deploys && ctx.deploys.length === 0}
 		<p class="note">No deploys yet. Use Deploy above to run this service for the first time.</p>
 	{:else if ctx.deploys}
 		{#if ctx.loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: this list may be out of date.</p>{/if}
 		<p class="note">Times are UTC. A queued or running deploy changes only when you use Refresh; its page shows more.</p>
 		<ResponsiveTable
+			hideCaption
 			caption="Deploys of {ctx.ref}, newest first"
 			{columns}
 			rows={ctx.deploys}
@@ -64,13 +66,13 @@
 		>
 			{#snippet cell(r: DeployItem, key: string)}
 				{#if key === 'number'}
-					#{r.number}{#if r.kind !== 'deploy'} <span class="kind">({KIND_WORDS[r.kind] ?? r.kind})</span>{/if}
+					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="hint">({KIND_WORDS[r.kind] ?? r.kind})</span>{/if}
 				{:else if key === 'result'}
 					{@const res = deployResult(r)}
-					<span><span aria-hidden="true">{res.symbol}</span> {res.word}</span>
-					{#if r.status === 'failed' && r.reason}<span class="reason">{r.reason}</span>{/if}
+					<Badge symbol={res.symbol} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
+					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}
 				{:else if key === 'image'}
-					<code>{r.image_ref || 'unknown'}</code>
+					<code>{#each breakable(r.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code>
 				{:else if key === 'by'}
 					{triggeredBy(r)}
 				{:else if key === 'stages'}
@@ -90,21 +92,4 @@
 	{:else}
 		<p class="note">Loading the deploys…</p>
 	{/if}
-</section>
-
-<style>
-	.kind {
-		color: var(--muted);
-	}
-	.reason {
-		display: block;
-		color: var(--muted);
-		font-size: 0.9375rem;
-	}
-	.acts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		align-items: center;
-	}
-</style>
+</Card>
