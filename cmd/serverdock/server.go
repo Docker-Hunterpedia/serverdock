@@ -25,6 +25,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
@@ -37,6 +38,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
+	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
@@ -666,6 +668,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
+	// Notifications and alerts (plan 0011 step 2): channels sealed with the master key,
+	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
+	notifyStore := newNotifyStore(st, box, docker, version, log)
+	notifych.Register(reg, notifyStore)
+	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine)}
+	alerts.Register(reg, st)
+	defer alertEngine.Close()
 	var domainCheck deploy.DomainChecker // domains.check needs the embedded proxy: it asks the :80 handler's answer
 	if cfg.Proxy {
 		domainCheck = domainChecker(cfg, st, docker)
@@ -702,18 +711,28 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
-		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine, Log: log})
+		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
+		OnContainer: alertEngine.ContainerChanged, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
 		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
 		DeleteSignal: sched.DeleteSignal, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
-		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom})
+		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
-	collector := metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log})
+	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the update check, run daily
+	// from the collector's 10-minute rollup (no timer of its own), and live logs and log
+	// search (nothing collected in the background).
+	housekeeping := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log,
+		Daily: dailyHook(alertEngine, routes, st, domStore, log), Notice: noticeHook(alertEngine)}
+	deploy.RegisterHousekeepingActions(reg, housekeeping)
+	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService}
+	deploy.RegisterLogActions(reg, liveLogs)
+	collector := metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
+		OnRollup: rollupHook(alertEngine, housekeeping, engine, cfg.Data)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
 	// certificate-event callback, the restart budget, then the part the database says
@@ -740,7 +759,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, PanelDomain: routes.PanelDomain}),
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log,
-		MCP: mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log}),
+		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log}),
+		LiveLogs: liveLogs,
 	})
 	started = true
 	cpErr := make(chan error, 3)
@@ -784,8 +804,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The metrics collector stops with the process; it holds no lock and no Docker stream.
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	var metricsRun sync.WaitGroup
+	housekeeping.Start(metricsCtx)
 	metricsRun.Go(func() { collector.Run(metricsCtx) })
-	defer func() { metricsCancel(); metricsRun.Wait() }()
+	defer func() { metricsCancel(); metricsRun.Wait(); housekeeping.Stop() }()
 	// The reconciler (the watcher, the resync and the start gate) stops right after
 	// the scheduler and before the local agent: its container work goes through it.
 	recCtx, recCancel := context.WithCancel(context.Background())

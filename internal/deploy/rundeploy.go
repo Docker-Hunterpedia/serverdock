@@ -253,7 +253,19 @@ func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (ou
 	}()
 
 	f := rn.execute(ctx)
-	return RunDeployOut{Deploy: rn.svc.deployNumber, Status: rn.statusOf(f)}, rn.finish(f)
+	status := rn.statusOf(f)
+	ferr := rn.finish(f)
+	if r.cfg.OnFinished != nil && (f == nil || !f.noRecord) {
+		// Plan 0011 (M8): the alert hook. Only fixed words go out: the stage and the
+		// reason code, never the reason text (it can quote app output).
+		final := f == nil || !f.retry || rn.job.Attempt >= rn.job.MaxAttempts
+		code := ""
+		if f != nil {
+			code = f.code
+		}
+		r.cfg.OnFinished(rn.svc.id, rn.svc.deployNumber, status, rn.stage, code, final)
+	}
+	return RunDeployOut{Deploy: rn.svc.deployNumber, Status: status}, ferr
 }
 
 // load reads the job's deploy, its service and snapshot.

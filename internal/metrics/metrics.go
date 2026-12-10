@@ -132,8 +132,10 @@ type Config struct {
 	Exec func(ctx context.Context, fn func(*sql.Tx) error) error // the store's single writer
 	Log  *slog.Logger
 	Now  func() time.Time
-	// OnTick, if set, is called after each rollup (the disk alert check, plan 0011 D6).
-	OnRollup func(ctx context.Context)
+	// OnRollup, if set, is called after each rollup with the 10-minute averages it wrote
+	// (the alert checks and the daily housekeeping trigger, plan 0011 D6). It runs on
+	// the collector's goroutine and must not block.
+	OnRollup func(ctx context.Context, avg []Average)
 }
 
 // Collector holds the series.
@@ -284,9 +286,27 @@ func (c *Collector) Tick(ctx context.Context) {
 	if roll {
 		c.writeRollup(ctx, now, rows)
 		if c.cfg.OnRollup != nil {
-			c.cfg.OnRollup(ctx)
+			avg := make([]Average, 0, len(rows))
+			for _, r := range rows {
+				a := Average{Service: r.service, CPU: math.NaN(), Mem: -1}
+				if r.cpu.Valid {
+					a.CPU = r.cpu.Float64
+				}
+				if r.mem.Valid {
+					a.Mem = r.mem.Int64
+				}
+				avg = append(avg, a)
+			}
+			c.cfg.OnRollup(ctx, avg)
 		}
 	}
+}
+
+// Average is one service's 10-minute average. CPU is NaN and Mem -1 when unknown.
+type Average struct {
+	Service int64
+	CPU     float64
+	Mem     int64
 }
 
 type rollupRow struct {

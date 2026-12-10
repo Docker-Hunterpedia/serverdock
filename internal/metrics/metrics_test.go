@@ -113,7 +113,7 @@ func TestRollupWritesAveragesAndPrunes(t *testing.T) {
 	}
 	rolled := 0
 	c := New(Config{Root: root, Targets: func() []Target { return []Target{{ID: cid(1), Service: 1}} }, DB: st.R, Exec: st.WriteTx, Now: clk.now,
-		OnRollup: func(context.Context) { rolled++ }})
+		OnRollup: func(context.Context, []Average) { rolled++ }})
 	usec := int64(1_000_000)
 	for i := 0; i < RollupEvery; i++ {
 		usec += 1_500_000 // 10 % of a core every 15 s

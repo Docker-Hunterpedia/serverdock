@@ -86,6 +86,9 @@ type Config struct {
 	DebugExtra []func(*http.ServeMux)
 	// MCP is the read-only MCP endpoint (plan 0012); nil means POST /mcp answers 404.
 	MCP *mcp.Server
+	// LiveLogs opens a service's live output for the WebSocket route (plan 0011); nil
+	// means the route does not exist.
+	LiveLogs LiveLogOpener
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
@@ -109,11 +112,13 @@ type Server struct {
 	badTokens *limits.Keyed
 	// verifyLimiter is audit.verify's hard-coded REST limit (2 a minute per actor).
 	verifyLimiter *limits.Keyed
+	// liveSlots bounds the live log streams open at once (MaxLiveStreams).
+	liveSlots chan struct{}
 }
 
 // New builds the route table and the servers' muxes from it.
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens}
+	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams)}
 	if s.badTokens == nil {
 		s.badTokens = limits.NewKeyed(5, 10, 0, nil)
 	}
@@ -178,6 +183,7 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/debug/agents/{id}/logs/{container}", Auth: DebugSocket, Handler: debugMux},
 	}
 	rs = append(rs, s.restRoutes()...)
+	rs = append(rs, s.liveRoutes()...)
 	return append(rs, s.cfg.ExtraRoutes...)
 }
 

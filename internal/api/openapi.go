@@ -64,6 +64,22 @@ func BuildOpenAPI(list []actions.Info) (map[string]any, error) {
 	for k, v := range preSessionPaths() {
 		paths[k] = v
 	}
+	// The live log WebSocket (plan 0011): a session only, Origin exactly https://<Host>.
+	paths["/api/v1/services/{project}/{name}/logs/live"] = map[string]any{"get": map[string]any{
+		"operationId": "logs.live_stream", "tags": []any{"logs"},
+		"summary":  "WebSocket: a service's output, the last lines (tail, default 200, at most 1000) then new ones, as text messages of whole lines (cleaned, the app's secret values removed). A signed-in session only (no token), with Origin equal to https://<Host>; it runs the logs.live action first (policy and audit). At most 4 streams at once, each at most one hour; nothing is read when no one is watching.",
+		"security": []any{map[string]any{"cookieAuth": []any{}}},
+		"parameters": []any{
+			map[string]any{"name": "project", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
+			map[string]any{"name": "name", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
+			map[string]any{"name": "tail", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}},
+		},
+		"responses": map[string]any{
+			"101": map[string]any{"description": "Switching to the WebSocket protocol."},
+			"400": errRef("invalid_input"), "401": errRef("unauthenticated"), "403": errRef("denied or origin"), "404": errRef("not_found"),
+			"409": errRef("no_container"), "503": errRef("busy, unavailable or audit_unavailable"),
+		},
+	}}
 	paths["/api/v1/openapi.json"] = map[string]any{"get": map[string]any{
 		"operationId": "openapi", "summary": "This document.", "tags": []any{"api"},
 		"security":  []any{map[string]any{"cookieAuth": []any{}}, map[string]any{"bearerAuth": []any{}}},
