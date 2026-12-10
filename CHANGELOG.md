@@ -4,6 +4,15 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Phase 1 integration fix round
+- **Binary size:** 21.79 MB gzip (linux/amd64 with the panel), down from 22.10 MB, but still about 0.29 MB over the 21.5 MB release ceiling; see [architecture.md](docs/architecture.md) (Footprint budget).
+- **State archives carry an authentication tag** (HMAC with a key derived from the passphrase and kept sealed): an archive forged with the public key alone is refused at restore. Set the backup passphrase again after upgrading from a build of this branch; archives made before have no tag and cannot be restored.
+- **Builds run one at a time.** Builds, backups, restores and housekeeping share one running slot, so a deploy or restart always has a free worker; the build concurrency setting only accepts 1. Each of these jobs is stopped at its time limit.
+- **Signed webhooks pass the panel IP allowlist** on their signature (only `/api/v1/hooks/github` and `/api/v1/hooks/<id>`); `access.set_hooks` (fresh 2FA) makes them pass the allowlist too. The sender address is in the audit row.
+- **Restores stream the dump into `pg_restore` (one transaction, stop at the first error) or `mysql`** instead of copying a file into the container. A failed Redis restore leaves Redis stopped.
+- **During an update trial writes are refused** (503), and a candidate whose migration is refused rolls back at once (exit 75).
+- Smaller: interrupted scheduled backups raise their alert and their incomplete S3 uploads are aborted; passkey challenges are capped per purpose and per client; live log streams close when the session ends; the CSP `form-action` names only GitHub's two app-creation addresses; the metrics rollup writes nothing when no service runs; expired webhook delivery ids are pruned daily.
+
 ### M7b (plan 0010): state backup and self-update
 - **Encrypted state backups.** Set a backup passphrase in Settings > Backups and updates (fresh two-factor; at least 12 characters; a weak one needs your consent). ServerDock keeps only a public key derived from it (argon2id, X25519) and writes one encrypted archive a day (the database, `DATA/keys`, `DATA/pki`) to `DATA/backups/state/`, keeping the newest 7; an older archive is removed only after a new one was verified. **Archives are stored only on the server until M6**: copy them off by hand. The Overview says when no state backup exists or the newest is older than about 48 hours.
 - **Console restore and rehearsal.** `serverdock state restore ARCHIVE` (service stopped; asks for the passphrase; refuses a newer schema; keeps what it replaces in `DATA/backups/pre-restore-<time>/`; records the restore in the audit log) and `serverdock state restore --rehearse ARCHIVE` (checks a copy, changes nothing).
