@@ -53,7 +53,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [x] Token expiry — API tokens require an expiry (default 90 days, at most 365), built in M2 (`TestTokenExpiryDefaultMaximumAndRequired` in `internal/auth/authactions_test.go`; Playwright `web/e2e/security.spec.ts`)
 - [ ] `serverdock uninstall`, `start/stop/status`, `doctor --bundle`
 - [ ] Docs site with first-deploy guide; in-UI docs links and empty-state hints
-- [ ] Self-update with candidate + rollback; ServerDock state backup + rehearse restore
+- [ ] Self-update with candidate + rollback; ServerDock state backup + rehearse restore (M7b: built on branch `p1-m7b` per [plan 0010](plans/0010-m7b-state-backup-self-update.md), not reviewed or released; archives stay on the server until M6; the recorded rollback and restore on a real host are maintainer items)
 - [x] REST API (OpenAPI) — built in M2: `POST /api/v1/actions/{name}` over the action registry, with a generated OpenAPI 3.1 document ([`docs/api/openapi.json`](api/openapi.json), `make openapi`; `TestOpenAPIGolden`, `TestRESTActionPolicyMatrix` in `internal/api/rest_test.go`)
 - [ ] **Read-only MCP endpoint** with scoped `read` tokens and secret redaction (ADR 0006)
 - [x] Accessible, phone-usable UI baseline — built in M2 and checked by axe (zero violations in eight Playwright projects: desktop, 390 px, 320 px, 200% zoom, dark, reduced motion, forced colours, WebKit; `web/e2e/`), covering the shell, setup, sign-in, Overview and Settings › Security. **Ticked 2026-11-22: the maintainer approved the manual screen-reader item for steps 12 and 13** (recorded in plan 0003) (checklists in [plan 0003](plans/0003-m2-auth-first-run-spa.md#step-12-manual-screen-reader-pass-checklist-for-the-maintainer))

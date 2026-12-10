@@ -93,6 +93,31 @@ What plan 0006 adds, in one place. Each row names its tests; the step that built
 
 **Files and database.** Migration `0006_domains.sql` adds `domains`, `domain_certificates` and `acme_restart_log`, with triggers that allow a certificate row only for an upload domain and refuse editing a name (the key's AAD depends on it). The new files under `DATA` are all in `DATA/caddy`. The agent protocol gains four local-only ops (`tls_cert_put`, `tls_cert_drop`, `tls_cert_list`, `cert_status`) and a domain part in `proxy_apply`; a remote agent serves none of them (`TestRemoteAgentServesNoCertificateOp`).
 
+## M7a surface (as built, with the tests that pin it)
+
+What plan 0009 adds. Not released: the release gates of plan 0009 step 16 are open.
+
+| Surface | Rule | Tests |
+|---|---|---|
+| **The release manifest and its signature** | Strict line format, at most 16 KiB; DER ECDSA P-256 over SHA-256, at most 80 bytes; either embedded key may verify; a retired signer is refused | `FuzzParseManifest`, `FuzzVerify`, `TestManifestSignedByARetiredKeyIsRefused`, `TestReleaseBuildEmbedsOnlyProductionKeyIDs` |
+| **The floor** | Each verifier refuses a target below its build-time floor; the wrapper ignores manifests below `/etc/serverdock/floor` | `TestStampedFloorEqualsManifestFloor`, `TestVerifyManifestCommandEnforcesItsFloor`, `TestWrapperEnforcesFloor`, `TestWrapperRefusesBelowFloor` |
+| **Root runs only a verified binary** | The root wrapper verifies the service-writable binary against its manifest and the root key set, and runs a verified copy from a root-only cache that is never a tmpfs | `TestRootNeverExecsDataBinDirectly`, `TestWrapperRefusesTamperedBinaryOrManifest`, `TestWrapperUsesNoTmpfs`, `TestWrapperIgnoresRetiredKeys` |
+| **Downloads** | https only (http only for loopback), no https → http redirect, capped sizes | `TestUpgradeBaseURLHTTPSOrLoopbackOnly` |
+| **The agent token** (G11) | Read from a 0600 file owned by the running user, never from a unit `Environment=` line | `TestAgentTokenFileRefusals`, `TestAgentAcceptsTokenFile`, `TestGeneratedAgentTokenFile` |
+| **Release pipeline** | Actions pinned by SHA, no `pull_request_target`, least privilege per job, the build image pinned | `TestWorkflowActionsArePinnedToSHA`, `TestWorkflowsHaveNoPullRequestTarget`, `TestReleaseWorkflowsHoldLeastPrivilege`, `TestReleaseBuildImagePins` |
+
+## M7b surface (as built, with the tests that pin it)
+
+What plan 0010 adds. Implemented, **not reviewed** (`security` and `systems` required).
+
+| Surface | Rule | Tests |
+|---|---|---|
+| **Self-update verification** | The running binary's keys, the signer in `/etc/serverdock/keys/` and not retired, newer than the running version, at or above the floor, the hashed file is the renamed file, the new binary's self-check, all before any swap | `TestUpdateVerifyRefusals`, `TestSelfCheckFailureMeansNoSwap`, `TestGoodSelfUpdate` |
+| **Trial and rollback** | `update.json` is read before the database; attempts counted first; no scheduler, reconciler or boot run in the trial; rollback at attempt 3 restores the snapshot and the binary; safe after a kill at any step; a stale file is never acted on | `TestThirdAttemptRollsBackBinaryAndDatabase`, `TestKillBetweenEachRollbackStep`, `TestKillBetweenPhaseWritesOfAGoodUpdate`, `TestStaleUpdateFileIsIgnored`, `TestNoJobRunsDuringTheTrial`, `TestFailedTrialWithAMigrationRollsBack` |
+| **Writes during the snapshot** | Non-read actions (every caller) and unsafe non-action requests answer 503 while writes are closed | `TestWriteGateRefusesNonReadActions`, `TestWritesClosedAnswers503ToUnsafeRequests`, `TestWritesAreClosedBeforeTheSnapshotAndSpaceIsChecked` |
+| **State archives** | Always encrypted to a key only the passphrase derives; header parameters capped before deriving; every chunk authenticated; strict extraction; console-only restore under the lock | `TestArchiveRoundTripRehearseAndRestore`, `TestHeaderOverTheArgonCapsIsRefusedBeforeDeriving`, `TestTamperedArchivesAreRefused`, `TestExtractionRefusesEntriesOutsideTheList`, `TestStateRestoreFromTheConsole`, `TestStateRehearsalLeavesTheLiveDataAlone` |
+| **The passphrase** | Fresh 2FA and a session (tokens refused); `sd:"secret"`, never recorded; under 12 characters refused, weak ones need consent | `TestSetPassphraseRules`, `TestPassphraseRules` |
+
 ## M1 close-out status
 
 Recorded at the end of M1 (2026-11-20). Evidence is the tests named in [plan 0002](plans/0002-phase-1-mvp-solo.md) step by step and the commits in its M1 section.

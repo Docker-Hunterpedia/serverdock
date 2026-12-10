@@ -19,7 +19,7 @@ ServerDock backs up its own state every day, encrypted with a key only the opera
 3. **Self-update** (`internal/update` for the `update.json` state machine and the boot decision; `cmd/serverdock/selfupdate.go` for the job): quiesce → verify → self-check → 503 for writes → free space → rollback snapshot → `update.json` → swap → exit; the candidate counts attempts first, runs a trial with no Docker actions, and on success writes `done`; at attempt 3 it rolls back.
 4. **Rehearse restore** (`serverdock state restore --rehearse ARCHIVE`): extract to `DATA/tmp/`, open the copy read-only and immutable, `PRAGMA integrity_check`, `audit verify`, migrate a scratch copy, report; the live data is never touched.
 5. **`serverdock state restore ARCHIVE`**: console only, holds the data-directory lock (refuses while the server runs), needs the passphrase, refuses a newer schema, restores in the snapshot restore order, then appends one `system` audit row to the restored database.
-6. **Panel**: a Backups page (passphrase, archives, "back up now", the local-only notice, the daily task switch) and an Updates page (versions, check now, update now, the last outcome, the update-check switch); Overview "needs attention" items for "no state backup", "newest archive older than 48 h", "update deferred since T, blocked by <job>" and "update rolled back".
+6. **Panel**: one page, Settings > Backups and updates (D19): state backups (passphrase, archives, "back up now", the local-only notice, the daily task switch) and updates (versions, check now, update now, the last outcome, the update-check switch); Overview "needs attention" items for "no state backup", "newest archive older than 48 h", "update deferred since T, blocked by <job>" and "update rolled back".
 7. **M7a step 15 docs** (plan 0009): `docs/install.md` (Not released yet), the A10 rows in `docs/security.md`, `docs/architecture.md`, the roadmap, plan 0002 notes, and README/CONTRIBUTING text prepared but not flipped.
 
 ## Out of scope
@@ -51,6 +51,9 @@ ServerDock backs up its own state every day, encrypted with a key only the opera
 | D15 | **A self-update whose manifest is signed by a key that is not in `/etc/serverdock/keys/` (or is listed in `keys/retired`) is refused** and points to `sudo serverdock upgrade`. | Plan 0009 hand-off (systems N4, SEC L2): root must keep trusting the binary after the swap. |
 | D16 | **Exit codes:** the old process exits 0 after the swap (systemd `Restart=always` starts the candidate); a rollback exits 75. Neither uses 78. | Plan 0009 hand-off: trial and rollback exits never use 78. |
 | D17 | **The `.prev` binary is kept after `done`** (the next update replaces it); the `from` version's manifest pair is removed after `done`, the `to` pair after a rollback. | At most two manifest pairs (ADR 0016); `.prev` costs disk only. |
+| D19 | **One page, Settings > Backups and updates**, instead of two. | Two pages cost 7.5 KB of SPA gzip against 3.9 KB left of the plan 0016 allowance; one page shares the loading and error code. |
+| D20 | **The SPA's JS allowance is raised from 12 to 16 KB** (`web/scripts/size-limits.mjs`). Written reason: the page and its Overview items add about 6.5 KB gzip (193.0 KB total against main's 186.5 KB); `footprint` review open. | The allowance is shared by every Phase 1 milestone left. |
+| D21 | **E2E tests answer `system.maintenance` quietly by default** (`e2e/fixtures.ts`), because a fresh test server has no passphrase and the Overview would always list "No state backup exists". `maintenance.spec.ts` asks the real server or mocks its own states. | Keeps the other Overview tests about what they test. |
 | D18 | **Version capability `self-update`** is added to `version --json`, so `install.sh` and `serverdock upgrade` hand over to `serverdock update` (plan 0009 D5). | Already wired in M7a. |
 
 ## Footprint budget
@@ -63,6 +66,7 @@ ServerDock backs up its own state every day, encrypted with a key only the opera
 | Passphrase set / restore | — | argon2id 64 MiB, once per action | not idle |
 | Update check | — | one HTTPS GET of a ≤ 16 KiB manifest and an ≤ 80 B signature per day, off with a switch (ADR 0007) | |
 | Disk | — | up to 7 archives (≈ DB + keys each); one rollback snapshot only during an update; the `.prev` binary (~57 MB) | |
+| SPA JS (gzip) | 186.5 KB | 193.0 KB (+6.5) | 250 KB budget; allowance raised to baseline + 16 KB (D20) |
 | Dependencies | — | none new (`crypto/ecdh`, `crypto/hkdf`, `crypto/aes`, `golang.org/x/crypto/argon2` already linked) | rule 4 |
 
 **Raises idle RAM?** No new idle goroutine, timer or cache. The update's quiesce poll exists only while an update job runs.
@@ -94,6 +98,13 @@ Unit and integration tests are named in the code; the plan 0002 test list maps t
 ## Reviews required
 
 `security` (required), `systems` (required), `footprint`, `accessibility`, `reviewer`. None has run.
+
+## Not built in this track
+
+- **The M7a upgrade printout** still shows the raw `DATA` copy command; it stays valid for restore-then-downgrade, but plan 0002 asks that the advice become "copy the encrypted archive off the server". Left for the review (it touches tested M7a installer text).
+- **The fixture database from a real M7a install** (plan 0009 step 16 item 12) does not exist yet, so the "first self-update from a real M7a database" test runs on generated fixtures (`v6.db` and the migration test of 0007); N-1 and N-5 upgrades are covered by the existing per-milestone fixture tests, which open `v2.db` to `v6.db` with the new migration list.
+- **Real-systemd tests** of the swap-and-restart (`install-e2e.yml`): the in-process tests drive `runServer` through the swap, three failed trials, the rollback and the old binary's start, but not systemd's restart itself.
+- **"Writes get 503" during the real HTTP path** is tested at the registry and the middleware separately, and through the job at the registry.
 
 ## Maintainer items
 
