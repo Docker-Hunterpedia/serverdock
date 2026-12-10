@@ -25,6 +25,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -172,6 +173,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	}
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
+	compose.Register(reg, compose.Deps{Registry: reg})
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -312,6 +314,8 @@ func validInput(name string) string {
 		return `{"service":"p/x","no_new_privileges":false}`
 	case "services.set_command":
 		return `{"service":"p/x","command":["app"]}`
+	case "compose.check", "compose.deploy":
+		return `{"project":"p","file":"services:\n  x:\n    image: nginx:1\n"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
 	}
