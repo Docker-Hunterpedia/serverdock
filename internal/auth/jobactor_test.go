@@ -467,7 +467,7 @@ func TestJobQueuedByARevokedSessionIsRefusedAtEnqueue(t *testing.T) {
 func TestRefreshJobActorRefusesKindsThatCannotOwnAJob(t *testing.T) {
 	a := newAEnv(t)
 	for name, actor := range map[string]actions.Actor{
-		"mcp": actions.MCPActor("1"), "webhook": actions.WebhookActor("1", "x"), "empty": {},
+		"mcp": actions.MCPActor("1"), "webhook with no binding": actions.WebhookActor("1", "x"), "empty": {},
 	} {
 		if _, err := a.s.RefreshJobActor(ctx, actor, a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
@@ -486,5 +486,53 @@ func TestRefreshJobActorDatabaseErrorIsFixedText(t *testing.T) {
 		if err == nil || err.Error() != "could not check the job's actor" {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A webhook actor (plan 0007) owns a job only while its webhook (or the GitHub App
+// and the service's GitHub source) still exists and is bound to the same service.
+func TestRefreshJobActorWebhook(t *testing.T) {
+	a := newAEnv(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := a.s.st.W.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	for i, n := range []string{"a", "b"} {
+		exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (?, 1, ?, 'nginx:1', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i+1, n)
+	}
+	exec(`INSERT INTO webhooks(public_id, service_id, secret, created_at) VALUES ('0123456789abcdef01234567', 1, x'00', 'x')`)
+	hook := actions.WebhookActor("hook:0123456789abcdef01234567", "p/a")
+	got, err := a.s.RefreshJobActor(ctx, hook, a.clk.Now())
+	if err != nil || got.Kind() != actions.KindWebhook || got.BoundTarget() != "p/a" || got.ID() != hook.ID() {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for name, actor := range map[string]actions.Actor{
+		"other service": actions.WebhookActor("hook:0123456789abcdef01234567", "p/b"),
+		"unknown hook":  actions.WebhookActor("hook:ffffffffffffffffffffffff", "p/a"),
+		"no target":     actions.WebhookActor("hook:0123456789abcdef01234567", ""),
+		"bad id":        actions.WebhookActor("cron:1", "p/a"),
+		"github no app": actions.WebhookActor("github:77", "p/a"),
+		"github bad id": actions.WebhookActor("github:x", "p/a"),
+	} {
+		if _, err := a.s.RefreshJobActor(ctx, actor, a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	exec(`INSERT INTO github_app(id, app_id, slug, html_url, client_id, private_key, webhook_secret, client_secret, created_at) VALUES (1, 77, 's', 'u', 'c', x'00', x'00', x'00', 'x')`)
+	exec(`INSERT INTO git_sources(service_id, kind, repo_url, branch, github_installation, github_repo, created_at, updated_at) VALUES (1, 'github', 'https://github.com/o/r', 'main', 5, 'o/r', 'x', 'x')`)
+	if _, err := a.s.RefreshJobActor(ctx, actions.WebhookActor("github:77", "p/a"), a.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.s.RefreshJobActor(ctx, actions.WebhookActor("github:77", "p/b"), a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
+		t.Fatal("a GitHub actor ran for a service that does not build from GitHub")
+	}
+	// The webhook is replaced: work it queued stops.
+	exec(`DELETE FROM webhooks`)
+	if _, err := a.s.RefreshJobActor(ctx, hook, a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
+		t.Fatal("a deleted webhook still owns its job")
 	}
 }

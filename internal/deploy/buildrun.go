@@ -1,0 +1,385 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// The build job (plan 0007): jobs.run_build, invoked by the job runner as the actor
+// that queued it. It builds the image, stores the redacted log, and on success
+// queues a deploy pinned to the built image id.
+
+// RunBuildIn is the input of jobs.run_build. Service is the target (so a webhook
+// actor's binding is checked at run time too); the runner fills it from the build.
+type RunBuildIn struct {
+	Job     int64  `json:"job"`
+	Service string `json:"service"`
+}
+
+// Validate implements actions.Validator.
+func (in RunBuildIn) Validate() error {
+	if in.Job < 1 {
+		return errors.New("job must be 1 or more")
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
+// RunBuildOut is the output of jobs.run_build.
+type RunBuildOut struct {
+	Build  int    `json:"build"`
+	Status string `json:"status"`
+	Deploy int    `json:"deploy,omitempty"`
+}
+
+// Run is the jobs.RunFunc for build jobs.
+func (e *BuildEngine) Run(ctx context.Context, j jobs.Job) error {
+	const action = "jobs.run_build"
+	if e.Inv == nil || e.Refresh == nil {
+		return errors.New("builds are not wired on this server")
+	}
+	var p struct {
+		Build int64 `json:"build"`
+	}
+	if err := agent.DecodeArgs(j.Payload, &p); err != nil || p.Build < 1 {
+		return errors.New("the build job has no build")
+	}
+	var project, name string
+	err := e.DB.R.QueryRowContext(ctx, `SELECT pr.name, s.name FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id
+		WHERE b.id = ? AND b.job_id = ?`, p.Build, j.ID).Scan(&project, &name)
+	if err != nil {
+		return errors.New("the build no longer exists")
+	}
+	in, _ := json.Marshal(RunBuildIn{Job: j.ID, Service: project + "/" + name})
+	reqID := jobs.RequestID(j.ID, j.Attempt)
+	rebuilt, err := j.RebuildActor(e.Inv)
+	if err != nil {
+		e.Log.Warn("a build job's actor could not be rebuilt; the job does not run", "job", j.ID, "actor_kind", j.Actor.Kind)
+		if aerr := e.Inv.RecordDenied(ctx, actions.Actor{}, action, in, "the job's stored actor is not valid", reqID); aerr != nil {
+			e.Log.Error("the refusal could not be audited", "job", j.ID, "err", aerr.Error())
+		}
+		return fmt.Errorf("%w: the job's stored actor is not valid", actions.ErrDenied)
+	}
+	actor, err := e.Refresh.RefreshJobActor(ctx, rebuilt, j.EnqueuedAt)
+	if err != nil {
+		if errors.Is(err, actions.ErrDenied) {
+			e.Log.Warn("a queued build was refused at run time: its actor may no longer run it", "job", j.ID, "actor_kind", j.Actor.Kind)
+			if aerr := e.Inv.RecordDenied(ctx, rebuilt, action, in, agent.CleanText(err.Error(), 240), reqID); aerr != nil {
+				e.Log.Error("the refusal could not be audited", "job", j.ID, "err", aerr.Error())
+			}
+		}
+		return err
+	}
+	_, err = e.Inv.InvokeAs(ctx, actor, action, in, actions.Options{RequestID: reqID})
+	return err
+}
+
+// buildRow is what the run reads of its build.
+type buildRow struct {
+	id, service              int64
+	number                   int
+	status, ref, commit      string
+	statusRepo               string
+	statusInst               int64
+	project, name, imageHint string
+}
+
+func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
+	if e.Builder == nil || e.svc == nil {
+		return RunBuildOut{}, errors.New("builds are not wired on this server")
+	}
+	var b buildRow
+	var commit, repo sql.NullString
+	var inst sql.NullInt64
+	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, pr.name, s.name
+		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &b.project, &b.name)
+	if err != nil {
+		return RunBuildOut{}, errors.New("the build could not be read")
+	}
+	if b.project+"/"+b.name != in.Service {
+		return RunBuildOut{}, fmt.Errorf("%w: the build is not of the service named", actions.ErrDenied)
+	}
+	b.commit, b.statusRepo, b.statusInst = commit.String, repo.String, inst.Int64
+	if b.status != "queued" && b.status != "running" {
+		return RunBuildOut{Build: b.number, Status: b.status}, nil
+	}
+	log := build.NewLogBuffer(nil)
+	fail := func(code, msg string) (RunBuildOut, error) {
+		status := "failed"
+		if code == build.CodeCancelled {
+			status = "cancelled"
+			if cc := (jobs.CancelCause{}); errors.As(context.Cause(ctx), &cc) && cc.Reason == jobs.ReasonSuperseded {
+				status, msg = "superseded", "superseded by a newer build"
+			}
+		}
+		msg = agent.CleanText(log.Redact(msg), 480)
+		e.finish(b, status, code, msg, log)
+		if b.statusRepo != "" {
+			state := "failure"
+			if status != "failed" {
+				state = "error"
+			}
+			e.sendStatus(b.id, b.statusInst, b.statusRepo, b.commit, state, statusText(msg))
+		}
+		if code == build.CodeCancelled {
+			return RunBuildOut{Build: b.number, Status: status}, ctx.Err()
+		}
+		return RunBuildOut{Build: b.number, Status: status}, errors.New(msg)
+	}
+	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ? WHERE id = ? AND status IN ('queued', 'running')`,
+			e.stamp(), build.StageBuilder, b.id)
+		return err
+	}); err != nil {
+		return RunBuildOut{}, errors.New("the build could not be recorded")
+	}
+	g, ok, err := loadGit(ctx, e.DB.R, b.service)
+	if err != nil {
+		return fail(build.CodeBuild, "the git source could not be read")
+	}
+	if !ok {
+		return fail(build.CodeSourceGone, "the service no longer builds from git")
+	}
+	repoURL, err := build.ParseRepoURL(g.repoURL)
+	if err != nil {
+		return fail(build.CodeBuild, "the saved repository URL is not valid any more")
+	}
+	req := build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Tag: build.ImageTag(b.service, b.number)}
+	switch {
+	case g.kind == "github":
+		if e.GitHub == nil {
+			return fail(build.CodeBuild, "the GitHub App is not available on this server")
+		}
+		tok, err := e.GitHub.Token(ctx, g.installation.Int64)
+		if err != nil {
+			return fail(build.CodeBuild, "a GitHub installation token could not be obtained (is the app still installed on the repository?)")
+		}
+		req.Username, req.Token = "x-access-token", tok
+	case g.credentialID.Valid:
+		user, tok, err := e.gitToken(ctx, g.credentialID.Int64)
+		if err != nil {
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				return fail(build.CodeTokenLost, ue.Msg)
+			}
+			return fail(build.CodeTokenLost, "the git token could not be read")
+		}
+		req.Username, req.Token = user, tok
+	}
+	log = build.NewLogBuffer(req.Secrets())
+	e.live.Store(b.id, log)
+	defer e.live.Delete(b.id)
+	if b.statusRepo != "" {
+		e.sendStatus(b.id, b.statusInst, b.statusRepo, b.commit, "pending", "Building on ServerDock")
+	}
+	res, err := e.Builder.Run(ctx, req, log, func(stage string) {
+		_ = e.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE builds SET stage = ? WHERE id = ? AND status = 'running'`, stage, b.id)
+			return err
+		})
+	})
+	req.Token = ""
+	if err != nil {
+		var bf *build.Failure
+		if errors.As(err, &bf) {
+			return fail(bf.Code, bf.Msg)
+		}
+		if ctx.Err() != nil {
+			return fail(build.CodeCancelled, "the build was stopped")
+		}
+		return fail(build.CodeBuild, agent.CleanText(err.Error(), 300))
+	}
+	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET image_tag = ?, image_id = ?, stage = ? WHERE id = ?`, res.Tag, res.ImageID, build.StageDeploy, b.id)
+		return err
+	}); err != nil {
+		return fail(build.CodeBuild, "the built image could not be recorded")
+	}
+	log.Line("== queuing the deploy of " + res.Tag)
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID)
+	if err != nil {
+		msg := "the image was built but its deploy could not be queued"
+		var ue *actions.UserError
+		var de *actions.DeniedError
+		switch {
+		case errors.As(err, &ue):
+			msg += ": " + ue.Msg
+		case errors.As(err, &de):
+			msg += ": " + de.Reason
+		}
+		return fail("deploy_not_queued", msg)
+	}
+	e.finishOK(b, depID, log)
+	if b.statusRepo != "" {
+		e.sendStatus(b.id, b.statusInst, b.statusRepo, b.commit, "pending", fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
+	}
+	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
+}
+
+func statusText(msg string) string {
+	if len(msg) > 120 {
+		msg = msg[:117] + "..."
+	}
+	return msg
+}
+
+// finish ends a build that has no image, stores its log and prunes old ones. It
+// runs on a context cut off from the job's, so a cancelled build is still recorded.
+func (e *BuildEngine) finish(b buildRow, status, code, msg string, log *build.LogBuffer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`,
+			status, code, msg, e.stamp(), b.id); err != nil {
+			return err
+		}
+		return e.storeLogTx(ctx, tx, b, log)
+	})
+	if err != nil {
+		e.Log.Error("a build's end could not be recorded (the job's end settles it)", "build", b.id, "err", err.Error())
+	}
+}
+
+func (e *BuildEngine) finishOK(b buildRow, deployID int64, log *build.LogBuffer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'succeeded', reason_code = NULL, reason = NULL, finished_at = ?, deploy_id = ? WHERE id = ?`,
+			e.stamp(), deployID, b.id); err != nil {
+			return err
+		}
+		return e.storeLogTx(ctx, tx, b, log)
+	})
+	if err != nil {
+		e.Log.Error("a build's end could not be recorded", "build", b.id, "err", err.Error())
+	}
+}
+
+func (e *BuildEngine) storeLogTx(ctx context.Context, tx *sql.Tx, b buildRow, log *build.LogBuffer) error {
+	log.Flush()
+	text, tr := log.Text()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO build_logs(build_id, log, truncated) VALUES (?, ?, ?) ON CONFLICT(build_id) DO UPDATE SET log = excluded.log, truncated = excluded.truncated`,
+		b.id, text, tr); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM build_logs WHERE build_id IN (SELECT id FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?)`, b.service, KeepBuildLogs); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM builds WHERE service_id = ? AND status NOT IN ('queued', 'running') AND id IN (SELECT id FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?)`,
+		b.service, b.service, KeepBuilds)
+	return err
+}
+
+// sendStatus posts a GitHub commit status in the background (bounded), so a slow
+// GitHub never holds a build, a request or the scheduler's done hook. It runs only
+// for GitHub-triggered builds; nothing runs while no build does.
+func (e *BuildEngine) sendStatus(buildID, inst int64, repo, sha, state, desc string) {
+	if e.GitHub == nil || repo == "" || sha == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := e.GitHub.SetStatus(ctx, inst, repo, sha, state, desc, ""); err != nil {
+			e.Log.Warn("a GitHub commit status could not be sent", "build", buildID, "state", state, "err", agent.CleanText(err.Error(), 200))
+			return
+		}
+		_ = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE builds SET status_sent = ? WHERE id = ?`, state, buildID)
+			return err
+		})
+	}()
+}
+
+// DeployDone is called (from the scheduler's done hook) when a deploy job ends: if
+// the deploy came from a GitHub build, the final commit status is sent. It does
+// one indexed read and never blocks.
+func (e *BuildEngine) DeployDone(j jobs.Job) {
+	if j.Kind != jobs.KindDeploy || e.GitHub == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var id, inst int64
+	var repo, sha, status string
+	var number int
+	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.status_installation, b.status_repo, b.commit_sha, d.status, d.number FROM builds b JOIN deploys d ON d.id = b.deploy_id
+		WHERE d.job_id = ? AND b.status_repo IS NOT NULL AND b.commit_sha IS NOT NULL`, j.ID).Scan(&id, &inst, &repo, &sha, &status, &number)
+	if err != nil {
+		return
+	}
+	switch status {
+	case "succeeded":
+		e.sendStatus(id, inst, repo, sha, "success", fmt.Sprintf("Deployed (#%d)", number))
+	case "failed":
+		e.sendStatus(id, inst, repo, sha, "failure", fmt.Sprintf("Deploy #%d failed; the previous version keeps serving", number))
+	case "cancelled", "superseded":
+		e.sendStatus(id, inst, repo, sha, "error", fmt.Sprintf("Deploy #%d was %s", number, status))
+	}
+}
+
+// queueBuilt queues a deploy of a built image: the service's settings now, pinned to
+// the image id (the "image present, not pulled" path), as c.Actor. The service's
+// image_ref becomes the tag in the same transaction.
+func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64, tag, imageID string) (DeployOut, int64, error) {
+	if d.Jobs == nil {
+		return DeployOut{}, 0, actions.Unavailable("deploys are not available on this server")
+	}
+	r, err := d.loadID(ctx, service)
+	if err != nil {
+		return DeployOut{}, 0, err
+	}
+	f, err := loadFrozen(ctx, d.DB.R, r.id)
+	if err != nil {
+		return DeployOut{}, 0, err
+	}
+	if err := f.refuseLost(); err != nil {
+		return DeployOut{}, 0, err
+	}
+	snap := d.snapshotOf(r, tag, f)
+	snap.ImageID = imageID
+	if err := snap.Validate(); err != nil {
+		return DeployOut{}, 0, actions.InvalidInput("%v", err)
+	}
+	raw, err := snap.Marshal()
+	if err != nil {
+		return DeployOut{}, 0, err
+	}
+	inTx := func(ctx context.Context, tx *sql.Tx) error {
+		if err := keptCheck(ctx, tx, r.id, snap.Strategy); err != nil {
+			return err
+		}
+		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
+			return err
+		}
+		if ok, err := hasGit(ctx, tx, r.id); err != nil {
+			return err
+		} else if !ok {
+			return actions.Conflict("the service no longer builds from git")
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, tag, d.stamp(), r.id)
+		return err
+	}
+	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(c.Actor), InTx: inTx})
+	switch {
+	case errors.Is(err, jobs.ErrServiceDeleting):
+		return DeployOut{}, 0, actions.Conflict("the service is being deleted")
+	case errors.Is(err, jobs.ErrInvalid):
+		return DeployOut{}, 0, actions.InvalidInput("%v", strings.TrimPrefix(err.Error(), "jobs: invalid request: "))
+	case err != nil:
+		return DeployOut{}, 0, err
+	}
+	d.ensureRoutes(ctx)
+	return DeployOut{Service: r.project + "/" + r.name, Deploy: out.Number, Job: out.JobID, Status: jobs.StateQueued, Superseded: len(out.Superseded)}, out.DeployID, nil
+}

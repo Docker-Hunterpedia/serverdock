@@ -74,6 +74,9 @@ func WebhookActor(hookID, boundTarget string) Actor {
 }
 
 // Scope is the actor's scope (0 for kinds that have none).
+// BoundTarget is a webhook actor's bound target ("" for every other kind).
+func (a Actor) BoundTarget() string { return a.boundTarget }
+
 func (a Actor) Scope() Scope { return a.scope }
 
 // MFAFreshUntil is when a user actor's fresh-2FA window ends (zero otherwise).

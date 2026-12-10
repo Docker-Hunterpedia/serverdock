@@ -14,8 +14,10 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -100,8 +102,11 @@ type ServiceDeps struct {
 	// PanelAddrs returns the addresses the panel is reachable on, for the
 	// exposure check. It is called only when the cache is refreshed.
 	PanelAddrs func() []netip.Addr
-	Now        func() time.Time
-	Log        *slog.Logger
+	// Builds turns on git sources, builds and webhooks (plan 0007). Nil: those actions
+	// do not exist and a git service cannot be created.
+	Builds *BuildEngine
+	Now    func() time.Time
+	Log    *slog.Logger
 }
 
 type svcDeps struct {
@@ -219,9 +224,12 @@ type ServiceOut struct {
 	RouteError  string    `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
 	Warnings    []Warning `json:"warnings"`
 	// Domains are the service's domains with their certificate states.
-	Domains   []DomainOut `json:"domains,omitempty"`
-	CreatedAt string      `json:"created_at"`
-	UpdatedAt string      `json:"updated_at"`
+	Domains []DomainOut `json:"domains,omitempty"`
+	// Git is the service's git source (plan 0007): set when it builds from a
+	// repository instead of deploying an image. services.get only.
+	Git       *GitSourceOut `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
+	CreatedAt string        `json:"created_at"`
+	UpdatedAt string        `json:"updated_at"`
 }
 
 // OOMOut is the out-of-memory entry of a service. It makes no claim that the
@@ -266,6 +274,9 @@ type ServiceChangeOut struct {
 	// Deploy is set when services.create was asked to deploy (deploy:true): the
 	// first deploy, queued.
 	Deploy *DeployOut `json:"deploy,omitempty"`
+	// Build is set when services.create made a git service with deploy:true: the
+	// first build, queued (it deploys when it succeeds).
+	Build *BuildStartOut `json:"build,omitempty"`
 }
 
 // ExposedPortOut is one host port a container publishes.
@@ -334,6 +345,10 @@ type ServiceCreateIn struct {
 	// in one transaction (no half-created service). The values are secrets as far as
 	// the audit trail is concerned, plain ones too.
 	Env []EnvVarIn `json:"env,omitempty" doc:"the service's environment variables (version 1); the same rules as services.env_set, without keep"`
+	// Git makes a service that builds from a git repository (plan 0007) instead of
+	// deploying image_ref, which must then be empty. With deploy:true the first build
+	// is queued; it deploys when it succeeds.
+	Git *GitSourceIn `json:"git,omitempty" doc:"build the service from a Dockerfile in this git repository instead of deploying an image (image_ref must then be empty); with deploy:true the first build is queued"`
 }
 
 // Validate implements actions.Validator. It checks everything that does not
@@ -345,7 +360,14 @@ func (in ServiceCreateIn) Validate() error {
 	if err := policy.ValidateName(in.Name); err != nil {
 		return fmt.Errorf("name: %w", err)
 	}
-	if _, err := policy.ParseRef(in.ImageRef); err != nil {
+	if in.Git != nil {
+		if in.ImageRef != "" {
+			return errors.New("image_ref: leave it empty for a service that builds from git")
+		}
+		if err := in.Git.Validate(); err != nil {
+			return fmt.Errorf("git: %w", err)
+		}
+	} else if _, err := policy.ParseRef(in.ImageRef); err != nil {
 		return fmt.Errorf("image_ref: %w", err)
 	}
 	if _, err := in.settings(); err != nil {
@@ -668,6 +690,11 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerDeployActions(r, d)
+	if deps.Builds != nil {
+		registerBuildActions(r, d, deps.Builds)
+		registerGitTokenActions(r, deps.Builds)
+		registerWebhookActions(r, d, deps.Builds)
+	}
 	registerDomainActions(r, d)
 	registerACMEActions(r, d)
 	registerPanelActions(r, d)
@@ -798,6 +825,15 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	}
 	rows.Close() // before fillDomains reads: the reader pool has two connections
 	d.fillDomains(ctx, []*ServiceOut{&o})
+	if d.Builds != nil {
+		g, ok, err := loadGit(ctx, d.DB.R, r.id)
+		if err != nil {
+			return ServiceOut{}, err
+		}
+		if ok {
+			o.Git = g.out()
+		}
+	}
 	return o, nil
 }
 
@@ -1021,6 +1057,9 @@ func (d *svcDeps) checkImage(ref string) (string, error) {
 	if err != nil {
 		return "", actions.InvalidInput("image_ref: %v", err)
 	}
+	if r, err := policy.ParseRef(pull); err == nil && strings.EqualFold(r.Host, build.ImageHost) {
+		return "", actions.InvalidInput("image_ref: %s is reserved for images ServerDock builds", build.ImageHost)
+	}
 	return pull, nil
 }
 
@@ -1046,8 +1085,18 @@ func isUnique(err error) bool {
 }
 
 func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn) (ServiceChangeOut, error) {
-	pull, err := d.checkImage(in.ImageRef)
-	if err != nil {
+	var pull string
+	var inst int64
+	var err error
+	if in.Git != nil {
+		if d.Builds == nil {
+			return ServiceChangeOut{}, actions.Unavailable("builds are not available on this server")
+		}
+		pull = placeholderImage
+		if inst, err = d.Builds.githubInstallation(ctx, *in.Git); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	} else if pull, err = d.checkImage(in.ImageRef); err != nil {
 		return ServiceChangeOut{}, err
 	}
 	if in.Deploy && d.Jobs == nil {
@@ -1115,6 +1164,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
+			if in.Git != nil {
+				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
+					return err
+				}
+			}
 			if in.Domain != "" {
 				// The domain belongs to the service's transaction: both or neither.
 				if _, err := d.DomainStore.AddTx(ctx, tx, domainstore.AddIn{Raw: in.Domain, ServiceID: id, PanelHosts: d.Routes.dom.cfg.PanelHosts()}); err != nil {
@@ -1167,6 +1221,18 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		return ServiceChangeOut{}, oerr
 	}
 	out := ServiceChangeOut{Service: so, Applied: applied, Notice: notice}
+	if in.Deploy && in.Git != nil {
+		q, err := d.Builds.start(ctx, c, d, BuildStartIn{Service: so.Service}, jobs.TriggerUser)
+		if err != nil {
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				return ServiceChangeOut{}, &actions.UserError{Kind: ue.Kind, Msg: ue.Msg + " (the service was created but not built)"}
+			}
+			return ServiceChangeOut{}, fmt.Errorf("the service was created but not built: %w", err)
+		}
+		out.Build = &q
+		return out, nil
+	}
 	if in.Deploy {
 		q, err := d.queueDeploy(ctx, c, row, row.imageRef)
 		if err != nil {
@@ -1220,6 +1286,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		id = cur.id
 		image := cur.imageRef
 		if in.ImageRef != nil {
+			if git, err := hasGit(ctx, tx, cur.id); err != nil {
+				return err
+			} else if git {
+				return actions.InvalidInput("%s", gitServiceMessage)
+			}
 			// The write-token rule (QM3a-4): a tag or digest of the repository the
 			// service already deploys, never another repository or registry.
 			if !policy.SameRepository(cur.imageRef, pull) {
@@ -1295,6 +1366,14 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 			return err
 		}
 		id = cur.id
+		// Setting an image ends building from git (plan 0007): the git source and the
+		// webhook go with it, in the same transaction.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM webhooks WHERE service_id = ?`, cur.id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM git_sources WHERE service_id = ?`, cur.id); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, pull, d.stamp(), cur.id)
 		return err
 	})

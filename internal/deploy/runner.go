@@ -225,12 +225,21 @@ func NewRunner(cfg RunnerConfig) *Runner {
 // RunDeployIn is the input of jobs.run_deploy.
 type RunDeployIn struct {
 	Job int64 `json:"job"`
+	// Service is set only for a deploy a webhook queued (through a build, plan 0007):
+	// it is then the target, so the registry checks the webhook's binding at run time,
+	// and the run refuses a job whose deploy is of another service.
+	Service string `json:"service,omitempty"`
 }
 
 // Validate implements actions.Validator.
 func (in RunDeployIn) Validate() error {
 	if in.Job < 1 {
 		return errors.New("job must be a job id")
+	}
+	if in.Service != "" {
+		if _, _, err := splitRef(in.Service); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -294,6 +303,9 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		}
 		return err
 	}
+	if j.Kind == jobs.KindDeploy && actor.Kind() == actions.KindWebhook {
+		in, _ = json.Marshal(RunDeployIn{Job: j.ID, Service: actor.BoundTarget()})
+	}
 	_, err = r.cfg.Inv.InvokeAs(ctx, actor, action, in, actions.Options{Confirm: j.Confirm, RequestID: reqID})
 	var de *actions.DeniedError
 	if j.Kind == jobs.KindServiceDelete && errors.As(err, &de) && de.Code == "mfa_required" {
@@ -326,9 +338,22 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 	})
 	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{
 		Name: "jobs.run_deploy", Summary: "Run a queued deploy (only the job runner can invoke this, as the actor that queued it).",
-		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, JobOnly: true,
-		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, JobOnly: true, WebhookAllowed: true,
+		Target: func(in RunDeployIn) string {
+			if in.Service != "" {
+				return in.Service
+			}
+			return fmt.Sprintf("job:%d", in.Job)
+		},
 		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
+			if in.Service != "" {
+				var ref string
+				err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM deploys d JOIN services s ON s.id = d.service_id
+					JOIN projects p ON p.id = s.project_id WHERE d.job_id = ?`, in.Job).Scan(&ref)
+				if err != nil || ref != in.Service {
+					return RunDeployOut{}, fmt.Errorf("%w: the deploy is not of the service the webhook is bound to", actions.ErrDenied)
+				}
+			}
 			return r.exec(ctx, c, in.Job)
 		},
 	})
