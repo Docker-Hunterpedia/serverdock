@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Phase 1 completion: M4b passkeys, M9 MCP, M8 observability (track p1-m4b-m9)
+- **Passkeys on the panel domain (M4b, plan 0013, ADR 0020).** Settings › Security has a Passkeys section: add one (fresh two-factor) on the panel's domain, see where each works, remove one from any address (fresh two-factor). The sign-in page offers "Sign in with a passkey" (user verification required) and the two-factor page "Use a passkey instead", **only on the panel domain**. Your password, authenticator app and recovery codes keep working. Passkeys made for an old panel domain are kept but not used, and Settings › Panel warns before a change. `serverdock admin reset` deletes every passkey (`passkeys_deleted` in its output). New routes: `POST /api/v1/auth/passkey/begin`, `POST /api/v1/auth/passkey/login`, `POST /api/v1/auth/2fa/passkey/begin`, and a `passkey` field on `POST /api/v1/auth/2fa`; `GET /api/v1/setup/status` adds `passkey_sign_in`. New actions: `auth.passkeys_list`, `auth.passkey_register_begin`, `auth.passkey_register`, `auth.passkey_remove`. No new dependency (verified with the Go standard library); no background work.
+
 ### Fixed
 - **A domain paused before any check ran now says so (M4a Y4).** When several setting changes in a short time used up a name's restart budget before any certificate check had run or failed, the name was shown as "Paused" with "Several attempts failed recently", which was untrue. It now shows a reason of its own, `acme_paused_untried`: "Paused before a check could run: several setting changes in a short time restarted it. It retries by itself at <time>." The budget and the retry times are unchanged, and a name paused after recorded failures keeps the old reason and wording.
 

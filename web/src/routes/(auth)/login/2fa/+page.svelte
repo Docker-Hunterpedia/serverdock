@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, NETWORK_MESSAGE, twoFactor } from '../../../../lib/api';
+	import { ApiError, NETWORK_MESSAGE, setupStatus, twoFactor, twoFactorPasskeyBegin } from '../../../../lib/api';
+	import { getPasskey, PasskeyCancelled, passkeySupported } from '../../../../lib/passkey';
 	import { Countdown, humanDuration } from '../../../../lib/countdown.svelte';
 	import { flash, flow } from '../../../../lib/flow.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
@@ -29,7 +30,13 @@
 	// says so (focus never moves); at the end the page says to sign in again.
 	let warnTimer: ReturnType<typeof setTimeout> | undefined;
 	let endTimer: ReturnType<typeof setTimeout> | undefined;
+	// A passkey can replace the code, on the panel domain only (plan 0013).
+	let offerPasskey = $state(false);
 	onMount(() => {
+		if (passkeySupported())
+			setupStatus()
+				.then((st) => (offerPasskey = st.passkey_sign_in === true))
+				.catch(() => {});
 		if (flow.pendingUntil > 0) {
 			const left = flow.pendingUntil - Date.now();
 			if (left <= 0) return void expire();
@@ -67,6 +74,46 @@
 		links = l;
 		await tick();
 		alerts?.focus();
+	}
+
+	async function usePasskey() {
+		if (refuse()) return;
+		error = null;
+		links = [];
+		fieldError = {};
+		busy = true;
+		status = 'Waiting for your passkey…';
+		try {
+			const assertion = await getPasskey(await twoFactorPasskeyBegin(), 'preferred');
+			status = 'Checking…';
+			const r = await twoFactor({ passkey: assertion });
+			flash.notice = r.notice;
+			flash.audit = r.audit;
+			flow.pendingUntil = 0;
+			await goto('/');
+		} catch (err) {
+			status = '';
+			if (err instanceof PasskeyCancelled) {
+				status = 'The passkey request was cancelled. Nothing was sent.';
+				return;
+			}
+			if (!(err instanceof ApiError)) throw err;
+			if (err.code === 'network') await fail(NETWORK_MESSAGE);
+			else if (err.code === 'no_passkey') {
+				offerPasskey = false;
+				await fail(err.message);
+			} else if (err.status === 401 && err.code === 'unauthenticated') {
+				expired = true;
+				await fail('This step expired or ran out of tries. Sign in again.');
+			} else if (err.code === 'invalid_code') {
+				const tries = err.triesLeft !== undefined ? ` ${err.triesLeft} ${err.triesLeft === 1 ? 'try' : 'tries'} left.` : '';
+				await fail(`That passkey was not accepted.${tries}`);
+			} else if (err.code === 'rate_limited') countdown.start(err.retryAfter ?? 60);
+			else if (err.code === 'busy' || err.code === 'audit_unavailable') await fail('The server is busy. Try again in a moment. Nothing was changed.');
+			else await fail(err.message);
+		} finally {
+			busy = false;
+		}
 	}
 
 	async function submit(e: SubmitEvent) {
@@ -163,4 +210,9 @@
 			</button>
 		</div>
 	</form>
+	{#if offerPasskey}
+		<div class="actions" data-testid="passkey-second-factor">
+			<button type="button" onclick={usePasskey} aria-disabled={locked}>Use a passkey instead</button>
+		</div>
+	{/if}
 {/if}

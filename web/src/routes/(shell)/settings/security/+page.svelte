@@ -28,6 +28,7 @@
 	import RecoveryCodes from '../../../../lib/RecoveryCodes.svelte';
 	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import PasskeysSection from '../../../../lib/PasskeysSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { panelStatus, type PanelStatus } from '../../../../lib/domains';
 
@@ -533,6 +534,8 @@
 			<div class="actions"><button type="submit" class="primary" aria-disabled={busyToken}>Create token</button></div>
 		</form>
 	</section>
+
+	<PasskeysSection onstatus={(m) => (status = m)} onerror={(e) => (begin(), handle(e))} />
 
 	<section aria-labelledby="password-heading">
 		<h2 id="password-heading" tabindex="-1">Password</h2>

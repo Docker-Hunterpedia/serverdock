@@ -214,6 +214,7 @@
 				'Once the domain works, the IP address sends you to it, and signing in on the IP address is switched off, except over an SSH tunnel.',
 				'Your first visit to the domain needs a new sign-in.',
 				'Then you set up your authenticator again at the domain (a checklist shows in Settings › Security).',
+				...(st?.domain && st.domain !== n ? [`Passkeys made for ${st.domain} stop working at ${n}. They work again only if you set ${st.domain} back. Add new passkeys at ${n}.`] : []),
 				'You will be asked for a fresh code from your authenticator app.'
 			],
 			confirm: `Use ${n}`
@@ -246,7 +247,7 @@
 		const n = st.domain;
 		const ok = await confirm?.ask({
 			title: `Stop using ${n} for the panel?`,
-			lines: [`The panel is only reachable at https://${location.hostname === n ? 'the IP address of this server' : here} again, with its self-signed certificate. Signing in on the IP address works again. ServerDock keeps the stored certificate for ${n}.`, 'You will be asked for a fresh code from your authenticator app.'],
+			lines: [`The panel is only reachable at https://${location.hostname === n ? 'the IP address of this server' : here} again, with its self-signed certificate. Signing in on the IP address works again. ServerDock keeps the stored certificate for ${n}.`, `Passkeys made for ${n} stop working until you set it back; sign in with your password and authenticator app.`, 'You will be asked for a fresh code from your authenticator app.'],
 			confirm: `Stop using ${n}`,
 			danger: true
 		});
