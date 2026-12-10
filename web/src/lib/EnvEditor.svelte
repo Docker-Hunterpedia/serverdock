@@ -230,7 +230,7 @@
 </table>
 
 <div class="typed">
-	<label class="chk"><input type="checkbox" id="{idp}-showtyped" bind:checked={showTyped} /> Show typed values</label>
+	<label class="chk"><input type="checkbox" id="{idp}-showtyped" bind:checked={showTyped} /><span>Show typed values</span></label>
 	<p class="hint" id="{idp}-showtyped-hint">A new value is masked while Secret is ticked and plain text when it is not. Show typed values shows what you typed in new rows; it needs no code and never shows saved secrets.</p>
 </div>
 {/if}

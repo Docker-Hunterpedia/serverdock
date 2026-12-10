@@ -490,11 +490,13 @@
 				<legend>Strategy</legend>
 				<div class="choices">
 					<div class="choice">
-						<label class:disabled={forced}><input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => { if (forced) { e.preventDefault(); pickStrategy('blue_green'); } }} /> Blue-green</label>
+						<input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => { if (forced) { e.preventDefault(); pickStrategy('blue_green'); } }} />
+						<label for="st-radio-bg" class:disabled={forced}>Blue-green</label>
 						<p id="st-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
 					</div>
 					<div class="choice">
-						<label><input type="radio" id="st-radio-sf" name="strategy" value="stop_first" aria-describedby="st-sf" checked={shownStrategy === 'stop_first'} onchange={() => pickStrategy('stop_first')} /> Stop-first</label>
+						<input type="radio" id="st-radio-sf" name="strategy" value="stop_first" aria-describedby="st-sf" checked={shownStrategy === 'stop_first'} onchange={() => pickStrategy('stop_first')} />
+						<label for="st-radio-sf">Stop-first</label>
 						<p id="st-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs.</p>
 					</div>
 				</div>

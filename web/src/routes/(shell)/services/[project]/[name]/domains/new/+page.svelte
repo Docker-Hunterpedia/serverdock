@@ -198,7 +198,7 @@
 
 	{#if source === 'automatic'}
 		<div class="field">
-			<label class="chk"><input type="checkbox" id="f-test" bind:checked={test} aria-describedby="test-h" /> Use test certificates while I set this up (browsers will warn)</label>
+			<label class="chk"><input type="checkbox" id="f-test" bind:checked={test} aria-describedby="test-h" /><span>Use test certificates while I set this up (browsers will warn)</span></label>
 			<p class="hint indent" id="test-h">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p>
 		</div>
 	{/if}

@@ -20,7 +20,7 @@ function expectNoSkips(levels: number[]) {
 test('New service: the kind is a radio group, Docker image is checked, later kinds are disabled and say their phase', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/new`);
-	const group = page.getByRole('group', { name: '1 · What are you deploying?' });
+	const group = page.getByRole('group', { name: 'What are you deploying?' });
 	await expect(group.getByRole('radio')).toHaveCount(4);
 	await expect(group.getByRole('radio', { name: /^Docker image/ })).toBeChecked();
 	await expect(group.getByRole('radio', { name: /^Docker image/ })).toBeEnabled();
@@ -28,7 +28,7 @@ test('New service: the kind is a radio group, Docker image is checked, later kin
 		const r = group.getByRole('radio', { name: new RegExp(`^${n}`) });
 		await expect(r).toBeDisabled();
 		await expect(r).not.toBeChecked();
-		await expect(r).toHaveAccessibleName(/Later version/);
+		await expect(r).toHaveAccessibleDescription(/Later version/);
 	}
 	expectNoSkips(await outline(page));
 	await expect(page.getByRole('tab')).toHaveCount(0);

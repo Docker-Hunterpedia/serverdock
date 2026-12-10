@@ -277,17 +277,17 @@
 <!-- The kinds are radios, so the chosen one is said by the control and not only by its border. Only the Docker image exists today;
      the others are disabled, dashed and say their phase. -->
 <fieldset class="kinds">
-	<legend>1 · What are you deploying?</legend>
+	<legend><span aria-hidden="true">1 · </span>What are you deploying?</legend>
 	<div class="kindlist">
-		<label class="kind"><input type="radio" name="kind" value="image" checked /><b>Docker image</b><small>Any registry, public or private (add a private one in Settings › Registries)</small></label>
-		<label class="kind later"><input type="radio" name="kind" value="git" disabled /><b>Git repository</b><small>Later version</small></label>
-		<label class="kind later"><input type="radio" name="kind" value="compose" disabled /><b>Docker Compose</b><small>Later version</small></label>
-		<label class="kind later"><input type="radio" name="kind" value="database" disabled /><b>Database</b><small>Later version</small></label>
+		<label class="kind"><input type="radio" name="kind" value="image" checked aria-describedby="kind-image" /><b>Docker image</b><small id="kind-image">Any registry, public or private (add a private one in Settings › Registries)</small></label>
+		<label class="kind later"><input type="radio" name="kind" value="git" disabled aria-describedby="kind-git" /><b>Git repository</b><small id="kind-git">Later version</small></label>
+		<label class="kind later"><input type="radio" name="kind" value="compose" disabled aria-describedby="kind-compose" /><b>Docker Compose</b><small id="kind-compose">Later version</small></label>
+		<label class="kind later"><input type="radio" name="kind" value="database" disabled aria-describedby="kind-database" /><b>Database</b><small id="kind-database">Later version</small></label>
 	</div>
 </fieldset>
 
 <form novalidate onsubmit={submit} oninput={clearError} class="form">
-	<Card id="c-image" title="2 · Image and name" landmark={false}>
+	<Card id="c-image" prefix="2 · " title="Image and name" landmark={false}>
 		<div class="formgrid">
 			<Field id="f-project" label="Project" bind:value={project} list="project-list" error={errors.project} hint="Projects group services. A new name creates a project." />
 			<datalist id="project-list">{#each projects as p (p)}<option value={p}></option>{/each}</datalist>
@@ -360,11 +360,13 @@
 			<legend>Strategy</legend>
 			<div class="choices">
 				<div class="choice">
-					<label><input type="radio" name="strategy" value="blue_green" aria-describedby="strategy-bg" bind:group={strategy} /> Blue-green</label>
+					<input type="radio" id="st-bg" name="strategy" value="blue_green" aria-describedby="strategy-bg" bind:group={strategy} />
+					<label for="st-bg">Blue-green</label>
 					<p id="strategy-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
 				</div>
 				<div class="choice">
-					<label><input type="radio" name="strategy" value="stop_first" aria-describedby="strategy-sf" bind:group={strategy} /> Stop-first</label>
+					<input type="radio" id="st-sf" name="strategy" value="stop_first" aria-describedby="strategy-sf" bind:group={strategy} />
+					<label for="st-sf">Stop-first</label>
 					<p id="strategy-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs. Use it for apps that cannot run twice.</p>
 				</div>
 			</div>

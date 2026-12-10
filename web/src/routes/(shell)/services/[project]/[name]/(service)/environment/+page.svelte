@@ -296,7 +296,7 @@
      button that was pressed is gone and "Loaded version N" is said here, so the focused element is what is read). -->
 <div role="status" class="sr" id="env-live" tabindex="-1" bind:this={liveEl}>{live}</div>
 
-{#if env && saved && !dirty && !saved.applied}
+{#if env && !loadError && saved && !dirty && !saved.applied}
 	<!-- What is saved is not live yet: the way to deploy it is the first thing on the page. -->
 	<div class="saved panel strong" data-testid="env-saved">
 		<Badge symbol="○" word="Not applied yet" />
@@ -384,6 +384,9 @@
 	.saved .hint {
 		margin: 0;
 		flex: 1 1 100%;
+	}
+	#env-form-error {
+		margin: 0 0 0.75rem;
 	}
 	.docs {
 		display: inline-flex;
