@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { countApiRequests, expect, expectNoAxeViolations, signIn, test } from './fixtures';
 import { dom, mockAction, mockDomains, msg, PANEL_IDLE, refusal } from './domains-helpers';
-import { mockServices, seedService, serviceFixture } from './seed';
+import { attentionKind, mockServices, seedService, serviceFixture } from './seed';
 
 // Plan 0006 step 13: Settings > HTTPS, Settings > Panel address, the re-secure checklist, the Overview, the
 // Services list's Domain column and the refused IP sign-in page. Faked answers show every state; the
@@ -220,18 +220,18 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		const reqs = countApiRequests(page);
 		await page.clock.install();
 		await page.goto(`${server.baseURL}/`);
-		const dom = page.getByTestId('domain-attention');
-		await expect(dom).toBeVisible();
-		const names = await dom.locator('li').allInnerTexts();
-		expect(names.map((t) => t.split(':')[0].replace(/^\S+\s/, ''))).toEqual(['cdn.example.com', 'soon.example.com', 'd1.example.com', 'blog.example.com', 'doc.example.com']);
+		const dom = attentionKind(page, 'domain');
+		await expect(dom.first()).toBeVisible();
+		const names = await dom.allInnerTexts();
+		expect(names.map((t) => t.split(':')[0].replace(/^\S+\s+/, ''))).toEqual(['cdn.example.com', 'soon.example.com', 'd1.example.com', 'blog.example.com', 'doc.example.com']);
 		await expect(dom.getByRole('link', { name: 'Replace certificate for cdn.example.com' })).toBeVisible();
 		await expect(dom.getByRole('button', { name: 'Try again now for blog.example.com' })).toBeVisible();
-		const proxy = page.getByTestId('proxy-attention');
+		const proxy = attentionKind(page, 'proxy');
 		await expect(proxy).toContainText("couldn't apply the latest configuration: invalid host name in route for api.example.org");
 		await expect(proxy.getByRole('link', { name: /Open Domains/ })).toBeVisible();
 		await expect(page.getByRole('button', { name: /apply proxy configuration/ })).toHaveCount(0); // not built
-		await expect(page.getByTestId('panel-attention')).toContainText("panel.example.com (the panel's own certificate)");
-		await expect(page.getByTestId('panel-attention').getByRole('link', { name: 'Open the checklist' })).toBeVisible();
+		await expect(attentionKind(page, 'panel').first()).toContainText("panel.example.com (the panel's own certificate)");
+		await expect(attentionKind(page, 'panel').getByRole('link', { name: 'Open the checklist' })).toBeVisible();
 		await expect(page.getByTestId('setting-up')).toContainText('new.example.com is setting up HTTPS');
 		await expectNoAxeViolations(page, 'Overview, every kind');
 		reqs.reset();

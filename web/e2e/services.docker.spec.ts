@@ -1,5 +1,5 @@
 import { expect, expectNoAxeViolations, letTheAccountAge, signIn, test } from './fixtures';
-import { seedThreeServices } from './seed';
+import { attentionKind, seedThreeServices } from './seed';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject } from './server';
 
 // Plan 0004 step 12: the tests that start a server with a real Docker socket. They run
@@ -38,9 +38,11 @@ test('New service validates, keeps typed input and deploys the test app for real
 		await expect(row).toContainText('#1');
 		await expectNoAxeViolations(page, 'Services, a real running service');
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('state-counts').locator('li[data-state="running"]')).toContainText('1');
-		await expect(page.getByRole('table', { name: /latest deploy/ }).or(page.locator('ul.cards:visible'))).toContainText(`${project}/web #1`);
-		await expect(page.getByTestId('needs-attention')).toHaveCount(0);
+		await expect(page.getByTestId('server-card').locator('[data-fact="docker"]')).toContainText('1 of 1 service running');
+		await expect(page.getByTestId('services-card').locator(`[data-row="${project}/web"]:visible`)).toContainText('Running');
+		// The real activity.recent: the first deploy is there, a link to its page.
+		await expect(page.getByTestId('activity-card').getByRole('link', { name: 'deploy #1 succeeded' })).toBeVisible();
+		await expect(attentionKind(page, 'service')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Overview, a real running service');
 	} finally {
 		await server.stop();

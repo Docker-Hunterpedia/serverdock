@@ -505,3 +505,151 @@ tbody th {
 td {
 	border-bottom: 1px solid var(--line);
 }
+
+/* ---- page layout shared by the restyled screens (plan 0016 D9) ---- */
+h2[tabindex='-1']:focus {
+	outline: none; /* focused programmatically after an action removed the button that had focus */
+}
+.head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem 1rem;
+	margin: 0 0 1.25rem;
+}
+.head h1,
+.head .actions {
+	margin: 0;
+}
+.sub {
+	margin: 0.125rem 0 0;
+	color: var(--faint);
+	font-size: 0.875rem;
+}
+.small {
+	display: block;
+	color: var(--faint);
+	font-size: 0.8125rem;
+}
+/* Cards side by side while they fit, one column when they do not: no breakpoint of its own. */
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1.125rem;
+	margin: 0 0 1.125rem;
+}
+.row > .panel {
+	flex: 1 1 22rem;
+}
+.row.wide > .panel:first-child {
+	flex: 1.7 1 30rem;
+}
+.kv {
+	display: grid;
+	grid-template-columns: minmax(4.5rem, 7rem) minmax(0, 1fr);
+	gap: 0.625rem 0.75rem;
+	margin: 0;
+	font-size: 0.875rem;
+}
+.kv dt {
+	color: var(--faint);
+}
+.kv dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+meter {
+	display: block;
+	width: 100%;
+	height: 0.5rem;
+	margin-top: 0.375rem;
+}
+/* Monochrome bar like the mockups; in forced colours the meter stays native. */
+@media (forced-colors: none) {
+	meter {
+		appearance: none;
+		background: var(--surface-2);
+		border-radius: 0.25rem;
+	}
+	meter::-webkit-meter-bar {
+		background: var(--surface-2);
+		border: 0;
+		border-radius: 0.25rem;
+	}
+	meter::-webkit-meter-optimum-value,
+	meter::-webkit-meter-suboptimum-value,
+	meter::-webkit-meter-even-less-good-value {
+		background: var(--accent);
+		border-radius: 0.25rem;
+	}
+	meter::-moz-meter-bar {
+		background: var(--accent);
+		border-radius: 0.25rem;
+	}
+}
+.rows {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	font-size: 0.875rem;
+}
+.rows > li {
+	display: grid;
+	grid-template-columns: 1.375rem minmax(0, 1fr) auto;
+	gap: 0 0.5rem;
+	padding: 0.5625rem 0;
+	border-bottom: 1px solid var(--line);
+}
+.rows > li:last-child {
+	border-bottom: 0;
+}
+.rows code {
+	/* a command wraps at its spaces, never in the middle of a word */
+	word-break: normal;
+	overflow-wrap: break-word;
+}
+.rows .st {
+	color: var(--faint);
+	font-size: 0.8125rem;
+	white-space: nowrap;
+}
+.rows details {
+	grid-column: 2 / -1;
+	margin-top: 0.25rem;
+}
+.rows summary {
+	cursor: pointer;
+	font-weight: 600;
+	min-height: var(--target);
+	display: flex;
+	align-items: center;
+}
+.rows.act > li {
+	grid-template-columns: minmax(0, 1fr) auto;
+}
+.rows.act small {
+	grid-column: 1;
+}
+.acts {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.125rem 1rem;
+}
+.acts a {
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--target);
+}
+.filter {
+	width: 12.5rem;
+	max-width: 100%;
+	min-height: var(--target);
+	padding: 0.5rem 0.75rem;
+	font: inherit;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--field);
+	border-radius: 0.5625rem;
+}

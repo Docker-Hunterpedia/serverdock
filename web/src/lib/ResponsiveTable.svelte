@@ -13,8 +13,10 @@
 		rowLabel: (r: Row) => string;
 		cell: Snippet<[Row, string]>;
 		empty: string;
+		/** The caption stays in the DOM and names the table, but is not drawn (the card's own heading says it). */
+		hideCaption?: boolean;
 	};
-	let { caption, columns, rows, rowKey, rowLabel, cell, empty }: Props = $props();
+	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false }: Props = $props();
 
 	// One id per instance: the Services page renders a table for every project.
 	const uid = $props.id();
@@ -51,7 +53,7 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows ? cueId : undefined}>
 	<table>
-		<caption id={captionId}>{caption}</caption>
+		<caption id={captionId} class:sr={hideCaption}>{caption}</caption>
 		<thead>
 			<tr>{#each columns as c, i (c.key)}<th scope="col" class:first={i === 0}>{c.label}</th>{/each}</tr>
 		</thead>
@@ -152,7 +154,7 @@
 	}
 	dl div {
 		display: grid;
-		grid-template-columns: 8rem 1fr;
+		grid-template-columns: minmax(5rem, 8rem) minmax(0, 1fr);
 		gap: 0.5rem;
 		padding: 0.25rem 0;
 	}

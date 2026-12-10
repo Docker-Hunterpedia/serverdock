@@ -7,7 +7,7 @@ import { join } from 'node:path';
 /** A domain as domains.list shows it (the fields the UI reads), with the state's copy. */
 export type FakeDomain = Record<string, unknown> & { name: string; state: string };
 export const msg = (code: string, heading: string, happened: string, todo: string) => ({ code, heading, happened, todo });
-export const dom = (o: FakeDomain): Record<string, unknown> => ({ service: 'shop/api', source: 'automatic', ...o });
+export const dom = (o: FakeDomain): FakeDomain => ({ service: 'shop/api', source: 'automatic', ...o });
 
 /** Fakes one action's answer (the UI is what is under test; the server's own answers are tested in Go). */
 export async function mockAction(page: Page, name: string, data: unknown, status = 200, count?: { n: number }) {

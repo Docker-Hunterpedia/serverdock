@@ -1,5 +1,5 @@
 import { countApiRequests, expect, expectNoAxeViolations, signIn, callAction, test } from './fixtures';
-import { CHECKS_DOCS, checksFixture, mockChecks, mockExposure, mockServices, serviceFixture, type CheckKind } from './seed';
+import { attentionKind, CHECKS_DOCS, checksFixture, mockChecks, mockExposure, mockServices, serviceFixture, type CheckKind } from './seed';
 
 // Plan 0009 step 12 (D16a, Revision 11): the server checks on the Overview. The answers
 // are mocked for the states; the last test asks the real server. Every state has a word
@@ -20,22 +20,22 @@ const CASES: Case[] = [
 test.describe('Overview server checks', () => {
 	for (const c of CASES) {
 		test(`${c.name}: a word, a symbol, the docs link, no axe violations`, async ({ page, server, admin }) => {
-			// One healthy service, so the Needs attention section exists whatever the checks say.
+			// One healthy service: the page shows the same whatever the checks say.
 			await mockServices(page, [serviceFixture({ project: 'shop', name: 'web', state: 'running', active_deploy: 1 })]);
 			await mockExposure(page, []);
 			await mockChecks(page, ...c.kinds);
 			await signIn(page, server, admin);
 			await page.goto(`${server.baseURL}/`);
-			await expect(page.getByTestId('server-card')).toBeVisible();
-			const list = page.getByTestId('server-attention');
-			await expect(list.locator('li')).toHaveCount(c.items);
-			const clockRow = page.getByTestId('server-card').locator('div', { has: page.locator('dt', { hasText: 'Clock' }) }).last();
-			if (c.items === 0) {
-				await expect(page.getByRole('heading', { name: 'Server checks', level: 3 })).toHaveCount(0);
-			} else {
-				await expect(page.getByRole('heading', { name: 'Server checks', level: 3 })).toBeVisible();
-			}
-			for (const li of await list.locator('li').all()) {
+			const card = page.getByTestId('checks-card');
+			await expect(card).toBeVisible();
+			// Every check is a row of the Server checks card with a glyph, its title and the state word at the end.
+			await expect(card.locator('li[data-check]')).toHaveCount(3);
+			const list = attentionKind(page, 'check');
+			await expect(list).toHaveCount(c.items);
+			// The Needs attention card exists if and only if it has entries (the clock is never one).
+			await expect(page.getByRole('heading', { name: 'Needs attention', level: 2 })).toHaveCount(c.items === 0 ? 0 : 1);
+			await expect(page.getByText('Nothing needs attention')).toHaveCount(0);
+			for (const li of await list.all()) {
 				// The word and the title are text; the symbol is decoration next to them.
 				await expect(li.locator('strong')).toContainText(/^(Warning|Problem|Unknown): .+\.$/);
 				await expect(li.locator('span[aria-hidden="true"]').first()).toHaveText(/^[▲✕◌]$/);
@@ -45,22 +45,25 @@ test.describe('Overview server checks', () => {
 				await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
 			}
 			if (c.word) {
-				const first = list.locator('li').first();
+				const first = list.first();
 				await expect(first.locator('strong')).toContainText(`${c.word}: ${c.title}.`);
 				await expect(first.locator('span[aria-hidden="true"]').first()).toHaveText(c.symbol!);
+				// The row says it too, with the state word at its end.
+				await expect(card.locator('li[data-check]', { hasText: c.title! }).first().locator('.st')).toHaveText(c.word);
 			}
-			// The clock is never an item of Needs attention; it is a Server card row, with a symbol and a word.
-			await expect(page.getByTestId('server-card').getByText('Clock', { exact: true })).toBeVisible();
+			// The clock is a row of the card, with a glyph and a word, and never an item of Needs attention.
+			const clockRow = card.locator('li[data-check="clock"]');
+			await expect(clockRow).toContainText('Clock');
 			if (c.clockUnknown) {
-				await expect(clockRow).toContainText('◌ Unknown. systemd-timesyncd does not report a synchronised clock.');
+				await expect(clockRow).toContainText('Unknown');
+				await expect(clockRow.locator('span[aria-hidden="true"]').first()).toHaveText('◌');
+				await expect(clockRow).toContainText('systemd-timesyncd does not report a synchronised clock.');
 				await expect(clockRow.locator('code')).toHaveText('timedatectl');
-				await expect(page.getByRole('region', { name: 'Needs attention' })).not.toContainText('Nothing needs attention');
-				if (c.items === 0) await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('The clock status is unknown (see Server).');
 			} else {
-				await expect(clockRow).toContainText('● Synchronised (systemd-timesyncd)');
-				if (c.items === 0) await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('Nothing needs attention.');
+				await expect(clockRow).toContainText('systemd-timesyncd reports that the clock is synchronised.');
+				await expect(clockRow.locator('.st')).toHaveText('OK');
 			}
-			if (c.kinds.includes('not_supervised')) await expect(list.locator('code')).toContainText(['sudo serverdock status']);
+			if (c.kinds.includes('not_supervised')) await expect(card.locator('li[data-check="supervised"] code')).toContainText(['sudo serverdock status']);
 			// No path and no Docker data root, in any state.
 			const text = await page.locator('main').innerText();
 			expect(text).not.toMatch(/data root/i);
@@ -69,16 +72,18 @@ test.describe('Overview server checks', () => {
 		});
 	}
 
-	test('with services: the Server checks group sits after the service entries and before Domains', async ({ page, server, admin }) => {
+	test('with services: the service entries come first, then the server checks', async ({ page, server, admin }) => {
 		await mockServices(page, [serviceFixture({ project: 'shop', name: 'api', state: 'restarting', active_deploy: 1 })]);
 		await mockExposure(page, []);
 		await mockChecks(page, 'disk_problem', 'clock_unknown');
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		const section = page.getByRole('region', { name: 'Needs attention' });
-		await expect(section.getByTestId('needs-attention')).toContainText('shop/api');
-		await expect(section.getByTestId('server-attention')).toContainText('Problem: Free disk space for ServerDock\'s data.');
-		await expect(section).not.toContainText('The clock status is unknown'); // something else needs attention
+		const items = section.getByTestId('needs-attention').locator('li');
+		await expect(items.first()).toContainText('shop/api');
+		await expect(attentionKind(page, 'check')).toContainText('Problem: Free disk space for ServerDock\'s data.');
+		expect(await items.evaluateAll((l) => l.map((x) => x.getAttribute('data-kind')))).toEqual(['service', 'check']);
+		await expect(section).not.toContainText('clock'); // the clock stays in Server checks
 		await expectNoAxeViolations(page, 'Overview, service entry and server checks');
 	});
 
@@ -89,7 +94,7 @@ test.describe('Overview server checks', () => {
 		await mockServices(page, []);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const li = page.getByTestId('server-attention').locator('li');
+		const li = attentionKind(page, 'check');
 		await expect(li).toContainText('ServerDock does not look supervised');
 		await expect(li.getByRole('link')).toHaveCount(0);
 	});
@@ -102,40 +107,30 @@ test.describe('Overview server checks', () => {
 		await mockServices(page, []);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const li = page.getByTestId('server-attention').locator('li');
+		const li = page.getByTestId('checks-card').locator('li[data-check="supervised"]');
 		await expect(li).toContainText('<img src=x onerror=alert(1)>');
 		await expect(li).toContainText('<b>bold</b>');
 		await expect(li.locator('img, b')).toHaveCount(0);
+		await expect(attentionKind(page, 'check')).toContainText('<img src=x onerror=alert(1)>');
 	});
 
-	test('the checks could not be read: said in Needs attention with no services, never "Nothing needs attention"', async ({ page, server, admin, allow5xx }) => {
+	test('the checks could not be read: the Server checks card says so and the rest of the page stays', async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		await mockServices(page, []);
 		await mockExposure(page, []);
 		await page.route('**/api/v1/actions/system.checks', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"unavailable","message":"could not read the server checks"}}' }));
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const section = page.getByRole('region', { name: 'Needs attention' });
-		await expect(section).toContainText('Status unknown: could not read the server checks.');
-		await expect(section).not.toContainText('Nothing needs attention');
+		const card = page.getByTestId('checks-card');
+		await expect(card).toContainText('Status unknown: could not read the server checks.');
+		await expect(card.locator('li[data-check]')).toHaveCount(0);
+		// An unreadable check is not an item of Needs attention: the card is for things to act on.
+		await expect(page.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0);
 		await expect(page.getByRole('heading', { name: 'No services yet' })).toBeVisible(); // the rest of the page stays
-		await expect(page.getByTestId('server-card')).toContainText('Clock◌ Unknown. The server checks could not be read. Use Refresh to ask again.');
 		await expectNoAxeViolations(page, 'Overview, server checks failed');
 		// Refresh says it too.
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Could not read the server checks.' })).toBeVisible();
-	});
-
-	test('with services and failed checks the line shows too', async ({ page, server, admin, allow5xx }) => {
-		allow5xx();
-		await mockServices(page, [serviceFixture({ project: 'shop', name: 'api', state: 'running', active_deploy: 1 })]);
-		await mockExposure(page, []);
-		await page.route('**/api/v1/actions/system.checks', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"unavailable","message":"x"}}' }));
-		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/`);
-		const section = page.getByRole('region', { name: 'Needs attention' });
-		await expect(section).toContainText('Status unknown: could not read the server checks.');
-		await expect(section).not.toContainText('Nothing needs attention');
 	});
 
 	test('Refresh counts the server checks with the services, and asks system.checks once', async ({ page, server, admin }) => {
@@ -144,33 +139,32 @@ test.describe('Overview server checks', () => {
 		await mockChecks(page, 'not_supervised', 'disk_warning');
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('server-attention').locator('li')).toHaveCount(2);
+		await expect(attentionKind(page, 'check')).toHaveCount(2);
 		const reqs = countApiRequests(page);
 		await page.getByRole('button', { name: 'Refresh' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'Updated. 0 services, 2 need attention.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'Updated. 0 services, 2 items need attention.' })).toBeVisible();
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/system.checks')).length).toBe(1);
 	});
 
-	test('zero services with the clock unknown: Needs attention says so, never "Nothing needs attention"', async ({ page, server, admin }) => {
+	test('zero services with the clock unknown: the clock row says so and there is no Needs attention card', async ({ page, server, admin }) => {
 		await mockServices(page, []);
 		await mockExposure(page, []);
 		await mockChecks(page, 'clock_unknown');
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const section = page.getByRole('region', { name: 'Needs attention' });
-		await expect(section).toContainText('The clock status is unknown (see Server).');
-		await expect(section).not.toContainText('Nothing needs attention');
+		await expect(page.getByTestId('checks-card').locator('li[data-check="clock"]')).toContainText('Unknown');
+		await expect(page.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Overview, no services, clock unknown');
 	});
 
-	test('Refresh says when the clock status is unknown', async ({ page, server, admin }) => {
+	test('Refresh says when the clock status is unknown, and that nothing needs attention', async ({ page, server, admin }) => {
 		await mockServices(page, []);
 		await mockExposure(page, []);
 		await mockChecks(page, 'clock_unknown');
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		await page.getByRole('button', { name: 'Refresh' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'Updated. 0 services, 0 need attention. The clock status is unknown.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'Updated. 0 services, nothing needs attention. The clock status is unknown.' })).toBeVisible();
 	});
 
 	test('the page asks system.checks once on load and sends nothing more while idle', async ({ page, server, admin }) => {
@@ -180,7 +174,7 @@ test.describe('Overview server checks', () => {
 		await signIn(page, server, admin);
 		const reqs = countApiRequests(page);
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('server-card')).toContainText('Synchronised');
+		await expect(page.getByTestId('checks-card')).toContainText('the clock is synchronised');
 		await page.waitForLoadState('networkidle');
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/system.checks')).length).toBe(1);
 		reqs.reset();
@@ -191,7 +185,7 @@ test.describe('Overview server checks', () => {
 	test('the real server answers, shows a clock row, and its answer holds no path', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('server-card').getByText('Clock', { exact: true })).toBeVisible();
+		await expect(page.getByTestId('checks-card').locator('li[data-check="clock"]')).toBeVisible();
 		const out = await callAction<{ checks: { id: string; state: string; title: string; detail: string; docs: string }[] }>(page, server, 'system.checks');
 		expect(out.checks.map((c) => c.id)).toEqual(['supervised', 'disk-data', 'clock']);
 		const json = JSON.stringify(out);

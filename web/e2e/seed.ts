@@ -419,3 +419,15 @@ export function checksFixture(...kinds: CheckKind[]) {
 	};
 }
 export const mockChecks = (page: Page, ...kinds: CheckKind[]) => mockAction(page, 'system.checks', checksFixture(...kinds));
+
+/** The Needs attention entries of one kind: service, docker, check, exposure, domain, proxy or panel. */
+export const attentionKind = (page: Page, kind: string) => page.getByTestId('needs-attention').locator(`li[data-kind="${kind}"]`);
+
+// ---- the Overview's host and activity cards (plan 0016 steps 3 to 5) ----------------------
+
+/** The system.host answer: every field optional, exactly as the server leaves out what it cannot read. */
+export const mockHost = (page: Page, host: { hostname?: string; mem_total_bytes?: number; mem_available_bytes?: number; disk_total_bytes?: number; disk_free_bytes?: number } = {}) => mockAction(page, 'system.host', host);
+
+export type ActivityFixture = { kind: string; at: string; result?: string; by?: string; subject?: string; count?: number; number?: number; deploy_kind?: string; status?: string; active_number?: number; reason_code?: string };
+/** The activity.recent answer, newest first as the server sends it. */
+export const mockActivity = (page: Page, items: ActivityFixture[]) => mockAction(page, 'activity.recent', { items: items.map((i) => ({ result: 'ok', by: 'you', ...i })) });
