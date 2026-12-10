@@ -269,51 +269,126 @@ var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 //     the tag sd:"secret" (redacted) or sd:"audit" (explicitly safe to record);
 //   - the name is malformed or taken, or required functions are missing.
 func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
-	inType := reflect.TypeFor[In]()
+	// Every action has its own In/Out pair, so whatever this body holds is compiled
+	// once per action (a few hundred times). It only hands the definition to
+	// register, which reads it by reflection and is compiled once.
+	register(r, eraseDef(reflect.ValueOf(&d).Elem(), reflect.TypeFor[In](), reflect.TypeFor[Out]()))
+}
+
+// eraseDef reads a Def[In, Out] (v) into an erased definition. The function fields
+// are called by reflection: an action runs at most a few times a second, so the
+// cost of reflect.Value.Call does not matter.
+func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
+	f := func(name string) reflect.Value { return v.FieldByName(name) }
+	e := &erased{
+		name: f("Name").String(), summary: f("Summary").String(), risk: Risk(f("Risk").Int()), scope: Scope(f("Scope").Int()),
+		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(),
+		system: f("System").String(), removesAccess: f("RemovesAccess").Bool(), consoleOnly: f("ConsoleOnly").Bool(),
+		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), inType: inType, outType: outType,
+	}
+	e.auditActor, _ = f("AuditActor").Interface().(func(Actor) map[string]any)
+	e.decode = func(raw []byte) (Validator, error) {
+		p := reflect.New(inType)
+		err := decodeStrict(raw, p.Interface())
+		return p.Elem().Interface().(Validator), err
+	}
+	ctxErr := func(out []reflect.Value) error {
+		err, _ := out[len(out)-1].Interface().(error)
+		return err
+	}
+	if fn := f("Execute"); !fn.IsNil() {
+		e.execute = func(ctx context.Context, c Call, in Validator) (any, error) {
+			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
+			return out[0].Interface(), ctxErr(out)
+		}
+	}
+	if fn := f("DryRun"); !fn.IsNil() {
+		e.dryRun = func(ctx context.Context, c Call, in Validator) (Plan, error) {
+			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
+			return out[0].Interface().(Plan), ctxErr(out)
+		}
+	}
+	if fn := f("Target"); !fn.IsNil() {
+		e.target = func(in Validator) string { return fn.Call([]reflect.Value{reflect.ValueOf(in)})[0].String() }
+	}
+	if fn := f("AuditExtra"); !fn.IsNil() {
+		e.auditExtra = func(in Validator) map[string]any {
+			m, _ := fn.Call([]reflect.Value{reflect.ValueOf(in)})[0].Interface().(map[string]any)
+			return m
+		}
+	}
+	return e
+}
+
+// erased is a Def with its input and output types replaced by interfaces.
+type erased struct {
+	name, summary string
+	risk          Risk
+	scope         Scope
+	sensitive     bool
+	auditRead     bool
+	sessionOnly   bool
+	system        string
+	removesAccess bool
+	consoleOnly   bool
+	jobOnly       bool
+	webhookOK     bool
+	auditActor    func(Actor) map[string]any
+	inType        reflect.Type
+	outType       reflect.Type
+	decode        func([]byte) (Validator, error)
+	execute       func(context.Context, Call, Validator) (any, error)
+	dryRun        func(context.Context, Call, Validator) (Plan, error)
+	target        func(Validator) string
+	auditExtra    func(Validator) map[string]any
+}
+
+func register(r *Registry, d *erased) {
+	inType := d.inType
 	mustf := func(format string, a ...any) {
-		panic(fmt.Sprintf("actions: Register(%q): %s", d.Name, fmt.Sprintf(format, a...)))
+		panic(fmt.Sprintf("actions: Register(%q): %s", d.name, fmt.Sprintf(format, a...)))
 	}
 	switch {
-	case !nameRe.MatchString(d.Name):
+	case !nameRe.MatchString(d.name):
 		mustf("name must look like area.verb")
-	case d.Summary == "":
+	case d.summary == "":
 		mustf("Summary is required")
-	case d.Execute == nil:
+	case d.execute == nil:
 		mustf("Execute is required")
-	case d.AuditRead && d.Risk != RiskRead:
+	case d.auditRead && d.risk != RiskRead:
 		mustf("AuditRead is for read actions (a mutate or destructive action is always audited)")
-	case d.RemovesAccess && d.Risk == RiskRead:
+	case d.removesAccess && d.risk == RiskRead:
 		mustf("RemovesAccess is for mutate or destructive actions")
-	case d.ConsoleOnly && d.System == "":
+	case d.consoleOnly && d.system == "":
 		mustf("a ConsoleOnly action needs a System reason (the SystemInvoker is the only actor that may run it)")
-	case d.JobOnly && d.System != "":
+	case d.jobOnly && d.system != "":
 		mustf("a JobOnly action cannot have a System reason (a job runs as the actor that queued it, never as the system)")
-	case d.JobOnly && d.ConsoleOnly:
+	case d.jobOnly && d.consoleOnly:
 		mustf("JobOnly and ConsoleOnly exclude each other")
 	}
-	switch d.Risk {
+	switch d.risk {
 	case RiskRead:
 	case RiskMutate:
-		if d.Scope < ScopeWrite {
+		if d.scope < ScopeWrite {
 			mustf("a mutate action needs write scope or higher")
 		}
 	case RiskDestructive:
-		if d.Scope < ScopeAdmin {
+		if d.scope < ScopeAdmin {
 			mustf("a destructive action needs admin scope")
 		}
 	default:
 		mustf("Risk is required")
 	}
-	if d.Scope < ScopeRead || d.Scope > ScopeAdmin {
+	if d.scope < ScopeRead || d.scope > ScopeAdmin {
 		mustf("Scope is required")
 	}
-	if d.Sensitive && d.Scope < ScopeAdmin {
+	if d.sensitive && d.scope < ScopeAdmin {
 		mustf("a sensitive action needs admin scope")
 	}
-	if (d.Risk != RiskRead || d.Sensitive || d.WebhookAllowed) && d.Target == nil {
+	if (d.risk != RiskRead || d.sensitive || d.webhookOK) && d.target == nil {
 		mustf("Target is required (audit rows, confirmation and webhook binding use it)")
 	}
-	if d.WebhookAllowed && (d.Risk != RiskMutate || d.Sensitive || d.SessionOnly) {
+	if d.webhookOK && (d.risk != RiskMutate || d.sensitive || d.sessionOnly) {
 		mustf("WebhookAllowed is only for non-sensitive mutate actions that are not SessionOnly")
 	}
 	if err := checkFreeForm(inType, ""); err != nil {
@@ -323,11 +398,11 @@ func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
 		mustf("%v", err)
 	}
 
-	a := &action{name: d.Name, summary: d.Summary, risk: d.Risk, scope: d.Scope, sensitive: d.Sensitive, auditRead: d.AuditRead,
-		sessionOnly: d.SessionOnly, consoleOnly: d.ConsoleOnly, jobOnly: d.JobOnly, removesAccess: d.RemovesAccess, system: d.System, webhookOK: d.WebhookAllowed, inType: inType, outType: reflect.TypeFor[Out](), auditActor: d.AuditActor}
+	a := &action{name: d.name, summary: d.summary, risk: d.risk, scope: d.scope, sensitive: d.sensitive, auditRead: d.auditRead,
+		sessionOnly: d.sessionOnly, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, inType: inType, outType: d.outType, auditActor: d.auditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
-		var in In
-		if err := decodeStrict(raw, &in); err != nil {
+		in, err := d.decode(raw)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}
 		if inType.Kind() == reflect.Pointer && reflect.ValueOf(in).IsNil() {
@@ -342,8 +417,8 @@ func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}
-		if d.AuditExtra != nil {
-			if extra := d.AuditExtra(in); len(extra) > 0 {
+		if d.auditExtra != nil {
+			if extra := d.auditExtra(in); len(extra) > 0 {
 				var m map[string]any
 				if json.Unmarshal([]byte(args), &m) == nil && m != nil {
 					for k, v := range extra {
@@ -356,21 +431,21 @@ func Register[In Validator, Out any](r *Registry, d Def[In, Out]) {
 			}
 		}
 		p := &prepared{args: args, rd: redact.ForInput(in)}
-		if d.Target != nil {
-			p.target = d.Target(in)
+		if d.target != nil {
+			p.target = d.target(in)
 		}
-		p.exec = func(ctx context.Context, c Call) (any, error) { return d.Execute(ctx, c, in) }
-		if d.DryRun != nil {
-			p.dry = func(ctx context.Context, c Call) (Plan, error) { return d.DryRun(ctx, c, in) }
+		p.exec = func(ctx context.Context, c Call) (any, error) { return d.execute(ctx, c, in) }
+		if d.dryRun != nil {
+			p.dry = func(ctx context.Context, c Call) (Plan, error) { return d.dryRun(ctx, c, in) }
 		}
 		return p, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, dup := r.actions[d.Name]; dup {
+	if _, dup := r.actions[d.name]; dup {
 		mustf("already registered")
 	}
-	r.actions[d.Name] = a
+	r.actions[d.name] = a
 }
 
 func decodeStrict(raw []byte, into any) error {
