@@ -1,0 +1,218 @@
+package alerts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+type fakeSender struct {
+	mu    sync.Mutex
+	chans []notify.Channel
+	sent  []notify.Message
+	fail  bool
+}
+
+func (f *fakeSender) Enabled(context.Context) ([]notify.Channel, error) { return f.chans, nil }
+func (f *fakeSender) SendTo(_ context.Context, _ notify.Channel, m notify.Message) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return errors.New("down")
+	}
+	f.sent = append(f.sent, m)
+	return nil
+}
+func (f *fakeSender) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.sent) }
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) Now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+
+func rig(t *testing.T) (*Engine, *fakeSender, *clock, *store.Store) {
+	t.Helper()
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	f := &fakeSender{chans: []notify.Channel{{ID: 1, Name: "ops", Kind: notify.KindWebhook, Sealed: true}}}
+	c := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
+	e := &Engine{DB: st, Sender: f, Now: c.Now}
+	t.Cleanup(e.Close)
+	return e, f, c, st
+}
+
+func exec(t *testing.T, st *store.Store, q string, args ...any) {
+	t.Helper()
+	if _, err := st.W.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedService makes project shop, service api (id 1) with an active deploy (id 1).
+func seedService(t *testing.T, st *store.Store) {
+	t.Helper()
+	ts := "2026-12-10T12:00:00.000Z"
+	exec(t, st, `INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', ?)`, ts)
+	exec(t, st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at, memory_mb)
+		VALUES (1, 1, 'api', 'nginx:1', 'running', 60, 3, 'blue_green', 10, 10, ?, ?, 100)`, ts, ts)
+	exec(t, st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (1, 1, 1, 'deploy', '{}', 'succeeded', 'user', '1', ?)`, ts)
+	exec(t, st, `UPDATE services SET active_deploy_id = 1 WHERE id = 1`)
+}
+
+func TestDedupeOnePerKeyPerHour(t *testing.T) {
+	e, f, c, st := rig(t)
+	a := Alert{Key: "disk_low:data", Kind: KindDiskLow, Title: "Disk space low", Detail: "x"}
+	for i := 0; i < 5; i++ {
+		e.Raise(a)
+	}
+	e.Wait()
+	if f.count() != 1 {
+		t.Fatalf("sent %d, want 1", f.count())
+	}
+	c.add(61 * time.Minute)
+	e.Raise(a)
+	e.Wait()
+	if f.count() != 2 {
+		t.Fatalf("after an hour: sent %d, want 2", f.count())
+	}
+	var count, supp int
+	if err := st.R.QueryRow(`SELECT count, suppressed FROM alerts WHERE key = 'disk_low:data'`).Scan(&count, &supp); err != nil || count != 6 || supp != 4 {
+		t.Fatalf("count %d suppressed %d %v", count, supp, err)
+	}
+}
+
+func TestHourlyCapSuppressesTheRest(t *testing.T) {
+	e, f, _, _ := rig(t)
+	for i := 0; i < HourlyCap+10; i++ {
+		e.Raise(Alert{Key: fmt.Sprintf("k:%d", i), Kind: KindDiskLow, Title: "t"})
+	}
+	e.Wait()
+	if f.count() != HourlyCap {
+		t.Fatalf("sent %d, want %d", f.count(), HourlyCap)
+	}
+}
+
+func TestFailedSendIsRetriedOnTheNextOccurrence(t *testing.T) {
+	e, f, _, _ := rig(t)
+	f.fail = true
+	a := Alert{Key: "x", Kind: KindDiskLow, Title: "t"}
+	e.Raise(a)
+	e.Wait()
+	f.fail = false
+	e.Raise(a)
+	e.Wait()
+	if f.count() != 1 {
+		t.Fatalf("sent %d, want 1 (the failed send is not a dedupe)", f.count())
+	}
+}
+
+func TestUnhealthyOnlyForTheLiveVersionOutsideAJob(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	e.ContainerChanged(1, 2, "exited") // not the live deploy
+	e.ContainerChanged(1, 1, "running")
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatalf("sent %d", f.count())
+	}
+	exec(t, st, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		VALUES ('restart', 'service:1', 'running', 'user', '1', 'x', 'now', '{}', 'now', 60, 'now')`)
+	e.ContainerChanged(1, 1, "exited") // a restart job stops it on purpose
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatalf("an alert during a job: %d", f.count())
+	}
+	exec(t, st, `UPDATE jobs SET state = 'succeeded'`)
+	e.ContainerChanged(1, 1, "exited")
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Title, "Service stopped: shop/api") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.ContainerChanged(1, 1, "running")
+	e.Wait()
+	var resolved *int64
+	_ = st.R.QueryRow(`SELECT resolved_at FROM alerts WHERE key = 'service_unhealthy:1'`).Scan(&resolved)
+	if resolved == nil {
+		t.Fatal("running again did not resolve the alert")
+	}
+}
+
+func TestDeployFailureAlertsOnlyWhenFinal(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	e.DeployFinished(1, 7, "failed", "pull", "pull_failed", false) // a retry follows
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatal("alerted before the last attempt")
+	}
+	e.DeployFinished(1, 7, "failed", "health", "health_failed", true)
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Text, "Deploy #7 of shop/api failed at the health stage (health_failed)") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+func TestHighMemoryAgainstTheLimitAndUnknownNeverAlerts(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	e.Rollup([]Usage{{Service: 1, CPU: math.NaN(), Mem: -1}}) // unknown: nothing
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatal("unknown usage alerted")
+	}
+	e.Rollup([]Usage{{Service: 1, CPU: math.NaN(), Mem: 95 << 20}}) // 95 % of the 100 MB limit
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Title, "High memory: shop/api") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+func TestDiskLowAndUnreadableDisk(t *testing.T) {
+	e, f, _, _ := rig(t)
+	e.Disks([]Disk{{Name: "docker", Label: "Docker's data directory"}}) // unreadable: Total 0
+	e.Disks([]Disk{{Name: "data", Label: "data", Free: 1 << 30, Total: 100 << 30}})
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Text, "1.0 GiB free") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+func TestCertExpiry(t *testing.T) {
+	e, f, c, _ := rig(t)
+	now := c.Now()
+	e.Certs([]Cert{
+		{Domain: "ok.example.com", NotAfter: now.Add(60 * 24 * time.Hour)},
+		{Domain: "soon.example.com", NotAfter: now.Add(5 * 24 * time.Hour)},
+		{Domain: "unknown.example.com"},
+	})
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Title, "expires in 5 days: soon.example.com") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+func TestNoGoroutineWhenIdle(t *testing.T) {
+	e, _, _, _ := rig(t)
+	e.Raise(Alert{Key: "a", Kind: KindDiskLow, Title: "t"})
+	e.Wait()
+	e.mu.Lock()
+	running := e.running
+	e.mu.Unlock()
+	if running {
+		t.Fatal("the worker is still running with an empty queue")
+	}
+}

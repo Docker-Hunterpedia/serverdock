@@ -46,6 +46,9 @@ type AppSecretsReport struct {
 	// Certificates are the domains that hold an uploaded certificate (plan 0006): its
 	// private key is sealed under the master key too.
 	Certificates []string
+	// Channels are the notification channels whose secret (webhook URL and key, bot
+	// token, SMTP password) the master key protects (plan 0011).
+	Channels []string
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -107,7 +110,22 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 		}
 		rep.Certificates = append(rep.Certificates, n)
 	}
-	return rep, cr.Err()
+	if err := cr.Err(); err != nil {
+		return rep, err
+	}
+	nr, err := s.st.R.QueryContext(ctx, `SELECT name FROM notify_channels WHERE secret IS NOT NULL ORDER BY name`)
+	if err != nil {
+		return rep, err
+	}
+	defer nr.Close()
+	for nr.Next() {
+		var n string
+		if err := nr.Scan(&n); err != nil {
+			return rep, err
+		}
+		rep.Channels = append(rep.Channels, n)
+	}
+	return rep, nr.Err()
 }
 
 // ResetResult says what `serverdock admin reset` changed (counts only, never a secret).
@@ -127,6 +145,8 @@ type ResetResult struct {
 	// Uploaded certificates (plan 0006): rows deleted, and the domains flagged cert_key_lost.
 	CertificatesDeleted int64 `json:"certificates_deleted,omitempty"`
 	DomainsFlagged      int64 `json:"domains_flagged,omitempty"`
+	// Notification channels (plan 0011) whose sealed secret was cleared; they are disabled.
+	ChannelsCleared int64 `json:"channels_cleared,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -247,6 +267,11 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.CertificatesDeleted, _ = r.RowsAffected()
+			// Notification channels: the secret goes and the channel is disabled until saved again.
+			if r, err = tx.ExecContext(ctx, `UPDATE notify_channels SET secret = NULL, enabled = 0 WHERE secret IS NOT NULL`); err != nil {
+				return err
+			}
+			res.ChannelsCleared, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.

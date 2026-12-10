@@ -385,6 +385,7 @@ func AppColumns() []Column {
 		{"service_env_versions", "ciphertext"},
 		{"registries", "secret"},
 		{"domain_certificates", "key_ciphertext"},
+		{"notify_channels", "secret"}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
 	}
 }
 
