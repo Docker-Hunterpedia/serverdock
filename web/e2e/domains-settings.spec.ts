@@ -259,7 +259,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await page.goto(`${server.baseURL}/login`);
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('whatever password 1');
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		const box = page.getByTestId('sign-in-elsewhere');
 		await expect(box).toContainText("We did not sign you in. Sign in at the panel's secure address.");
 		await expect(box.getByRole('heading')).toBeFocused();
