@@ -62,6 +62,8 @@ type Config struct {
 	// Test hooks.
 	idleStop  time.Duration
 	readyWait time.Duration
+	// userNSRestricted replaces the kernel sysctl read (tests).
+	userNSRestricted func() bool
 }
 
 // Builder runs builds on one BuildKit container.
@@ -84,6 +86,9 @@ func New(cfg Config) *Builder {
 	}
 	if cfg.readyWait == 0 {
 		cfg.readyWait = 90 * time.Second
+	}
+	if cfg.userNSRestricted == nil {
+		cfg.userNSRestricted = userNSRestricted
 	}
 	return &Builder{cfg: cfg}
 }
@@ -194,11 +199,16 @@ func (b *Builder) IdleArmed() bool {
 
 func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer) (string, error) {
 	d := b.cfg.Docker
+	restricted := b.cfg.userNSRestricted()
+	armor := apparmorOpt(restricted)
+	// The AppArmor option is part of the container: a host whose restriction changed
+	// gets a new builder (the cache volume stays).
+	configKey := set.configKey() + ";" + armor
 	info, err := d.ContainerInspect(ctx, b.name())
 	switch {
 	case err == nil && info.Labels[LabelBuilder] != b.cfg.Instance:
 		return "", &Failure{Code: CodeBuilder, Msg: "a container named " + b.name() + " exists but is not ServerDock's builder; remove it"}
-	case err == nil && (info.Labels[LabelBuilderConfig] != set.configKey() || !imageMatches(ctx, d, info.ImageID)):
+	case err == nil && (info.Labels[LabelBuilderConfig] != configKey || !imageMatches(ctx, d, info.ImageID)):
 		// Settings or the pinned image changed: recreate (the cache volume stays).
 		log.Line("== builder settings changed: recreating the BuildKit container")
 		if err := d.BuilderRemove(ctx, info.ID); err != nil {
@@ -229,7 +239,7 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 			return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit image could not be pulled: " + agent.CleanText(err.Error(), 200)}
 		}
 	}
-	labels[LabelBuilderConfig] = set.configKey()
+	labels[LabelBuilderConfig] = configKey
 	gcMB := set.CacheMB
 	id, err := d.BuilderCreate(ctx, dockerapi.BuilderSpec{
 		Name: b.name(), Image: BuildKitImage, Labels: labels, Network: b.network(),
@@ -238,12 +248,18 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 		Cmd: []string{"--oci-worker-gc=true",
 			fmt.Sprintf("--oci-worker-gc-keepstorage=%d,0,%d", gcMB/2, gcMB)},
 		Memory: int64(set.MemoryMB) << 20, NanoCPUs: int64(set.CPUsMilli) * 1_000_000, PidsLimit: PidsLimit,
-		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"},
+		// apparmor=unconfined, or where the kernel restricts unprivileged user
+		// namespaces, the serverdock-buildkit profile (unconfined plus userns).
+		SecurityOpt: []string{"seccomp=unconfined", armor},
 		// The API form of the CLI's --security-opt systempaths=unconfined.
 		UnmaskSystemPaths: true,
 		VolumeName:        b.volume(), VolumeTarget: cacheTarget,
 	})
 	if err != nil {
+		if restricted && strings.Contains(strings.ToLower(err.Error()), "apparmor") {
+			return "", &Failure{Code: CodeBuilder, Msg: "this server restricts unprivileged user namespaces (Ubuntu 23.10 and later), so BuildKit needs the " + AppArmorProfile +
+				" AppArmor profile, and Docker could not use it. Load it with: sudo serverdock upgrade --reinstall (or: sudo apparmor_parser -r " + AppArmorProfilePath + "). Docker said: " + agent.CleanText(err.Error(), 200)}
+		}
 		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
 	log.Line("== starting the BuildKit container")

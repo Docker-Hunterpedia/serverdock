@@ -642,6 +642,13 @@ jobs:
         run: |
           docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
           docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (what serverdock install does on Ubuntu 23.10 and later)
+        # The runners restrict unprivileged user namespaces; rootless BuildKit needs this profile (ADR 0021).
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
         run: go test -race -tags integration -count=1 ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/... ./internal/build/...
@@ -775,6 +782,13 @@ jobs:
         run: |
           docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
           docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (what serverdock install does on Ubuntu 23.10 and later)
+        # The runners restrict unprivileged user namespaces; rootless BuildKit needs this profile (ADR 0021).
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
       - name: go test -race -tags integration
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).

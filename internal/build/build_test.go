@@ -158,6 +158,7 @@ type fakeDocker struct {
 	loadedBytes int
 	hasReserved bool
 	created     dockerapi.BuilderSpec
+	createErr   error  // BuilderCreate fails with it
 	notReady    bool   // buildctl debug never answers
 	exitOnStart bool   // the container stops right after it starts
 	logs        string // the container's output
@@ -179,6 +180,9 @@ func (f *fakeDocker) ContainerInspect(ctx context.Context, n string) (dockerapi.
 func (f *fakeDocker) BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return "", f.createErr
+	}
 	f.creates++
 	f.exists, f.config, f.imageID, f.created = true, s.Labels[LabelBuilderConfig], "sha256:bk", s
 	return fakeBuilderID, nil
@@ -301,7 +305,7 @@ func newTestBuilder(f *fakeDocker, pol netpolicy.Policy) *Builder {
 	return New(Config{Docker: f, Instance: "inst",
 		Settings: func(context.Context) (Settings, error) { return Defaults(), nil },
 		Policy:   func(context.Context) (netpolicy.Policy, bool, error) { return pol, true, nil },
-		idleStop: 50 * time.Millisecond, readyWait: time.Second})
+		idleStop: 50 * time.Millisecond, readyWait: time.Second, userNSRestricted: func() bool { return false }})
 }
 
 func TestBuildRunsAndLoads(t *testing.T) {
@@ -627,6 +631,47 @@ func TestBuilderNotReadyShowsTheContainersLastOutput(t *testing.T) {
 		}
 		if !log.Contains("buildkitd: starting") {
 			t.Errorf("exit=%v: build log lacks the container output", exit)
+		}
+	}
+}
+
+// Where the kernel restricts unprivileged user namespaces (Ubuntu 23.10 and later),
+// the builder runs under the serverdock-buildkit profile, not apparmor=unconfined
+// (rootlesskit cannot start otherwise); a change of that choice recreates it; and a
+// profile Docker cannot use is reported with the way to load it.
+func TestBuilderUsesTheUserNSProfileWhereTheKernelRestrictsIt(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3")}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	restricted := true
+	b.cfg.userNSRestricted = func() bool { return restricted }
+	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.created.SecurityOpt, ","); got != "seccomp=unconfined,apparmor=serverdock-buildkit" || !f.created.UnmaskSystemPaths {
+		t.Fatalf("security options %q unmask %v", got, f.created.UnmaskSystemPaths)
+	}
+	restricted = false
+	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.creates != 2 || strings.Join(f.created.SecurityOpt, ",") != "seccomp=unconfined,apparmor=unconfined" {
+		t.Fatalf("creates %d, security options %v", f.creates, f.created.SecurityOpt)
+	}
+	f2 := &fakeDocker{createErr: errors.New(`dockerapi: builder create: status 500: AppArmor enabled on system but the serverdock-buildkit profile could not be loaded`)}
+	b2 := newTestBuilder(f2, netpolicy.Policy{})
+	b2.cfg.userNSRestricted = func() bool { return true }
+	_, err := b2.Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	var fl *Failure
+	if !errors.As(err, &fl) || !strings.Contains(fl.Msg, "sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// The embedded profile is unconfined plus userns, and nothing else.
+func TestAppArmorProfileText(t *testing.T) {
+	for _, want := range []string{"abi <abi/4.0>,", "profile serverdock-buildkit flags=(unconfined) {", "  userns,\n}"} {
+		if !strings.Contains(AppArmorProfileText, want) {
+			t.Errorf("profile lacks %q", want)
 		}
 	}
 }

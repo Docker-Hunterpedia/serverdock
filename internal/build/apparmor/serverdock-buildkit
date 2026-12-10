@@ -1,0 +1,14 @@
+# ServerDock's BuildKit container (plan 0007, ADR 0021). Installed and loaded by
+# `serverdock install` where the kernel restricts unprivileged user namespaces
+# (Ubuntu 23.10 and later: kernel.apparmor_restrict_unprivileged_userns=1).
+#
+# It is what `apparmor=unconfined` was before that restriction, plus the one
+# permission the restriction takes away from unconfined processes: creating a user
+# namespace, which rootless BuildKit (rootlesskit) needs. Nothing else is allowed
+# beyond what the container's other limits already allow.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile serverdock-buildkit flags=(unconfined) {
+  userns,
+}

@@ -9,7 +9,7 @@ package installsteps
 var Place = []string{
 	"user", "data-dirs", "etc-dirs", "keys", "cli-cache", "server-env",
 	"sweep", "stop", "lifecycle", "floor-lowered", "manifest-pair", "binary", "old-pair-removed",
-	"unit", "wrapper", "floor",
+	"unit", "wrapper", "apparmor", "floor",
 }
 
 // RestartIssued is reported after the last of Place, the moment systemd has accepted the restart request and

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -109,6 +110,7 @@ type uninstallPlan struct {
 	DropIns  bool     // left alone, only named
 	Bin      []string // names in DATA/bin to remove
 	Wrapper  bool
+	AppArmor bool // the BuildKit AppArmor profile (ours: it starts with our header)
 	Cache    bool
 	KeyFiles []string // names in /etc/serverdock/keys to remove
 	Data     bool     // purge
@@ -117,7 +119,7 @@ type uninstallPlan struct {
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && len(p.Bin) == 0 && !p.Wrapper && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User
+	return !p.Unit && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User
 }
 
 var (
@@ -153,6 +155,17 @@ func (e *installEnv) ourWrapper() bool {
 	return len(got) >= 2 && got[0] == want[0] && got[1] == want[1]
 }
 
+// ourAppArmorProfile reports whether the BuildKit profile file is ours (a plain file
+// that starts with the embedded profile's first line).
+func (e *installEnv) ourAppArmorProfile() bool {
+	if k, _, _ := lstatKind(e.p(build.AppArmorProfilePath)); k != "file" {
+		return false
+	}
+	b, err := readCapped(e.p(build.AppArmorProfilePath), 64<<10)
+	first, _, _ := strings.Cut(build.AppArmorProfileText, "\n")
+	return err == nil && strings.HasPrefix(string(b), first+"\n")
+}
+
 func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan {
 	var p uninstallPlan
 	p.Unit = st.UnitKind == "file" && st.UnitOurs
@@ -168,6 +181,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 		}
 	}
 	p.Wrapper = e.ourWrapper()
+	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
 	p.Cache = ck != ""
 	for _, n := range e.listNames(instKeys) {
@@ -195,6 +209,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	}
 	if p.Wrapper {
 		e.say("  - the root wrapper %s", instWrapper)
+	}
+	if p.AppArmor {
+		e.say("  - the BuildKit AppArmor profile %s (unloaded first)", build.AppArmorProfilePath)
 	}
 	if p.Cache {
 		e.say("  - the root-only cache %s", instCLI)
@@ -550,6 +567,14 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			}},
 			step{name: "unit", fn: func() error { return removeIfExists(e.p(instUnit)) }},
 		)
+	}
+	if p.AppArmor {
+		steps = append(steps, step{name: "apparmor", fn: func() error {
+			// Unloading can fail when nothing loaded it (AppArmor off since): the file still goes.
+			e.logf("apparmor_parser -R %s", build.AppArmorProfilePath)
+			_, _ = e.run(ctx, limitProgram, "apparmor_parser", "-R", e.p(build.AppArmorProfilePath))
+			return removeIfExists(e.p(build.AppArmorProfilePath))
+		}})
 	}
 	steps = append(steps, step{name: "daemon-reload", fn: func() error {
 		e.logf("systemctl daemon-reload")

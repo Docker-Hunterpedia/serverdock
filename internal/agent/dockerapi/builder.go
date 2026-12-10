@@ -67,7 +67,9 @@ type builderBody struct {
 // (rootless BuildKit in Docker, plan 0007 D4). Privileged and added capabilities are
 // always false and empty. systempaths=unconfined is a docker CLI flag, not an Engine
 // option (the Engine refuses it): BuilderSpec.UnmaskSystemPaths is its API form.
-var allowedBuilderSecurityOpt = map[string]bool{"seccomp=unconfined": true, "apparmor=unconfined": true}
+// apparmor=serverdock-buildkit is the profile used where the kernel restricts
+// unprivileged user namespaces (internal/build/apparmor.go).
+var allowedBuilderSecurityOpt = map[string]bool{"seccomp=unconfined": true, "apparmor=unconfined": true, "apparmor=serverdock-buildkit": true}
 
 // BuilderCreate creates the BuildKit container. It refuses any security option not
 // in the allowlist, a missing memory or CPU cap, and an image that is not pinned by
