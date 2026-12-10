@@ -20,7 +20,8 @@
 
 	const path = $derived(page.url.pathname);
 	const onOverview = $derived(path === '/');
-	const onServices = $derived(path.startsWith('/services'));
+	const onServices = $derived(path.startsWith('/services') || path.startsWith('/compose'));
+	const onDatabases = $derived(path.startsWith('/databases'));
 	const onSettings = $derived(path.startsWith('/settings'));
 
 	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
@@ -145,6 +146,7 @@
 		<ul>
 			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
 			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="services" />Services</a></li>
+			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" />Databases</a></li>
 			<li>
 				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
 			</li>
