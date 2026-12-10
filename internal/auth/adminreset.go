@@ -23,11 +23,11 @@ func (ResetArgs) Validate() error { return nil }
 
 // ErrAppSecretsAtRisk is returned when app ciphertexts exist and the master key is
 // missing or does not match, and --forget-app-secrets was not given.
-var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, uploaded certificate keys or build credentials exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
+var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials or the backup target secret exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
 
 // ErrKeyUnusable is returned when app ciphertexts exist and the key file is
 // damaged, the wrong size or too open: nothing is changed.
-var ErrKeyUnusable = errors.New("app environment variables, registry credentials, uploaded certificate keys or build credentials exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
+var ErrKeyUnusable = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials or the backup target secret exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
 
 // LostService is one service whose environment versions the master key protected.
 type LostService struct {
@@ -46,6 +46,8 @@ type AppSecretsReport struct {
 	// Certificates are the domains that hold an uploaded certificate (plan 0006): its
 	// private key is sealed under the master key too.
 	Certificates []string
+	// BackupTarget: the S3 backup target holds a secret key sealed under the master key (plan 0008).
+	BackupTarget bool
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -107,7 +109,15 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 		}
 		rep.Certificates = append(rep.Certificates, n)
 	}
-	return rep, cr.Err()
+	if err := cr.Err(); err != nil {
+		return rep, err
+	}
+	var targets int
+	if err := s.st.R.QueryRowContext(ctx, `SELECT count(*) FROM backup_target`).Scan(&targets); err != nil {
+		return rep, err
+	}
+	rep.BackupTarget = targets > 0
+	return rep, nil
 }
 
 // ResetResult says what `serverdock admin reset` changed (counts only, never a secret).
@@ -129,6 +139,8 @@ type ResetResult struct {
 	GitTokensCleared int64 `json:"git_tokens_cleared,omitempty"`
 	WebhooksDeleted  int64 `json:"webhooks_deleted,omitempty"`
 	GitHubAppDeleted int64 `json:"github_app_deleted,omitempty"`
+	// Backups (plan 0008): the S3 target deleted (its secret key is sealed); it is set again in Settings.
+	BackupTargetDeleted int64 `json:"backup_target_deleted,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -263,6 +275,13 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.GitHubAppDeleted, _ = r.RowsAffected()
+			// Backups (plan 0008): the target's secret key column is NOT NULL, so the row
+			// goes; the backup history stays (its objects need the data keys, which the
+			// lost master key protected too). Schedules stay and fail until a target is set.
+			if r, err = tx.ExecContext(ctx, `DELETE FROM backup_target`); err != nil {
+				return err
+			}
+			res.BackupTargetDeleted, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.

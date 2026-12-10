@@ -39,7 +39,7 @@ const (
 )
 
 // lostKeyHint is the one recovery sentence every lost-or-wrong-key refusal ends with.
-const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, registry credentials, uploaded certificate keys and build credentials (git tokens, webhook secrets, the GitHub App) the lost key protected"
+const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, registry credentials, uploaded certificate keys, build credentials (git tokens, webhook secrets, the GitHub App) and the S3 backup target the lost key protected"
 
 // ErrWrongKey is returned by Open when the ciphertext was sealed under a
 // different key than the one loaded.
