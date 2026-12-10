@@ -1,6 +1,6 @@
 {
   "overview": {
-    "alt": "ServerDock's Overview of a demo server called demo-server: a Needs attention card names demo/worker, This server shows memory, disk and Docker 29.7.2 with 2 of 3 services running, Server checks are all OK, and the Services card starts with web, api and worker.",
+    "alt": "ServerDock's Overview of the server demo-server: a Needs attention card names demo/worker, This server shows memory, disk and Docker 29.7.2 with 2 of 3 services running, Server checks are all OK, and the Services card starts with web, api and worker.",
     "shows": "The Overview page: the server's facts, its checks, the services and what happened lately."
   },
   "deploy-live": {
