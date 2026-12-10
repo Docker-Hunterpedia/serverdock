@@ -156,12 +156,14 @@ jobs:
   e2e-ui:
     needs: web
     runs-on: ubuntu-latest
-    timeout-minutes: 40 # a shard takes 12-15 min in CI (plan 0004 Revision 20); the browser install can take
-    # 20+ min when the runner's apt mirror is slow (seen twice on 2026-12-02), so 40, not 25
+    timeout-minutes: 45 # the browser install can take 20+ min when the runner's apt mirror is slow (seen on
+    # 2026-12-02 and 2026-12-10). With three shards a shard grew to 22-24 min of tests (about 1250 each after the
+    # phase 1 specs), and a slow install then hit the old 40-min ceiling mid-run (PR #63). Four shards bring it back
+    # to about 17 min; 45 leaves room for that plus a slow install.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -191,10 +193,10 @@ jobs:
           printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
           npx playwright install --with-deps chromium webkit
         working-directory: web
-      - name: playwright (UI projects, one shard of 3)
+      - name: playwright (UI projects, one shard of 4)
         env:
           SHARD: ${{ matrix.shard }}
-        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/3"
+        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/4"
         working-directory: web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
