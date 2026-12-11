@@ -82,7 +82,7 @@ func TestSystemResolverAgainstALocalServer(t *testing.T) {
 			case dns.TypeAAAA:
 				m.Answer = append(m.Answer, rr(t, "a.example.com. 60 IN AAAA 2001:db8::9"))
 			case dns.TypeNS:
-				m.Answer = append(m.Answer, rr(t, "a.example.com. 60 IN NS bob.ns.cloudflare.com."))
+				m.Answer = append(m.Answer, rr(t, "a.example.com. 60 IN NS bob.ns.cloudflare.com."), rr(t, "other.example.com. 60 IN NS evil.ns.cloudflare.com."), rr(t, "example.com. 60 IN NS parent.ns.cloudflare.com."))
 			case dns.TypeCAA:
 				m.Answer = append(m.Answer, rr(t, `a.example.com. 60 IN CAA 0 issue "letsencrypt.org"`), rr(t, `a.example.com. 60 IN CAA 128 iodef "mailto:x@example.com"`))
 			}
@@ -134,7 +134,7 @@ func TestSystemResolverAgainstALocalServer(t *testing.T) {
 	if err != nil || len(caa) != 2 || caa[0].Tag != "issue" || caa[0].Value != "letsencrypt.org" || caa[1].Flag != 128 {
 		t.Fatalf("%+v %v", caa, err)
 	}
-	if ns, err := r.LookupNS(ctx, "a.example.com"); err != nil || len(ns) != 1 || ns[0] != "bob.ns.cloudflare.com." {
+	if ns, err := r.LookupNS(ctx, "a.example.com"); err != nil || len(ns) != 1 || ns[0] != "bob.ns.cloudflare.com." { // records owned by other names are ignored
 		t.Fatalf("NS %v %v", ns, err)
 	}
 	if ns, err := r.LookupNS(ctx, "gone.example.com"); err != nil || len(ns) != 0 {

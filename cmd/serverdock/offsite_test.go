@@ -742,3 +742,36 @@ func TestOffsiteNewCopyNotFoundDropsNothing(t *testing.T) {
 		t.Fatalf("list %d msg %q", len(g.remote()), msg)
 	}
 }
+
+// The check asks at most offsiteMaxHeads copies (the new one counts as one of them).
+func TestOffsiteHeadCountIsBounded(t *testing.T) {
+	g := newOffRig(t)
+	g.setStrength(strengthStrong)
+	for i := range 3 {
+		g.fake.DeleteStatus = map[string]int{}
+		n := g.archive(100)
+		if _, err := g.up(n); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range g.remote() {
+			g.fake.DeleteStatus["srv1/serverdock-state/"+e.Name] = 403 // locked: entries pile up
+		}
+		_ = i
+	}
+	for range 20 {
+		n := g.archive(100)
+		if _, err := g.up(n); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range g.remote() {
+			g.fake.DeleteStatus["srv1/serverdock-state/"+e.Name] = 403
+		}
+	}
+	g.fake.Heads = nil
+	if _, err := g.up(g.archive(100)); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.fake.Heads) != offsiteMaxHeads {
+		t.Fatalf("%d HEADs, want exactly %d", len(g.fake.Heads), offsiteMaxHeads)
+	}
+}

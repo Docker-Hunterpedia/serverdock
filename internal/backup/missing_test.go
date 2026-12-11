@@ -278,3 +278,29 @@ func TestHeadPassHasATotalLimit(t *testing.T) {
 		t.Fatalf("limit %v", old)
 	}
 }
+
+// A copy taken before the target was last saved may be at the old bucket: a restore that
+// finds it missing fails the same way but leaves the row alone.
+func TestRestoreOfACopyFromBeforeTheTargetChangeLeavesTheRow(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := g.bucketTarget()
+	k := g.addCopyAt(bucket, 1, false, "2026-12-09T12:00:00.000Z")
+	var id int64
+	g.st.R.QueryRow(`SELECT id FROM backups WHERE object_key = ?`, k).Scan(&id)
+	g.ops.runs = nil
+	q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": id}, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = g.runJob(q.(QueuedOut).Job)
+	if err == nil || !strings.Contains(err.Error(), "no longer in the S3 target") {
+		t.Fatalf("restore: %v", err)
+	}
+	if s := g.states()[k]; s != "verified/" {
+		t.Fatalf("the row was marked: %q", s)
+	}
+	if len(g.ops.runs) != 0 {
+		t.Fatal("a pre-restore backup was taken")
+	}
+}

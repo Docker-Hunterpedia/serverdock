@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -183,8 +184,10 @@ func (r SystemResolver) LookupNS(ctx context.Context, name string) ([]string, er
 		return nil, errors.New("the resolver answered " + dns.RcodeToString[in.Rcode])
 	}
 	var out []string
+	owner := dns.Fqdn(name)
 	for _, rr := range in.Answer {
-		if n, ok := rr.(*dns.NS); ok {
+		// Only records owned by the name asked about: a resolver's answer may carry others.
+		if n, ok := rr.(*dns.NS); ok && strings.EqualFold(n.Hdr.Name, owner) {
 			out = append(out, n.Ns)
 			if len(out) == maxAnswers {
 				break

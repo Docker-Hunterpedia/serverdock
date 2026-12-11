@@ -345,7 +345,7 @@ const (
 func (m *maintenance) dropMissing(ctx context.Context, s3c offsiteS3, cur []remoteEntry, scrub func(error) string) ([]remoteEntry, int) {
 	gone := map[string]bool{}
 	for i, o := range cur {
-		if i > offsiteMaxHeads {
+		if i >= offsiteMaxHeads {
 			break
 		}
 		hctx, cancel := context.WithTimeout(ctx, offsiteHeadLimit)

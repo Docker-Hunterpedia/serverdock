@@ -1025,6 +1025,13 @@ func (r *Runner) checkMissing(ctx context.Context, service, newID int64) {
 	}
 }
 
+// sinceTarget reports whether a backup was taken since the target was last saved.
+func (r *Runner) sinceTarget(ctx context.Context, id int64) bool {
+	var ok bool
+	err := r.d.DB.R.QueryRowContext(ctx, `SELECT b.started_at >= t.updated_at FROM backups b, backup_target t WHERE b.id = ? AND t.id = 1`, id).Scan(&ok)
+	return err == nil && ok
+}
+
 // copyGone asks whether one verified copy is gone from the bucket (a 404). Any other
 // outcome, including no S3 or an error, is "not known to be gone".
 func (r *Runner) copyGone(ctx context.Context, key string) bool {
@@ -1141,7 +1148,11 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 	// 0. The copy must still be in the bucket: a missing one fails fast, before a pre-restore
 	// backup is taken for nothing.
 	if r.copyGone(ctx, b.key) {
-		r.markMissing(context.WithoutCancel(ctx), p.Backup)
+		// A copy taken before the target was last saved may simply be at the old bucket:
+		// the restore fails the same way, but the row is left alone.
+		if r.sinceTarget(ctx, p.Backup) {
+			r.markMissing(context.WithoutCancel(ctx), p.Backup)
+		}
 		finish("failed", "nothing was restored: "+MissingNotice)
 		return runOut{Restore: rid, State: "failed"}, errors.New(MissingNotice)
 	}
