@@ -14,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -440,10 +441,14 @@ type updTarget struct {
 	ref, svc, imageID string
 	repoDigest        string
 	checkedAt         sql.NullInt64
+	checkedRef        sql.NullString // the reference the stored answer is about
 }
 
+// liveRefSQL is the reference of a service's live version (d: its active deploy).
+const liveRefSQL = `COALESCE(json_extract(d.snapshot_json, '$.image_ref'), s.image_ref)`
+
 func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTarget, error) {
-	q := `SELECT s.id, p.name || '/' || s.name, COALESCE(json_extract(d.snapshot_json, '$.image_ref'), s.image_ref), COALESCE(d.image_id, ''), COALESCE(d.repo_digest, ''), u.checked_at
+	q := `SELECT s.id, p.name || '/' || s.name, ` + liveRefSQL + `, COALESCE(d.image_id, ''), COALESCE(d.repo_digest, ''), u.checked_at, u.image_ref
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
 		LEFT JOIN image_updates u ON u.service_id = s.id`
 	args := []any{}
@@ -460,7 +465,7 @@ func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTar
 	var out []updTarget
 	for rows.Next() {
 		var t updTarget
-		if err := rows.Scan(&t.id, &t.svc, &t.ref, &t.imageID, &t.repoDigest, &t.checkedAt); err != nil {
+		if err := rows.Scan(&t.id, &t.svc, &t.ref, &t.imageID, &t.repoDigest, &t.checkedAt, &t.checkedRef); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -472,6 +477,9 @@ func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTar
 func (h *Housekeeping) checkOne(ctx context.Context, t updTarget) (state, remote, detail string) {
 	if strings.Contains(t.ref, "@") {
 		return UpdatePinned, "", "the reference names a digest, so it never changes"
+	}
+	if strings.HasPrefix(t.ref, build.ImageHost+"/") {
+		return UpdateUnknown, "", "this version was built from git on this server, so there is no registry to ask: a push or Build now builds a newer one"
 	}
 	if _, err := policy.ParseRef(t.ref); err != nil {
 		return UpdateUnknown, "", "the image reference is not valid"
@@ -531,8 +539,8 @@ func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesO
 	}
 	now := h.now()
 	for _, t := range ts {
-		if t.checkedAt.Valid && now.Sub(time.Unix(t.checkedAt.Int64, 0)) < UpdateCheckMinGap {
-			continue // checked a moment ago: the stored answer stands
+		if t.checkedAt.Valid && t.checkedRef.String == t.ref && now.Sub(time.Unix(t.checkedAt.Int64, 0)) < UpdateCheckMinGap {
+			continue // this version was checked a moment ago: the stored answer stands
 		}
 		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		state, remote, detail := h.checkOne(cctx, t)
@@ -558,12 +566,15 @@ func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesO
 }
 
 func (h *Housekeeping) listUpdates(ctx context.Context, only string) (UpdatesOut, error) {
+	// Only an answer about the live version: after a deploy of another image the stored
+	// one is about the replaced version, and it is not shown until the next check.
 	q := `SELECT p.name || '/' || s.name, u.image_ref, u.state, u.checked_at, u.detail FROM image_updates u
-		JOIN services s ON s.id = u.service_id JOIN projects p ON p.id = s.project_id`
+		JOIN services s ON s.id = u.service_id JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE u.image_ref = ` + liveRefSQL
 	args := []any{}
 	if only != "" {
 		pn, sn, _ := splitRef(only)
-		q += ` WHERE p.name = ? AND s.name = ?`
+		q += ` AND p.name = ? AND s.name = ?`
 		args = append(args, pn, sn)
 	}
 	rows, err := h.DB.R.QueryContext(ctx, q+` ORDER BY p.name, s.name`, args...)

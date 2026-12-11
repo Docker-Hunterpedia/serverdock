@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 )
@@ -194,6 +195,36 @@ func TestUpdateCheckStates(t *testing.T) {
 	ls, err := callAs[UpdatesOut](g.svcRig, readTok, "updates.list", m{})
 	if err != nil || len(ls.Services) != 1 {
 		t.Fatalf("list %+v %v", ls, err)
+	}
+}
+
+// B7: after a deploy of another image the stored answer is about the replaced version:
+// the list hides it and a check asks again at once (the one-minute gap does not apply);
+// a version built from git is never asked of a registry.
+func TestUpdateCheckFollowsTheLiveVersion(t *testing.T) {
+	g := newHKRig(t)
+	g.seed()
+	g.deployRow(1, 1, img(1), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 1 WHERE id = 1`)
+	cur := "sha256:" + strings.Repeat("c", 64)
+	g.ops.repoDigs = []string{"shop/api@" + cur}
+	g.ops.digest = cur
+	out, err := callAs[UpdatesOut](g.svcRig, adminActor(), "updates.check", m{"service": "shop/api"})
+	if err != nil || len(out.Services) != 1 || out.Services[0].State != UpdateUpToDate {
+		t.Fatalf("%+v %v", out, err)
+	}
+	old := out.Services[0].ImageRef
+	built := build.ImageTag(1, 3)
+	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (2, 1, 2, 'deploy', '{"image_ref":"`+built+`"}', 'succeeded', 'user', '1', 'x')`)
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	ls, err := callAs[UpdatesOut](g.svcRig, readTok, "updates.list", m{"service": "shop/api"})
+	if err != nil || len(ls.Services) != 0 {
+		t.Fatalf("the answer about %s is still listed: %+v %v", old, ls, err)
+	}
+	g.ops.digest = ""                                                                                // a registry call would now answer nothing useful
+	out, err = callAs[UpdatesOut](g.svcRig, adminActor(), "updates.check", m{"service": "shop/api"}) // same minute
+	if err != nil || len(out.Services) != 1 || out.Services[0].ImageRef != built || out.Services[0].State != UpdateUnknown || !strings.Contains(out.Services[0].Detail, "built from git") {
+		t.Fatalf("%+v %v", out, err)
 	}
 }
 
