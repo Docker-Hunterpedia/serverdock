@@ -13,7 +13,7 @@ import { PASSWORD, startServer, type Admin, type TestServer } from './server';
 // Run only through playwright.screens.config.ts (`npm run screens`); `npm run e2e` never runs it.
 //
 // Honesty rules, in code:
-//  - only the six routes in VIEWS can be captured (the allowlist; gate 10 has a second, code-owned one);
+//  - only the routes in VIEWS can be captured (the allowlist; gate 10 has a second, code-owned one);
 //  - mocks change data, never the UI: every answer below satisfies the generated API types;
 //  - nothing from the real machine may appear in a capture (leak check, two layers);
 //  - output goes to SCREENS_OUT, never into site/public/screens/ (only the CI artifact is committed).
@@ -43,6 +43,8 @@ export const VIEWS: View[] = [
 	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 1000, scrollTo: 'Deploys' },
 	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 760 },
 	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 560 },
+	{ id: 'docker-containers', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the Docker page, Containers tab', clipHeight: 900 },
+	{ id: 'docker-prune', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the stopped-containers clean-up preview', clipHeight: 900 },
 	{ id: 'phone-deploy', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'phone', title: 'the live deploy page on a phone', clipHeight: 560, scrollTo: 'Stages' }
 ];
 
@@ -174,6 +176,48 @@ const METRICS = {
 } satisfies Schemas['MetricsServiceOutput'];
 const UPDATES = { services: [] } satisfies Schemas['UpdatesListOutput'];
 const ENV = { service: `${DEMO.project}/api`, version: 3, live_version: 3, applied: true, lost: false, vars: [{ name: 'LOG_LEVEL', secret: false, value: 'info' }, { name: 'DATABASE_URL', secret: true }] } satisfies Schemas['ServicesEnvGetOutput'];
+
+
+// The Docker page (plan 0022): demo containers, none with a real id, name or image.
+const hex = (n: number) => n.toString(16).padStart(64, '0');
+const sdOwn = { class: 'serverdock', links: [{ project: DEMO.project, service: 'api' }] };
+const other = { class: 'foreign' };
+const dc = (n: number, name: string, state: string, status: string, image: string, managed: Schemas['DockerInventoryOutput']['containers'][number]['managed'], over: Partial<Schemas['DockerInventoryOutput']['containers'][number]> = {}): Schemas['DockerInventoryOutput']['containers'][number] => ({
+	id: hex(n), name, image, state, status, created: iso(60 * 24 * n), ports: [], managed, ...over
+});
+const DOCKER_INV = {
+	sampled_at: iso(0),
+	containers: [
+		dc(1, `sd-${DEMO.project}-api-d7-a1`, 'running', 'Up 3 days', `${DEMO.registry}/api:1.4.0`, sdOwn),
+		dc(2, 'sd-demo-web-d4-a1', 'running', 'Up 2 days', `${DEMO.registry}/web:2.1.0`, { class: 'serverdock', links: [{ project: DEMO.project, service: 'web' }] }),
+		dc(3, 'analytics', 'running', 'Up 5 weeks', 'example.test/analytics:v2', other, { ports: [{ ip: '0.0.0.0', public: 8000, private: 8000, type: 'tcp' }], compose_project: 'analytics', compose_service: 'app' }),
+		dc(4, 'legacy-proxy', 'restarting', 'Restarting (1) 8 seconds ago', 'proxy:1.25', other, { ports: [{ ip: '0.0.0.0', public: 8080, private: 80, type: 'tcp' }] }),
+		dc(5, 'cache-dev', 'exited', 'Exited (0) 3 months ago', 'cache:7.2', other, { compose_project: 'devstack', compose_service: 'cache' }),
+		dc(6, 'quirky_hopper', 'created', 'Created 6 weeks ago, never started', 'tools:latest', other),
+		dc(7, 'migrate-once', 'dead', 'Dead', 'example.test/migrate:3', other, { compose_project: 'blog', compose_service: 'migrate' })
+	],
+	images: [],
+	volumes: [],
+	networks: [],
+	containers_info: { total: 7 },
+	images_info: { total: 0 },
+	volumes_info: { total: 0 },
+	networks_info: { total: 0 },
+	cleanup: { containers: 3 }
+} satisfies Schemas['DockerInventoryOutput'];
+const DOCKER_PREVIEW = {
+	kind: 'containers',
+	sampled_at: iso(0),
+	items: [
+		{ ref: hex(5), fingerprint: iso(60 * 24 * 90), label: 'cache-dev', detail: 'Exited (0) 3 months ago · Compose: devstack / cache · image cache:7.2', bytes: 186_000_000, preselect: true },
+		{ ref: hex(6), fingerprint: iso(60 * 24 * 42), label: 'quirky_hopper', detail: 'Created 6 weeks ago, never started · image tools:latest', bytes: 0, preselect: true },
+		{ ref: hex(7), fingerprint: iso(60 * 24 * 30), label: 'migrate-once', detail: 'Dead · Compose: blog / migrate', bytes: 24_000_000, preselect: true }
+	],
+	total: 3,
+	bytes_estimate: 210_000_000,
+	bytes_wording: 'about',
+	note: "Removing a container keeps its anonymous volumes; they show up as unused volumes afterwards."
+} satisfies Schemas['DockerPrunePreviewOutput'];
 
 /** What every view reads through the shell: the status footer. */
 async function mockShell(page: Page) {
@@ -618,6 +662,41 @@ test.describe('desktop views', () => {
 			await expect(page.getByTestId('busiest-card')).toBeVisible();
 			await expect(page.getByText('demo-server')).toBeVisible();
 			await capture(page, server, secrets, byId('overview'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	test('docker-containers', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await mockShell(page);
+			await mockAction(page, 'docker.inventory', DOCKER_INV);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/docker/containers`);
+			await expect(page.getByRole('heading', { name: 'Docker', level: 1 })).toBeVisible();
+			await expect(page.locator('tr[data-row]').first()).toBeVisible();
+			await capture(page, server, secrets, byId('docker-containers'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	test('docker-prune', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await mockShell(page);
+			await mockAction(page, 'docker.inventory', DOCKER_INV);
+			await mockAction(page, 'docker.prune_preview', DOCKER_PREVIEW);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/docker/containers`);
+			await page.getByRole('button', { name: /Review stopped containers/ }).click();
+			const dialog = page.getByRole('dialog', { name: 'Remove stopped containers' });
+			await expect(dialog.getByLabel(/cache-dev/)).toBeChecked();
+			await dialog.getByLabel('Type prune 3 containers to confirm').fill('prune 3 containers');
+			await capture(page, server, secrets, byId('docker-prune'));
 		} finally {
 			await server.stop();
 		}

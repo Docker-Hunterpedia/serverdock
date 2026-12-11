@@ -322,6 +322,7 @@ export const SCREEN_ROUTES = [
 	'(shell)/services',
 	'(shell)/services/[project]/[name]/(service)',
 	'(shell)/services/new',
+	'(shell)/docker/containers',
 ];
 /** The last sentence of every screenshot caption. */
 export const DEMO_SENTENCE = 'Demo data: the states are staged with seeded rows and mocked API responses.';
