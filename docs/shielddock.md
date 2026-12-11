@@ -1,6 +1,6 @@
 # ShieldDock
 
-ShieldDock is ServerDock's host and abuse protection ([plan 0015](plans/0015-abuse-and-host-protection.md), [ADR 0019](decisions/0019-abuse-and-host-protection.md)). Phase 1 ships three parts:
+ShieldDock is ServerDock's host and abuse protection ([plan 0015](plans/0015-abuse-and-host-protection.md), [ADR 0019](decisions/0019-abuse-and-host-protection.md)). [Plan 0018](plans/0018-shielddock-revision-2.md) and [ADR 0022](decisions/0022-shielddock-classification-and-opt-in-budgets.md) extend it: one weakening check, alerts that say whether they need you, and protected alert delivery (below). Phase 1 ships three parts:
 
 - **Host checks** on the Overview and the ShieldDock page.
 - **The panel IP allowlist**, with a five-minute trial and a console reset.
@@ -61,7 +61,9 @@ Limits the panel to chosen addresses. Apps are not affected. This is only for th
 - **Cloudflare:** behind Cloudflare's proxy, ServerDock sees Cloudflare's address, not yours. A list cannot be set from there, and Cloudflare's ranges cannot be on a list. Reach the panel directly or through an SSH tunnel.
 - **Limits:** at most 64 entries. Each entry is an IPv4 or IPv6 address or range.
 - **Fresh code needed:** every change asks for a fresh two-factor code. API tokens and MCP clients cannot change or read the list.
-- **Audit:** every change is recorded, and so is a revert or a reset.
+- **Audit:** every change is recorded, and so is a revert or a reset. Each change also gets a `shield.classified` row that says whether it `weakens` the protection and why (`reasons`).
+- **Warnings before you save:** `access.check` says what a list would do before it is saved. It warns when other signed-in sessions, or addresses you signed in from in the last 30 days, would be blocked; when you are on IPv6 and the list has no IPv4 entry (or the other way round); and when the list holds you only through your single address. The texts name counts and address families, never other people's addresses. While warnings exist, `access.set` answers 409 `needs_ack` until it is sent again with `ack_warnings`. An IPv6 address counts as blocked unless its whole /64 sits inside one list entry.
+- **Weakening is always announced:** turning the list off, turning "webhooks must also pass the allowlist" off and a console reset raise a loud alert, whoever does it. A new list that admits an address the active list did not raises a quiet one, because the trial applies at once.
 
 ### Console reset
 
@@ -78,13 +80,36 @@ This command differs from `serverdock admin reset`: the server does not need to 
 
 ## Alerts
 
-ShieldDock raises one alert per episode, not one per event. An episode opens when a source turns bad. It closes after an hour of good.
+ShieldDock raises one alert per episode, not one per event. An episode opens when a source turns bad. It closes after an hour of good. Each opening and closing is in the audit log, and the alert goes to the notification channels (Settings › Notifications: e-mail, webhook, Telegram). With no enabled channel an alert shows in the panel only, and ShieldDock says so.
 
-Open alerts show on the Overview's ShieldDock card, and each opening and closing is in the audit log. Email, webhook and Telegram delivery come with the notification channels (plan 0011, M8). Until then, an alert is not sent anywhere.
+| Source | Opens when | Urgency | Closes |
+|---|---|---|---|
+| Host check | a check turns Warning | loud | after an hour of OK |
+| Sign-in surge | 50 failed sign-ins within 10 minutes | quiet | after an hour below that |
+| Allowlist reverted | a list on trial was not kept | handled | an hour after the event |
+| Allowlist reset | the console reset ran | loud | an hour after the event |
+| Protection weakened | a change made protection weaker | loud for turning the list or the webhook rule off, quiet for a wider trial list | an hour after the event |
 
-| Source | Opens when | Closes |
-|---|---|---|
-| Host check | a check turns Warning | after an hour of OK |
-| Sign-in surge | 50 failed sign-ins within 10 minutes | after an hour below that |
-| Allowlist reverted | a list on trial was not kept | an hour after the event |
-| Allowlist reset | the console reset ran | an hour after the event |
+### Loud, quiet and handled
+
+- **Loud** is the default: sent at once, with sound. Every alert kind that does not say otherwise (deploys, disk, certificates, backups) stays loud.
+- **Quiet** alerts are sent at once, silently (Telegram's silent flag; the webhook body has `"needs_action": false`; the e-mail subject has no "action needed" marker).
+- **Handled** alerts healed themselves. They are not sent on their own. The daily digest (below) lists them.
+- A quiet episode that receives a louder event becomes loud and sends again.
+- Of the 30 notifications an hour, 5 are kept for loud alerts, so a flood of quiet messages cannot stop a loud one.
+
+### The daily digest
+
+The housekeeping task `shield_digest` runs with the daily housekeeping job (on by default; switch it in Settings › Housekeeping). It first reverts a trial whose deadline passed and closes quiet event episodes, then sends one quiet message: the handled alerts and the ShieldDock alerts that closed since the last digest, as counts and fixed words, never client addresses. Nothing to report means no message. The alerts are marked as sent only after a channel accepted the digest, so a restart can repeat a digest but never skip one. Settings › Notifications shows these alerts as "Held for the daily digest".
+
+### Alert delivery is protected
+
+Silencing the alarm is the first thing a hijacked session would do, so changing where alerts go is itself guarded:
+
+- Removing, disabling or retargeting a channel, or turning the digest off, needs a fresh two-factor code from a signed-in session. **API tokens, MCP clients and webhooks can no longer change channels or housekeeping task switches.**
+- Before such a change applies, a loud alert goes to every enabled channel, including the one being changed (at its old destination). If that send fails, the change still goes ahead: a broken channel must stay removable. The alert row shows the failure.
+- Adding or enabling a channel, and changing only a secret or a name that leaves the destination as it was, are not weakening.
+
+### On the server
+
+`serverdock status` has a ShieldDock section: the allowlist state (off, on, on trial until a time, or unreadable), the webhook rule, the open alerts (marked needs action, quiet or handled) and the reset command. It reads the database read-only, also while the server runs, and prints stored text with control characters replaced. `--json` has the same under `shield`.

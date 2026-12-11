@@ -307,3 +307,18 @@ Why the code is unreachable from untrusted input:
 How the check keeps the exception narrow: `govulncheck -format json ./...` is piped into the filter, which fails when govulncheck fails or prints nothing, on any called finding whose ID is not listed, when a listed finding is reported for another module@version, when the OSV entry gains a fixed version for go-jose v3, when a listed ID is no longer reported (remove the stale entry), and after the expiry date. Its tests are `TestNewIDFails`, `TestStaleEntryFails`, `TestExpiredListFails`, `TestFixedEventFails` and `TestEmptyStreamFails`, among others.
 
 **Re-check when go-jose v3, smallstep/certificates or caddy releases.**
+
+## ShieldDock weakening and delivery (plan 0018)
+
+Threats S20 to S24, S33, S34 and S39 of [plan 0018](plans/0018-shielddock-revision-2.md) and [ADR 0022](decisions/0022-shielddock-classification-and-opt-in-budgets.md). The Phase 2 entries (S25 to S32, S35 to S38) are added with their steps.
+
+| # | Threat | Mitigation |
+|---|---|---|
+| S20 | The classifier says "tightens" for a weakening change, so step-up is skipped and no alert fires | `shield.Classify` is the only judge; a field with no rule, a value it cannot compare and a containment it cannot prove all weaken; one mutation test per field; every change to the panel allowlist still needs a fresh code |
+| S21 | Quiet or handled alerts hide an intrusion | Loud is the zero value; `access.disable`, `hooks_strict` off, a console reset and every delivery change are always loud; a louder event escalates a quiet episode |
+| S22 | Alert or digest text leaks data to a third-party channel | Fixed words, counts and service names only; no client addresses, no secrets |
+| S23 | Own-address warnings leak other admins' addresses | They name counts and address families; `access.check` is session-only and admin-only |
+| S24 | `serverdock status` prints hostile stored text to a terminal | C0, C1, ESC and DEL become `?`; the database is opened read-only, also while the server runs |
+| S33 | Classify-then-write race: a verdict about a state that changed before the write | The verdict is computed under the same lock and in the same transaction as the write; channel writes re-check `updated_at`; concurrent-write tests run under `-race` |
+| S34 | A hijacked session silences the alarm: removes, disables or retargets a channel, or turns the digest off | These writes are `Sensitive` (fresh 2FA; **API tokens, MCP clients and webhooks can no longer make them**); a loud alert reaches every enabled channel, including the one being changed at its old target, before the change applies |
+| S39 | A flood of quiet messages uses the hourly cap so a loud alert is dropped | 5 of the 30 hourly slots are for loud alerts only |
