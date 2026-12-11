@@ -10,7 +10,8 @@
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, setStepUpHandler, signedOutReason, withStepUp } from '../../../lib/api';
-	import { mutationMessage } from '../../../lib/services';
+	import { SEC6_DOCS_URL, DOCKER_N13_URL, getChecks, getDocker, getExposure, mutationMessage, withCommands as serverCommands, type DockerInfo, type Exposure, type SystemChecks } from '../../../lib/services';
+	import { checkState as serverState } from '../../../lib/labels';
 	import {
 		DOCS,
 		checkState,
@@ -34,6 +35,12 @@
 
 	let shield: ShieldStatus | undefined = $state();
 	let access: AccessGet | undefined = $state();
+	let checks: SystemChecks | undefined = $state();
+	let exposure: Exposure | undefined = $state();
+	let docker: DockerInfo | undefined = $state();
+	let checksFailed = $state(false);
+	let exposureFailed = $state(false);
+	let exposureOpen = $state(false);
 	let loadFailed = $state(false);
 	let error: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
@@ -82,10 +89,25 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const [s, a] = await Promise.all([getShield(c.signal), getAccess(c.signal)]);
+			// The server checks are a courtesy read: a failure marks only their own part (as on the Overview before).
+			const soft = <T,>(p: Promise<T>) =>
+				p.then(
+					(x) => ({ ok: true as const, x }),
+					(e) => {
+						if (e instanceof DOMException && e.name === 'AbortError') throw e;
+						return { ok: false as const, x: undefined };
+					}
+				);
+			const [s, a, chk, exp, dock] = await Promise.all([getShield(c.signal), getAccess(c.signal), soft(getChecks(c.signal)), soft(getExposure(c.signal)), soft(getDocker(c.signal))]);
 			if (c !== ctrl) return;
 			shield = s;
 			access = a;
+			checks = chk.x;
+			checksFailed = !chk.ok;
+			exposure = exp.x;
+			exposureFailed = !exp.ok;
+			docker = dock.x;
+			void openAnchor();
 			loadFailed = false;
 			if (announce) await say('Updated.');
 		} catch (e) {
@@ -97,6 +119,20 @@
 		}
 	}
 
+	/** /shield#exposure-row opens the details; any #check-<id> or #exposure-row scrolls to its row (the page builds after its data arrives). */
+	async function openAnchor() {
+		await tick();
+		const id = location.hash.slice(1);
+		if (id === 'exposure-row') exposureOpen = true;
+		if (id.startsWith('check-') || id === 'exposure-row') {
+			await tick();
+			document.getElementById(id)?.scrollIntoView({ block: 'center' });
+		}
+	}
+	const exposed = $derived(exposure?.containers.length ?? 0);
+	const shownContainers = $derived((exposure?.containers ?? []).slice(0, 10));
+	const portText = (c: { ports: { host_port: number; proto: string }[]; ports_truncated?: boolean }) =>
+		[...new Set(c.ports.map((p) => `${p.host_port}/${p.proto}`))].join(', ') + (c.ports_truncated ? ', …' : '');
 	const pending = $derived(!!access && access.pending.length > 0);
 	const enabled = $derived(!!access && access.active.length > 0);
 	const minutesLeft = $derived(Math.ceil(secondsLeft(access?.deadline) / 60));
@@ -220,7 +256,7 @@
 
 <Alerts {error} {links} {status} bind:this={alerts} />
 
-{#snippet cmdText(t: string)}{#each withCommands(t) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}{/snippet}
+{#snippet cmdText(t: string, split: typeof withCommands)}{#each split(t) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}{/snippet}
 
 {#if loadFailed && !shield}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load ShieldDock. Use Refresh to try again.</p>
@@ -236,13 +272,72 @@
 						<span aria-hidden="true">{w.symbol}</span>
 						<span>
 							{c.title}
-							<span class="small">{@render cmdText(c.detail)}</span>
+							<span class="small">{@render cmdText(c.detail, withCommands)}</span>
 							<span class="small">{sourceText(c)}.{#if safeDocs(c.docs)}{' '}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}</span>
 						</span>
 						<span class="st">{w.word}</span>
 					</li>
 				{/each}
 			</ul>
+			<h3 id="server-checks-title">ServerDock's own checks</h3>
+			<div data-testid="checks-card" role="group" aria-labelledby="server-checks-title">
+				{#if checksFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>{/if}
+				<ul class="rows" role="list">
+					{#each checks?.checks ?? [] as c (c.id)}
+						{@const w = serverState(c.state)}
+						<li id="check-{c.id}" data-check={c.id}>
+							<span aria-hidden="true">{w.symbol}</span>
+							<span>{c.title}<span class="small">{@render cmdText(c.detail, serverCommands)}</span></span>
+							<span class="st">{w.word}</span>
+						</li>
+					{/each}
+					{#if exposed > 0}
+						<li id="exposure-row" data-testid="exposure-row">
+							<span aria-hidden="true">▲</span>
+							<span>Other containers publish ports<span class="small">{exposed} {exposed === 1 ? 'container' : 'containers'} outside ServerDock</span></span>
+							<span class="st">Warning</span>
+							<details bind:open={exposureOpen}>
+								<summary>What it means that other containers publish ports</summary>
+								<p>
+									{exposed}
+									{exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address:
+									{#each shownContainers as c, i (c.name)}{i > 0 ? ', ' : ''}{c.name} ({portText(c)}){/each}{#if exposed > shownContainers.length || exposure?.truncated}, and more{/if}.
+									A service there that uses HTTPS could receive your panel sign-in cookie.
+								</p>
+								<p class="acts"><a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></p>
+							</details>
+						</li>
+					{:else if exposureFailed}
+						<li id="exposure-row" data-testid="exposure-row">
+							<span aria-hidden="true">◌</span>
+							<span>Other containers publish ports<span class="small">Could not check which other containers publish ports on this server.</span></span>
+							<span class="st">Unknown</span>
+						</li>
+					{:else if exposure}
+						<li id="exposure-row" data-testid="exposure-row">
+							<span aria-hidden="true">●</span>
+							<span>Other containers publish ports<span class="small">No other container publishes a port on this server's address.</span></span>
+							<span class="st">OK</span>
+						</li>
+					{/if}
+				</ul>
+				{#if docker?.engine}
+					{#if docker.binds_enabled && docker.bind_warnings?.length}
+						<div class="unknown-note" data-testid="bind-warnings">
+							<p><span aria-hidden="true">▲</span> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>
+							<ul>{#each docker.bind_warnings as w, i (i)}<li>{w}</li>{/each}</ul>
+						</div>
+					{/if}
+					{#if docker.pre_28}
+						<p class="unknown-note" data-testid="pre28">
+							<span aria-hidden="true">▲</span> This Docker engine is older than 28.0. On engines before 28.0 with iptables, other machines on your network may be able to reach container ports that are not published. ServerDock has not checked your firewall. Docker 28 and later close this by default.
+							<span class="acts"><a href={DOCKER_N13_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></span>
+						</p>
+					{:else if docker.version_unrecognised}
+						<p class="small"><span aria-hidden="true">◌</span> ServerDock does not recognise this version string, so it says nothing about it.</p>
+					{/if}
+				{/if}
+			</div>
 			<p class="small more">Some checks need root. Run <code>sudo serverdock doctor</code> on the server, then use Refresh. ServerDock never changes the host from here.</p>
 		</Card>
 

@@ -1,5 +1,5 @@
 import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
-import { mockAction, mockExposure, mockServices } from './seed';
+import { attentionKind, mockAction, mockExposure, mockServices } from './seed';
 
 // ShieldDock (plan 0015 P1-4): the Overview card and the ShieldDock page. The card's states are
 // mocked; the allowlist flow runs against the real server, over loopback (which the list never
@@ -21,41 +21,47 @@ const STATUS = {
 };
 
 test.describe('ShieldDock', () => {
-	test('Overview card: every state is a word and a symbol, the source and the docs link are said', async ({ page, server, admin }) => {
+	test('ShieldDock page: every state is a word and a symbol, the source and the docs link are said; the Overview lists the problems', async ({ page, server, admin }) => {
 		await mockServices(page, []);
 		await mockExposure(page, []);
 		await mockAction(page, 'shield.status', STATUS);
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/`);
-		const card = page.getByTestId('shield-card');
-		await expect(card.getByRole('heading', { name: 'ShieldDock', level: 2 })).toBeVisible();
-		const rows = card.locator('li[data-shield-check]');
-		await expect(rows).toHaveCount(5);
+		await page.goto(`${server.baseURL}/shield`);
+		const card = page.getByTestId('host-checks');
+		await expect(card.getByRole('heading', { name: 'Host checks', level: 2 })).toBeVisible();
+		await expect(card.locator('li[data-shield-check]')).toHaveCount(4);
 		await expect(card.locator('li[data-shield-check="ssh-password"] .st')).toHaveText('Warning');
 		await expect(card.locator('li[data-shield-check="ssh-password"] span[aria-hidden="true"]').first()).toHaveText('▲');
 		await expect(card.locator('li[data-shield-check="open-ports"] .st')).toHaveText('Unknown');
 		await expect(card.locator('li[data-shield-check="open-ports"] span[aria-hidden="true"]').first()).toHaveText('◌');
 		await expect(card.locator('li[data-shield-check="firewall"]')).toContainText('From sudo serverdock doctor, 2026-12-10 08:00 UTC.');
 		await expect(card.locator('li[data-shield-check="updates"]')).toContainText('Read by ServerDock just now.');
-		await expect(card.locator('li[data-shield-check="access"]')).toContainText('On: 2 address ranges may reach the panel.');
 		const link = card.getByRole('link', { name: 'Read about ssh password sign-in (opens GitHub)' });
 		await expect(link).toHaveAttribute('href', `${DOCS}#ssh-password`);
 		await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-		await expect(card.getByTestId('shield-alerts')).toContainText('Many failed sign-ins');
-		await expect(card.getByRole('link', { name: 'Open ShieldDock' })).toHaveAttribute('href', '/shield');
-		await expectNoAxeViolations(page, 'Overview, ShieldDock card');
+		await expect(page.getByTestId('access-state')).toBeVisible();
+		await expectNoAxeViolations(page, 'ShieldDock, host checks');
+		// The Overview has no ShieldDock card: a warning and the open alerts are Needs attention entries.
+		await page.goto(`${server.baseURL}/`);
+		await expect(page.getByTestId('shield-card')).toHaveCount(0);
+		const entries = attentionKind(page, 'shield');
+		await expect(entries).toHaveCount(2);
+		await expect(entries.first()).toContainText('Warning: SSH password sign-in.');
+		await expect(entries.last()).toContainText('1 open ShieldDock alert.');
+		await expect(entries.first().getByRole('link', { name: 'Open ShieldDock' })).toHaveAttribute('href', '/shield');
 	});
 
-	test('Overview card: a failed read says unknown, never OK', async ({ page, server, admin, allow5xx }) => {
+	test('a failed ShieldDock read says unknown on the page, and adds no Needs attention entry', async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		await mockServices(page, []);
 		await mockExposure(page, []);
 		await page.route('**/api/v1/actions/shield.status', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'x' } }) }));
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const card = page.getByTestId('shield-card');
-		await expect(card).toContainText("Status unknown: could not read ShieldDock's checks.");
-		await expect(card.locator('li[data-shield-check]')).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: 'CPU', level: 3 })).toBeVisible();
+		await expect(attentionKind(page, 'shield')).toHaveCount(0);
+		await page.goto(`${server.baseURL}/shield`);
+		await expect(page.getByText('Status unknown: could not load ShieldDock.')).toBeVisible();
 	});
 
 	test('allowlist: put on trial, keep, turn off, with step-up and no idle requests', async ({ page, server, admin }) => {
