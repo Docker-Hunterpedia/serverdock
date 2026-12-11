@@ -11,7 +11,8 @@
 		rows: Row[];
 		rowKey: (r: Row) => string | number;
 		rowLabel: (r: Row) => string;
-		cell: Snippet<[Row, string]>;
+		/** The third argument is which of the two renderings this is, for a cell that needs an id of its own in each. */
+		cell: Snippet<[Row, string, 'table' | 'cards']>;
 		empty: string;
 		/** The caption stays in the DOM and names the table, but is not drawn (the card's own heading says it). */
 		hideCaption?: boolean;
@@ -97,7 +98,7 @@
 			{#each rows as r (rowKey(r))}
 				<tr data-row={rowKey(r)}>
 					{#each columns as c, i (c.key)}
-						{#if i === 0}<th scope="row">{@render cell(r, c.key)}</th>{:else}<td>{@render cell(r, c.key)}</td>{/if}
+						{#if i === 0}<th scope="row">{@render cell(r, c.key, 'table')}</th>{:else}<td>{@render cell(r, c.key, 'table')}</td>{/if}
 					{/each}
 				</tr>
 			{/each}
@@ -107,10 +108,10 @@
 	<ul class="cards" role="list" aria-label={caption}>
 		{#each rows as r (rowKey(r))}
 			<li data-row={rowKey(r)}>
-				<p class="card-title">{@render cell(r, columns[0].key)}</p>
+				<p class="card-title">{@render cell(r, columns[0].key, 'cards')}</p>
 				<dl>
 					{#each columns.slice(1) as c (c.key)}
-						<div><dt>{c.label}</dt><dd>{@render cell(r, c.key)}</dd></div>
+						<div><dt>{c.label}</dt><dd>{@render cell(r, c.key, 'cards')}</dd></div>
 					{/each}
 				</dl>
 			</li>

@@ -25,7 +25,7 @@ export async function expectNoAxeViolations(page: Page, what: string) {
 }
 
 // Every test also fails on a CSP violation, a page error or a console error.
-type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void };
+type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void; quietVersions: void };
 
 /** The M7b answer with nothing to say (passphrase set, an archive, no update): the default of every test. */
 export const QUIET_MAINTENANCE = {
@@ -33,6 +33,8 @@ export const QUIET_MAINTENANCE = {
 	update: { current: 'test', check_on: true, newer: false, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: false },
 	attention: []
 };
+/** The services.versions answer with nothing on the server (plan 0019): the default of every test, because a server without Docker answers 503. */
+export const QUIET_VERSIONS = { service: '', keep_versions: 10, note: 'Sizes include layers shared with other images, so deleting frees at most this much.', total_bytes: 0, versions: [] };
 /** Lets a test reach the real system.maintenance again (the Backups and updates tests). */
 export const realMaintenance = (page: Page) => page.unroute('**/api/v1/actions/system.maintenance');
 
@@ -59,6 +61,17 @@ export const test = base.extend<Fixtures>({
 		async ({ page }, use) => {
 			await page.route('**/api/v1/actions/system.maintenance', (route) =>
 				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: QUIET_MAINTENANCE }) })
+			);
+			await use();
+		},
+		{ auto: true }
+	],
+	// The service page's Kept versions card reads services.versions when it opens (plan 0019). A fresh test server has no
+	// Docker images, so every test sees an empty list; e2e/versions-disk.spec.ts mocks its own.
+	quietVersions: [
+		async ({ page }, use) => {
+			await page.route('**/api/v1/actions/services.versions', (route) =>
+				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: QUIET_VERSIONS }) })
 			);
 			await use();
 		},

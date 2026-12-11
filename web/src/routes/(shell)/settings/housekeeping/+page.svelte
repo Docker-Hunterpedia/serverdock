@@ -7,11 +7,14 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import DiskUse from '../../../../lib/DiskUse.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { loadErrorMessage } from '../../../../lib/services';
+	import { clearBuildCache, WARN_PERCENT } from '../../../../lib/diskuse';
 	import { absolute } from '../../../../lib/time';
 	import { shortImage, sizeText, type Cleanup, type CleanupImage, type Housekeeping } from '../../../../lib/observe';
 
@@ -23,6 +26,9 @@
 	let alert: string | null = $state(null);
 	let alerts: Alerts | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let disk: DiskUse | undefined = $state();
+	let usedPct: number | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let busy = $state(false);
 	let autoCleanup = $state(true);
@@ -65,6 +71,7 @@
 		ctrl?.abort();
 		setStepUpHandler(undefined);
 		formDialog?.close();
+		confirmDialog?.close();
 	});
 
 	async function failWith(err: unknown, what: string) {
@@ -115,7 +122,7 @@
 			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', {}, undefined, 'images'));
 			status = `Done: ${out.summary}`;
 			const c = (ctrl = new AbortController());
-			await loadPreview(c);
+			await Promise.all([loadPreview(c), disk?.reload()]);
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
@@ -123,6 +130,50 @@
 		} finally {
 			busy = false;
 		}
+	}
+
+	/** Empty ServerDock's own BuildKit cache: a regenerable cache, so a confirm dialog and no step-up (plan 0019 D10). */
+	async function emptyCache(bytes: number | undefined) {
+		if (busy) return;
+		const ok = await confirmDialog?.ask({
+			title: `Empty ServerDock's build cache${bytes !== undefined ? ` (about ${sizeText(bytes)})` : ''}?`,
+			lines: ['The next git build downloads and builds everything again, so it takes longer. Nothing else changes.', 'Recorded in the audit log.'],
+			confirm: 'Empty build cache',
+			danger: true
+		});
+		if (!ok) {
+			status = 'Cancelled. The build cache was not emptied.';
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = 'Emptying the build cache…';
+		try {
+			const out = await clearBuildCache();
+			status = `Done: ${out.summary}`;
+			const again = await disk?.reload();
+			status = `Done: ${out.summary} ${again ? 'Disk use was read again.' : 'Disk use could not be read again: use Refresh.'}`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			if (err instanceof ApiError && err.status !== 401 && err.code !== 'network') {
+				// 409 (a build is running; the volume is in use) and 503 carry the server's fixed text: never shown as success.
+				status = '';
+				alert = `Not emptied: ${err.message}`;
+				await tick();
+				alerts?.focus();
+			} else await failWith(err, 'Emptying the build cache');
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** The pointer from the cleanup card to the Disk use card: focus moves to its heading. */
+	async function toDiskUse(e: MouseEvent) {
+		e.preventDefault();
+		const h = document.getElementById('disk-use-title');
+		h?.scrollIntoView({ block: 'start' });
+		h?.focus();
 	}
 
 	async function saveSettings(e: SubmitEvent) {
@@ -160,6 +211,7 @@
 
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />
 <FormDialog bind:this={formDialog} />
+<ConfirmDialog bind:this={confirmDialog} />
 <StepUpDialog bind:this={stepUp} />
 
 {#if loadError}
@@ -169,6 +221,8 @@
 	<p class="note">Loading…</p>
 {:else}
 	<div class="stack">
+		<DiskUse bind:this={disk} bind:usedPct canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
+
 		<Card id="cleanup" title="Disk cleanup" testid="cleanup">
 			{#snippet actions()}
 				<button type="button" onclick={() => load(true)}>Refresh</button>
@@ -178,7 +232,10 @@
 			{:else if !preview}
 				<p class="note">Working out what can be removed…</p>
 			{:else}
-				<p data-testid="cleanup-summary">{preview.summary}</p>
+				<p data-testid="cleanup-summary">{preview.images.length === 0 ? 'Nothing ServerDock can remove right now.' : preview.summary}</p>
+				{#if usedPct !== undefined && usedPct >= WARN_PERCENT}
+					<p class="warn" data-testid="cleanup-full">The disk is {usedPct} % full. <a href="#disk-use" onclick={toDiskUse}>Disk use</a> above shows what fills it; most of it is not ServerDock's to remove.</p>
+				{/if}
 				{#if preview.skipped}<p class="warn"><span aria-hidden="true">▲</span> {preview.skipped}</p>{/if}
 				<p class="note">{preview.kept} {preview.kept === 1 ? 'image is' : 'images are'} kept (live, queued, running or kept rollback versions). Sizes are an upper bound: layers shared with kept images stay.</p>
 				<ResponsiveTable

@@ -229,7 +229,8 @@ export function deployResult(d: DeployItem): { symbol: string; word: string } {
 }
 
 /** Only a deploy that was once live, and is not live now, can be rolled back to. */
-export const canRollBackTo = (d: DeployItem) => d.was_live && !d.active;
+/** ...unless its image was deleted and cannot be pulled again (built here, or no digest): the server refuses it with a 409. */
+export const canRollBackTo = (d: DeployItem) => d.was_live && !d.active && d.rollback !== 'unavailable';
 
 const STAGES: Record<string, string> = {
 	pull: 'pulling the image',

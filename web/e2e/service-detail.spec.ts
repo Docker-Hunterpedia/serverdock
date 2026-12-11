@@ -16,7 +16,7 @@ async function open(page: Page, baseURL: string, ref: string, sub = '') {
 }
 
 test.describe('Service detail: seeded history', () => {
-	test('the section tabs are links in a navigation, not tab roles; the heading outline is h1 then six h2', async ({ page, server, admin }) => {
+	test('the section tabs are links in a navigation, not tab roles; the heading outline is h1 then the h2 cards', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
@@ -29,7 +29,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys', 'Usage', 'Image updates']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys', 'Kept versions', 'Usage', 'Image updates']);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
@@ -109,7 +109,7 @@ test.describe('Service detail: seeded history', () => {
 		const reqs = countApiRequests(page);
 		await page.waitForTimeout(3000);
 		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]);
-		await page.getByRole('button', { name: 'Refresh' }).click();
+		await page.getByRole('button', { name: 'Refresh', exact: true }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toBeVisible();
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/services.get')).length).toBe(1);
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/deploys.list')).length).toBe(1);
