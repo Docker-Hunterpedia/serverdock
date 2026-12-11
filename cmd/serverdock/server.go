@@ -915,7 +915,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}})
 	builds.engine.Disk = diskUse
 	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
-		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub,
+		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched,
 		Daily: dailyHook(alertEngine, routes, st, domStore, log), Notice: noticeHook(alertEngine)}
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.

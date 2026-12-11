@@ -139,7 +139,8 @@ func (m *maintenance) tasks() []housekeeping.Task {
 		t = append(t,
 			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
 			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
-			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask})
+			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask},
+			housekeeping.Task{Name: housekeeping.TaskAutoUpdate, Run: m.daily.AutoUpdateTask})
 	}
 	if m.shieldDigest != nil {
 		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})

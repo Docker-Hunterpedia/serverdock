@@ -83,6 +83,11 @@ type Housekeeping struct {
 	Tags TagLister
 	// AutoUpdate is where the auto-update code sends alerts and audit rows (plan 0021).
 	AutoUpdate *autoupdate.Hub
+	// Backups takes the backup before an automatic update (*backup.Runner); Sched queues
+	// the autoupdate job (*jobs.Scheduler); Queue queues the update's deploy as the system
+	// (*jobs.Scheduler's store). Nil: automatic updates are not applied.
+	Backups AutoUpdateBackups
+	Sched   SystemQueue
 
 	// Disk, if set, is the disk-use breakdown (housekeeping.disk). A cleanup drops its
 	// cached answer when it ends, whatever the outcome.
@@ -1080,6 +1085,7 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 			return h.removeVersions(ctx, in)
 		},
 	})
+	h.registerAutoUpdateRun(r)
 	actions.Register(r, actions.Def[UpdatesIn, UpdatesOut]{
 		Name: "updates.check", Summary: "Ask the registry whether each deployed service's image tag now points at a newer image (or one service's), and list the tags of services with an auto-update policy to find the next version. Nothing is pulled or deployed: an app is updated only by a policy a human turned on. A service checked in the last minute keeps its stored answer.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, System: UpdateCheckReason,

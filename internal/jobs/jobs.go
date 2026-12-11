@@ -38,7 +38,7 @@ const (
 // (manual or scheduled), a restore and the daily housekeeping. Of the two workers one
 // always stays free for deploys, restarts and deletes. This replaces the build
 // concurrency setting of plan 0007 D13 (builds now run one at a time).
-var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindHousekeeping}
+var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindHousekeeping, KindAutoUpdate}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

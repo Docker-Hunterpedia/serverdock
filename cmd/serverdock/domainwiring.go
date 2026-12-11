@@ -131,6 +131,8 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 		name = "domains.pause_acme"
 	case jobs.KindDomainsResume:
 		name = "domains.resume_acme"
+	case jobs.KindAutoUpdate:
+		name = "autoupdate.run"
 	default:
 		return errors.New("not a system job")
 	}

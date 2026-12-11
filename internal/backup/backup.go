@@ -684,6 +684,20 @@ func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut,
 	return runOut{Backup: id, State: "verified"}, nil
 }
 
+// PreUpdate takes and verifies a backup of one database before an automatic app update
+// (plan 0021 D6). It is the same backup as a manual one, with kind pre_update, under the
+// service's lock, and WITHOUT the retention pass that runBackup makes (so an update never
+// deletes an older backup). It reports no backup_failed alert: the caller says what
+// happened. The returned id is the backup's row, also on failure.
+func (r *Runner) PreUpdate(ctx context.Context, service int64) (int64, error) {
+	unlock, err := r.lock(ctx, service)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	return r.backup(ctx, service, "pre_update", 0)
+}
+
 func (r *Runner) lock(ctx context.Context, service int64) (func(), error) {
 	if r.d.Locks == nil {
 		return func() {}, nil
@@ -846,8 +860,12 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	_, _ = d.DB.W.ExecContext(ctx, `DELETE FROM backups WHERE service_id = ? AND state IN ('failed', 'deleted') AND started_at < ?
 		AND id NOT IN (SELECT backup_id FROM restores) AND id NOT IN (SELECT pre_backup_id FROM restores WHERE pre_backup_id IS NOT NULL)`,
 		service, now.Add(-90*24*time.Hour).UTC().Format(timeLayout))
+	var jobID any // a backup taken inside another system job (PreUpdate) has no job row of its own
+	if job > 0 {
+		jobID = job
+	}
 	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
-		service, ref, engine, kind, key, job, now.UTC().Format(timeLayout))
+		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout))
 	if err != nil {
 		return 0, err
 	}

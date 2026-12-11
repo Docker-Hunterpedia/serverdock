@@ -547,3 +547,126 @@ func TestSettleInterruptedAlertsAndAbortsTheUpload(t *testing.T) {
 		t.Fatalf("settled twice: %v", alerts)
 	}
 }
+
+// Plan 0021 D6: a pre_update backup is verified like any, has no job row, makes no
+// retention pass, raises no backup_failed alert of its own, and restores like a verified
+// backup (taking the usual pre_restore backup first).
+func TestPreUpdateBackupAndRetention(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := s3test.New()
+	srv := httptest.NewServer(bucket)
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:" + port, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	alerted := 0
+	g.deps.OnFinished = func(int64, bool, bool) { alerted++ }
+	id, err := g.run.PreUpdate(context.Background(), 1)
+	if err != nil || id < 1 {
+		t.Fatalf("PreUpdate: %d %v", id, err)
+	}
+	if g.ops.verifies != 1 || alerted != 0 {
+		t.Fatalf("verifies %d alerts %d", g.ops.verifies, alerted)
+	}
+	lo, _ := g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
+	if b := lo.(ListOut).Backups[0]; b.Kind != "pre_update" || b.State != "verified" {
+		t.Fatalf("%+v", b)
+	}
+	var job *int64
+	if err := g.st.R.QueryRow(`SELECT job_id FROM backups WHERE id = ?`, id).Scan(&job); err != nil || job != nil {
+		t.Fatalf("job_id %v (%v)", job, err)
+	}
+
+	// Retention: after a scheduled/manual run, pre_update backups older than 7 days go,
+	// except the newest one of the database; a young one stays.
+	old := func(n int) string { return g.now.Add(-time.Duration(n) * 24 * time.Hour).UTC().Format(timeLayout) }
+	for i, d := range []int{30, 20, 10, 2} {
+		if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at) VALUES (1, 'shop/db', 'postgres', 'pre_update', 'verified', ?, ?)`, "old"+string(rune('a'+i)), old(d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A manual backup runs the retention pass.
+	out, err := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.runJob(out.(QueuedOut).Job); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := g.st.R.Query(`SELECT object_key, state FROM backups WHERE kind = 'pre_update' ORDER BY id`)
+	got := map[string]string{}
+	for rows.Next() {
+		var k, s string
+		rows.Scan(&k, &s)
+		got[k] = s
+	}
+	rows.Close()
+	// The newest pre_update backup by id is "oldd" (2 days old, young anyway): it stays; the
+	// ones older than 7 days that are not the newest are deleted; the first (taken now) stays.
+	deleted := 0
+	for k, s := range got {
+		if s == "deleted" {
+			deleted++
+			if k == "oldd" {
+				t.Fatal("the newest pre_update backup was deleted")
+			}
+		}
+	}
+	if deleted != 3 {
+		t.Fatalf("%d pre_update backups deleted, want 3 (the 30, 20 and 10 day old ones): %v", deleted, got)
+	}
+	if got["oldd"] != "verified" {
+		t.Fatalf("young pre_update backup: %v", got)
+	}
+
+	// A pre_update backup restores like any verified one and takes the pre_restore first.
+	in := map[string]any{"service": "shop/db", "backup": id}
+	q, err := g.call(admin(), "backups.restore", in, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.runJob(q.(QueuedOut).Job); err != nil {
+		t.Fatal(err)
+	}
+	lo, _ = g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
+	l := lo.(ListOut)
+	if len(l.Restores) != 1 || l.Restores[0].State != "succeeded" || l.Restores[0].Backup != id {
+		t.Fatalf("%+v", l.Restores)
+	}
+	pre := l.Restores[0].PreBackup
+	for _, b := range l.Backups {
+		if b.ID == pre && b.Kind != "pre_restore" {
+			t.Fatalf("the backup taken before the restore is %q", b.Kind)
+		}
+	}
+}
+
+// A failed PreUpdate backup says so, records the failed row and raises no alert.
+func TestPreUpdateFailureIsReportedNotAlerted(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	alerted := 0
+	g.deps.OnFinished = func(int64, bool, bool) { alerted++ }
+	if _, err := g.run.PreUpdate(context.Background(), 1); err == nil { // no target
+		t.Fatal("a backup with no target succeeded")
+	}
+	g.target()
+	g.ops.runErr = errors.New("pg_dump broke")
+	id, err := g.run.PreUpdate(context.Background(), 1)
+	if err == nil || id < 1 || alerted != 0 {
+		t.Fatalf("%d %v alerts %d", id, err, alerted)
+	}
+	var state string
+	g.st.R.QueryRow(`SELECT state FROM backups WHERE id = ?`, id).Scan(&state)
+	if state != "failed" {
+		t.Fatalf("state %s", state)
+	}
+}

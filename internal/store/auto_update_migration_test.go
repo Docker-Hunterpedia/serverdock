@@ -135,3 +135,41 @@ func TestAutoUpdatePoliciesChecks(t *testing.T) {
 		t.Fatalf("a policy outlived its service: %d (%v)", n, err)
 	}
 }
+
+// A deploy that ends without the runner settles the marker in the same statement.
+func TestAutoUpdateEndedTriggerSettlesTheMarker(t *testing.T) {
+	s, err := openWithT(t, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.W.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (1, 1, 'web', 'nginx:1.27.3', 'running', 60, 3, 'blue_green', 10, 10, 'x', 'x')`)
+	for _, c := range []struct{ status, outcome string }{{"superseded", "superseded"}, {"cancelled", "cancelled"}} {
+		exec(`DELETE FROM auto_update_policies`)
+		exec(`DELETE FROM deploys`)
+		exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (5, 1, 1, 'auto_update', '{}', 'queued', 'system', 'system', 'x')`)
+		exec(`INSERT INTO auto_update_policies(service_id, enabled, level, approved_repo, set_by_kind, set_by_id, set_at, last_outcome, last_deploy_id) VALUES (1, 1, 'patch', 'r', 'user', '1', 1, 'running', 5)`)
+		exec(`UPDATE deploys SET status = ? WHERE id = 5`, c.status)
+		var out string
+		var at int64
+		if err := s.R.QueryRow(`SELECT last_outcome, last_at FROM auto_update_policies`).Scan(&out, &at); err != nil || out != c.outcome || at == 0 {
+			t.Fatalf("%s: marker %q at %d (%v)", c.status, out, at, err)
+		}
+	}
+	// A deploy of another kind, or a marker that is not running, is left alone.
+	exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (6, 1, 2, 'deploy', '{}', 'queued', 'user', '1', 'x')`)
+	exec(`UPDATE auto_update_policies SET last_outcome = 'running', last_deploy_id = 6`)
+	exec(`UPDATE deploys SET status = 'cancelled' WHERE id = 6`)
+	var out string
+	if err := s.R.QueryRow(`SELECT last_outcome FROM auto_update_policies`).Scan(&out); err != nil || out != "running" {
+		t.Fatalf("a user deploy settled the marker: %q (%v)", out, err)
+	}
+}

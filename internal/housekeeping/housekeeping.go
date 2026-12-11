@@ -31,6 +31,11 @@ const (
 	TaskCertificates = "certificates"
 	TaskDiskCleanup  = "disk_cleanup"
 	TaskImageUpdates = "image_updates"
+	// TaskAutoUpdate (plan 0021) runs right after the image update check: it queues the
+	// autoupdate job at the earliest time an update may start. It has no switch of its
+	// own: a service's policy is the switch, and turning the update check off leaves the
+	// policies waiting.
+	TaskAutoUpdate = "auto_update"
 	// TaskShieldDigest (plan 0018 N-2): sweeps an expired allowlist trial and quiet
 	// ShieldDock episodes, then sends the one daily digest of handled alerts. Its
 	// switch is housekeeping.set_task; turning it off weakens alert delivery.

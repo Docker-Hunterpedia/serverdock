@@ -472,7 +472,7 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 // longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
 // restore, the daily housekeeping): at most one of them runs at a time, so of the two
 // workers one is always free for a deploy, a restart or a delete (LongKinds).
-const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping')"
+const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping', 'autoupdate')"
 
 // Pick moves the next due job to running, or returns (zero, false). A job is due
 // when its run_after has passed, no job with the same lock key is running and, for a
