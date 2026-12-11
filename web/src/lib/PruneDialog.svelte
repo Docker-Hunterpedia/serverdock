@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// The prune dialogs of the Docker page (plan 0022 D8, ADR 0025). One dialog for the five kinds: it reads the
 	// preview when it opens, lists exactly what would go, and sends only what is ticked after a typed confirmation
 	// and a fresh two-factor code (the page's step-up handler). The result is said once it is known, item by item;
@@ -169,7 +170,7 @@
 		<h2 id="pd-h-{uid}">{TITLES[kind]}</h2>
 		<div id="pd-d-{uid}">
 			{#if kind === 'volumes'}
-				<p class="warn"><b><span aria-hidden="true">▲</span> This deletes data.</b> A volume holds an app's files, such as a database. No container uses these now, but an app you start later may expect them. ServerDock has no backup of them. Tick each one you are sure about. At most 20 at a time.</p>
+				<p class="warn"><b><StatusIcon name="warn" /> This deletes data.</b> A volume holds an app's files, such as a database. No container uses these now, but an app you start later may expect them. ServerDock has no backup of them. Tick each one you are sure about. At most 20 at a time.</p>
 			{:else if lead[kind]}
 				<p>{lead[kind]}</p>
 			{/if}
@@ -227,12 +228,12 @@
 		{:else if phase === 'done'}
 			{#if failure}
 				<div class="result strong" role={unsure ? 'alert' : 'alert'}>
-					<h3><span aria-hidden="true">{unsure ? '◌' : '▲'}</span> {unsure ? 'The removal may or may not have happened.' : 'Nothing was removed.'}</h3>
+					<h3>{#if unsure}<span aria-hidden="true">◌</span>{:else}<StatusIcon name="warn" />{/if} {unsure ? 'The removal may or may not have happened.' : 'Nothing was removed.'}</h3>
 					<p>{failure}</p>
 				</div>
 			{:else if result}
 				<div class="result" class:strong={stoppedOrUnsure} role={stoppedOrUnsure ? 'alert' : 'status'}>
-					<h3><span aria-hidden="true">{stoppedOrUnsure ? '▲' : '✓'}</span> {result.summary}</h3>
+					<h3>{#if stoppedOrUnsure}<StatusIcon name="warn" />{:else}<span aria-hidden="true">✓</span>{/if} {result.summary}</h3>
 					{#if result.stopped || result.unknown}<p>Docker or the agent stopped answering. Use Refresh to see what is there now.</p>{/if}
 					<ul>
 						{#each result.outcomes as o (o.ref)}

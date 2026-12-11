@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
@@ -550,7 +551,7 @@
 		<h2 id="h-port" tabindex="-1">Public port</h2>
 		<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
 		{#if svc.route_error}
-			<p class="banner" data-testid="port-route-error"><span aria-hidden="true">▲</span> Route problem: {svc.route_error}</p>
+			<p class="banner" data-testid="port-route-error"><StatusIcon name="error" /> Route problem: {svc.route_error}</p>
 		{/if}
 		{#if svc.public_port && !svc.routes_ready}
 			<p class="note"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
@@ -569,7 +570,7 @@
 					: "A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port. 1024 to 65535, not 80 or 443."}
 			/>
 			<p id="port-sec6" class="hint sec6">
-				<span aria-hidden="true">▲</span>
+				<StatusIcon name="warn" />
 				{sharesPanelDraft(typedPort)}
 				<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
 			</p>
@@ -584,7 +585,7 @@
 
 	<section aria-labelledby="h-danger" class="danger">
 		<h2 id="h-danger">Danger zone</h2>
-		{#if svc.needs_attention === 'delete_confirm_again'}<p><span aria-hidden="true">▲</span> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
+		{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
 		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 		<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
 		<div class="actions"><button type="button" class="danger-confirm" onclick={deleteService} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>

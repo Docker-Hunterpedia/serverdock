@@ -81,8 +81,10 @@ test.describe('Service detail: seeded history', () => {
 		await expect(nav.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current', 'page');
 		const row = (n: number) => page.locator(`[data-row="${n}"]:visible`);
 		await expect(row(1)).toContainText('○ Replaced');
-		await expect(row(2)).toContainText('▲ Failed · app safe');
-		await expect(row(3)).toContainText('▲ Failed · app not safe');
+		await expect(row(2)).toContainText('Failed · app safe');
+		await expect(row(2).locator('[data-icon="error"]')).toHaveCount(1);
+		await expect(row(3)).toContainText('Failed · app not safe');
+		await expect(row(3).locator('[data-icon="error"]')).toHaveCount(1);
 		await expect(row(4)).toContainText('◌ Interrupted');
 		await expect(row(5)).toContainText('⊘ Cancelled');
 		await expect(row(6)).toContainText('⊘ Superseded by #7');
@@ -415,7 +417,7 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 		await open(page, server.baseURL, 'shop/api');
 		await expect(page.getByRole('heading', { level: 1 })).toContainText('Running');
 		await expect(page.locator('[data-row="8"]:visible')).toContainText('● Live');
-		await expect(page.locator('[data-row="3"]:visible')).toContainText('▲ Failed · app safe');
+		await expect(page.locator('[data-row="3"]:visible')).toContainText('Failed · app safe');
 		await expect(page.locator('[data-row="3"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
 		await expect(page.locator('[data-row="7"]:visible').getByRole('button', { name: 'Roll back to #7' })).toBeVisible();
 		// The table shows at 900 px and up, the cards below (A9): never both.

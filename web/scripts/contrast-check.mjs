@@ -8,6 +8,9 @@
 //    nor in app.css outside its token blocks (`:root { ... }` and the forced-colours block, where the
 //    system colours live). `transparent`, `currentColor` and the system colours are not literals. The QR
 //    colours are declared in a token block, so they pass.
+// 3. Status colour usage (plan 0025 D1): `--amber`, `--info` and `--ok` may colour an icon (the `.icon-*` tone
+//    rules) or a border, outline or shadow, and nothing else. Light amber on --surface-2 is 4.4:1, so amber must
+//    never become text. `--red` is the one status colour that may be text.
 //
 // Exports the pieces so the tests can run them on fixtures; runs the checks on the real files when
 // executed directly.
@@ -36,7 +39,10 @@ export const PAIRS = [
 	['field', 'bg', UI, 'field border on bg'],
 	['focus', 'surface', UI, 'focus ring on surface'],
 	['focus', 'bg', UI, 'focus ring on bg'],
-	['accent', 'bg', UI, 'primary button on bg']
+	['accent', 'bg', UI, 'primary button on bg'],
+	// The status tones (plan 0025 D1): red is also text (field errors); all four are icons and borders at 3:1.
+	...SURFACES.map((bg) => ['red', bg, TEXT, `red text (field errors) on ${bg}`]),
+	...['red', 'amber', 'info', 'ok'].flatMap((fg) => SURFACES.map((bg) => [fg, bg, UI, `${fg} icon and border on ${bg}`]))
 ];
 
 // ---- parsing -------------------------------------------------------------------------------------
@@ -187,6 +193,40 @@ export function appCssLiterals(css) {
 	return found;
 }
 
+// ---- status colour usage -------------------------------------------------------------------------
+const ICON_ONLY = ['amber', 'info', 'ok'];
+const TONE_RULE = /^\.icon-(warn|high|info|ok)$/;
+const BORDER_LIKE = /^(border|outline|box-shadow)/;
+
+/**
+ * Where --amber, --info and --ok are used as something other than an icon colour or a border. `css` is app.css or one
+ * <style> block. A custom property that holds one of them counts as the token itself. Returns messages with the file
+ * and the rule, for example "src/x.svelte: `.note` uses `--amber` as text colour; amber is icon and border only".
+ */
+export function usageViolations(css, file = 'css') {
+	const rules = parseRules(css);
+	const alias = new Map(); // custom property -> the status token it holds
+	for (const r of rules) {
+		for (const [prop, value] of decls(r.body)) {
+			if (!prop.startsWith('--')) continue;
+			const direct = ICON_ONLY.find((t) => new RegExp(`var\\(--${t}\\)`).test(value));
+			if (direct) alias.set(prop.slice(2), direct);
+		}
+	}
+	const out = [];
+	for (const r of rules) {
+		const iconTone = r.selector.split(',').every((part) => TONE_RULE.test(part.trim()));
+		for (const [prop, value] of decls(r.body)) {
+			if (prop.startsWith('--') || BORDER_LIKE.test(prop) || iconTone) continue;
+			for (const m of value.matchAll(/var\(--([a-z0-9-]+)/gi)) {
+				const token = ICON_ONLY.includes(m[1]) ? m[1] : alias.get(m[1]);
+				if (token) out.push(`${file}: \`${r.selector}\` uses \`--${token}\` as text colour; ${token} is icon and border only (\`${prop}\`)`);
+			}
+		}
+	}
+	return out;
+}
+
 // ---- running -------------------------------------------------------------------------------------
 function walk(dir) {
 	return readdirSync(dir).flatMap((name) => {
@@ -200,8 +240,11 @@ export function run(webDir) {
 	const css = readFileSync(join(webDir, 'src', 'app.css'), 'utf8');
 	failures.push(...checkTokens(css).map((f) => `contrast: ${f}`));
 	failures.push(...appCssLiterals(css).map((f) => `src/app.css: literal colour outside the token blocks: ${f}`));
+	failures.push(...usageViolations(css, 'src/app.css'));
 	for (const file of walk(join(webDir, 'src')).filter((f) => f.endsWith('.svelte'))) {
-		for (const f of svelteLiterals(readFileSync(file, 'utf8'))) failures.push(`${relative(webDir, file)}: literal colour: ${f}`);
+		const source = readFileSync(file, 'utf8');
+		for (const f of svelteLiterals(source)) failures.push(`${relative(webDir, file)}: literal colour: ${f}`);
+		for (const m of source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) failures.push(...usageViolations(m[1], relative(webDir, file)));
 	}
 	return failures;
 }
@@ -214,5 +257,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		console.error(`contrast-check: ${failures.length} problem(s)`);
 		process.exit(1);
 	}
-	console.log(`contrast-check: ${PAIRS.length} pairs in 4 themes, no literal colours`);
+	console.log(`contrast-check: ${PAIRS.length} pairs in 4 themes, no literal colours, status colours only on icons and borders`);
 }

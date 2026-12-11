@@ -38,5 +38,9 @@
   "docker-prune": {
     "alt": "A dialog titled Remove stopped containers lists three stopped containers, all ticked with their sizes, says that about 210 MB is freed, and asks for the text prune 3 containers to confirm.",
     "shows": "The clean-up preview for stopped containers, before the typed confirmation and the two-factor code."
+  },
+  "sign-in": {
+    "alt": "The ServerDock sign-in card: a Username field, a Password field with a Show button, a Sign in button, an or divider, a Sign in with a passkey button with a fingerprint icon, and a footer with the panel address.",
+    "shows": "The sign-in page on the panel's own domain, with the passkey button."
   }
 }

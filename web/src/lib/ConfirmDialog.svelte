@@ -1,11 +1,12 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// A confirmation dialog (A8): it names the target and the consequence, has
 	// verb-specific buttons, puts default focus on Cancel, closes on Escape, and is a
 	// native modal <dialog>, so focus is trapped only inside it and returns to the
 	// button that opened it.
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
-	// `warnings` are lines that need a symbol as well as words (▲); `danger` styles the confirm button as the
+	// `warnings` are lines that need an icon as well as words (the warning icon); `danger` styles the confirm button as the
 	// destructive one (never the primary style), and Cancel keeps the default focus either way.
 	// `closeOnly` is a dialog with nothing to confirm: its one button is Close, and it has the focus.
 	type Spec = { title: string; lines: string[]; confirm: string; warnings?: string[]; danger?: boolean; closeOnly?: boolean };
@@ -48,7 +49,7 @@
 	<h2 id="confirm-title-{uid}">{spec.title}</h2>
 	<div id="confirm-body-{uid}">
 		{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
-		{#each spec.warnings ?? [] as w, i (i)}<p class="warn"><span aria-hidden="true">▲</span> {w}</p>{/each}
+		{#each spec.warnings ?? [] as w, i (i)}<p class="warn"><StatusIcon name="warn" /> {w}</p>{/each}
 	</div>
 	<div class="actions">
 		<button type="button" bind:this={cancelButton} onclick={() => finish(false)}>{spec.closeOnly ? 'Close' : 'Cancel'}</button>

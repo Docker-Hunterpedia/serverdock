@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// "Disk use" (plan 0019 D8, D9): what fills the disk that holds ServerDock's data, in three groups by what you can
 	// do: what ServerDock can free (with its two buttons), ServerDock's own data that is kept, and what is not
 	// ServerDock's (shown only, with the command to check it yourself). Read when the page opens and by Refresh; the
@@ -144,7 +145,7 @@
 		{#if fs && bar && pct !== undefined}
 			<p class="big" data-testid="disk-top">
 				<span class="pct">{pct} % used</span>
-				{#if pct >= HIGH_PERCENT}<span class="word"><span aria-hidden="true">▲</span> High</span>{/if}
+				{#if pct >= HIGH_PERCENT}<span class="word"><StatusIcon name="high" /> High</span>{/if}
 				<span class="rest"><b>{sizeText(fs.free_bytes)}</b> free of <b>{sizeText(fs.total_bytes)}</b></span>
 			</p>
 			<svg class="bar" role="img" aria-label={barLabel} width="100%" height="18">
@@ -174,7 +175,7 @@
 			<p class="note"><span aria-hidden="true">◌</span> Not readable: the size of the disk that holds ServerDock's data could not be read.</p>
 		{/if}
 		{#if !data.complete}
-			<p class="warn" data-testid="disk-incomplete"><span aria-hidden="true">▲</span> Still reading: some figures were not ready in time and are marked ◌ or "at least". Refresh tries again.</p>
+			<p class="warn" data-testid="disk-incomplete"><StatusIcon name="info" /> Still reading: some figures were not ready in time and are marked ◌ or "at least". Refresh tries again.</p>
 		{/if}
 
 		{#snippet row(l: Line)}

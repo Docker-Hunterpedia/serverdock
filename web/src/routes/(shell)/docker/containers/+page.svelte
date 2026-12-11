@@ -44,7 +44,7 @@
 			{c.name}<small>{c.compose_project ? `Compose: ${c.compose_project} / ${c.compose_service ?? ''}` : c.managed.class === 'builder' ? 'Started for builds only' : 'Compose: none'}</small>
 		{:else if key === 'state'}
 			{@const b = stateBadge(c)}
-			<Badge symbol={b.symbol} word={b.word} tone={b.strong ? 'strong' : 'normal'} /><small>{c.status}</small>
+			<Badge symbol={b.symbol} icon={b.icon} word={b.word} tone={b.strong ? 'strong' : 'normal'} /><small>{c.status}</small>
 		{:else if key === 'image'}
 			<code>{c.image}</code>
 		{:else if key === 'ports'}

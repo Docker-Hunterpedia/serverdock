@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../lib/StatusIcon.svelte';
 	// Deploy a Compose stack (plan 0008): paste or upload a file, check it (every refused key is listed with its
 	// reason), then apply it. Values come only from the variables below; secret ones become secret variables.
 	import { goto } from '$app/navigation';
@@ -163,7 +164,7 @@
 		<section class="panel" aria-labelledby="result-title">
 			<div class="panel-pad">
 				<h2 id="result-title" tabindex="-1">{check.ok ? 'Ready to deploy' : 'Refused'}</h2>
-				{#if stale}<p><span aria-hidden="true">▲</span> The stack changed since this check. Check it again before deploying.</p>{/if}
+				{#if stale}<p><StatusIcon name="warn" /> The stack changed since this check. Check it again before deploying.</p>{/if}
 				{#if !check.ok}
 					<ul class="rows" role="list">
 						{#each check.problems as p (p.path + p.reason)}

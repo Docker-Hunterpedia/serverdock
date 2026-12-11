@@ -210,7 +210,8 @@ test.describe('Service detail with real Docker', () => {
 			await expect(page.getByRole('heading', { level: 1 })).toContainText('Running');
 			await expect(row(1)).toContainText('○ Replaced');
 			await expect(row(2)).toContainText('● Live');
-			await expect(row(3)).toContainText('▲ Failed');
+			await expect(row(3)).toContainText('Failed');
+			await expect(row(3).locator('[data-icon="error"]')).toHaveCount(1);
 			await expectNoAxeViolations(page, 'real service with history (live, replaced, failed)');
 			// Offered only where a deploy was once live and is not live now.
 			await expect(row(1).getByRole('button', { name: 'Roll back to #1' })).toBeVisible();

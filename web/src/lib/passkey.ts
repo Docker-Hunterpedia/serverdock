@@ -114,8 +114,11 @@ export async function createPasskey(o: PasskeyCreation): Promise<PasskeyRegistra
 	};
 }
 
-/** Runs navigator.credentials.get for the server's request. */
-export async function getPasskey(o: PasskeyRequest, userVerification: UserVerificationRequirement): Promise<PasskeyAssertion> {
+/**
+ * Runs navigator.credentials.get for the server's request. `signal` ends the browser's ceremony (the page's Cancel calls
+ * abort() with no reason, so the browser rejects with an AbortError); whatever the rejection, an aborted signal is a cancel.
+ */
+export async function getPasskey(o: PasskeyRequest, userVerification: UserVerificationRequirement, signal?: AbortSignal): Promise<PasskeyAssertion> {
 	let cred: PublicKeyCredential | null;
 	try {
 		cred = (await navigator.credentials.get({
@@ -125,12 +128,14 @@ export async function getPasskey(o: PasskeyRequest, userVerification: UserVerifi
 				allowCredentials: o.allow_credentials.map((id) => ({ type: 'public-key', id: fromB64url(id) })),
 				userVerification,
 				timeout: o.timeout_ms
-			}
+			},
+			signal
 		})) as PublicKeyCredential | null;
 	} catch (e) {
+		if (signal?.aborted) throw new PasskeyCancelled();
 		browserError(e);
 	}
-	if (!cred) throw new PasskeyCancelled();
+	if (!cred || signal?.aborted) throw new PasskeyCancelled();
 	const r = cred.response as AuthenticatorAssertionResponse;
 	const out: PasskeyAssertion = {
 		credential_id: b64url(cred.rawId),

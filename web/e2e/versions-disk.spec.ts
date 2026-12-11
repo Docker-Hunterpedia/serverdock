@@ -108,7 +108,8 @@ test.describe('Kept versions card', () => {
 		await expect(row(page, V9.image_id)).toContainText('Also used by shop/web');
 		await expect(row(page, V9.image_id)).toContainText('◌ Unknown');
 		await expect(row(page, V9.image_id)).not.toContainText('0 bytes');
-		await expect(row(page, V7.image_id)).toContainText('▲ Removed at the next cleanup');
+		await expect(row(page, V7.image_id)).toContainText('Removed at the next cleanup');
+		await expect(row(page, V7.image_id).locator('[data-icon="high"]').first()).toBeVisible();
 		await expect(c.getByRole('button', { name: 'Delete all but live (up to 1.2 GiB)' })).toBeVisible();
 		await expect(c).toContainText(NOTE);
 		if (isPhone(page)) {
@@ -381,7 +382,7 @@ test.describe('Disk use', () => {
 		await expect(drow(page, 'other_volumes')).toContainText('check:');
 	});
 
-	test('90 % reads "▲ High"; a capped walk reads "at least", the remainder "at most"; an unreadable journal and Other say so, never 0', async ({ page, server, admin }) => {
+	test('90 % reads "High" with the high icon; a capped walk reads "at least", the remainder "at most"; an unreadable journal and Other say so, never 0', async ({ page, server, admin }) => {
 		const disk = {
 			...DISK_88,
 			disk: { total_bytes: 22.9 * GiB, used_bytes: 21.1 * GiB, free_bytes: 1.8 * GiB, reserved_bytes: 0 },
@@ -391,7 +392,8 @@ test.describe('Disk use', () => {
 		await signIn(page, server, admin);
 		await openHousekeeping(page, server.baseURL, disk);
 		await expect(du(page).getByTestId('disk-top')).toContainText('92 % used');
-		await expect(du(page).getByTestId('disk-top')).toContainText('▲ High');
+		await expect(du(page).getByTestId('disk-top')).toContainText('High');
+		await expect(du(page).getByTestId('disk-top').locator('[data-icon="high"]')).toHaveCount(1);
 		await expect(drow(page, 'data')).toContainText('at least 4.8 GiB');
 		await expect(drow(page, 'journal')).toContainText('◌ Not readable by ServerDock');
 		await expect(drow(page, 'other')).toContainText('at most 16.3 GiB');

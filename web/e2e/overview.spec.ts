@@ -133,7 +133,9 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		await open(page, server);
 		const cpu = ring(page, 'cpu');
 		await expect(cpu.getByRole('img', { name: 'CPU: 92 percent used, average over 15 s, high' })).toBeVisible();
-		const hi = cpu.getByText('▲ High');
+		const hi = cpu.locator('.hi');
+		await expect(hi).toHaveText('High');
+		await expect(hi.locator('[data-icon="high"]')).toHaveCount(1);
 		await expect(hi).toBeVisible();
 		await expect(hi).toHaveAttribute('aria-hidden', 'true');
 		// "high" is said once: in the label (the visible word is hidden from assistive technology).
@@ -147,15 +149,15 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		const w = (loc: ReturnType<typeof ring>) => loc.locator('circle.arc').evaluate((c) => parseFloat(getComputedStyle(c).strokeWidth));
 		expect(await w(cpu)).toBe(14);
 		expect(await w(ring(page, 'disk'))).toBe(9);
-		await expect(ring(page, 'memory')).toContainText('▲ High');
-		await expect(ring(page, 'disk')).not.toContainText('▲ High');
+		await expect(ring(page, 'memory').locator('.hi')).toHaveText('High');
+		await expect(ring(page, 'disk').locator('.hi')).toHaveCount(0);
 	});
 
 	test('below 90 % there is no word and no ", high"', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 89.4 } });
 		await signIn(page, server, admin);
 		await open(page, server);
-		await expect(page.getByText('▲ High')).toHaveCount(0);
+		await expect(page.locator('.hi')).toHaveCount(0);
 		await expect(ring(page, 'cpu').getByRole('img', { name: 'CPU: 89 percent used, average over 15 s' })).toBeVisible();
 	});
 
@@ -168,7 +170,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 			const [r, sw] = await circle.evaluate((c) => [Number(c.getAttribute('r')), parseFloat(getComputedStyle(c).strokeWidth)]);
 			expect(sw).toBe(14);
 			expect(r + sw / 2, k).toBeLessThanOrEqual(48);
-			const ok = await ring(page, k).locator('svg').evaluate((svg) => {
+			const ok = await ring(page, k).locator('svg[role="img"]').evaluate((svg) => {
 				const c = svg.querySelector('circle.arc') as SVGGraphicsElement;
 				const b = c.getBBox();
 				const half = parseFloat(getComputedStyle(c).strokeWidth) / 2;
@@ -193,7 +195,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		await signIn(page, server, admin);
 		await open(page, server);
 		expect(await ring(page, 'cpu').locator('circle.arc').evaluate((c) => getComputedStyle(c).stroke)).not.toBe('none');
-		await expect(ring(page, 'cpu').getByText('▲ High')).toBeVisible();
+		await expect(ring(page, 'cpu').locator('.hi')).toBeVisible();
 	});
 });
 

@@ -1,6 +1,7 @@
 // Databases, backups and Compose stacks (plan 0008): the types come from the OpenAPI golden.
 import type { components } from './api-types';
 import { runAction } from './api';
+import type { Mark } from './mark';
 
 type Schemas = components['schemas'];
 
@@ -34,7 +35,7 @@ export const ENGINES: { id: 'postgres' | 'mysql' | 'redis'; label: string }[] = 
 export const engineLabel = (e: string) => ENGINES.find((x) => x.id === e)?.label ?? e;
 
 /** A backup's state as a glyph and a word: never colour alone, and unknown is said as unknown. */
-export function backupState(s: string): { symbol: string; word: string; tone: 'normal' | 'strong' | 'dashed' } {
+export function backupState(s: string): Mark & { tone: 'normal' | 'strong' | 'dashed' } {
 	switch (s) {
 		case 'verified':
 			return { symbol: '✓', word: 'Verified', tone: 'normal' };

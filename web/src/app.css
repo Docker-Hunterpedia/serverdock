@@ -19,7 +19,11 @@
 	--on-accent: #ffffff;
 	--focus: var(--text);
 	--focus-width: 3px;
-	--danger: var(--text); /* errors are bold text, a 2 px border and a word, never colour alone */
+	--red: #b42318; /* error: the icon, field-error text and border. The only status colour allowed as text. */
+	--amber: #a15c00; /* warning and high: icon and border only, never text (4.4:1 on surface-2) */
+	--info: #1d4ed8; /* info: icon only */
+	--ok: #137333; /* ok: icon only */
+	--danger: var(--red); /* errors are red text, a 2 px border and a word, never colour alone */
 	--code-bg: #141414; /* the dark block of .codeblock, in every theme */
 	--code-text: #f4f4f2;
 
@@ -50,6 +54,10 @@
 		--on-accent: #121212;
 		--code-bg: #0a0a0a;
 		--code-text: #f2f2f0;
+		--red: #ff7b72;
+		--amber: #f5b83d;
+		--info: #8ab4f8;
+		--ok: #4ade80;
 	}
 }
 :root[data-theme='dark'] {
@@ -67,6 +75,10 @@
 	--on-accent: #121212;
 	--code-bg: #0a0a0a;
 	--code-text: #f2f2f0;
+	--red: #ff7b72;
+	--amber: #f5b83d;
+	--info: #8ab4f8;
+	--ok: #4ade80;
 }
 :root[data-theme='light'] {
 	color-scheme: light;
@@ -85,6 +97,10 @@
 		--line-2: #595959;
 		--accent: #000000;
 		--on-accent: #ffffff;
+		--red: #8a1c12;
+		--amber: #7a4500;
+		--info: #1e3a8a;
+		--ok: #0b5a26;
 		--focus-width: 4px;
 	}
 	@media (prefers-color-scheme: dark) {
@@ -97,6 +113,10 @@
 			--line-2: #a3a3a3;
 			--accent: #ffffff;
 			--on-accent: #000000;
+			--red: #ffa198;
+			--amber: #ffd27a;
+			--info: #b4d0ff;
+			--ok: #86efac;
 		}
 	}
 	:root[data-theme='dark'] {
@@ -108,6 +128,10 @@
 		--line-2: #a3a3a3;
 		--accent: #ffffff;
 		--on-accent: #000000;
+		--red: #ffa198;
+		--amber: #ffd27a;
+		--info: #b4d0ff;
+		--ok: #86efac;
 	}
 }
 
@@ -129,6 +153,10 @@
 		--on-accent: ButtonFace;
 		--focus: Highlight;
 		--danger: CanvasText;
+		--red: CanvasText;
+		--amber: CanvasText;
+		--info: CanvasText;
+		--ok: CanvasText;
 		--code-bg: Canvas;
 		--code-text: CanvasText;
 	}
@@ -317,10 +345,151 @@ button:disabled:hover {
 .stepper [aria-current='step']::before {
 	border: 2px solid var(--text);
 }
-/* The rate-limit countdown keeps its text; a 2 px border makes it stand out. */
+/* The rate-limit countdown keeps its text; the warning icon and a 2 px amber border make it stand out. */
 .banner.countdown {
-	border: 2px solid var(--text);
+	border: 2px solid var(--amber);
 	font-weight: 600;
+}
+/* ---- the auth card (plan 0025 D6): sign-in, two-factor, setup and signed out share one centred card ---- */
+.auth-page {
+	min-height: 100vh;
+	min-height: 100dvh;
+	display: grid;
+	place-items: center;
+	padding: 1.5rem 0.75rem;
+}
+.auth.card {
+	width: 100%;
+	max-width: 25rem;
+	margin: 0;
+	padding: 2rem clamp(1rem, 6vw, 2rem) 1.5rem;
+	min-height: 0;
+	border: 1px solid var(--line-2);
+	border-radius: 1rem;
+}
+.auth.card.wide {
+	max-width: 35rem;
+}
+.auth .brand {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.5rem;
+	margin: 0 0 1.125rem;
+	font-weight: 700;
+	font-size: 0.9375rem;
+}
+.auth h1 {
+	text-align: center;
+	font-size: 1.375rem;
+	margin: 0;
+}
+.auth .lede,
+.auth .center {
+	text-align: center;
+}
+.auth .lede {
+	margin: 0.25rem 0 0;
+	color: var(--muted);
+	font-size: 0.9375rem;
+}
+.auth form {
+	margin-top: 0.25rem;
+}
+.auth form .field:first-child {
+	margin-top: 1rem;
+}
+.auth .block {
+	display: flex;
+	width: 100%;
+}
+.auth .submit {
+	margin-top: 1.375rem;
+}
+.auth .divider {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	margin: 1.125rem 0;
+	color: var(--muted);
+	font-size: 0.8125rem;
+}
+.auth .divider::before,
+.auth .divider::after {
+	content: '';
+	flex: 1;
+	border-top: 1px solid var(--line-2);
+}
+.auth .pk {
+	gap: 0.625rem;
+	align-items: center;
+	justify-content: center;
+}
+.auth .passkey-hint {
+	margin: 0.5rem 0 0;
+	text-align: center;
+}
+.auth details.help {
+	margin-top: 1rem;
+	font-size: 0.84375rem;
+	color: var(--muted);
+}
+.auth details.help summary {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: var(--target);
+	font-weight: 600;
+	color: var(--text);
+	text-decoration: underline;
+	text-underline-offset: 0.2em;
+}
+.auth details.help p {
+	margin: 0.25rem 0 0;
+	text-align: center;
+}
+.auth .foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 0.125rem 0.625rem;
+	margin: 1.125rem 0 0;
+	padding-top: 0.75rem;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 0.78125rem;
+	text-align: center;
+}
+.auth .foot a {
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--target);
+}
+.auth .host {
+	font-family: var(--mono);
+	overflow-wrap: anywhere;
+}
+.auth .alerts .alert p {
+	font-weight: 600;
+}
+.auth .banner.countdown p {
+	display: flex;
+	gap: 0.5rem;
+	margin: 0;
+}
+.auth .waiting {
+	display: grid;
+	place-items: center;
+	width: 4.5rem;
+	height: 4.5rem;
+	margin: 0.25rem auto 0.875rem;
+	border: 2px solid var(--text);
+	border-radius: 50%;
+}
+.auth .waiting svg {
+	width: 2.375rem;
+	height: 2.375rem;
 }
 .card > form .actions {
 	justify-content: space-between;
@@ -369,15 +538,31 @@ button:disabled:hover {
 	color: var(--danger);
 	font-weight: 600;
 }
-/* An invalid field: a 2 px text-coloured border and the error text, never colour alone. */
-.field input[aria-invalid='true'] {
-	border: 2px solid var(--text);
+/* An invalid field: red text, a 2 px red border and aria-invalid; no icon (plan 0025 D5). */
+.field input[aria-invalid='true'],
+.field textarea[aria-invalid='true'],
+.field select[aria-invalid='true'] {
+	border: 2px solid var(--red);
+}
+/* The status icons (plan 0025 D2): one tone per meaning. These are the only rules where amber, info and ok may be a colour. */
+.icon-error {
+	color: var(--red);
+}
+.icon-warn,
+.icon-high {
+	color: var(--amber);
+}
+.icon-info {
+	color: var(--info);
+}
+.icon-ok {
+	color: var(--ok);
 }
 .alerts .alert {
 	margin: 0 0 1rem;
 }
 .alerts .alert.shown {
-	border: 2px solid var(--text);
+	border: 2px solid var(--red);
 	border-radius: 0.625rem;
 	padding: 0.75rem 1rem;
 	color: var(--text);

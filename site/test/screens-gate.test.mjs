@@ -68,7 +68,7 @@ test('gate 10: an image without a manifest fails', () => {
 
 test('gate 10: routes outside the allowlist, under (auth)/ or settings/, with .., or without a route file', () => {
 	const bad = (route) => ({ manifest: { entries: ['dark', 'light'].map((theme) => ({ id: 'services', route, viewport: 'desktop', theme, files: [{ name: `services-${theme}-800.webp`, width: 800, height: 500, bytes: LEN }, { name: `services-${theme}-1600.webp`, width: 1600, height: 1000, bytes: LEN }] })) } });
-	for (const r of ['(auth)/setup', '(shell)/settings/security', '(shell)/services/../../x', '(shell)/other', '(auth)/login/2fa']) fails(bad(r), /not in the allowlist/);
+	for (const r of ['(auth)/setup', '(shell)/settings/security', '(shell)/services/../../x', '(shell)/other', '(auth)/login/2fa', '(auth)/login/../setup']) fails(bad(r), /not in the allowlist/);
 	// an allowlisted route whose page file is missing
 	const { root, site } = build({});
 	try {

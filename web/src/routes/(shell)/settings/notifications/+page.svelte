@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Notifications (plan 0011 step 2): where alerts are sent (a signed webhook, a Telegram bot, e-mail)
 	// and the recent alerts. Secrets (the webhook URL and signing key, the bot token, the SMTP password) are stored
 	// encrypted and never shown again: Edit keeps them unless new ones are typed.
@@ -352,9 +353,9 @@
 					{:else if key === 'kind'}{KIND_WORDS[c.kind] ?? c.kind}
 					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>
 					{:else if key === 'state'}
-						{#if !c.has_secret}<Badge symbol="▲" word="Secret missing: save it again" tone="strong" />
+						{#if !c.has_secret}<Badge icon="error" word="Secret missing: save it again" tone="strong" />
 						{:else if !c.enabled}<Badge symbol="○" word="Off" />
-						{:else if c.last_error}<Badge symbol="▲" word="Last send failed" tone="strong" />
+						{:else if c.last_error}<Badge icon="error" word="Last send failed" tone="strong" />
 						{:else}<Badge symbol="●" word="On" />{/if}
 						{#if c.last_error}<span class="small">{c.last_error}</span>{/if}
 					{:else if key === 'last'}
@@ -436,9 +437,9 @@
 					{:else if key === 'count'}{a.count}
 					{:else if key === 'sent'}
 						{@const d = delivery(a)}
-						<span class="wrap">{#if d.failed}<span aria-hidden="true">▲</span>{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
+						<span class="wrap">{#if d.failed}<StatusIcon name="error" />{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
 					{:else if key === 'state'}
-						{#if a.resolved_at}<Badge symbol="●" word="Cleared" />{:else}<Badge symbol="▲" word="Open" tone="strong" />{/if}
+						{#if a.resolved_at}<Badge icon="ok" word="Cleared" />{:else}<Badge icon="warn" word="Open" tone="strong" />{/if}
 					{/if}
 				{/snippet}
 			</ResponsiveTable>

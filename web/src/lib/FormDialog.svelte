@@ -27,6 +27,7 @@
 </script>
 
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// A confirmation dialog with one text field (A8): it names the target and the
 	// consequence, has a verb-specific button, puts default focus on Cancel, closes on
 	// Escape and gives focus back to the control that opened it. `run` is called with the
@@ -133,7 +134,7 @@
 			{#if spec.check}
 				<label class="chk"><input type="checkbox" bind:checked aria-describedby="form-check-hint-{uid}{checked ? ` form-check-warn-${uid}` : ''}" /> {spec.check.label}</label>
 				<p id="form-check-hint-{uid}" class="hint">{spec.check.hint}</p>
-				<div role="status" id="form-check-warn-{uid}" class="warnline">{#if checked}<span aria-hidden="true">▲</span> {spec.check.warning}{/if}</div>
+				<div role="status" id="form-check-warn-{uid}" class="warnline">{#if checked}<StatusIcon name="warn" /> {spec.check.warning}{/if}</div>
 			{/if}
 			{#each spec.after ?? [] as line, i (i)}<p>{line}</p>{/each}
 		</div>

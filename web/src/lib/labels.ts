@@ -1,13 +1,14 @@
 // Fixed English words for the Overview (plan 0016 D12, D16). A leaf file with no imports, so a plain node test can load it.
 // Every table is read through own(): a key such as "constructor" or "__proto__" from the server finds nothing, and never
 // reaches Object.prototype.
+import type { Mark } from './mark';
 function own<T>(table: Record<string, T>, key: string | undefined): T | undefined {
 	return key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-const CHECK_STATE: Record<string, { symbol: string; word: string }> = {
+const CHECK_STATE: Record<string, Mark> = {
 	ok: { symbol: '●', word: 'OK' },
-	warning: { symbol: '▲', word: 'Warning' },
+	warning: { icon: 'warn', word: 'Warning' },
 	problem: { symbol: '✕', word: 'Problem' },
 	unknown: { symbol: '◌', word: 'Unknown' }
 };

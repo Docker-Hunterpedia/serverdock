@@ -12,7 +12,7 @@
 	import Field from '../../../../../../../lib/Field.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../../../../../lib/api';
-	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
+	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, DNS_NOT_READY, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
 	import { domainNotice } from '../../../../../../../lib/domainflow.svelte';
 	import { mutationMessage, servicePath } from '../../../../../../../lib/services';
 
@@ -90,7 +90,7 @@
 	/** The notes the confirmation adds when they apply: DNS not ready, and another name still failing. */
 	function notes(): string[] {
 		const out: string[] = [];
-		if (source === 'automatic' && result && result.name === typed && result.message.heading.startsWith('▲')) {
+		if (source === 'automatic' && result && result.name === typed && DNS_NOT_READY.includes(result.code)) {
 			out.push(`DNS isn't ready: ${splitHeading(result.message.heading).word}. ${result.message.happened.trim()} The certificate request will fail until it does; ServerDock keeps retrying automatically.`);
 		}
 		const failing = others.find((d) => d.source === 'automatic' && (d.state === 'needs_action' || d.state === 'paused') && d.code !== 'proxy_config_failed');

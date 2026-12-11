@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -300,13 +301,13 @@
 		{/if}
 		{#if !ctx.loadError}
 		{#if svc.needs_attention === 'versions_kept'}
-			<div class="banner" data-testid="needs-attention"><p><span aria-hidden="true">▲</span> Two versions of this service may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> Two versions of this service may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.</p></div>
 		{:else if svc.needs_attention === 'previous_version_down'}
-			<div class="banner" data-testid="needs-attention"><p><span aria-hidden="true">▲</span> A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.</p></div>
 		{:else if svc.needs_attention === 'delete_confirm_again'}
-			<div class="banner" data-testid="needs-attention"><p><span aria-hidden="true">▲</span> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. Open Settings and use Delete again.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. Open Settings and use Delete again.</p></div>
 		{:else if svc.needs_attention === 'delete_interrupted'}
-			<div class="banner" data-testid="needs-attention"><p><span aria-hidden="true">▲</span> A delete of this service did not finish. Open Settings and delete it again to finish it.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not finish. Open Settings and delete it again to finish it.</p></div>
 		{/if}
 
 		<div class="row three">
@@ -364,9 +365,9 @@
 						{#if svc.state === 'missing'}
 							<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> ServerDock cannot find the container of the live version. Redeploy to create it again.</p>
 						{:else if svc.state === 'exited'}
-							<p class="warn"><span aria-hidden="true">▲</span> The live version has exited. Restart it, or Redeploy.</p>
+							<p class="warn"><StatusIcon name="error" /> The live version has exited. Restart it, or Redeploy.</p>
 						{:else if svc.state === 'restarting'}
-							<p class="warn"><span aria-hidden="true">▲</span> The live version keeps restarting. Check its health settings, or roll back.</p>
+							<p class="warn"><StatusIcon name="warn" /> The live version keeps restarting. Check its health settings, or roll back.</p>
 						{:else if svc.state === 'unknown'}
 							<p class="warn"><span aria-hidden="true">◌</span> ServerDock cannot confirm the state with Docker right now. Use Refresh to ask again.</p>
 						{/if}
@@ -395,15 +396,15 @@
 				<div class="cardtext">
 					{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> The next deploy runs stop-first: a writable mount forces it.</p>{/if}
 					{#if svc.route_error}
-						<p class="warn" data-testid="route-error"><span aria-hidden="true">▲</span> Route problem: {svc.route_error} <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
+						<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
 					{:else if svc.public_port && svc.routes_stale}
-						<p class="warn"><span aria-hidden="true">▲</span> The proxy may not match the saved route. <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
+						<p class="warn"><StatusIcon name="warn" /> The proxy may not match the saved route. <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
 					{:else if svc.public_port && !svc.routes_ready}
 						<p class="hint"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
 					{/if}
 					{#if sec6}
 						<details class="why sec6" data-testid="sec6">
-							<summary><span aria-hidden="true">▲</span> Shares the panel's address <span class="w">Why?<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></span></summary>
+							<summary><StatusIcon name="warn" /> Shares the panel's address <span class="w">Why?<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></span></summary>
 							<p>{sharesPanelText(sec6.message, svc.public_port ?? null)} <a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></p>
 						</details>
 					{/if}

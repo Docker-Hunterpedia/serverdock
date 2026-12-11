@@ -1,9 +1,9 @@
 <script lang="ts">
-	import Logo from '../../lib/Logo.svelte';
+	import { page } from '$app/state';
+	import AuthCard from '../../lib/AuthCard.svelte';
 	let { children } = $props();
 </script>
 
-<main class="card">
-	<p class="brand-line"><Logo />ServerDock</p>
+<AuthCard wide={page.url.pathname.startsWith('/setup')}>
 	{@render children()}
-</main>
+</AuthCard>

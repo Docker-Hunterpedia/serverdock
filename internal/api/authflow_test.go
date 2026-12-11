@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -849,6 +850,36 @@ func TestReusedTOTPCodeHasItsOwnMessage(t *testing.T) {
 }
 
 // ---- audit -----------------------------------------------------------------------------
+
+// Plan 0025 D12: the wrong-credentials answer has no Markdown backticks (the panel renders it as text) and is
+// byte-for-byte the same for an unknown user and a wrong password, so it tells an attacker nothing.
+func TestInvalidCredentialsIdenticalAndWithoutBackticks(t *testing.T) {
+	f := newFlow(t)
+	f.setup()
+	wrongPassword := f.client("198.51.100.1").do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "not the password!!"})
+	f.clk.Add(time.Minute)
+	unknownUser := f.client("198.51.100.2").do("POST", "/api/v1/auth/login", map[string]string{"username": "nobody-here", "password": "not the password!!"})
+	for name, r := range map[string]*struct {
+		Code int
+		Raw  string
+	}{"wrong password": {wrongPassword.Code, wrongPassword.Raw}, "unknown user": {unknownUser.Code, unknownUser.Raw}} {
+		if r.Code != 401 || !strings.Contains(r.Raw, `"invalid_credentials"`) {
+			t.Fatalf("%s: %d %s", name, r.Code, r.Raw)
+		}
+		if strings.Contains(r.Raw, "`") {
+			t.Errorf("%s: the message has a backtick: %s", name, r.Raw)
+		}
+		if !strings.Contains(r.Raw, "Ask the server's operator to run serverdock admin reset.") {
+			t.Errorf("%s: the message does not name the command: %s", name, r.Raw)
+		}
+	}
+	// Only the per-request id may differ.
+	noID := regexp.MustCompile(`"request_id":"[0-9a-f]+"`)
+	a, b := noID.ReplaceAllString(wrongPassword.Raw, ""), noID.ReplaceAllString(unknownUser.Raw, "")
+	if a != b || wrongPassword.Code != unknownUser.Code {
+		t.Errorf("the two answers differ:\n%s\n%s", wrongPassword.Raw, unknownUser.Raw)
+	}
+}
 
 func TestFailedLoginAuditRowsAndUsernames(t *testing.T) {
 	f := newFlow(t)

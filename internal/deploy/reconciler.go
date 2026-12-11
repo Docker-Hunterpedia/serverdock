@@ -246,8 +246,8 @@ func (rc *Reconciler) takeServices() []int64 {
 // The states a service shows (derived on read; plan 0004 "In-memory state").
 const (
 	ServiceRunning    = "running"    // ●
-	ServiceRestarting = "restarting" // ▲
-	ServiceExited     = "exited"     // ▲
+	ServiceRestarting = "restarting" // the warning icon in the web panel
+	ServiceExited     = "exited"     // the error icon in the web panel
 	ServiceMissing    = "missing"    // ◆ the active container is gone
 	ServiceUnknown    = "unknown"    // ◌
 	ServiceNone       = ""           // no live version

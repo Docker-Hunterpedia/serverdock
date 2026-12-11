@@ -1,4 +1,7 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
+	import Mark from '../../../../lib/Mark.svelte';
+	import type { Mark as MarkInfo } from '../../../../lib/mark';
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import {
@@ -113,9 +116,9 @@
 	const certWarn = $derived(!!cert && certDays < 60);
 	const activeTokens = $derived(tokens.filter((t) => !t.revoked && new Date(t.expires_at).getTime() > Date.now()).length);
 
-	function tokenState(t: TokenRow): { symbol: string; word: string } {
+	function tokenState(t: TokenRow): MarkInfo {
 		if (t.revoked) return { symbol: '◌', word: 'Revoked' };
-		if (new Date(t.expires_at).getTime() <= Date.now()) return { symbol: '▲', word: 'Expired' };
+		if (new Date(t.expires_at).getTime() <= Date.now()) return { icon: 'warn', word: 'Expired' };
 		return { symbol: '●', word: 'Active' };
 	}
 
@@ -399,7 +402,7 @@
 <div role="status" class="cert-status">
 	{#if loaded && cert && certWarn}
 		<p class="warn">
-			<span aria-hidden="true">▲</span>
+			<StatusIcon name="warn" />
 			The panel certificate {certDays < 0 ? 'has expired' : `expires in ${certDays} ${certDays === 1 ? 'day' : 'days'}`} ({absolute(cert.not_after)}). ServerDock renews it when it starts: restart ServerDock soon.
 		</p>
 	{/if}
@@ -508,7 +511,7 @@
 				{:else if key === 'scope'}{t.scope}
 				{:else if key === 'expires'}{absolute(t.expires_at)}
 				{:else if key === 'used'}{absolute(t.last_used_at)}
-				{:else if key === 'state'}<span aria-hidden="true">{tokenState(t).symbol}</span> {tokenState(t).word}
+				{:else if key === 'state'}<Mark symbol={tokenState(t).symbol} icon={tokenState(t).icon} /> {tokenState(t).word}
 				{:else if !t.revoked}
 					<button type="button" class="row-action" onclick={() => revokeToken(t, tokens.indexOf(t))}>Revoke<span class="sr"> token {t.name} (sd_{t.prefix}…)</span></button>
 				{:else}<span class="muted">None</span>

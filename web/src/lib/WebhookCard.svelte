@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// The service's build webhook (webhooks.*). Creating or replacing one needs a fresh two-factor code (the step-up
 	// dialog) and returns the signing secret once: it is held in this component only until the user hides it or leaves
 	// the page, and is never stored or logged. The server never returns it again.
@@ -149,7 +150,7 @@
 		{#if secret}
 			<section class="secret" aria-labelledby="wh-secret-h" data-testid="webhook-secret">
 				<h3 id="wh-secret-h" tabindex="-1">Signing secret</h3>
-				<p class="strong"><span aria-hidden="true">▲</span> You will not see this again. Copy it into the sender now; to get a new one, replace the webhook.</p>
+				<p class="strong"><StatusIcon name="warn" /> You will not see this again. Copy it into the sender now; to get a new one, replace the webhook.</p>
 				<p><code class="secret-text">{secret}</code></p>
 				<div class="actions">
 					<button type="button" onclick={copy}>Copy secret</button>

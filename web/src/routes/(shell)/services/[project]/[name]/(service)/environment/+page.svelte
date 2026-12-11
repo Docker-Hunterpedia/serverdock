@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	// Service > Environment (plan 0005 step 13). The rows are loaded once when the page opens (services.env_get);
 	// nothing polls. A saved secret's value is never in the page: Reveal asks for a fresh code, shows the value
 	// in this page's memory only, and Hide, a save, a reload or leaving the page forgets it.
@@ -314,7 +315,7 @@
 		{:else}
 			{#if lost}
 				<div role="alert" class="banner cardtext lost" data-testid="env-lost">
-					<h3>▲ The saved variables of this service are lost</h3>
+					<h3><StatusIcon name="error" /> The saved variables of this service are lost</h3>
 					<p>ServerDock cannot read them: the key that sealed them is missing or changed, or the stored data is damaged. Deploys that need them are refused until you enter the variables again and save. Secrets cannot be recovered; get them from where you keep them.</p>
 					<p><a class="docs" href={ENV_RECOVER_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about recovering variables (opens GitHub)</a></p>
 				</div>
@@ -329,7 +330,7 @@
 						<p><a class="docs" href={ENV_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about environment variables (opens GitHub)</a></p>
 					</div>
 				{/if}
-				{#if formError}<p class="error" id="env-form-error"><span aria-hidden="true">▲</span> {formError}</p>{/if}
+				{#if formError}<p class="error" id="env-form-error"><StatusIcon name="error" /> {formError}</p>{/if}
 				<EnvEditor
 					bind:rows
 					bind:showTyped

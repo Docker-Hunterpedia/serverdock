@@ -273,7 +273,7 @@ test.describe('API tokens', () => {
 		await createToken(page, 'old one');
 		server.sql('UPDATE api_tokens SET expires_at = 1');
 		await page.reload();
-		await expect(page.getByText('▲ Expired').locator('visible=true').first()).toBeVisible();
+		await expect(page.locator('td:visible, dd:visible', { hasText: 'Expired' }).filter({ has: page.locator('[data-icon="warn"]') }).first()).toBeVisible();
 		await expectNoAxeViolations(page, 'expired token');
 	});
 });

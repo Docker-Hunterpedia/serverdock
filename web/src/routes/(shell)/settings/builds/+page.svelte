@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Builds (plan 0007): the limits of the build container, the GitHub App, and the git tokens.
 	// Loaded on opening and by "Try again"; nothing polls. A saved token is never shown or returned: Edit keeps it
 	// unless Replace is chosen.
@@ -445,7 +446,7 @@
 					{#if key === 'name'}<code>{t.name}</code>
 					{:else if key === 'host'}<code>{t.host}</code>
 					{:else if key === 'user'}{t.username}
-					{:else if key === 'token'}<span class="nw"><span aria-hidden="true">{t.has_token ? '●' : '▲'}</span> {t.has_token ? 'Saved' : 'Lost: save it again'}</span>
+					{:else if key === 'token'}<span class="nw">{#if t.has_token}<StatusIcon name="ok" />{:else}<StatusIcon name="error" />{/if} {t.has_token ? 'Saved' : 'Lost: save it again'}</span>
 					{:else if key === 'used'}{t.used_by} {t.used_by === 1 ? 'service' : 'services'}
 					{:else if key === 'updated'}{absolute(t.updated_at)}
 					{:else if key === 'actions'}

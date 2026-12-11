@@ -75,7 +75,7 @@
 					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="small dkind">{KIND_WORDS[r.kind] ?? r.kind}</span>{/if}
 				{:else if key === 'result'}
 					{@const res = deployResult(r)}
-					<Badge symbol={res.symbol} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
+					<Badge symbol={res.symbol} icon={res.icon} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
 					<span class="small">{stagesSummary(r)}</span>
 					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}
 				{:else if key === 'image'}

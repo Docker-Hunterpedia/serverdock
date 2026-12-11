@@ -142,7 +142,7 @@
 							aria-invalid={errors[r.key]?.name ? 'true' : undefined}
 							aria-describedby={describe(r, 'name')}
 						/>
-						{#if errors[r.key]?.name}<p id="{envFieldId(idp, r.key, 'name')}-error" class="error"><span aria-hidden="true">▲</span> {errors[r.key].name}</p>{/if}
+						{#if errors[r.key]?.name}<p id="{envFieldId(idp, r.key, 'name')}-error" class="error">{errors[r.key].name}</p>{/if}
 					</td>
 				{/if}
 
@@ -181,7 +181,7 @@
 							aria-invalid={errors[r.key]?.value ? 'true' : undefined}
 							aria-describedby={[describe(r, 'value'), id(r, 'replace-hint')].filter(Boolean).join(' ')}
 						/>
-						{#if errors[r.key]?.value}<p id="{envFieldId(idp, r.key, 'value')}-error" class="error"><span aria-hidden="true">▲</span> {errors[r.key].value}</p>{/if}
+						{#if errors[r.key]?.value}<p id="{envFieldId(idp, r.key, 'value')}-error" class="error">{errors[r.key].value}</p>{/if}
 						<button type="button" class="link" id={id(r, 'keep')} onclick={() => keep(r)}>Keep the saved value<span class="sr"> of {r.name}</span></button>
 						<p class="hint" id={id(r, 'replace-hint')}>The saved value is replaced when you save. Keep the saved value brings the old state back.</p>
 					{:else}
@@ -203,7 +203,7 @@
 								aria-describedby={describe(r, 'value')}
 							/>
 						{/if}
-						{#if errors[r.key]?.value}<p id="{envFieldId(idp, r.key, 'value')}-error" class="error"><span aria-hidden="true">▲</span> {errors[r.key].value}</p>{/if}
+						{#if errors[r.key]?.value}<p id="{envFieldId(idp, r.key, 'value')}-error" class="error">{errors[r.key].value}</p>{/if}
 					{/if}
 				</td>
 
@@ -280,10 +280,10 @@
 		font-family: var(--mono);
 		font-size: 0.9375rem;
 	}
-	/* An invalid field: a 2 px text-coloured border and the error text, never colour alone. */
+	/* An invalid field: a 2 px red border and the red error text (plan 0025 D5). */
 	input[aria-invalid='true'],
 	textarea[aria-invalid='true'] {
-		border: 2px solid var(--text);
+		border: 2px solid var(--red);
 	}
 	input[readonly],
 	textarea[readonly] {

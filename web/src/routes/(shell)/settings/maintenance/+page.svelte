@@ -1,4 +1,6 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
+	import Mark from '../../../../lib/Mark.svelte';
 	// Settings > Backups and updates (plan 0010). Backups: ServerDock's own state archives, encrypted with a passphrase
 	// the server never keeps and stored only on this server (the page says so every time); restore is a console command,
 	// never a button. Updates: the running and newest versions and Update now (fresh two-factor), with what happens said
@@ -217,11 +219,11 @@
 			{/if}
 			<dl class="kv">
 				<dt>Passphrase</dt>
-				<dd data-testid="passphrase-state">{#if m.backup.passphrase_set}<span aria-hidden="true">●</span> Set{#if m.backup.key_fp}{' · key '}<code>{m.backup.key_fp}</code>{/if}{:else}<span aria-hidden="true">▲</span> Not set: no state backup exists{/if}</dd>
+				<dd data-testid="passphrase-state">{#if m.backup.passphrase_set}<span aria-hidden="true">●</span> Set{#if m.backup.key_fp}{' · key '}<code>{m.backup.key_fp}</code>{/if}{:else}<StatusIcon name="warn" /> Not set: no state backup exists{/if}</dd>
 				<dt>Daily backup</dt>
 				<dd>{m.backup.daily_on ? 'On' : 'Off'}{#if m.backup.daily_on && m.backup.next_run}{' '}(next run {absolute(m.backup.next_run)}){/if}</dd>
 				<dt>Newest archive</dt>
-				<dd>{#if newest}{absolute(newest.created)}{#if m.backup.stale}{' '}<span aria-hidden="true">▲</span> more than 48 hours old{/if}{:else}None yet{/if}</dd>
+				<dd>{#if newest}{absolute(newest.created)}{#if m.backup.stale}{' '}<StatusIcon name="warn" /> more than 48 hours old{/if}{:else}None yet{/if}</dd>
 				<dt>Last run</dt>
 				<dd>{#if m.backup.last}{absolute(m.backup.last.at)}: {m.backup.last.outcome === 'ok' ? 'Done' : m.backup.last.outcome === 'skipped' ? 'Skipped' : 'Failed'}. {m.backup.last.message}{:else}Not run yet{/if}</dd>
 			</dl>
@@ -241,7 +243,7 @@
 					{#if r.location}<dt>Location</dt><dd><code>{r.location}</code></dd>{/if}
 					<dt>Copies</dt>
 					<dd>{r.copies}{#if r.newest}{', newest '}{absolute(r.newest)}{/if}{#if r.kept_by_bucket_count > 0}{' · '}{r.kept_by_bucket_count} older {r.kept_by_bucket_count === 1 ? 'copy is' : 'copies are'} kept by the bucket's lock or lifecycle rule{/if}</dd>
-					{#if r.last_error}<dt>Last problem</dt><dd><span aria-hidden="true">▲</span> {r.last_error}</dd>{/if}
+					{#if r.last_error}<dt>Last problem</dt><dd><StatusIcon name="error" /> {r.last_error}</dd>{/if}
 				</dl>
 				{#if r.items?.length}
 					<ul class="rows act" role="list" data-testid="remote-copies">
@@ -274,7 +276,7 @@
 				<Field id="b-pass" label="Backup passphrase" type="password" bind:value={pass} autocomplete="new-password" error={passErr} hint="At least 12 characters. Several unrelated words work well." />
 				<Field id="b-pass2" label="Repeat the passphrase" type="password" bind:value={pass2} autocomplete="new-password" error={pass2Err} />
 				{#if warnings.length}
-					<ul class="plain" id="weak-warnings" role="list" tabindex="-1" aria-label="Why the passphrase looks weak" data-testid="weak-warnings">{#each warnings as w (w)}<li><span aria-hidden="true">▲</span> {w}</li>{/each}</ul>
+					<ul class="plain" id="weak-warnings" role="list" tabindex="-1" aria-label="Why the passphrase looks weak" data-testid="weak-warnings">{#each warnings as w (w)}<li><StatusIcon name="warn" /> {w}</li>{/each}</ul>
 					<label class="check"><input id="b-weak" type="checkbox" bind:checked={acceptWeak} aria-describedby="weak-warnings" /> Use it anyway</label>
 				{/if}
 				<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{m.backup.passphrase_set ? 'Change passphrase' : 'Set passphrase'}</button></div>
@@ -296,12 +298,12 @@
 				<dd>{m.update.check_on ? 'On' : 'Off'}</dd>
 				<dt>Last update</dt>
 				<dd data-testid="last-update">
-					{#if !m.update.last}None on this server yet{:else if m.update.last.outcome === 'rolled_back'}<span aria-hidden="true">▲</span> Rolled back: {m.update.last.from} to {m.update.last.to} failed its trial ({absolute(m.update.last.at)}). {m.update.last.from} is serving again; changes made during the trial were discarded.{#if m.update.last.audit_id}{' '}Audit row {m.update.last.audit_id}.{/if}{:else}Updated from {m.update.last.from} to {m.update.last.to} ({absolute(m.update.last.at)}){/if}
+					{#if !m.update.last}None on this server yet{:else if m.update.last.outcome === 'rolled_back'}<StatusIcon name="warn" /> Rolled back: {m.update.last.from} to {m.update.last.to} failed its trial ({absolute(m.update.last.at)}). {m.update.last.from} is serving again; changes made during the trial were discarded.{#if m.update.last.audit_id}{' '}Audit row {m.update.last.audit_id}.{/if}{:else}Updated from {m.update.last.from} to {m.update.last.to} ({absolute(m.update.last.at)}){/if}
 				</dd>
 			</dl>
-			{#if m.update.last_check?.outcome === 'failed'}<p class="txt"><span aria-hidden="true">▲</span> The last check failed: {m.update.last_check.message}</p>{/if}
-			{#if job && !rolledBack}<p class="txt" data-testid="job"><span aria-hidden="true">{job.symbol}</span> {job.word}.{#if m.update.job?.error}{' '}{sentence(m.update.job.error)}{/if}</p>{/if}
-			{#if m.update.stale_file}<p class="txt"><span aria-hidden="true">▲</span> An update file for another version was found and ignored. Run <code>sudo serverdock status</code> on the server.</p>{/if}
+			{#if m.update.last_check?.outcome === 'failed'}<p class="txt"><StatusIcon name="error" /> The last check failed: {m.update.last_check.message}</p>{/if}
+			{#if job && !rolledBack}<p class="txt" data-testid="job"><Mark symbol={job.symbol} icon={job.icon} /> {job.word}.{#if m.update.job?.error}{' '}{sentence(m.update.job.error)}{/if}</p>{/if}
+			{#if m.update.stale_file}<p class="txt"><StatusIcon name="warn" /> An update file for another version was found and ignored. Run <code>sudo serverdock status</code> on the server.</p>{/if}
 			{#if m.update.newer && !job?.busy}
 				{#if m.update.self_update}
 					<p class="txt">Apps keep running. The proxy and this panel are away for a few seconds while ServerDock restarts. A failed trial rolls back by itself.

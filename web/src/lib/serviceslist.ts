@@ -35,7 +35,8 @@ export function matchesFilter<T extends Row>(s: T, f: Filter, attention: (s: T) 
 	}
 }
 
-export type Pill = { key: string; symbol: string; text: string; bad: boolean };
+import type { IconName } from './mark';
+export type Pill = { key: string; symbol?: string; icon?: IconName; text: string; bad: boolean };
 
 /** One pill per kind of state in a project. A problem pill (`bad`) has a heavy border in the page, so a collapsed
  *  project never hides a problem. Words carry the meaning; the symbols are decoration. */

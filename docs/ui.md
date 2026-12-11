@@ -30,7 +30,7 @@ Gap-check features shown in the wireframes: local-folder source, registry login,
 ## Principles (shown in the wireframes)
 
 - State is the product: show host, version, SHA, time; say `unknown` when unknown.
-- State uses a word + symbol (● running, ▲ failed, ◆ needs action, ◌ unknown), never color alone. A badge is an outlined pill that keeps the glyph and the word; a strong state has a 2 px border, an unknown one a dashed border. Background-painted dots are not used (forced colours drop them).
+- State uses a word plus a symbol, never colour alone. The status symbols are the five icons of `StatusIcon.svelte` (plan 0025), one meaning each: error (`--red`), warning and high (`--amber`), info (`--info`) and ok (`--ok`). Other glyphs (● ◆ ◇ ◌ …) stay until a follow-up. Field errors use no icon: red text (`--red`, semibold), a red 2 px border, `aria-invalid` and `aria-describedby`. Only `--red` may colour text; amber, info and ok colour icons and borders only (`web/scripts/contrast-check.mjs` enforces it), and a triangle glyph may not appear in `web/src` (`scripts/no-triangle.test.mjs`). A badge is an outlined pill that keeps the symbol and the word; a strong state has a 2 px border, an unknown one a dashed border. Background-painted dots are not used (forced colours drop them).
 - Failures always come with evidence and a next step.
 - Destructive actions name the exact target; restore/terminal/secret reveal need fresh 2FA.
 - The sidebar always shows ServerDock's own RAM, CPU and version ("ServerDock itself") at its bottom, on every page; on a phone they are the last item of the menu. They say "unknown" when a figure cannot be read.
@@ -45,10 +45,20 @@ The approved mockups are in [docs/design/panel-v2/](design/panel-v2/) (HTML, wit
 - **One breakpoint, 900 px.** Below it the sidebar becomes a top bar with a Menu button, two-card rows become one column, and tables become card lists (`ResponsiveTable`: a real `<ul>` of cards, each with a `<dl>`). On a service page the bar shows the service's name (a `<p>`, not a heading) and its state.
 - **No inline styles.** The Content-Security-Policy forbids them; bars are `<meter>`, layout is classes.
 - **Usage rings** (plan 0017, mockup in [docs/design/overview-usage/](design/overview-usage/)). `Ring.svelte` is an inline SVG in presentation attributes (CSP-safe): one image named by a sentence that says the whole reading, with the heading and the numbers beside it as ordinary text. A missing figure is a dashed ring with "◌" and the reason, never 0.
-- **A threshold is a word and a thicker arc.** From 90 % a ring says "▲ High" (hidden from screen readers, because the image label already ends ", high") and draws a 14-unit stroke instead of 9. Colour never carries the level.
+- **A threshold is a word and a thicker arc.** From 90 % a ring says "High" with the high icon (hidden from screen readers, because the image label already ends ", high") and draws a 14-unit stroke instead of 9. Colour never carries the level.
 - **Targets.** Every interactive element is at least 44 px (`--target`), and no page scrolls sideways at 320 px.
 - **Code and long names** wrap at spaces, `/`, `:` or `.`, never in the middle of a word.
 - **Fonts and icons.** System fonts only; icons and the logo are inline SVG in `currentColor`.
+
+### Sign-in, setup and status icons (plan 0025)
+
+Mockups: [docs/design/auth/](design/auth/index.html) and [docs/design/icons/](design/icons/index.html).
+
+- **One card.** Sign-in, two-factor, setup and signed-out share `AuthCard.svelte`: a 400 px card (560 px for setup) centred in the window, the 40 px mark and the name above a centred heading, labels above full-width 44 px controls. The footer of the sign-in page shows the address the page was reached on (`location.host`) and a link to the certificate check. It never prints a certificate fingerprint: a page can print any value.
+- **Status icons.** `StatusIcon.svelte` draws error, warning, high, info and ok (and the passkey fingerprint) inline in `currentColor`; the tone comes from `--red`, `--amber`, `--info` and `--ok` (`.icon-*` in `app.css`). Data-layer marks are `{ symbol?, icon?, word }` (`lib/mark.ts`); `Mark.svelte` draws one. Server headings still start with a glyph: `splitHeading` (`lib/heading.ts`) maps `▲` to warning, `✕` to error and `●` to ok, and the codes `proxy_config_failed`, `cert_key_lost` and `cert_put_refused` to error. Icons are `aria-hidden`; the word beside them is the meaning. `data-icon="<name>"` is the hook for tests.
+- **Password field.** `PasswordField.svelte` has a Show/Hide button inside the right edge (`aria-pressed`, `aria-controls`, a visible word, 44 px) that goes back to hidden after a submit or a failure, and a Caps Lock hint (the warning icon and words) linked by `aria-describedby`, never a live region.
+- **One-time code.** `OtpInput.svelte` is ONE real `<input inputmode="numeric" autocomplete="one-time-code" maxlength="7">` over six drawn cells in two groups of three (48 x 56 px, 42 x 52 px under 360 px). Paste and autofill fill all six; the code is never sent before Verify and is cleared after a failure. The active cell has a 2 px `--accent` ring and a caret that blinks only without `prefers-reduced-motion`; an invalid code turns every cell border `--red`.
+- **Passkey waiting state.** While the browser's passkey sheet is open the page shows the fingerprint, "Waiting for your passkey…" and a Cancel button. Cancel calls `abort()` with no reason, so the browser rejects with an `AbortError`; `getPasskey` also treats any rejection after an abort as a cancel. The page says "The passkey request was cancelled. Nothing was sent." as a polite status (not an alert), and focus returns to the passkey button.
 
 ### UX polish before v0.1.0 (plan 0020)
 

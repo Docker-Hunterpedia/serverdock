@@ -5,6 +5,7 @@ import { goto } from '$app/navigation';
 import { ApiError, NETWORK_MESSAGE, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
 import { absolute } from './time';
+import type { IconName, Mark } from './mark';
 
 /** The first-deploy guide (plan 0012): where every empty state about services points. */
 export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md';
@@ -35,8 +36,8 @@ export type SystemChecks = Schemas['SystemChecksOutput'];
 export type SystemCheck = SystemChecks['checks'][number];
 export const getChecks = (signal?: AbortSignal) => runAction<SystemChecks>('system.checks', {}, signal);
 
-const CHECK_WORDS: Record<string, { symbol: string; word: string }> = {
-	warning: { symbol: '▲', word: 'Warning' },
+const CHECK_WORDS: Record<string, Mark> = {
+	warning: { icon: 'warn', word: 'Warning' },
 	problem: { symbol: '✕', word: 'Problem' },
 	unknown: { symbol: '◌', word: 'Unknown' }
 };
@@ -54,28 +55,28 @@ const COMMANDS = /(sudo serverdock status|docker image prune|timedatectl)/;
 /** A check's text in pieces: the commands in it are shown as code. Everything is text, never HTML. */
 export const withCommands = (text: string): { text: string; code: boolean }[] => text.split(COMMANDS).map((t, i) => ({ text: t, code: i % 2 === 1 })).filter((p) => p.text !== '');
 
-const STATES: Record<ServiceState, { symbol: string; word: string }> = {
+const STATES: Record<ServiceState, Mark> = {
 	running: { symbol: '●', word: 'Running' },
-	restarting: { symbol: '▲', word: 'Restarting' },
-	exited: { symbol: '▲', word: 'Exited' },
+	restarting: { icon: 'warn', word: 'Restarting' },
+	exited: { icon: 'error', word: 'Exited' },
 	missing: { symbol: '◆', word: 'Missing' },
 	unknown: { symbol: '◌', word: 'Unknown' },
 	not_deployed: { symbol: '○', word: 'Not deployed' }
 };
 export const STATE_ORDER: ServiceState[] = ['running', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed'];
-export function stateInfo(state: string): { symbol: string; word: string } {
+export function stateInfo(state: string): Mark {
 	return STATES[state as ServiceState] ?? STATES.unknown;
 }
 
-const DEPLOY_STATUS: Record<string, { symbol: string; word: string }> = {
+const DEPLOY_STATUS: Record<string, Mark> = {
 	queued: { symbol: '○', word: 'Queued' },
 	running: { symbol: '…', word: 'Running' },
 	succeeded: { symbol: '✓', word: 'Succeeded' },
-	failed: { symbol: '▲', word: 'Failed' },
+	failed: { icon: 'error', word: 'Failed' },
 	cancelled: { symbol: '⊘', word: 'Cancelled' },
 	superseded: { symbol: '⊘', word: 'Superseded' }
 };
-export function deployStatusInfo(status: string): { symbol: string; word: string } {
+export function deployStatusInfo(status: string): Mark {
 	return DEPLOY_STATUS[status] ?? { symbol: '◌', word: 'Unknown' };
 }
 
@@ -127,19 +128,19 @@ export function suggestedPort(imageRef: string): { image: string; port: number }
 }
 
 /** What needs attention on a service, one entry per reason (the Overview list). */
-export type Attention = { symbol: string; text: string };
+export type Attention = { symbol?: string; icon?: IconName; text: string };
 export function attentionOf(s: Service): Attention[] {
 	const out: Attention[] = [];
 	const l = s.last_deploy;
 	if (l && l.status === 'failed') {
 		const safe = l.app_safe === 'yes' ? 'the previous version kept serving' : l.app_safe === 'no' ? 'the app is not safe' : 'whether the app is safe is unknown';
-		out.push({ symbol: '▲', text: `Last deploy #${l.number} failed (${safe}).` });
+		out.push({ icon: 'error', text: `Last deploy #${l.number} failed (${safe}).` });
 	}
 	if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
-	if (s.state === 'exited') out.push({ symbol: '▲', text: 'The live version has exited.' });
-	if (s.state === 'restarting') out.push({ symbol: '▲', text: 'The live version keeps restarting.' });
+	if (s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
+	if (s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
-	if (s.route_error) out.push({ symbol: '▲', text: `Route problem: ${s.route_error}` });
+	if (s.route_error) out.push({ icon: 'error', text: `Route problem: ${s.route_error}` });
 	// The server decides when this shows: until the next successful deploy, or for 24 hours.
 	// It names the limit of the deploy whose container was killed (never the live one's), and
 	// claims nothing about a restart. With no deploy it says nothing about a limit.
@@ -150,29 +151,29 @@ export function attentionOf(s: Service): Attention[] {
 			const limit = s.oom.memory_mb ? `memory limit ${s.oom.memory_mb} MB` : 'no memory limit';
 			detail = ` (${s.oom.live ? 'the live version' : `deploy #${s.oom.deploy}, not the live version`}, ${limit})`;
 		}
-		out.push({ symbol: '▲', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
+		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
 	}
 	switch (s.needs_attention) {
 		case 'delete_interrupted':
-			out.push({ symbol: '▲', text: 'A delete did not finish. Delete the service again to finish it.' });
+			out.push({ icon: 'warn', text: 'A delete did not finish. Delete the service again to finish it.' });
 			break;
 		case 'versions_kept':
-			out.push({ symbol: '▲', text: 'Two versions may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.' });
+			out.push({ icon: 'warn', text: 'Two versions may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.' });
 			break;
 		case 'delete_confirm_again':
-			out.push({ symbol: '▲', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
+			out.push({ icon: 'warn', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
 			break;
 		case 'restore_interrupted':
-			out.push({ symbol: '▲', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });
+			out.push({ icon: 'error', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });
 			break;
 		case 'previous_version_down':
-			out.push({ symbol: '▲', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
+			out.push({ icon: 'error', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
 			break;
 		case undefined:
 		case '':
 			break;
 		default:
-			out.push({ symbol: '▲', text: 'This service needs attention.' });
+			out.push({ icon: 'warn', text: 'This service needs attention.' });
 	}
 	return out;
 }
@@ -206,7 +207,7 @@ export const getService = (ref: string, signal?: AbortSignal) => runAction<Servi
 export const listDeploys = (ref: string, signal?: AbortSignal) => runAction<{ deploys: DeployItem[] }>('deploys.list', { service: ref }, signal).then((r) => r.deploys);
 
 /** One result per deploy: word plus symbol, never colour alone. */
-export function deployResult(d: DeployItem): { symbol: string; word: string } {
+export function deployResult(d: DeployItem): Mark {
 	switch (d.status) {
 		case 'queued':
 			return { symbol: '○', word: 'Queued' };
@@ -218,9 +219,9 @@ export function deployResult(d: DeployItem): { symbol: string; word: string } {
 			return { symbol: '⊘', word: 'Cancelled' };
 		case 'failed':
 			if (d.reason_code === 'interrupted') return { symbol: '◌', word: 'Interrupted' };
-			if (d.app_safe === 'yes') return { symbol: '▲', word: 'Failed · app safe' };
-			if (d.app_safe === 'no') return { symbol: '▲', word: 'Failed · app not safe' };
-			return { symbol: '▲', word: 'Failed · app safety unknown' };
+			if (d.app_safe === 'yes') return { icon: 'error', word: 'Failed · app safe' };
+			if (d.app_safe === 'no') return { icon: 'error', word: 'Failed · app not safe' };
+			return { icon: 'error', word: 'Failed · app safety unknown' };
 		case 'succeeded':
 			return d.active ? { symbol: '●', word: 'Live' } : { symbol: '○', word: 'Replaced' };
 		default:
@@ -374,13 +375,13 @@ export const RETRY_PREFIX = 'waiting to retry';
 export const isRetrying = (s: StageItem) => s.state === 'pending' && (s.detail ?? '').startsWith(RETRY_PREFIX);
 
 /** One stage as word plus symbol; a stage that never ran on a finished deploy is Skipped. */
-export function stageView(s: StageItem, deployFinished: boolean): { symbol: string; word: string } {
+export function stageView(s: StageItem, deployFinished: boolean): Mark {
 	if (isRetrying(s) && !deployFinished) return { symbol: '○', word: 'Waiting to retry' };
 	switch (s.state) {
 		case 'ok':
 			return { symbol: '✓', word: 'Done' };
 		case 'failed':
-			return { symbol: '▲', word: 'Failed' };
+			return { icon: 'error', word: 'Failed' };
 		case 'skipped':
 			return { symbol: '—', word: 'Skipped' };
 		case 'running':
@@ -423,15 +424,16 @@ export function previousLive(deploys: DeployItem[], n: number): number | undefin
 }
 
 export type AppSafety = {
-	symbol: string;
+	symbol?: string;
+	icon?: IconName;
 	/** For the "Your app" line: "safe, #2 kept serving." */
 	text: string;
 	/** For an announcement: "Your app is safe: #2 kept serving." */
 	sentence: string;
 };
 const UNSURE = 'ServerDock could not confirm whether the previous version kept serving. Check the service before relying on it.';
-function verdict(symbol: string, lead: 'safe' | 'not safe' | 'unknown', detail: string): AppSafety {
-	return { symbol, text: `${lead}, ${detail}`.replace(/^unknown, /, 'unknown: ').replace(/^not safe, /, 'not safe: '), sentence: `Your app ${lead === 'unknown' ? 'status is' : 'is'} ${lead}: ${detail}` };
+function verdict(mark: { symbol?: string; icon?: IconName }, lead: 'safe' | 'not safe' | 'unknown', detail: string): AppSafety {
+	return { ...mark, text: `${lead}, ${detail}`.replace(/^unknown, /, 'unknown: ').replace(/^not safe, /, 'not safe: '), sentence: `Your app ${lead === 'unknown' ? 'status is' : 'is'} ${lead}: ${detail}` };
 }
 const plain = (symbol: string, text: string): AppSafety => ({ symbol, text, sentence: `Your app: ${text}` });
 
@@ -452,15 +454,15 @@ export function appSafetyText(d: DeployGet['deploy'], previous?: number, started
 	const kept = previous ? `#${previous} kept serving.` : 'the previous version kept serving.';
 	switch (d.app_safe) {
 		case 'yes':
-			return verdict('✓', 'safe', kept);
+			return verdict({ symbol: '✓' }, 'safe', kept);
 		case 'no':
-			return verdict('▲', 'not safe', `the previous version${previous ? ` (#${previous})` : ''} is not serving.${d.strategy === 'stop_first' ? ' Stop-first stops the old version before the new one starts.' : ''} Deploy again or roll back to a version that was live.`);
+			return verdict({ icon: 'error' }, 'not safe', `the previous version${previous ? ` (#${previous})` : ''} is not serving.${d.strategy === 'stop_first' ? ' Stop-first stops the old version before the new one starts.' : ''} Deploy again or roll back to a version that was live.`);
 		case 'unknown':
-			return verdict('◌', 'unknown', UNSURE);
+			return verdict({ symbol: '◌' }, 'unknown', UNSURE);
 		default:
 			// No verdict recorded: only a deploy that never started is known to have changed nothing.
 			if ((d.status === 'cancelled' || d.status === 'superseded') && !started) return plain('○', 'not changed: this deploy never started. Nothing was changed.');
-			return verdict('◌', 'unknown', UNSURE);
+			return verdict({ symbol: '◌' }, 'unknown', UNSURE);
 	}
 }
 

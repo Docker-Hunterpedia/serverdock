@@ -7,15 +7,15 @@ import { attentionKind, mockAction, CHECKS_DOCS, checksFixture, mockChecks, mock
 // and a symbol, every item the exact docs link, and none shows a host path.
 test.use({ storageState: { cookies: [], origins: [] } });
 
-type Case = { name: string; kinds: CheckKind[]; word?: string; symbol?: string; title?: string; items: number; clockUnknown?: boolean };
+type Case = { name: string; kinds: CheckKind[]; word?: string; icon?: string; symbol?: string; title?: string; items: number; clockUnknown?: boolean };
 const CASES: Case[] = [
 	{ name: 'none failing', kinds: ['ok'], items: 0 },
-	{ name: 'not supervised', kinds: ['not_supervised'], word: 'Warning', symbol: '▲', title: 'ServerDock does not look supervised', items: 1 },
-	{ name: 'low disk, warning', kinds: ['disk_warning'], word: 'Warning', symbol: '▲', title: "Free disk space for ServerDock's data", items: 1 },
+	{ name: 'not supervised', kinds: ['not_supervised'], word: 'Warning', icon: 'warn', title: 'ServerDock does not look supervised', items: 1 },
+	{ name: 'low disk, warning', kinds: ['disk_warning'], word: 'Warning', icon: 'warn', title: "Free disk space for ServerDock's data", items: 1 },
 	{ name: 'low disk, problem', kinds: ['disk_problem'], word: 'Problem', symbol: '✕', title: "Free disk space for ServerDock's data", items: 1 },
 	{ name: 'disk unreadable', kinds: ['disk_unknown'], word: 'Unknown', symbol: '◌', title: "Free disk space for ServerDock's data", items: 1 },
 	{ name: 'clock unknown', kinds: ['clock_unknown'], items: 0, clockUnknown: true },
-	{ name: 'not supervised and low disk', kinds: ['not_supervised', 'disk_problem', 'clock_unknown'], word: 'Warning', symbol: '▲', title: 'ServerDock does not look supervised', items: 2, clockUnknown: true }
+	{ name: 'not supervised and low disk', kinds: ['not_supervised', 'disk_problem', 'clock_unknown'], word: 'Warning', icon: 'warn', title: 'ServerDock does not look supervised', items: 2, clockUnknown: true }
 ];
 
 // ShieldDock's own checks are real-host dependent; they are answered healthy here so only the server checks count.
@@ -44,7 +44,8 @@ test.describe('Server checks', () => {
 			for (const li of await list.all()) {
 				// The word and the title are text; the symbol is decoration next to them.
 				await expect(li.locator('strong')).toContainText(/^(Warning|Problem|Unknown): .+\.$/);
-				await expect(li.locator('span[aria-hidden="true"]').first()).toHaveText(/^[▲✕◌]$/);
+				if ((await li.locator('strong').innerText()).startsWith('Warning')) await expect(li.locator('[data-icon="warn"]')).toHaveCount(1);
+				else await expect(li.locator('span[aria-hidden="true"]').first()).toHaveText(/^[✕◌]$/);
 				const link = li.getByRole('link', { name: /Read about .* \(opens GitHub\)/ });
 				await expect(link).toHaveAttribute('href', CHECKS_DOCS);
 				await expect(link).toHaveAttribute('target', '_blank');
@@ -54,7 +55,8 @@ test.describe('Server checks', () => {
 			if (c.word) {
 				const first = list.first();
 				await expect(first.locator('strong')).toContainText(`${c.word}: ${c.title}.`);
-				await expect(first.locator('span[aria-hidden="true"]').first()).toHaveText(c.symbol!);
+				if (c.icon) await expect(first.locator(`[data-icon="${c.icon}"]`)).toHaveCount(1);
+				else await expect(first.locator('span[aria-hidden="true"]').first()).toHaveText(c.symbol!);
 			}
 			await expectNoAxeViolations(page, `Overview, server checks: ${c.name}`);
 			await page.goto(`${server.baseURL}/shield`);

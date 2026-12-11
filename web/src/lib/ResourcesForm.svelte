@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// Service > Settings > Resources (plan 0005 step 14): the memory and CPU limits and the no-new-privileges switch.
 	// The host's totals come from system.docker; they are a convenience, and the server checks the limits again at
 	// save and at deploy. A limit left empty is removed (services.set_resources takes the complete set).
@@ -109,7 +110,7 @@
 		<Field id="r-cpu" label="CPU limit (CPUs)" bind:value={cpu} inputmode="decimal" error={errors.cpu} hint={cpuHint} />
 		{#if mem.trim() === ''}
 			<p id="r-nomem" class="hint warn-line">
-				<span aria-hidden="true">▲</span>
+				<StatusIcon name="warn" />
 				With no memory limit, one app that uses too much memory can make the kernel kill other processes on this server, including ServerDock. A limit stops only that app.
 			</p>
 		{/if}

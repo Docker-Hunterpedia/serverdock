@@ -2,6 +2,7 @@
 // Overview's needs-attention entries. Pure functions plus the action calls; every server string is shown as text.
 import { runAction, withStepUp } from './api';
 import type { components } from './api-types';
+import type { IconName } from './mark';
 
 type Schemas = components['schemas'];
 export type Maintenance = Schemas['SystemMaintenanceOutput'];
@@ -21,8 +22,8 @@ export const startUpdate = (version: string) => withStepUp(() => runAction<{ job
 /** The minimum the server enforces (plan 0010 D11); the page checks it first so the refusal is immediate. */
 export const MIN_PASSPHRASE = 12;
 
-/** The symbol for an attention item: the word is always in the text, the symbol is decoration. */
-export const attentionSymbol = (a: Attention) => (a.severity === 'warning' ? '▲' : '◇');
+/** The icon for an attention item: the word is always in the text, the icon is decoration. A notice is info; a warning is a warning. */
+export const attentionIcon = (a: Attention): IconName => (a.severity === 'warning' ? 'warn' : 'info');
 export const attentionLinkText = (a: Attention) => (a.link.endsWith('#updates') ? 'Open Updates' : 'Open Backups');
 
 /** The size of an archive: "1.2 MiB", "512 KiB", "900 bytes". Never "0" for a size that is not known. */
@@ -35,7 +36,7 @@ export function sizeText(n: number | null | undefined): string {
 }
 
 /** What the newest update job says, in words (a job state is never shown raw). */
-export function jobWords(j: Maintenance['update']['job']): { symbol: string; word: string; busy: boolean } | undefined {
+export function jobWords(j: Maintenance['update']['job']): { symbol?: string; icon?: IconName; word: string; busy: boolean } | undefined {
 	if (!j) return undefined;
 	switch (j.state) {
 		case 'queued':
@@ -45,9 +46,9 @@ export function jobWords(j: Maintenance['update']['job']): { symbol: string; wor
 		case 'succeeded':
 			return { symbol: '●', word: 'Update finished', busy: false };
 		case 'deferred':
-			return { symbol: '▲', word: 'Update deferred', busy: false };
+			return { icon: 'warn', word: 'Update deferred', busy: false };
 		case 'failed':
-			return { symbol: '▲', word: 'Update failed', busy: false };
+			return { icon: 'error', word: 'Update failed', busy: false };
 		default:
 			return { symbol: '◌', word: 'Update state unknown', busy: false };
 	}

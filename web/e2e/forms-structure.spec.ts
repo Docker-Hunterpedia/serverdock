@@ -71,3 +71,48 @@ test('Domain pages: one h1, no skipped levels, a breadcrumb that ends on the pag
 	expectNoSkips(await outline(page));
 	await expectNoAxeViolations(page, 'Add domain, restyled');
 });
+
+// Plan 0025 D5: a field error has no icon (red text, a red 2 px border, aria-invalid, aria-describedby); the summary box has the
+// error icon, a single link is inline after the message and two or more are a list.
+test('field errors: no icon, red text and border, described; the summary has the error icon and an inline single link', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/new`);
+	await page.getByLabel('Project').fill('Bad Project');
+	await page.getByLabel('Name', { exact: true }).fill('Bad Name');
+	await page.getByLabel('Public port (optional)').fill('80');
+	await page.getByRole('button', { name: 'Create and deploy' }).click();
+	const alert = page.getByRole('alert').filter({ hasText: 'need fixing' });
+	await expect(alert).toBeFocused();
+	await expect(alert.locator('[data-icon="error"]')).toHaveCount(1);
+	await expect(alert.locator('ul a')).toHaveCount(4); // two or more links: a list
+	const red = await page.evaluate(() => {
+		const probe = document.createElement('span');
+		probe.style.color = 'var(--red)';
+		document.body.append(probe);
+		const c = getComputedStyle(probe).color;
+		probe.remove();
+		return c;
+	});
+	for (const id of ['f-project', 'f-name', 'f-image', 'f-public-port']) {
+		const input = page.locator(`#${id}`);
+		const error = page.locator(`#${id}-error`);
+		await expect(error.locator('svg, [data-icon]')).toHaveCount(0);
+		await expect(error).toHaveCSS('color', red);
+		await expect(input).toHaveAttribute('aria-invalid', 'true');
+		await expect(input).toHaveCSS('border-top-color', red);
+		await expect(input).toHaveCSS('border-top-width', '2px');
+		expect(await input.getAttribute('aria-describedby')).toContain(`${id}-error`);
+	}
+	await expectNoAxeViolations(page, 'New service, red field errors');
+	// One problem left: one link, drawn inline after the message and not as a list.
+	await page.getByLabel('Project').fill('shop');
+	await page.getByLabel('Name', { exact: true }).fill('web');
+	await page.locator('#f-image').fill('nginx:1.27');
+	await page.getByRole('button', { name: 'Create and deploy' }).click();
+	const one = page.getByRole('alert').filter({ hasText: 'Public port' });
+	await expect(one.locator('p a')).toHaveCount(1);
+	await expect(one.locator('ul')).toHaveCount(0);
+	await expectNoAxeViolations(page, 'New service, one inline link');
+	await one.locator('p a').click();
+	await expect(page.locator('#f-public-port')).toBeFocused();
+});

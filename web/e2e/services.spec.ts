@@ -210,7 +210,8 @@ test.describe('Services list screen states', () => {
 			await expect(r, row).toContainText(symbol);
 		};
 		await expectState('shop/api', '●', 'Running');
-		await expectState('shop/worker', '▲', 'Exited');
+		await expectState('shop/worker', '', 'Exited');
+		await expect(page.locator('[data-row="shop/worker"]:visible').locator('[data-icon="error"]').first()).toBeVisible();
 		await expectState('blog/web', '◆', 'Missing');
 		await expectState('blog/cache', '◌', 'Unknown');
 		await expect(page.locator('[data-row="shop/api"]:visible')).toContainText(':8081');
@@ -703,7 +704,8 @@ test.describe('review fixes', () => {
 		expect(body.data.applied).toBe(false);
 		await expect(page).toHaveURL(/\/services\/default\/web\/deploys\/1$/);
 		const note = page.getByTestId('not-applied');
-		await expect(note).toHaveText(`▲ ${body.data.notice}`.replace(/\s+/g, ' '));
+		await expect(note).toHaveText(body.data.notice.replace(/\s+/g, ' '));
+		await expect(note.locator('[data-icon="warn"]')).toHaveCount(1);
 		await expect(note).not.toContainText('Saved, but not applied yet: Saved');
 		await expect(page.getByText('This deploy was just queued')).toBeVisible();
 		await expectNoAxeViolations(page, 'Deploy placeholder, not applied');

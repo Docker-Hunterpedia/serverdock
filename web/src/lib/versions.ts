@@ -4,6 +4,7 @@
 import { runAction } from './api';
 import type { components } from './api-types';
 import { sizeText } from './observe';
+import type { IconName, Mark } from './mark';
 
 type Schemas = components['schemas'];
 export type Versions = Schemas['ServicesVersionsOutput'];
@@ -27,17 +28,17 @@ export const versionRef = (v: Version) => v.refs[0] ?? `${v.image_id.replace(/^s
 /** The number the version is named by: its newest deploy. */
 export const versionNumber = (v: Version) => v.deploys[0];
 
-export const STATE_WORDS: Record<string, { symbol: string; word: string; tone: 'normal' | 'strong' | 'dashed' }> = {
+export const STATE_WORDS: Record<string, Mark & { tone: 'normal' | 'strong' | 'dashed' }> = {
 	live: { symbol: '●', word: 'Live', tone: 'normal' },
 	in_use: { symbol: '…', word: 'In use', tone: 'normal' },
 	kept: { symbol: '○', word: 'Kept', tone: 'dashed' },
 	kept_elsewhere: { symbol: '○', word: 'Kept', tone: 'dashed' },
-	over_limit: { symbol: '▲', word: 'Removed at the next cleanup', tone: 'strong' },
+	over_limit: { icon: 'high', word: 'Removed at the next cleanup', tone: 'strong' },
 	missing: { symbol: '◌', word: 'Missing', tone: 'dashed' }
 };
 
 /** The State badge's words ("Kept by shop/web" for a version another service keeps). */
-export function stateWords(v: Version): { symbol: string; word: string; tone: 'normal' | 'strong' | 'dashed' } {
+export function stateWords(v: Version): Mark & { tone: 'normal' | 'strong' | 'dashed' } {
 	const w = STATE_WORDS[v.state] ?? { symbol: '◌', word: 'Unknown', tone: 'dashed' as const };
 	if (v.state === 'kept_elsewhere' && v.shared_with?.length) return { ...w, word: `Kept by ${v.shared_with.join(', ')}` };
 	return w;

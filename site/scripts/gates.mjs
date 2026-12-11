@@ -315,7 +315,7 @@ export function gateLinks(dist) {
 
 // ---- Gate 10: screenshots (plan 0014, Revision 3) -------------------------------------------------
 
-/** The code-owned allowlist of captured route ids. Nothing under (auth)/ or settings/ may ever be added. */
+/** The code-owned allowlist of captured route ids. Under (auth)/ only the sign-in page (plan 0025); never setup or two-factor. Nothing under settings/ may ever be added. */
 export const SCREEN_ROUTES = [
 	'(shell)',
 	'(shell)/services/[project]/[name]/deploys/[number]',
@@ -323,6 +323,7 @@ export const SCREEN_ROUTES = [
 	'(shell)/services/[project]/[name]/(service)',
 	'(shell)/services/new',
 	'(shell)/docker/containers',
+	'(auth)/login',
 ];
 /** The last sentence of every screenshot caption. */
 export const DEMO_SENTENCE = 'Demo data: the states are staged with seeded rows and mocked API responses.';
@@ -419,7 +420,7 @@ export function gateScreens(siteDir, dist) {
 						}
 						if (!/^[a-z0-9-]+$/.test(e.id)) errs.push(`manifest.json: bad id "${e.id}"`);
 						ids.add(e.id);
-						if (typeof e.route !== 'string' || e.route.includes('..') || e.route.startsWith('(auth)/') || e.route.includes('settings/') || !SCREEN_ROUTES.includes(e.route)) errs.push(`manifest.json: route "${e.route}" is not in the allowlist`);
+						if (typeof e.route !== 'string' || e.route.includes('..') || (e.route.startsWith('(auth)/') && e.route !== '(auth)/login') || e.route.includes('settings/') || !SCREEN_ROUTES.includes(e.route)) errs.push(`manifest.json: route "${e.route}" is not in the allowlist`);
 						else if (!existsSync(join(repoRoot, 'web', 'src', 'routes', e.route, '+page.svelte'))) errs.push(`manifest.json: web/src/routes/${e.route}/+page.svelte does not exist`);
 						if (!['desktop', 'phone'].includes(e.viewport)) errs.push(`manifest.json: viewport of ${e.id} must be desktop or phone`);
 						if (!['dark', 'light'].includes(e.theme)) errs.push(`manifest.json: theme of ${e.id} must be dark or light`);

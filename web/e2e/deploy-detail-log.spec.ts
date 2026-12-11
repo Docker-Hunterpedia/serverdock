@@ -68,7 +68,7 @@ test.describe('Deploy detail: the log is text', () => {
 		expect(shown, 'no control, bidi-override or isolate characters reach the page').not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/);
 		// No element injection: the log box holds one text node, and nothing outside it grew.
 		expect(await tail.locator('*').count()).toBe(0);
-		await expect(page.locator('main script, main img, main svg, #injected')).toHaveCount(0);
+		await expect(page.locator('main script, main img, main svg:not(.status-icon), #injected')).toHaveCount(0);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 		await expect(page.getByRole('link', { name: 'click me' })).toHaveCount(0);
 		expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned), 'no injected script ran').toBeUndefined();

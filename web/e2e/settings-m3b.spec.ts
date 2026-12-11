@@ -172,7 +172,8 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expectNoAxeViolations(page, 'settings, strategy forced');
 		// Removing the volume: "Removed, not saved", undone, and a saved removal leaves it detached with its data kept.
 		await r.getByRole('button', { name: 'Remove data' }).click();
-		await expect(r).toContainText('▲ Removed, not saved');
+		await expect(r).toContainText('Removed, not saved');
+		await expect(r.locator('[data-icon="warn"]')).toHaveCount(1);
 		await expect(r.getByRole('button', { name: 'Undo remove data' })).toBeFocused();
 		await r.getByRole('button', { name: 'Undo remove data' }).click();
 		await expect(r).toContainText('◆ Saved, applies at next deploy');
@@ -475,7 +476,8 @@ test.describe('Roll back: variables warnings', () => {
 		await openDeploys(page, server);
 		const d = await askRollback(page);
 		await expect(d).toContainText('It runs with environment version 4.');
-		await expect(d).toContainText('▲ Version 4 differs from the current variables (version 6). This brings back the variables of version 4, including secrets you replaced since.');
+		await expect(d.locator('[data-icon="warn"]')).toHaveCount(1);
+		await expect(d).toContainText('Version 4 differs from the current variables (version 6). This brings back the variables of version 4, including secrets you replaced since.');
 		await expectNoAxeViolations(page, 'rollback, env differs');
 		await page.keyboard.press('Escape');
 		await expect(d).toBeHidden();

@@ -35,7 +35,7 @@ type Viewport = 'desktop' | 'phone';
 /** `clipHeight`: CSS px of the main content that are captured. `scrollTo`: a heading to bring to the top first. */
 type View = { id: string; route: string; viewport: Viewport; title: string; clipHeight: number; scrollTo?: string };
 
-/** The route allowlist: the only views this spec can capture. (auth) routes and settings/ are never in it. */
+/** The route allowlist: the only views this spec can capture. The one (auth) route is the sign-in page; setup, two-factor and settings/ are never in it. */
 export const VIEWS: View[] = [
 	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 1380 },
 	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 820 },
@@ -46,6 +46,7 @@ export const VIEWS: View[] = [
 	{ id: 'docker-containers', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the Docker page, Containers tab', clipHeight: 900 },
 	{ id: 'docker-prune', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the stopped-containers clean-up preview', clipHeight: 900 },
 	{ id: 'shield-restart', route: '(shell)/shield', viewport: 'desktop', title: 'ShieldDock with Restart needed in the Warning state', clipHeight: 760, scrollTo: 'Host checks' },
+	{ id: 'sign-in', route: '(auth)/login', viewport: 'desktop', title: 'the sign-in page with a passkey offered', clipHeight: 640 },
 	{ id: 'phone-deploy', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'phone', title: 'the live deploy page on a phone', clipHeight: 560, scrollTo: 'Stages' }
 ];
 
@@ -789,6 +790,32 @@ test.describe('desktop views', () => {
 			await expect(dialog.getByLabel(/cache-dev/)).toBeChecked();
 			await dialog.getByLabel('Type prune 3 containers to confirm').fill('prune 3 containers');
 			await capture(page, server, secrets, byId('docker-prune'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	// The sign-in page (plan 0025 B1, Q1). Nobody is signed in and no action is called; the passkey button appears because
+	// setup/status is answered with passkey_sign_in true (the real server says so on the panel domain only). The footer prints the
+	// address the page was reached on, which here is the capture host's loopback address, so that one text is replaced by the demo
+	// name before the leak check and the screenshot (it is the only change; no fingerprint is ever on the page).
+	test('sign-in', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await page.route('**/api/v1/setup/status', (route) =>
+				route.fulfill({ contentType: 'application/json', body: JSON.stringify({ setup_required: false, server_time: DEMO.at, passkey_sign_in: true }) })
+			);
+			const token = server.token();
+			const admin = await server.firstRun();
+			const secrets = exactSecrets(token, admin, server, []);
+			guards.get(page)!.armed = true;
+			await page.goto(`${server.baseURL}/login`);
+			await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Sign in with a passkey' })).toBeVisible();
+			await capture(page, server, secrets, byId('sign-in'), async () => {
+				await page.getByTestId('auth-host').evaluate((el) => (el.textContent = 'panel.example.test'));
+			});
 		} finally {
 			await server.stop();
 		}

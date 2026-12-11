@@ -1,7 +1,8 @@
 <script lang="ts">
+	import StatusIcon from '../../lib/StatusIcon.svelte';
 	import { page } from '$app/state';
 	import { flash } from '../../lib/flow.svelte';
-	import Logo from '../../lib/Logo.svelte';
+	import AuthCard from '../../lib/AuthCard.svelte';
 	import PageHeading from '../../lib/PageHeading.svelte';
 
 	const reasons: Record<string, string> = {
@@ -24,12 +25,11 @@
 	<title>Signed out · ServerDock</title>
 </svelte:head>
 
-<main class="card">
-	<p class="brand-line"><Logo />ServerDock</p>
+<AuthCard>
 	<PageHeading>Signed out</PageHeading>
-	<p id="why">{text}</p>
+	<p id="why" class="lede">{text}</p>
 	{#if unrecorded}
-		<p role="alert" class="audit-warning"><span aria-hidden="true">▲</span> The audit record for the change that signed you out could not be written. It went through, but check the server's disk and logs.</p>
+		<p role="alert" class="audit-warning"><StatusIcon name="error" /> The audit record for the change that signed you out could not be written. It went through, but check the server's disk and logs.</p>
 	{/if}
-	<p><a class="button primary" href="/login">Sign in again</a></p>
-</main>
+	<p class="submit"><a class="button primary block" href="/login">Sign in again</a></p>
+</AuthCard>

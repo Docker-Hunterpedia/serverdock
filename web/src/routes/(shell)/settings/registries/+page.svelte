@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Registries (plan 0005 step 14): the sign-in details ServerDock sends when it pulls from a private
 	// registry. A saved password is never shown or returned: Edit keeps it unless Replace is chosen.
 	import { goto } from '$app/navigation';
@@ -252,7 +253,7 @@
 							<th scope="row"><code>{r.host}</code></th>
 							<td data-label="User">{r.username || 'None'}</td>
 							<td data-label="Password"><span class="nowrap"><span aria-hidden="true">{r.has_secret ? '●' : '○'}</span> {r.has_secret ? 'Set' : 'Not set'}</span></td>
-							<td data-label="Private addresses"><span class="nowrap"><span aria-hidden="true">{r.allow_private ? '▲' : '●'}</span> {r.allow_private ? 'Allowed' : 'Blocked'}</span></td>
+							<td data-label="Private addresses"><span class="nowrap">{#if r.allow_private}<StatusIcon name="warn" />{:else}<span aria-hidden="true">●</span>{/if} {r.allow_private ? 'Allowed' : 'Blocked'}</span></td>
 							<td data-label="Updated">{absolute(r.updated_at)}</td>
 							<td class="nolabel">
 								<button type="button" onclick={(e) => { opener = e.currentTarget; void open('edit', r); }}>Edit<span class="sr"> {r.host}</span></button>
@@ -281,7 +282,7 @@
 				<label class="chk"><input type="checkbox" id="g-priv" bind:checked={allowPrivate} aria-describedby="g-priv-w" /> Allow private addresses</label>
 				<p id="g-priv-w" class="hint" class:strong={allowPrivate}>
 					{#if allowPrivate}
-						<span aria-hidden="true">▲</span> On: this host may resolve to a private address. Tick this only for a registry you run yourself on your own network: the password is sent to whatever answers there.
+						<StatusIcon name="warn" /> On: this host may resolve to a private address. Tick this only for a registry you run yourself on your own network: the password is sent to whatever answers there.
 					{:else}
 						Off: ServerDock refuses a registry whose name resolves to a private or local address, so a mistyped host cannot send your password into your own network. If you turn it on, the password is sent to whatever answers at that address.
 					{/if}

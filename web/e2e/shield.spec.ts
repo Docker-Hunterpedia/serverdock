@@ -33,7 +33,7 @@ test.describe('ShieldDock', () => {
 		await expect(card.getByRole('heading', { name: 'Host checks', level: 2 })).toBeVisible();
 		await expect(card.locator('li[data-shield-check]')).toHaveCount(4);
 		await expect(card.locator('li[data-shield-check="ssh-password"] .st')).toHaveText('Warning');
-		await expect(card.locator('li[data-shield-check="ssh-password"] span[aria-hidden="true"]').first()).toHaveText('▲');
+		await expect(card.locator('li[data-shield-check="ssh-password"] [data-icon="warn"]')).toHaveCount(1);
 		await expect(card.locator('li[data-shield-check="open-ports"] .st')).toHaveText('Unknown');
 		await expect(card.locator('li[data-shield-check="open-ports"] span[aria-hidden="true"]').first()).toHaveText('◌');
 		await expect(card.locator('li[data-shield-check="firewall"]')).toContainText('From sudo serverdock doctor, 2026-12-10 08:00 UTC.');

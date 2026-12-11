@@ -2,6 +2,7 @@
 // prune dialogs share. Nothing here removes anything; docker.prune is run by PruneDialog.
 import type { components } from './api-types';
 import { runAction } from './api';
+import type { Mark } from './mark';
 
 type S = components['schemas'];
 
@@ -79,7 +80,7 @@ export const matches = (q: string, ...fields: (string | undefined)[]) => {
 };
 
 /** The state badge of a container: a glyph and a word; the strong border is for the states that need a look. */
-export function stateBadge(c: Container): { symbol: string; word: string; strong: boolean } {
+export function stateBadge(c: Container): Mark & { strong: boolean } {
 	switch (c.state) {
 		case 'running':
 			return { symbol: '\u25cf', word: 'Running', strong: true };
@@ -88,7 +89,7 @@ export function stateBadge(c: Container): { symbol: string; word: string; strong
 		case 'paused':
 			return { symbol: '\u25c6', word: 'Paused', strong: false };
 		case 'dead':
-			return { symbol: '\u25b2', word: 'Dead', strong: true };
+			return { icon: 'error', word: 'Dead', strong: true };
 		case 'created':
 		case 'exited':
 			return { symbol: '\u25cb', word: 'Stopped', strong: false };

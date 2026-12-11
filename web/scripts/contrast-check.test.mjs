@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { appCssLiterals, checkTokens, parseRules, ratio, run, svelteLiterals, tokens } from './contrast-check.mjs';
+import { appCssLiterals, checkTokens, parseRules, ratio, run, svelteLiterals, tokens, usageViolations } from './contrast-check.mjs';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 const webDir = fileURLToPath(new URL('..', import.meta.url));
@@ -64,7 +64,37 @@ test('the forced-dark attribute block carries the same tokens as the dark media 
 
 test('a bad token in the forced-dark block fails the contrast check', () => {
 	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
-	const bad = css.replace("--code-text: #f2f2f0;\n}\n:root[data-theme='light']", "--code-text: #f2f2f0;\n\t--faint: #1c1c1c;\n}\n:root[data-theme='light']");
+	const bad = css.replace("\t--ok: #4ade80;\n}\n:root[data-theme='light']", "\t--ok: #4ade80;\n\t--faint: #1c1c1c;\n}\n:root[data-theme='light']");
 	assert.notEqual(bad, css);
 	assert.ok(checkTokens(bad).some((f) => f.startsWith('dark:') && f.includes('faint')), 'a bad forced-dark token was not caught');
+});
+
+test('the status tokens are in every theme and pass their pairs (plan 0025 D1)', () => {
+	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+	assert.equal(tokens(css).red, '#b42318');
+	assert.equal(tokens(css, { dark: true }).amber, '#f5b83d');
+	assert.equal(tokens(css, { more: true }).info, '#1e3a8a');
+	assert.equal(tokens(css, { dark: true, more: true }).ok, '#86efac');
+	assert.deepEqual(checkTokens(css), []);
+});
+
+test('a status token that is too light for its surface fails', () => {
+	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8').replace('--amber: #a15c00', '--amber: #f5b83d');
+	assert.ok(checkTokens(css).some((f) => f.includes('amber icon and border on')), 'amber on a light surface');
+});
+
+test('amber, info and ok as text colour fail; icon tones, borders and red text pass (plan 0025 usage gate)', () => {
+	const fails = (css) => usageViolations(css, 'f.svelte');
+	assert.equal(fails('.note { color: var(--amber) }').length, 1);
+	assert.match(fails('.note { color: var(--amber) }')[0], /`\.note` uses `--amber` as text colour; amber is icon and border only/);
+	assert.equal(fails('.note { color: var(--info) }').length, 1);
+	assert.equal(fails('.note { color: var(--ok) }').length, 1);
+	assert.equal(fails('.note { background: var(--amber); }').length, 1, 'a fill is not an icon tone');
+	assert.equal(fails(':root { --tone: var(--amber) } .note { color: var(--tone) }').length, 1, 'through a custom property');
+	assert.deepEqual(fails('.icon-warn { color: var(--amber) }'), []);
+	assert.deepEqual(fails('.icon-warn, .icon-high { color: var(--amber) } .icon-info { color: var(--info) } .icon-ok { color: var(--ok) }'), []);
+	assert.deepEqual(fails('.alert { border-color: var(--amber) }'), []);
+	assert.deepEqual(fails('.cell.cur { box-shadow: 0 0 0 2px var(--accent) }'), []);
+	assert.deepEqual(fails('.box { outline: 2px solid var(--info) }'), []);
+	assert.deepEqual(fails('.error { color: var(--red) }'), []);
 });

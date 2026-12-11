@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	// One database (plan 0008): how to connect, the backup schedule, the backups and restores. A restore is
 	// destructive: it needs the typed <project>/<service> and a fresh authenticator code, and a verified backup is
 	// taken first. States are a glyph and a word; a size that was not recorded says unknown.
@@ -181,7 +182,7 @@
 <Alerts error={alert ?? loadError} {links} {status} bind:this={alerts} />
 
 {#if list?.attention === 'restore_interrupted'}
-	<p class="banner" role="note"><span aria-hidden="true">▲</span> A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
+	<p class="banner" role="note"><StatusIcon name="error" /> A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
 {/if}
 
 <div class="stack">
@@ -204,7 +205,7 @@
 
 	<Card id="schedule" title="Backup schedule">
 		{#if list && !list.target}
-			<p><span aria-hidden="true">▲</span> No S3 target is saved, so backups cannot run. <a href="/settings/backups">Set one in Settings › Database backups</a>.</p>
+			<p><StatusIcon name="warn" /> No S3 target is saved, so backups cannot run. <a href="/settings/backups">Set one in Settings › Database backups</a>.</p>
 		{/if}
 		<form onsubmit={saveSchedule} novalidate>
 			<fieldset class="when">
@@ -252,7 +253,7 @@
 						{b.id}
 					{:else if key === 'state'}
 						{@const s = backupState(b.state)}
-						<Badge symbol={s.symbol} word={s.word} tone={s.tone} />
+						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} />
 						{#if b.error}<p class="small">{b.error}</p>{/if}
 					{:else if key === 'kind'}
 						{kindWord(b.kind)}
@@ -278,7 +279,7 @@
 				{#each list.restores as r (r.id)}
 					{@const s = backupState(r.state)}
 					<li>
-						<Badge symbol={s.symbol} word={s.word} tone={s.tone} /> From backup {r.backup}, {absolute(r.started_at)}{#if r.pre_backup}; backup {r.pre_backup} was taken just before{/if}.
+						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} /> From backup {r.backup}, {absolute(r.started_at)}{#if r.pre_backup}; backup {r.pre_backup} was taken just before{/if}.
 						{#if r.error}<p class="small">{r.error}</p>{/if}
 					</li>
 				{/each}

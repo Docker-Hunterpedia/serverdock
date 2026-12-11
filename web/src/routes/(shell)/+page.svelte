@@ -1,4 +1,6 @@
 <script lang="ts">
+	import StatusIcon from '../../lib/StatusIcon.svelte';
+	import Mark from '../../lib/Mark.svelte';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../lib/Alerts.svelte';
 	import Card from '../../lib/Card.svelte';
@@ -342,7 +344,7 @@
 
 {#if unrecorded}
 	<div role="alert" class="banner">
-		<p><span aria-hidden="true">▲</span> The audit record for this action could not be written. It went through, but check the server's disk and logs.</p>
+		<p><StatusIcon name="error" /> The audit record for this action could not be written. It went through, but check the server's disk and logs.</p>
 		<button type="button" onclick={() => dismiss(() => (unrecorded = false))}>Dismiss audit warning</button>
 	</div>
 {/if}
@@ -421,7 +423,7 @@
 				<ul class="rows alist" role="list" data-testid="needs-attention">
 					{#each entries as e (e.key)}
 						<li data-kind={e.kind}>
-							<span aria-hidden="true">{e.symbol}</span>
+							<Mark symbol={e.symbol} icon={e.icon} />
 							<div>
 								{#if e.notice}<span class="wordtag">Notice</span>{/if}
 								{#if e.kind === 'service' && e.service}

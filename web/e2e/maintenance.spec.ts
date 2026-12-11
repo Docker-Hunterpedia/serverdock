@@ -125,7 +125,7 @@ test.describe('Backups and updates', () => {
 		await expect(items).toHaveCount(4);
 		await expect(items.nth(2)).toContainText('Update deferred since 2026-12-10 09:00 UTC, blocked by deploy job 7');
 		await expect(items.nth(2).getByRole('link', { name: 'Open Updates' })).toHaveAttribute('href', '/settings/maintenance#updates');
-		for (const li of await items.all()) await expect(li.locator('span[aria-hidden="true"]').first()).toHaveText(/^[▲◇]$/);
+		for (const li of await items.all()) await expect(li.locator('[data-icon]').first()).toHaveAttribute('data-icon', /^(warn|info)$/);
 		await expectNoAxeViolations(page, 'Overview, maintenance items');
 	});
 

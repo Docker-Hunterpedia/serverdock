@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// Settings › Security › Passkeys (plan 0013). Adding needs the panel domain and fresh
 	// two-factor; removing works anywhere (fresh two-factor too). The page owns the alert
 	// and the step-up dialog: this section reports through onstatus and onerror.
@@ -114,7 +115,7 @@
 				{:else if key === 'used'}{p.last_used_at ? absolute(p.last_used_at) : 'Never'}
 				{:else if key === 'state'}
 					{#if p.usable_here}<span aria-hidden="true">●</span> Usable at {p.rp_id}
-					{:else}<span aria-hidden="true">▲</span> Not usable: made for {p.rp_id}{/if}
+					{:else}<StatusIcon name="warn" /> Not usable: made for {p.rp_id}{/if}
 				{:else}
 					<button type="button" class="row-action" onclick={() => remove(p)}>Remove<span class="sr"> passkey {p.name}</span></button>
 				{/if}

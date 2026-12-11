@@ -70,6 +70,25 @@ const (
 	VerdictUnknown    = "unknown"      // a public address that gave no answer
 )
 
+// Codes lists every message code Check can emit, sorted. The web panel's DNS_NOT_READY list is the subset whose copy
+// heading starts with the warning glyph (TestDNSNotReadyCodesMatchWeb). TestCodesListsEveryEmittedCode keeps this list
+// exact: add a code here when check.go starts to emit one.
+var Codes = []string{
+	"byo_origin_not_proxied",
+	"caa_blocks",
+	"dns_aaaa_elsewhere",
+	"dns_cloudflare",
+	"dns_elsewhere",
+	"dns_none",
+	"dns_nxdomain",
+	"dns_ok",
+	"dns_private",
+	"dns_reaches",
+	"dns_unknown",
+	"reach_unknown",
+	"served_mismatch",
+}
+
 // Env is what the check needs to know about this host, read just before each check.
 type Env struct {
 	// Policy holds this host's own addresses and the local networks (Docker, app,

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Housekeeping (plan 0011 steps 3 and 4): disk cleanup with a preview, and the daily run's settings
 	// (automatic cleanup, the "update available" check). Cleanup only ever removes images ServerDock pulled that no
 	// live, queued, running or kept rollback version uses.
@@ -235,7 +236,7 @@
 				{#if usedPct !== undefined && usedPct >= WARN_PERCENT}
 					<p class="warn" data-testid="cleanup-full">The disk is {usedPct} % full. <a href="#disk-use" onclick={toDiskUse}>Disk use</a> above shows what fills it; most of it is not ServerDock's to remove.</p>
 				{/if}
-				{#if preview.skipped}<p class="warn"><span aria-hidden="true">▲</span> {preview.skipped}</p>{/if}
+				{#if preview.skipped}<p class="warn"><StatusIcon name="warn" /> {preview.skipped}</p>{/if}
 				<p class="note">{preview.kept} {preview.kept === 1 ? 'image is' : 'images are'} kept (live, queued, running or kept rollback versions). Sizes are an upper bound: layers shared with kept images stay.</p>
 				<ResponsiveTable
 					hideCaption
@@ -270,7 +271,7 @@
 
 		<Card id="daily" title="Daily run" testid="daily">
 			<p class="note">{hk.schedule}.</p>
-			<p>Last run: {hk.last_run_at ? absolute(hk.last_run_at) : 'not yet'}{#if hk.last_run}{' '}<span aria-hidden="true">{hk.last_run_ok ? '●' : '▲'}</span> {hk.last_run_ok ? '' : 'Problem: '}{hk.last_run}{/if}</p>
+			<p>Last run: {hk.last_run_at ? absolute(hk.last_run_at) : 'not yet'}{#if hk.last_run}{' '}{#if hk.last_run_ok}<StatusIcon name="ok" />{:else}<StatusIcon name="error" />{/if} {hk.last_run_ok ? '' : 'Problem: '}{hk.last_run}{/if}</p>
 			<form onsubmit={saveSettings}>
 				<label class="chk"><input type="checkbox" bind:checked={autoCleanup} aria-describedby="auto-h" /> Clean up the disk automatically</label>
 				<p id="auto-h" class="hint">Removes what the preview above lists, once a day.</p>

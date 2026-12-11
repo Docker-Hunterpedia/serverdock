@@ -455,7 +455,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 			name = u.Username
 		}
 		a.denied(ctx, "auth.login_password", name, r, "password")
-		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask the server's operator to run `serverdock admin reset`.")
+		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask the server's operator to run serverdock admin reset.")
 		return
 	}
 	// Correct password: a pending-2FA token, never a session.

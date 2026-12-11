@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Mark from '../../../lib/Mark.svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
@@ -260,7 +261,7 @@
 				<h2 class="pname"><span class="sr">Project </span>{project}</h2>
 				<span class="pcount">{all.length} {all.length === 1 ? 'service' : 'services'}</span>
 				<span class="psum">
-					{#each projectPills(all) as p (p.key)}<span class="pill" class:bad={p.bad}>{#if p.symbol}<span aria-hidden="true">{p.symbol}</span> {/if}{p.text}</span>{/each}
+					{#each projectPills(all) as p (p.key)}<span class="pill" class:bad={p.bad}>{#if p.symbol}<Mark symbol={p.symbol} icon={p.icon} /> {/if}{p.text}</span>{/each}
 				</span>
 			</summary>
 			<div class="tw svc">
@@ -299,9 +300,9 @@
 								{@const st = deployStatusInfo(l.status)}
 								{@const at = l.finished_at ?? l.created_at}
 								{#if l.status === 'running' || l.status === 'queued'}
-									<span class="res"><a href={deployPath(r.project, r.name, l.number)} class="badge-link"><span aria-hidden="true">{st.symbol}</span> {l.status === 'queued' ? 'Queued' : 'Deploying'} #{l.number}</a></span>
+									<span class="res"><a href={deployPath(r.project, r.name, l.number)} class="badge-link"><Mark symbol={st.symbol} icon={st.icon} /> {l.status === 'queued' ? 'Queued' : 'Deploying'} #{l.number}</a></span>
 								{:else}
-									<span class="res"><a href={deployPath(r.project, r.name, l.number)}>#{l.number}</a> <span class="nw" class:bad-word={l.status === 'failed'}><span aria-hidden="true">{st.symbol}</span> {st.word}</span></span>
+									<span class="res"><a href={deployPath(r.project, r.name, l.number)}>#{l.number}</a> <span class="nw" class:bad-word={l.status === 'failed'}><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span></span>
 								{/if}
 								<span class="sl">
 									<time datetime={at}>{relative(at, loadedAt)}</time>{#if mode === 'cards'}{' · '}{absolute(at)}{:else}<span class="sr">, {l.finished_at ? 'finished' : l.status === 'queued' ? 'queued' : 'started'} {absolute(at)}</span>{/if}{#if l.status === 'failed' && l.app_safe === 'yes' && r.active_deploy && r.active_deploy !== l.number}{' · '}#{r.active_deploy} still serving{/if}
