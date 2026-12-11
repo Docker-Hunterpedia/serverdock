@@ -59,9 +59,9 @@
 
 /* Roadmap: three equal columns in time order. */
 .road { list-style: none; margin: 0 0 var(--space-5); padding: 0; display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 48rem) { .road { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 48rem) { .road { grid-template-columns: repeat(3, minmax(0, 1fr)); } .road--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .road--1 { grid-template-columns: minmax(0, 1fr); } }
 .road-card { padding: var(--space-5) var(--space-5) var(--space-6); border: 1px solid var(--line-frame); border-radius: var(--r-lg); background: var(--surface); }
-.road-card--next { border-color: var(--accent); }
+.road-card--built, .road-card--next { border-color: var(--accent); }
 .road-card h3 { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 var(--space-4); font-size: 1.125rem; }
 .road-count { color: var(--faint); font-weight: 600; font-size: var(--fs-small); }
 

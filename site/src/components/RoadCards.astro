@@ -1,15 +1,10 @@
 ---
-// The roadmap columns: Done, Next (up to the early usable version) and Later. One markup for Home and /roadmap/.
+// The roadmap columns: Done, Built (not closed) and Next; a column with no milestone is left out. One markup for Home and /roadmap/.
 import { roadColumns, STATUS } from '../lib/status';
-const cols = roadColumns();
-const road = [
-	{ key: 'done', title: 'Done', items: cols.done },
-	{ key: 'next', title: 'Next', items: cols.next },
-	{ key: 'later', title: 'Later', items: cols.later },
-];
+const road = roadColumns();
 ---
 
-<ol class="road" role="list">
+<ol class={`road road--${road.length}`} role="list">
 	{road.map((c) => (
 		<li class={`road-card road-card--${c.key}`}>
 			<h3>{c.title} <span class="road-count" aria-hidden="true">{c.items.length}</span><span class="sr-only">, {c.items.length} {c.items.length === 1 ? 'milestone' : 'milestones'}</span></h3>

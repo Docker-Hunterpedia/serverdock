@@ -17,7 +17,7 @@ There are plenty of self-hosted panels, and today an AI can write a new one over
 
 ServerDock is a self-hosted PaaS and server manager built around those details. It runs on a **1 GB VPS beside your apps**.
 
-> **Status: pre-release.** Phase 1 is in progress. Deploying from an image is built and tested; there is no install script yet. The early usable version arrives with milestone M7a. See [what works today](#what-works-today).
+> **Status: pre-release.** Phase 1 is in progress. Every Phase 1 milestone is built and merged, but none beyond M3b is closed: reviews and checks on a real host are still open. Nothing is released yet, so there is nothing to install. The first release, v0.1.0, comes with milestone M7a ([install notes](docs/install.md)). See [what works today](#what-works-today).
 
 Website: [serverdock.oday-bakkour.com](https://serverdock.oday-bakkour.com) (the same docs, rendered, with the benchmark evidence).
 Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/projects/serverdock).
@@ -68,7 +68,7 @@ Built and tested in milestones M1 to M3b:
 
 ## What's next
 
-The next steps lead to an **early usable version**: domains with automatic HTTPS (M4a, implemented and in review), then the install script and signed releases (M7a). After that come self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring, and a read-only MCP endpoint for Claude and other AI clients.
+Domains with automatic HTTPS (M4a), the install script and signed releases (M7a), self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint for Claude and other AI clients are all built and merged. What is left is closing them: the reviews, the checks on a real host (a real domain, a real repository, real databases and channels), the benchmark on a fresh 1 GB VPS, and the first signed release.
 
 ![Roadmap phases](docs/diagrams/roadmap-phases.svg)
 

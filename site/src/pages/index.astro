@@ -7,7 +7,7 @@ import RoadCards from '../components/RoadCards.astro';
 import { IDLE_RAM_MB, REPO } from '../config';
 import { leadingInteger, rowA } from '../lib/benchmarks';
 import { getScreen } from '../lib/screens';
-import { STATUS } from '../lib/status';
+import { BUILT, DONE, STATUS } from '../lib/status';
 import stages from '../data/stages.json' with { type: 'json' };
 
 const hero = getScreen('deploy-live');
@@ -16,7 +16,7 @@ const early = STATUS.milestones.find((m) => m.id === STATUS.early_usable)!;
 const crashPoints = leadingInteger(rowA('crash-points').value);
 ---
 
-<Base title="Home" description="ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. Pre-release: there is no install script yet." path="/">
+<Base title="Home" description="ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. Pre-release: no release is published yet, so there is nothing to install." path="/">
 	<div class="home">
 		<section class="hero">
 			<div class="hero-copy">
@@ -85,7 +85,7 @@ const crashPoints = leadingInteger(rowA('crash-points').value);
 		<section class="section" aria-labelledby="shipping">
 			<header class="section-head">
 				<h2 id="shipping">Shipping carefully.</h2>
-				<p class="section-lead">The roadmap and the evidence are public. The first usable release comes with milestone {early.id}: {early.title}.</p>
+				<p class="section-lead">The roadmap and the evidence are public. All {DONE.length + BUILT.length} Phase 1 milestones so far are built and merged, and {DONE.length} are closed; the rest wait for reviews and checks on a real host. The first usable release comes with milestone {early.id}: {early.title}.</p>
 			</header>
 			<RoadCards />
 			<a class="link-strong" href="/roadmap/">See the full roadmap</a>
@@ -95,7 +95,7 @@ const crashPoints = leadingInteger(rowA('crash-points').value);
 			<div class="prerelease-band">
 				<div class="text">
 					<h2 id="not-ready">Not ready for your production server yet.</h2>
-					<p>There is no install script yet. The first usable release comes with milestone {early.id}: {early.title}. Follow along on GitHub until then.</p>
+					<p>No release is published yet, so there is nothing to install. The first usable release comes with milestone {early.id}: {early.title}. Follow along on GitHub until then.</p>
 				</div>
 				<div class="band-links">
 					<a class="btn btn-primary" href={REPO}>Follow on GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>

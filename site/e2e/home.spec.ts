@@ -10,9 +10,9 @@ const EXTRA = ['desktop', 'phone', 'phone-320'];
 const status = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/status.json'), 'utf8')) as { early_usable: string; milestones: { id: string; title: string; state: string }[] };
 const stages = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/stages.json'), 'utf8')) as { label: string }[];
 const early = status.milestones.find((m) => m.id === status.early_usable)!;
-const notDone = status.milestones.filter((m) => m.state !== 'done');
-// Next = every open milestone up to and including the early usable one; Later = the rest.
-const nextCut = notDone.findIndex((m) => m.id === status.early_usable) + 1;
+// Done, Built (not closed) and Next, by state; a column with no milestone is left out (src/lib/status.ts).
+const COLUMNS = [['done', 'Done'], ['built', 'Built, not closed'], ['next', 'Next']] as const;
+const columns = COLUMNS.map(([state, title]) => [title, status.milestones.filter((m) => m.state === state)] as const).filter(([, items]) => items.length > 0);
 const H2 = ['More room for your apps.', 'Built for the moments that usually go wrong.', 'Simple architecture.', 'Shipping carefully.', 'Not ready for your production server yet.'];
 const nbsp = ' ';
 const CARDS = [
@@ -135,15 +135,11 @@ test.describe('Home', () => {
 		}
 	});
 
-	test('the roadmap cards match status.json: Done = done milestones, Next = open ones up to the early usable version, Later = the rest', async ({ page }) => {
+	test('the roadmap cards match status.json: Done, Built (not closed) and Next are the milestone states, and an empty column is left out', async ({ page }) => {
 		await page.goto('/');
 		const cards = page.locator('ol.road > li');
-		await expect(cards).toHaveCount(3);
-		const want = [
-			['Done', status.milestones.filter((m) => m.state === 'done')],
-			['Next', notDone.slice(0, nextCut)],
-			['Later', notDone.slice(nextCut)],
-		] as const;
+		await expect(cards).toHaveCount(columns.length);
+		const want = columns;
 		for (let i = 0; i < want.length; i++) {
 			const [title, items] = want[i];
 			await expect(cards.nth(i).locator('h3')).toContainText(title);
@@ -154,7 +150,7 @@ test.describe('Home', () => {
 			expect(got, title).toEqual(items.map((m) => `${m.id} ${m.title}${m.id === status.early_usable ? ' (the early usable version)' : ''}`));
 			expect(await cards.nth(i).locator('ol.milestones li b').allTextContents()).toEqual(items.map((m) => m.id));
 		}
-		expect(want[0][1].length + want[1][1].length + want[2][1].length, 'every milestone is on exactly one card').toBe(status.milestones.length);
+		expect(want.reduce((n, [, items]) => n + items.length, 0), 'every milestone is on exactly one card').toBe(status.milestones.length);
 		await expect(page.locator('a.link-strong[href="/roadmap/"]')).toHaveText('See the full roadmap');
 		await expect(page.locator('section[aria-labelledby="shipping"] .section-lead')).toContainText(`milestone ${early.id}: ${early.title}`);
 	});
@@ -182,7 +178,7 @@ test.describe('Home', () => {
 		await page.goto('/');
 		const band = page.locator('.prerelease-band');
 		await expect(band.locator('h2')).toHaveText('Not ready for your production server yet.');
-		await expect(band.locator('.text > p')).toHaveText(`There is no install script yet. The first usable release comes with milestone ${early.id}: ${early.title}. Follow along on GitHub until then.`);
+		await expect(band.locator('.text > p')).toHaveText(`No release is published yet, so there is nothing to install. The first usable release comes with milestone ${early.id}: ${early.title}. Follow along on GitHub until then.`);
 		const gh = band.locator('a.btn-primary');
 		await expect(gh).toHaveAccessibleName('Follow on GitHub (on GitHub)');
 		expect(await gh.getAttribute('href')).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+$/);
