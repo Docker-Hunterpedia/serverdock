@@ -684,7 +684,7 @@ func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut,
 	if err != nil {
 		return runOut{Backup: id, State: "failed"}, err
 	}
-	r.checkMissing(ctx, p.Service) // before retention, so it keeps N copies that really exist
+	r.checkMissing(ctx, p.Service, id) // before retention, so it keeps N copies that really exist
 	r.prune(ctx, p.Service)
 	return runOut{Backup: id, State: "verified"}, nil
 }
@@ -862,7 +862,8 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	// Rows of failed and retention-deleted backups have no object; they are kept 90 days
 	// as history (a schedule that keeps failing must not grow the table without end).
 	// A row a restore points at is kept.
-	_, _ = d.DB.W.ExecContext(ctx, `DELETE FROM backups WHERE service_id = ? AND state IN ('failed', 'deleted') AND started_at < ?
+	// A copy marked missing is dated by when it was found missing, so it stays visible 90 days.
+	_, _ = d.DB.W.ExecContext(ctx, `DELETE FROM backups WHERE service_id = ? AND state IN ('failed', 'deleted') AND COALESCE(missing_at, started_at) < ?
 		AND id NOT IN (SELECT backup_id FROM restores) AND id NOT IN (SELECT pre_backup_id FROM restores WHERE pre_backup_id IS NOT NULL)`,
 		service, now.Add(-90*24*time.Hour).UTC().Format(timeLayout))
 	var jobID any // a backup taken inside another system job (PreUpdate) has no job row of its own
@@ -938,21 +939,47 @@ const (
 	headTimeout = 10 * time.Second
 )
 
+// headPassLimit is the total time of one pass (a variable so a test can shorten it).
+var headPassLimit = 60 * time.Second
+
 // MissingNotice is what a restore says about a copy that is no longer in the bucket.
 const MissingNotice = "This backup is no longer in the S3 target (removed outside ServerDock, or the target changed)."
 
+// s3For opens a client for the target (nil when S3 is not wired).
+func (r *Runner) s3For(t target) (*stream.S3, error) {
+	return stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, r.d.S3Dial(t.AllowPrivate))
+}
+
+// markMissing sets state = 'deleted' and missing_at in one write, only for a verified row.
+func (r *Runner) markMissing(ctx context.Context, id int64) {
+	if _, err := r.d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted', missing_at = ? WHERE id = ? AND state = 'verified'`, r.d.Now().UTC().Format(timeLayout), id); err != nil {
+		r.d.Log.Warn("a missing backup copy could not be marked", "backup", id, "err", err.Error())
+	}
+}
+
 // checkMissing HEADs the verified copies of a database (newest first, at most 50, 10 s
-// each) and marks one that answers 404 as gone: state = 'deleted' and missing_at in one
-// write, so retention never counts it as a verified copy again. It stops at the first
-// answer that is not a 404 (a network problem or a 403 never marks anything). A copy a
-// running restore uses is skipped. It runs after a successful backup and before prune.
-func (r *Runner) checkMissing(ctx context.Context, service int64) {
+// each, 60 s in all) and marks one that answers 404 as gone: state = 'deleted' and
+// missing_at in one write, so retention never counts it as a verified copy again.
+//
+// Safeguards: the backup that was just made (newID) must be the first row and must answer
+// 200, or nothing is marked (a bucket or proxy that answers 404 to everything proves
+// nothing); only copies taken since the target was last saved are asked (a deliberate
+// change of bucket does not mark the old copies); it stops at the first answer that is not
+// a 404 (a network problem or a 403 never marks anything); a copy a running restore uses
+// is skipped. It runs after a successful backup and before prune.
+func (r *Runner) checkMissing(ctx context.Context, service, newID int64) {
 	d := r.d
 	if d.S3Dial == nil {
 		return
 	}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE service_id = ? AND state = 'verified'
-		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running') ORDER BY id DESC LIMIT ?`, service, maxHeads)
+	ctx, cancelAll := context.WithTimeout(ctx, headPassLimit)
+	defer cancelAll()
+	var since string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT updated_at FROM backup_target WHERE id = 1`).Scan(&since); err != nil {
+		return
+	}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE service_id = ? AND state = 'verified' AND started_at >= ?
+		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running') ORDER BY id DESC LIMIT ?`, service, since, maxHeads)
 	if err != nil {
 		return
 	}
@@ -968,19 +995,19 @@ func (r *Runner) checkMissing(ctx context.Context, service int64) {
 		}
 	}
 	rows.Close()
-	if len(list) == 0 {
+	if len(list) == 0 || list[0].id != newID {
 		return
 	}
 	t, ok, err := d.loadTarget(ctx)
 	if err != nil || !ok {
 		return
 	}
-	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, d.S3Dial(t.AllowPrivate))
+	s, err := r.s3For(t)
 	if err != nil {
 		return
 	}
 	defer s.Close()
-	for _, c := range list {
+	for i, c := range list {
 		hctx, cancel := context.WithTimeout(ctx, headTimeout)
 		found, err := s.HeadObject(hctx, c.key)
 		cancel()
@@ -988,10 +1015,36 @@ func (r *Runner) checkMissing(ctx context.Context, service int64) {
 			d.Log.Warn("a backup copy could not be checked in the bucket; the check stops here", "backup", c.id, "err", d.clean(err, t.SecretKey))
 			return
 		}
+		if i == 0 && !found {
+			d.Log.Warn("the backup just made was not found in the bucket; no copy is marked missing", "backup", c.id)
+			return
+		}
 		if !found {
-			_, _ = d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted', missing_at = ? WHERE id = ? AND state = 'verified'`, d.Now().UTC().Format(timeLayout), c.id)
+			r.markMissing(ctx, c.id)
 		}
 	}
+}
+
+// copyGone asks whether one verified copy is gone from the bucket (a 404). Any other
+// outcome, including no S3 or an error, is "not known to be gone".
+func (r *Runner) copyGone(ctx context.Context, key string) bool {
+	d := r.d
+	if d.S3Dial == nil {
+		return false
+	}
+	t, ok, err := d.loadTarget(ctx)
+	if err != nil || !ok {
+		return false
+	}
+	s, err := r.s3For(t)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	hctx, cancel := context.WithTimeout(ctx, headTimeout)
+	defer cancel()
+	found, err := s.HeadObject(hctx, key)
+	return err == nil && !found
 }
 
 // prune applies retention after a successful backup (plan 0008 D18): the newest
@@ -1085,6 +1138,13 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		}
 		_, _ = d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE restores SET state = ?, error = ?, finished_at = ? WHERE id = ?`, state, e, d.Now().UTC().Format(timeLayout), rid)
 	}
+	// 0. The copy must still be in the bucket: a missing one fails fast, before a pre-restore
+	// backup is taken for nothing.
+	if r.copyGone(ctx, b.key) {
+		r.markMissing(context.WithoutCancel(ctx), p.Backup)
+		finish("failed", "nothing was restored: "+MissingNotice)
+		return runOut{Restore: rid, State: "failed"}, errors.New(MissingNotice)
+	}
 	// 1. The pre-restore backup. Without it, nothing is restored.
 	pre, err := r.backup(ctx, p.Service, "pre_restore", job)
 	_, _ = d.DB.W.ExecContext(ctx, `UPDATE restores SET pre_backup_id = ? WHERE id = ?`, pre, rid)
@@ -1114,7 +1174,7 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 	dataKey, err := open(ctx, pp.target, b.key)
 	var se *stream.StatusError
 	if errors.As(err, &se) && se.Status == http.StatusNotFound {
-		_, _ = d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted', missing_at = ? WHERE id = ? AND state = 'verified'`, d.Now().UTC().Format(timeLayout), p.Backup)
+		r.markMissing(context.WithoutCancel(ctx), p.Backup)
 		finish("failed", "nothing was restored: "+MissingNotice)
 		return runOut{Restore: rid, State: "failed"}, errors.New(MissingNotice)
 	}

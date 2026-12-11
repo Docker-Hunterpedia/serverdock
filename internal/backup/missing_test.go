@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
@@ -33,10 +33,16 @@ func (g *rig) bucketTarget() *s3test.Fake {
 	return bucket
 }
 
+// addCopy records a verified copy taken since the target was saved (at = the rig's clock).
 func (g *rig) addCopy(bucket *s3test.Fake, n int, inBucket bool) string {
+	return g.addCopyAt(bucket, n, inBucket, g.now.UTC().Format(timeLayout))
+}
+
+func (g *rig) addCopyAt(bucket *s3test.Fake, n int, inBucket bool, at string) string {
+	g.t.Helper()
 	g.t.Helper()
 	key := fmt.Sprintf("serverdock/shop-db/c%03d.sdbk", n)
-	if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at) VALUES (1, 'shop/db', 'postgres', 'manual', 'verified', ?, '2026-12-09T12:00:00.000Z')`, key); err != nil {
+	if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at) VALUES (1, 'shop/db', 'postgres', 'manual', 'verified', ?, ?)`, key, at); err != nil {
 		g.t.Fatal(err)
 	}
 	if inBucket {
@@ -159,12 +165,10 @@ func TestRestoreOfAMissingCopy(t *testing.T) {
 	g.database("postgres")
 	bucket := g.bucketTarget()
 	k := g.addCopy(bucket, 1, false)
+	g.ops.runs = nil
 	var id int64
 	g.st.R.QueryRow(`SELECT id FROM backups WHERE object_key = ?`, k).Scan(&id)
-	// A restore that meets the 404 on the download: marked and told why.
-	g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) {
-		return nil, &stream.StatusError{Op: "get object", Status: http.StatusNotFound, Code: "NoSuchKey"}
-	}
+	// The copy is asked for before the pre-restore backup, so a missing one fails fast.
 	q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": id}, "shop/db")
 	if err != nil {
 		t.Fatal(err)
@@ -176,9 +180,101 @@ func TestRestoreOfAMissingCopy(t *testing.T) {
 	if s := g.states()[k]; !strings.HasPrefix(s, "deleted/2") {
 		t.Fatalf("not marked: %q", s)
 	}
+	if len(g.ops.runs) != 0 {
+		t.Fatalf("a pre-restore backup was taken for a copy that is gone: %d runs", len(g.ops.runs))
+	}
 	// Now it is refused up front.
 	_, err = g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": id}, "shop/db")
 	if err == nil || !strings.Contains(err.Error(), "gone from the S3 target") {
 		t.Fatalf("second restore: %v", err)
+	}
+}
+
+// A bucket that answers 404 to everything (the new backup is not found either) marks
+// nothing, and the new backup stays verified.
+func TestAllNotFoundMarksNothing(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := g.bucketTarget()
+	g.ops.onRun = nil // the new object is "not found" too
+	k1 := g.addCopy(bucket, 1, false)
+	k2 := g.addCopy(bucket, 2, false)
+	g.manualBackup()
+	st := g.states()
+	if st[k1] != "verified/" || st[k2] != "verified/" {
+		t.Fatalf("marked on an all-404 answer: %v", st)
+	}
+	for k, s := range st {
+		if !strings.HasPrefix(s, "verified/") {
+			t.Fatalf("%s is %q", k, s)
+		}
+	}
+	if len(bucket.Heads) != 1 {
+		t.Fatalf("heads %v: the pass should stop at the new backup", bucket.Heads)
+	}
+}
+
+// Copies taken before the target was last saved are not asked (a deliberate change of
+// bucket does not mark the old copies).
+func TestCopiesBeforeATargetChangeAreNotAsked(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := g.bucketTarget()
+	old := g.addCopyAt(bucket, 1, false, "2026-12-09T12:00:00.000Z") // before the target was saved at 2026-12-10T12:00
+	g.manualBackup()
+	if s := g.states()[old]; s != "verified/" {
+		t.Fatalf("an old copy was marked: %q", s)
+	}
+	for _, h := range bucket.Heads {
+		if h == old {
+			t.Fatal("an old copy was asked for")
+		}
+	}
+}
+
+// A copy marked missing stays 90 days from when it was found missing, not from when it
+// was taken; a retention-deleted row goes 90 days after it was taken.
+func TestMissingRowsAreKeptByMissingAt(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := g.bucketTarget()
+	day := func(n int) string { return g.now.Add(-time.Duration(n) * 24 * time.Hour).UTC().Format(timeLayout) }
+	ins := func(key, started string, missing any) {
+		if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at, missing_at) VALUES (1, 'shop/db', 'postgres', 'manual', 'deleted', ?, ?, ?)`, key, started, missing); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ins("recent-missing", day(120), day(10)) // taken long ago, found missing 10 days ago: stays
+	ins("old-missing", day(120), day(100))   // found missing 100 days ago: goes
+	ins("old-retention", day(100), nil)      // deleted by retention, taken 100 days ago: goes
+	_ = bucket
+	g.manualBackup()
+	st := g.states()
+	if _, ok := st["recent-missing"]; !ok {
+		t.Fatal("a row found missing 10 days ago was purged")
+	}
+	if _, ok := st["old-missing"]; ok {
+		t.Fatal("a row found missing 100 days ago stayed")
+	}
+	if _, ok := st["old-retention"]; ok {
+		t.Fatal("an old retention row stayed")
+	}
+}
+
+// The whole pass has a time limit: when it runs out, nothing is marked.
+func TestHeadPassHasATotalLimit(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := g.bucketTarget()
+	k := g.addCopy(bucket, 1, false)
+	old := headPassLimit
+	headPassLimit = time.Nanosecond
+	defer func() { headPassLimit = old }()
+	g.manualBackup()
+	if s := g.states()[k]; s != "verified/" {
+		t.Fatalf("marked after the limit: %q", s)
+	}
+	if old != 60*time.Second {
+		t.Fatalf("limit %v", old)
 	}
 }

@@ -345,9 +345,6 @@ const (
 func (m *maintenance) dropMissing(ctx context.Context, s3c offsiteS3, cur []remoteEntry, scrub func(error) string) ([]remoteEntry, int) {
 	gone := map[string]bool{}
 	for i, o := range cur {
-		if i == 0 {
-			continue
-		}
 		if i > offsiteMaxHeads {
 			break
 		}
@@ -357,6 +354,15 @@ func (m *maintenance) dropMissing(ctx context.Context, s3c offsiteS3, cur []remo
 		if err != nil {
 			m.log.Warn("an off-site state copy could not be checked in the bucket; the check stops here", "err", scrub(err))
 			break
+		}
+		if i == 0 {
+			// The copy just uploaded and verified must answer 200, or nothing is dropped: a
+			// bucket that answers 404 to everything proves nothing about the older copies.
+			if !found {
+				m.log.Warn("the state copy just uploaded was not found by a HEAD; no older copy is dropped")
+				return cur, 0
+			}
+			continue
 		}
 		if !found {
 			gone[o.Key] = true

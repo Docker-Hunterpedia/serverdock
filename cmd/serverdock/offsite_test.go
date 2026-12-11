@@ -718,3 +718,27 @@ func TestOffsiteHeadErrorKeepsTheList(t *testing.T) {
 		t.Fatalf("list %d heads %v", len(g.remote()), g.fake.Heads)
 	}
 }
+
+// If the copy just uploaded is not found by a HEAD, nothing older is dropped.
+func TestOffsiteNewCopyNotFoundDropsNothing(t *testing.T) {
+	g := newOffRig(t)
+	g.setStrength(strengthStrong)
+	var names []string
+	for range 3 {
+		n := g.archive(200)
+		names = append(names, n)
+		if _, err := g.up(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(g.fake.Objects, "srv1/serverdock-state/"+names[0]) // really gone
+	n := g.archive(200)
+	g.fake.HeadStatus = map[string]int{"srv1/serverdock-state/" + n: 404} // the bucket "can't find" the new one either
+	msg, err := g.up(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.remote()) != 4 || strings.Contains(msg, "no longer in the bucket") {
+		t.Fatalf("list %d msg %q", len(g.remote()), msg)
+	}
+}
