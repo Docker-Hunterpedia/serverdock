@@ -422,8 +422,11 @@ func (m *maintenance) status(ctx context.Context) (housekeeping.MaintenanceOut, 
 	}
 	if s, err := update.LatestArchived(m.data); err == nil && s != nil {
 		l := &housekeeping.UpdateLastOut{From: s.From, To: s.To, At: s.StartedAt, AuditID: s.AuditID, Outcome: "succeeded"}
+		if !s.EndedAt.IsZero() {
+			l.At = s.EndedAt // an update archived before MarkDone recorded it keeps its start
+		}
 		if s.Phase == update.PhaseRolledBack {
-			l.Outcome, l.At = "rolled_back", s.EndedAt
+			l.Outcome = "rolled_back"
 		}
 		u.Last = l
 	}
