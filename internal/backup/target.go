@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -55,13 +57,16 @@ type TargetSetIn struct {
 	KeepSecret   bool   `json:"keep_secret,omitempty"`
 	PathStyle    bool   `json:"path_style,omitempty" doc:"https://host/bucket/key addressing (MinIO and most non-AWS services need it)"`
 	AllowHTTP    bool   `json:"allow_http,omitempty" doc:"allow a plain-http endpoint (only for a local or LAN test service: the keys and backups would cross the network unencrypted at the transport level)"`
-	AllowPrivate bool   `json:"allow_private,omitempty" doc:"allow the endpoint to resolve to a private or this host's own address (a LAN MinIO); audited"`
+	AllowPrivate bool   `json:"allow_private,omitempty" doc:"allow the endpoint to resolve to a private address (a MinIO on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited"`
 }
 
 // Validate implements actions.Validator.
 func (in TargetSetIn) Validate() error {
 	if _, err := stream.NewS3(stream.S3Config{Endpoint: in.Endpoint, Region: "x", Bucket: "x", AccessKey: "x", SecretKey: "x", AllowHTTP: in.AllowHTTP}, nil); err != nil {
 		return fmt.Errorf("endpoint: %w", err)
+	}
+	if err := endpointNotLoopback(in.Endpoint); err != nil {
+		return err
 	}
 	switch {
 	case !regionRe().MatchString(in.Region):
@@ -76,6 +81,27 @@ func (in TargetSetIn) Validate() error {
 		return errors.New("secret_key: give a new one or keep_secret, not both")
 	case !in.KeepSecret && (len(in.SecretKey) < 8 || len(in.SecretKey) > 256):
 		return errors.New("secret_key: 8 to 256 characters")
+	}
+	return nil
+}
+
+// endpointNotLoopback refuses an endpoint whose host is a loopback, link-local or
+// unspecified address, or localhost: the S3 dialer never connects to those (allow_private
+// or not), so saving one would only fail later at the test or the first backup. A name
+// that resolves to loopback is still refused at dial time.
+func endpointNotLoopback(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil // NewS3 judged the shape already
+	}
+	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	bad := h == "localhost" || strings.HasSuffix(h, ".localhost")
+	if a, err := netip.ParseAddr(h); err == nil {
+		a = a.WithZone("").Unmap()
+		bad = a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified()
+	}
+	if bad {
+		return errors.New("endpoint: ServerDock never connects to a loopback or link-local address (127.0.0.1, localhost, ::1, 169.254.x.x). For a MinIO on this server, use its Docker bridge address (for example http://172.17.0.1:9000) or this server's LAN address, with allow_private")
 	}
 	return nil
 }

@@ -236,6 +236,18 @@ func TestTargetIsSealedAndNeverReturned(t *testing.T) {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
+	// B4: loopback and link-local endpoints are refused up front (the dialer would
+	// refuse them at the test anyway), with a pointer to the bridge or LAN address.
+	for _, ep := range []string{"http://127.0.0.1:9000", "http://localhost:9000", "http://[::1]:9000", "http://169.254.169.254", "http://minio.localhost:9000", "http://0.0.0.0:9000"} {
+		_, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": ep, "region": "us-east-1", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678",
+			"allow_http": true, "allow_private": true})
+		if !errors.Is(err, actions.ErrInvalidInput) || !strings.Contains(err.Error(), "bridge address") {
+			t.Errorf("%s: %v", ep, err)
+		}
+	}
+	if err := (TargetSetIn{Endpoint: "http://172.17.0.1:9000", Region: "us-east-1", Bucket: "bbb", AccessKey: "abc", SecretKey: "12345678", AllowHTTP: true, AllowPrivate: true}).Validate(); err != nil {
+		t.Errorf("a bridge address was refused: %v", err)
+	}
 	// The secret is in no audit row and stored only as ciphertext.
 	var args string
 	g.st.R.QueryRow(`SELECT group_concat(args_json, '|') FROM audit_log`).Scan(&args)
@@ -488,12 +500,15 @@ func TestSettleInterruptedAlertsAndAbortsTheUpload(t *testing.T) {
 	bucket := s3test.New()
 	srv := httptest.NewServer(bucket)
 	t.Cleanup(srv.Close)
+	// target_set refuses loopback: name the endpoint by a host name and dial the test
+	// server whatever it resolves to.
 	g.deps.S3Dial = func(bool) stream.DialFunc {
-		return func(ctx context.Context, n, a string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, n, a)
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
 		}
 	}
-	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": srv.URL, "region": "us-east-1", "bucket": "bkt",
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:" + port, "region": "us-east-1", "bucket": "bkt",
 		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
 		t.Fatal(err)
 	}
