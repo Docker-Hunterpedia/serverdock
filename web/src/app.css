@@ -784,6 +784,12 @@ meter {
 	align-items: center;
 	gap: 0.125rem 1rem;
 }
+/* a button or link in a row of actions never breaks inside a word ("Delet / e" at 320 px); the row wraps instead */
+.acts > button,
+.acts a {
+	overflow-wrap: normal;
+	word-break: normal;
+}
 .acts a {
 	display: inline-flex;
 	align-items: center;
