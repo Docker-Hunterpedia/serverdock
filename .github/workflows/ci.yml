@@ -72,11 +72,13 @@ jobs:
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
-      - run: go test -race ./...
+      # internal/deploy alone takes 330 to 600 s under -race on a runner (874 tests, none slow, no hang: plan 0019 added
+      # about 40 s), so the 10 min default of go test is too close; the integration steps use 20 min for the same reason.
+      - run: go test -race -timeout 20m ./...
       - name: test hooks and the lock-order checker (the tag build that only internal/testbin and this step use)
         # The whole package, so the checker sees every runner, resync, watcher and
         # delete test: any lock taken out of order fails the run (TestMain).
-        run: go test -race -tags testhooks -count=1 ./internal/deploy
+        run: go test -race -tags testhooks -count=1 -timeout 20m ./internal/deploy
       - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
         # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
         # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
