@@ -124,7 +124,11 @@ func newRig(t *testing.T) *rig {
 	}
 	reg := actions.New(al, log)
 	box, _ := secretbox.New(bytes.Repeat([]byte{5}, 32))
-	sched, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
+	// One fixed clock for the rig, the job store and the scheduler (jobs.Store's
+	// contract), so the tests do not depend on today's date.
+	g := &rig{t: t, st: st, reg: reg, now: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
+	clock := func() time.Time { return g.now }
+	sched, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, clock), Now: clock, Run: func(context.Context, jobs.Job) error { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +136,8 @@ func newRig(t *testing.T) *rig {
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
 	ops := &fakeOps{}
-	g := &rig{t: t, st: st, reg: reg, ops: ops, sched: sched, now: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
-	g.deps = &Deps{DB: st, Box: box, Ops: ops, Jobs: sched, Locks: &deploy.ServiceLocks{}, Refresh: refresher{}, Log: log, Now: func() time.Time { return g.now }}
+	g.ops, g.sched = ops, sched
+	g.deps = &Deps{DB: st, Box: box, Ops: ops, Jobs: sched, Locks: &deploy.ServiceLocks{}, Refresh: refresher{}, Log: log, Now: clock}
 	g.run = Register(reg, g.deps)
 	g.run.SetInvoker(reg.SystemInvoker())
 	g.run.openKeyFn = func(_ context.Context, _ target, key string) ([]byte, error) {
