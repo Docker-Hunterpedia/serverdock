@@ -167,6 +167,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpDockerInventory:    h.dockerInventory,
 		agent.OpDockerVolumeSizes:  h.dockerVolumeSizes,
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
+		agent.OpDockerRemove:       h.dockerRemoveForeign,
 	}, nil
 }
 

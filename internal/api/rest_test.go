@@ -213,6 +213,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dv := dockerview.New(dockerview.Deps{DB: st})
 	dockerview.Register(reg, dv)
 	dockerview.RegisterReads(reg, dv)
+	dockerview.RegisterPrune(reg, dv)
 }
 
 // ---- helpers --------------------------------------------------------------------------------

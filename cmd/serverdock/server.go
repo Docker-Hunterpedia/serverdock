@@ -898,10 +898,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Daily: dailyHook(alertEngine, routes, st, domStore, log), Notice: noticeHook(alertEngine)}
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
-	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Gate: dfGate, Install: installID,
+	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Gate: dfGate, HK: dailyHK, Audit: auditLog, Install: installID,
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dockerview.Register(reg, dockerView)
 	dockerview.RegisterReads(reg, dockerView)
+	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
 	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService}
 	deploy.RegisterLogActions(reg, liveLogs)

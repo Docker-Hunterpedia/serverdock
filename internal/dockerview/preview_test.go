@@ -30,6 +30,8 @@ type fullOps struct {
 	sizesN     atomic.Int32
 	cacheN     atomic.Int32
 	sizesBlock chan struct{}
+	removeFn   func(a agentops.RemoveForeignArgs) (agentops.RemoveForeignResult, error)
+	removed    []agentops.RemoveForeignArgs
 	inGate     atomic.Int32
 	maxInGate  atomic.Int32
 }
@@ -86,7 +88,8 @@ func newFullRig(t *testing.T) (*rig, *fullOps) {
 	g := newRig(t)
 	fo := &fullOps{}
 	g.ops = &fo.fakeOps
-	g.v = New(Deps{DB: g.st, Full: fo, Install: install, Now: g.clk.Now, AfterFunc: g.tm.AfterFunc, Gate: &deploy.DFGate{},
+	g.hk = &deploy.Housekeeping{DB: g.st}
+	g.v = New(Deps{DB: g.st, Full: fo, HK: g.hk, Audit: g.alog, Install: install, Now: g.clk.Now, AfterFunc: g.tm.AfterFunc, Gate: &deploy.DFGate{},
 		Managed: func(ctx context.Context) (map[string]string, error) { return deployManaged(ctx, g.st) }})
 	return g, fo
 }

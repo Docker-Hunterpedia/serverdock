@@ -37,6 +37,7 @@ type FullOps interface {
 	VolumeSizes(ctx context.Context) (agentops.VolumeSizesResult, error)
 	PreviewStopped(ctx context.Context) (dockerapi.InvList[dockerapi.InvContainer], error)
 	PreviewBuildCache(ctx context.Context, cutoff time.Time) (agentops.BuildCacheSummary, error)
+	RemoveForeign(ctx context.Context, a agentops.RemoveForeignArgs) (agentops.RemoveForeignResult, error)
 	PreviewUsers(ctx context.Context, kind string, refs []string) ([]agentops.RefUsers, error)
 }
 

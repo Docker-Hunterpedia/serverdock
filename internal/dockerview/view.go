@@ -7,6 +7,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -38,6 +39,10 @@ type Deps struct {
 	Install string
 	// Full is the agent with the prune ops (*agentops.Client); Ops falls back to it.
 	Full FullOps
+	// HK holds the removal slot (TryLockRemovals) and the disk-use cache to drop.
+	HK *deploy.Housekeeping
+	// Audit records the per-item outcomes of a prune (the registry's own rows carry the input).
+	Audit audit.Appender
 	// Gate is the df gate shared with housekeeping.disk (nil does not gate).
 	Gate *deploy.DFGate
 	// Managed reads managed_images (deploy.ManagedImages over the read pool).

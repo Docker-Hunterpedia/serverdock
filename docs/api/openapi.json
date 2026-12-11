@@ -3644,6 +3644,120 @@
         ],
         "type": "object"
       },
+      "DockerPruneInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cutoff": {
+            "description": "build_cache only: the preview's cutoff",
+            "type": "string"
+          },
+          "items": {
+            "description": "1 to 200 items (volumes: 1 to 20), from docker.prune_preview",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "fingerprint": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "fingerprint"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "items"
+        ],
+        "type": "object"
+      },
+      "DockerPruneOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "freed_estimate": {
+            "description": "the previewed sizes of what was removed (an estimate)",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "freed_wording": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "not_tried": {
+            "type": "integer"
+          },
+          "outcomes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "removed": {
+            "description": "removed or already gone",
+            "type": "integer"
+          },
+          "space_reclaimed": {
+            "description": "build cache only: the bytes Docker says it freed",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stopped": {
+            "description": "why the loop stopped before the end",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "unknown": {
+            "description": "items whose outcome is not known (the agent or Docker stopped answering)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "outcomes",
+          "removed",
+          "kept",
+          "not_tried",
+          "summary"
+        ],
+        "type": "object"
+      },
       "DockerPrunePreviewInput": {
         "additionalProperties": false,
         "properties": {
@@ -24661,6 +24775,194 @@
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/docker.prune": {
+      "post": {
+        "operationId": "docker.prune",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DockerPruneInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DockerPruneOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+        "tags": [
+          "docker"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false

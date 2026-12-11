@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -114,14 +115,16 @@ func (ft *fakeTimers) takeAll() []func() {
 }
 
 type rig struct {
-	t   *testing.T
-	st  *store.Store
-	ops *fakeOps
-	clk *clock
-	tm  *fakeTimers
-	v   *View
-	reg *actions.Registry
-	al  actions.Sink
+	t    *testing.T
+	st   *store.Store
+	ops  *fakeOps
+	clk  *clock
+	tm   *fakeTimers
+	v    *View
+	reg  *actions.Registry
+	al   actions.Sink
+	alog *audit.Logger
+	hk   *deploy.Housekeeping
 }
 
 func newRig(t *testing.T) *rig {
@@ -141,7 +144,7 @@ func newRig(t *testing.T) *rig {
 	g := &rig{t: t, st: st, ops: &fakeOps{}, clk: &clock{t: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)}, tm: &fakeTimers{}}
 	g.v = New(Deps{DB: st, Ops: g.ops, Install: install, Now: g.clk.Now, AfterFunc: g.tm.AfterFunc,
 		Managed: func(ctx context.Context) (map[string]string, error) { return deployManaged(ctx, st) }})
-	g.al = al
+	g.al, g.alog = al, al
 	g.reg = actions.New(al, quiet())
 	Register(g.reg, g.v)
 	return g

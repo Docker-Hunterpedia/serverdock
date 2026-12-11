@@ -59,6 +59,7 @@ const (
 	OpDockerInventory    = "docker_inventory"
 	OpDockerVolumeSizes  = "docker_volume_sizes"
 	OpDockerPrunePreview = "docker_prune_preview"
+	OpDockerRemove       = "docker_remove_foreign"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -137,6 +138,8 @@ var opSpecs = []OpSpec{
 	{Name: OpDockerVolumeSizes, MaxResult: 512 << 10, Timeout: 150 * time.Second},
 	// The stopped containers with sizes, the build cache records, or the per-item user reads.
 	{Name: OpDockerPrunePreview, MaxResult: 4 << 20, Timeout: 150 * time.Second},
+	// One object per call: its inspect and filtered list, and a volume removal of up to 5 min.
+	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
 }
 
 const (

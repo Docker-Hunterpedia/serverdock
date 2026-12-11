@@ -82,9 +82,11 @@ type Housekeeping struct {
 	// cached answer when it ends, whatever the outcome.
 	Disk *DiskUse
 
-	// removing serializes the image removals: cleanup.run and (plan 0019 D4)
-	// services.remove_versions never interleave.
-	removing sync.Mutex
+	// removing serializes the removals: cleanup.run, (plan 0019 D4) services.remove_versions
+	// and (plan 0022) docker.prune never interleave. It is a one-slot semaphore so a caller
+	// can TryLock it or wait for it bounded by a context (lockRemovals is the one place).
+	removing     chan struct{}
+	removingOnce sync.Once
 
 	mu    sync.Mutex
 	parts []string // the summary of the daily run under way
@@ -307,14 +309,41 @@ func busyJobs(ctx context.Context, q busyQuerier) (int, error) {
 	return n, err
 }
 
-// lockRemovals serializes the image removals (cleanup.run, services.remove_versions). It
-// is the one place that knows how.
-func (h *Housekeeping) lockRemovals(ctx context.Context) (unlock func(), err error) {
+// RemovalBusy is the 409 text of a removal that finds another one running.
+const RemovalBusy = "a cleanup or another removal is running; try again when it ends"
+
+// lockRemovals serializes the removals (cleanup.run, services.remove_versions, docker.prune).
+// It is the one place that knows how. A user-run removal (wait false) does not wait: a prune
+// can hold the slot for up to 10 minutes, so a busy slot is a 409. The daily housekeeping job
+// (wait true) waits, bounded by its own context: when that ends first the error is ctx's and
+// the caller skips its work.
+func (h *Housekeeping) lockRemovals(ctx context.Context, wait bool) (unlock func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	h.removing.Lock()
-	return h.removing.Unlock, nil
+	h.removingOnce.Do(func() { h.removing = make(chan struct{}, 1) })
+	release := func() { <-h.removing }
+	if !wait {
+		select {
+		case h.removing <- struct{}{}:
+			return release, nil
+		default:
+			return nil, actions.Conflict("%s", RemovalBusy)
+		}
+	}
+	select {
+	case h.removing <- struct{}{}:
+		return release, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// TryLockRemovals takes the removal slot without waiting (docker.prune). ok is false when
+// another removal holds it.
+func (h *Housekeeping) TryLockRemovals() (unlock func(), ok bool) {
+	unlock, err := h.lockRemovals(context.Background(), false)
+	return unlock, err == nil
 }
 
 // ManagedImages reads managed_images: image id to the reference ServerDock pulled it by.
@@ -545,9 +574,20 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 	return out, nil
 }
 
-func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
-	unlock, err := h.lockRemovals(ctx)
+// SkippedRemoval is what the daily run records when it could not take the removal slot.
+const SkippedRemoval = "skipped: a removal was running"
+
+// run removes what the plan lists. daily is the housekeeping job's own run (the system
+// actor): it waits for a running removal, bounded by its context, and skips when that
+// ends first; a user's "Clean up now" answers 409 instead.
+func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) { return h.runAs(ctx, false) }
+
+func (h *Housekeeping) runAs(ctx context.Context, daily bool) (CleanupOut, error) {
+	unlock, err := h.lockRemovals(ctx, daily)
 	if err != nil {
+		if daily && ctx.Err() != nil {
+			return CleanupOut{Images: []CleanupImage{}, Skipped: "a removal was running", Summary: SkippedRemoval}, nil
+		}
 		return CleanupOut{Images: []CleanupImage{}}, err
 	}
 	defer unlock()
@@ -904,7 +944,9 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 			}
 			return plan, nil
 		},
-		Execute: func(ctx context.Context, _ actions.Call, _ CleanupIn) (CleanupOut, error) { return h.run(ctx) },
+		Execute: func(ctx context.Context, call actions.Call, _ CleanupIn) (CleanupOut, error) {
+			return h.runAs(ctx, call.Actor.Kind() == actions.KindSystem)
+		},
 	})
 	if h.Disk != nil {
 		actions.Register(r, actions.Def[actions.None, DiskUseOut]{
