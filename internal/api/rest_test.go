@@ -23,11 +23,20 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -160,18 +169,46 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		VALUES (1, 1, 'x', 'nginx:1', 80, 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`)
 	st.W.Exec(`INSERT OR IGNORE INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
 		VALUES (1, 1, 1, 'deploy', '{}', 'failed', 'user', '1', 'x')`)
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
-		Exposure: stubPorts{}, Now: now})
-	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
-	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
-	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
-	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
+	st.W.Exec(`INSERT OR IGNORE INTO builds(id, service_id, number, status, trigger, ref, actor_kind, actor_id, created_at)
+		VALUES (1, 1, 1, 'failed', 'user', 'main', 'user', '1', 'x')`)
+	shield.Register(reg, shield.Deps{Checks: shield.NewHostChecks(shield.HostChecksDeps{FS: checks.OSFS{Root: os.TempDir()}, Now: now}),
+		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
 	}
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
+		Exposure: stubPorts{}, Now: now, Builds: &deploy.BuildEngine{DB: st, Box: box, Now: now}})
+	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
+	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
+	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
+	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
+	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
+	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
+	compose.Register(reg, compose.Deps{Registry: reg})
+	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	bq, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
+	if err != nil {
+		panic(err)
+	}
+	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
+	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
+}
+
+// registerM8Actions adds the plan 0011 (M8) actions for the OpenAPI document: metrics,
+// notification channels, alerts, housekeeping and logs.
+func registerM8Actions(reg *actions.Registry, st *store.Store) {
+	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		panic(err)
+	}
+	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
+	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
+	alerts.Register(reg, st)
+	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
+	deploy.RegisterLogActions(reg, &deploy.LiveLogs{DB: st})
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -266,8 +303,10 @@ func validInput(name string) string {
 		return `{"all_others":true}`
 	case "tokens.create":
 		return `{"name":"n","scope":"read"}`
-	case "tokens.revoke":
+	case "tokens.revoke", "auth.passkey_remove":
 		return `{"id":1}`
+	case "auth.passkey_register":
+		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
 	case "services.get", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
 		return `{"service":"p/x"}`
@@ -293,6 +332,11 @@ func validInput(name string) string {
 		return `{"service":"p/x","public_port":9000}`
 	case "services.delete_result":
 		return `{"job":1}`
+	// M7b (plan 0010).
+	case "state.set_passphrase":
+		return `{"passphrase":"plum Kettle 7 river-orbit"}`
+	case "housekeeping.set_task":
+		return `{"task":"update_check","on":true}`
 	// The domain actions (plan 0006): bodies that validate.
 	case "domains.add":
 		return `{"service":"p/x","name":"app.example.com"}`
@@ -310,8 +354,39 @@ func validInput(name string) string {
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
+	case "services.set_command":
+		return `{"service":"p/x","command":["app"]}`
+	case "backups.target_set":
+		return `{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"bkt","access_key":"AKID","secret_key":"12345678"}`
+	case "backups.schedule_set":
+		return `{"service":"p/x","schedule":"@daily"}`
+	case "backups.list", "backups.run":
+		return `{"service":"p/x"}`
+	case "backups.restore":
+		return `{"service":"p/x","backup":1}`
+	case "databases.create":
+		return `{"project":"p","name":"db","engine":"postgres"}`
+	case "compose.check", "compose.deploy":
+		return `{"project":"p","file":"services:\n  x:\n    image: nginx:1\n"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
+	// Builds (plan 0007).
+	case "services.set_git_source":
+		return `{"service":"p/x","git":{"repo_url":"https://github.com/o/r","branch":"main"}}`
+	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete":
+		return `{"service":"p/x"}`
+	case "builds.get", "builds.cancel", "builds.log":
+		return `{"service":"p/x","number":1}`
+	case "builds.settings_set":
+		return `{"memory_mb":1024,"cpus_milli":1000,"cache_mb":5120,"concurrency":1,"timeout_s":1800}`
+	case "git_tokens.set":
+		return `{"name":"t","host":"github.com","username":"x-access-token","token":"tokentokentoken"}`
+	case "git_tokens.delete":
+		return `{"name":"t"}`
+	case "github.complete":
+		return `{"code":"abcdefghij","state":"` + strings.Repeat("a", 48) + `"}`
+	case "access.set": // the panel IP allowlist (plan 0015 D9)
+		return `{"entries":[{"cidr":"203.0.113.7"}]}`
 	}
 	return `{}`
 }
@@ -749,6 +824,7 @@ func TestOpenAPIGolden(t *testing.T) {
 	actions.RegisterBuiltins(reg, actions.Deps{PanelCert: func() actions.PanelCert { return actions.PanelCert{} }, Engine: stubEngine{}, BindFacts: func() actions.BindFacts { return actions.BindFacts{} }})
 	auth.RegisterAuthActions(reg, f.as, auth.ActionDeps{})
 	registerServiceActions(reg, f.st, f.clk.Now)
+	registerM8Actions(reg, f.st)
 	doc, err := BuildOpenAPI(reg.List())
 	if err != nil {
 		t.Fatal(err)

@@ -20,6 +20,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -61,6 +62,10 @@ type Deps struct {
 	// whatever the rules need from Docker (the data root) is read once per create
 	// and not once per mount. A nil result refuses every bind source.
 	BindCheck func() func(resolved string) error
+	// S3Dial returns the dialer the backup ops reach an S3 target with (plan 0008):
+	// netpolicy-checked, with private addresses only when allowPrivate. Nil means
+	// backups are off on this agent: the backup ops are refused.
+	S3Dial func(allowPrivate bool) stream.DialFunc
 	// Log receives internal errors that are not sent to the control plane.
 	Log *slog.Logger
 
@@ -126,6 +131,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	h := &handlers{Deps: d, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
 	return map[string]agent.Handler{
+		agent.OpBackupRun:        h.backupRun,
+		agent.OpBackupVerify:     h.backupVerify,
+		agent.OpBackupRestore:    h.backupRestore,
 		agent.OpImagePull:        h.pull,
 		agent.OpImageInspect:     h.imageInspect,
 		agent.OpContainerCreate:  h.create,
@@ -151,6 +159,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpTLSCertDrop: h.certDrop,
 		agent.OpTLSCertList: h.certList,
 		agent.OpCertStatus:  h.certStatus,
+
+		agent.OpImageList:         h.imageList,
+		agent.OpImageRemove:       h.imageRemove,
+		agent.OpBuildCache:        h.buildCache,
+		agent.OpImageDistribution: h.imageDistribution,
 	}, nil
 }
 

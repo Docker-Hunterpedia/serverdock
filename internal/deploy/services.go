@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,8 +15,10 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -100,8 +103,11 @@ type ServiceDeps struct {
 	// PanelAddrs returns the addresses the panel is reachable on, for the
 	// exposure check. It is called only when the cache is refreshed.
 	PanelAddrs func() []netip.Addr
-	Now        func() time.Time
-	Log        *slog.Logger
+	// Builds turns on git sources, builds and webhooks (plan 0007). Nil: those actions
+	// do not exist and a git service cannot be created.
+	Builds *BuildEngine
+	Now    func() time.Time
+	Log    *slog.Logger
 }
 
 type svcDeps struct {
@@ -207,6 +213,8 @@ type ServiceOut struct {
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
 	NoNewPrivileges bool `json:"no_new_privileges,omitempty" doc:"the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with"`
+	// Command is the argv the next deploy runs (plan 0008), unexpanded; absent: the image's own.
+	Command []string `json:"command,omitempty" doc:"the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)"`
 	// LastOOMAt is when a process of the service last ran out of memory (the events
 	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
 	// the stream is missed.
@@ -219,9 +227,12 @@ type ServiceOut struct {
 	RouteError  string    `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
 	Warnings    []Warning `json:"warnings"`
 	// Domains are the service's domains with their certificate states.
-	Domains   []DomainOut `json:"domains,omitempty"`
-	CreatedAt string      `json:"created_at"`
-	UpdatedAt string      `json:"updated_at"`
+	Domains []DomainOut `json:"domains,omitempty"`
+	// Git is the service's git source (plan 0007): set when it builds from a
+	// repository instead of deploying an image. services.get only.
+	Git       *GitSourceOut `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
+	CreatedAt string        `json:"created_at"`
+	UpdatedAt string        `json:"updated_at"`
 }
 
 // OOMOut is the out-of-memory entry of a service. It makes no claim that the
@@ -266,6 +277,9 @@ type ServiceChangeOut struct {
 	// Deploy is set when services.create was asked to deploy (deploy:true): the
 	// first deploy, queued.
 	Deploy *DeployOut `json:"deploy,omitempty"`
+	// Build is set when services.create made a git service with deploy:true: the
+	// first build, queued (it deploys when it succeeds).
+	Build *BuildStartOut `json:"build,omitempty"`
 }
 
 // ExposedPortOut is one host port a container publishes.
@@ -334,6 +348,10 @@ type ServiceCreateIn struct {
 	// in one transaction (no half-created service). The values are secrets as far as
 	// the audit trail is concerned, plain ones too.
 	Env []EnvVarIn `json:"env,omitempty" doc:"the service's environment variables (version 1); the same rules as services.env_set, without keep"`
+	// Git makes a service that builds from a git repository (plan 0007) instead of
+	// deploying image_ref, which must then be empty. With deploy:true the first build
+	// is queued; it deploys when it succeeds.
+	Git *GitSourceIn `json:"git,omitempty" doc:"build the service from a Dockerfile in this git repository instead of deploying an image (image_ref must then be empty); with deploy:true the first build is queued"`
 }
 
 // Validate implements actions.Validator. It checks everything that does not
@@ -345,7 +363,19 @@ func (in ServiceCreateIn) Validate() error {
 	if err := policy.ValidateName(in.Name); err != nil {
 		return fmt.Errorf("name: %w", err)
 	}
-	if _, err := policy.ParseRef(in.ImageRef); err != nil {
+	if in.Git != nil {
+		if in.ImageRef != "" {
+			return errors.New("image_ref: leave it empty for a service that builds from git")
+		}
+		if err := in.Git.Validate(); err != nil {
+			return fmt.Errorf("git: %w", err)
+		}
+		if in.Git.Credential != "" {
+			// Choosing where a stored token goes needs fresh two-factor confirmation
+			// (services.set_git_source): the repository's Dockerfile can read it.
+			return errors.New("git: attach a stored git token with services.set_git_source (it needs fresh two-factor confirmation)")
+		}
+	} else if _, err := policy.ParseRef(in.ImageRef); err != nil {
 		return fmt.Errorf("image_ref: %w", err)
 	}
 	if _, err := in.settings(); err != nil {
@@ -646,6 +676,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			return d.setResources(ctx, in)
 		},
 	})
+	registerSetCommand(r, d)
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },
@@ -668,6 +699,11 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerDeployActions(r, d)
+	if deps.Builds != nil {
+		registerBuildActions(r, d, deps.Builds)
+		registerGitTokenActions(r, deps.Builds)
+		registerWebhookActions(r, d, deps.Builds)
+	}
 	registerDomainActions(r, d)
 	registerACMEActions(r, d)
 	registerPanelActions(r, d)
@@ -687,7 +723,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
-	s.last_oom_deploy_id, od.number, od.snapshot_json`
+	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -723,6 +759,8 @@ type svcRow struct {
 	// oomDeploy is the deploy whose container was killed, with its number and snapshot.
 	oomDeploy, oomNumber sql.NullInt64
 	oomSnap              sql.NullString
+	// command is services.command_json (plan 0008).
+	command sql.NullString
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -740,7 +778,7 @@ func scanService(s rowScanner) (svcRow, error) {
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap)
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command)
 	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
@@ -798,6 +836,15 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	}
 	rows.Close() // before fillDomains reads: the reader pool has two connections
 	d.fillDomains(ctx, []*ServiceOut{&o})
+	if d.Builds != nil {
+		g, ok, err := loadGit(ctx, d.DB.R, r.id)
+		if err != nil {
+			return ServiceOut{}, err
+		}
+		if ok {
+			o.Git = g.out()
+		}
+	}
 	return o, nil
 }
 
@@ -811,7 +858,7 @@ type DetachedVolumeOut struct {
 // further query.
 func frozenOf(r svcRow, mounts []SnapMount) frozen {
 	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
-		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp}
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command)}
 }
 
 // outWith is out with the service's mounts already read (services.list reads them
@@ -834,6 +881,7 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(f, r.activeSnap)
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	o.Command = f.command
 	if r.lastOOM.Valid {
 		o.LastOOMAt = r.lastOOM.String
 		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {
@@ -905,6 +953,9 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	}
 	if f.nnp != snap.NoNewPrivileges {
 		out = append(out, "no_new_privileges")
+	}
+	if !slices.Equal(f.command, snap.Command) {
+		out = append(out, "command")
 	}
 	return out
 }
@@ -1021,6 +1072,9 @@ func (d *svcDeps) checkImage(ref string) (string, error) {
 	if err != nil {
 		return "", actions.InvalidInput("image_ref: %v", err)
 	}
+	if r, err := policy.ParseRef(pull); err == nil && strings.EqualFold(r.Host, build.ImageHost) {
+		return "", actions.InvalidInput("image_ref: %s is reserved for images ServerDock builds", build.ImageHost)
+	}
 	return pull, nil
 }
 
@@ -1046,8 +1100,18 @@ func isUnique(err error) bool {
 }
 
 func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn) (ServiceChangeOut, error) {
-	pull, err := d.checkImage(in.ImageRef)
-	if err != nil {
+	var pull string
+	var inst int64
+	var err error
+	if in.Git != nil {
+		if d.Builds == nil {
+			return ServiceChangeOut{}, actions.Unavailable("builds are not available on this server")
+		}
+		pull = placeholderImage
+		if inst, err = d.Builds.githubInstallation(ctx, *in.Git); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	} else if pull, err = d.checkImage(in.ImageRef); err != nil {
 		return ServiceChangeOut{}, err
 	}
 	if in.Deploy && d.Jobs == nil {
@@ -1115,6 +1179,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
+			if in.Git != nil {
+				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
+					return err
+				}
+			}
 			if in.Domain != "" {
 				// The domain belongs to the service's transaction: both or neither.
 				if _, err := d.DomainStore.AddTx(ctx, tx, domainstore.AddIn{Raw: in.Domain, ServiceID: id, PanelHosts: d.Routes.dom.cfg.PanelHosts()}); err != nil {
@@ -1167,6 +1236,18 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		return ServiceChangeOut{}, oerr
 	}
 	out := ServiceChangeOut{Service: so, Applied: applied, Notice: notice}
+	if in.Deploy && in.Git != nil {
+		q, err := d.Builds.start(ctx, c, d, BuildStartIn{Service: so.Service}, jobs.TriggerUser)
+		if err != nil {
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				return ServiceChangeOut{}, &actions.UserError{Kind: ue.Kind, Msg: ue.Msg + " (the service was created but not built)"}
+			}
+			return ServiceChangeOut{}, fmt.Errorf("the service was created but not built: %w", err)
+		}
+		out.Build = &q
+		return out, nil
+	}
 	if in.Deploy {
 		q, err := d.queueDeploy(ctx, c, row, row.imageRef)
 		if err != nil {
@@ -1220,6 +1301,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		id = cur.id
 		image := cur.imageRef
 		if in.ImageRef != nil {
+			if git, err := hasGit(ctx, tx, cur.id); err != nil {
+				return err
+			} else if git {
+				return actions.InvalidInput("%s", gitServiceMessage)
+			}
 			// The write-token rule (QM3a-4): a tag or digest of the repository the
 			// service already deploys, never another repository or registry.
 			if !policy.SameRepository(cur.imageRef, pull) {
@@ -1295,6 +1381,14 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 			return err
 		}
 		id = cur.id
+		// Setting an image ends building from git (plan 0007): the git source and the
+		// webhook go with it, in the same transaction.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM webhooks WHERE service_id = ?`, cur.id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM git_sources WHERE service_id = ?`, cur.id); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, pull, d.stamp(), cur.id)
 		return err
 	})
@@ -1562,4 +1656,18 @@ func sharesPanelAddress(hostIP string, panel []netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// commandOf decodes a stored command for display and comparison; a value that does
+// not decode (never written by ServerDock) reads as none: the deploy's own read
+// (loadFrozen) refuses it.
+func commandOf(s sql.NullString) []string {
+	if !s.Valid {
+		return nil
+	}
+	cmd, err := ParseCommandJSON(s.String)
+	if err != nil {
+		return nil
+	}
+	return cmd
 }

@@ -1,0 +1,779 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// Housekeeping (plan 0011 steps 3 and 4, M8): disk cleanup of old images and the build
+// cache, the "update available" digest check, and the daily run that does both.
+//
+// The daily run has NO timer of its own: its three parts are tasks of M7b's daily
+// housekeeping system job (internal/housekeeping, one queued row on the scheduler's
+// timer; Phase 1 integration). CertificatesTask runs first and opens the run's
+// summary; CleanupTask and UpdatesTask each honour their own switch
+// (housekeeping.set) and report "skipped" when it is off.
+// Housekeeping rules (plan 0011 D11 to D14).
+const (
+	// KeepRollbacks: the images of the newest 10 deploys that were once live are kept for
+	// every service (rollback targets), besides the live one and any queued or running.
+	KeepRollbacks = 10
+	// BuildCacheUnusedH: build cache entries unused for a day are removed.
+	BuildCacheUnusedH = 24
+	// HousekeepingEvery is the daily run's period.
+	HousekeepingEvery = 24 * time.Hour
+	// UpdateCheckMinGap: an on-demand check skips a service checked less than a minute ago.
+	UpdateCheckMinGap = time.Minute
+
+	metaAutoCleanup = "housekeeping.auto_cleanup"
+	metaUpdateCheck = "housekeeping.update_check"
+	metaLastRun     = "housekeeping.last_run"
+)
+
+// CleanupReason is the written reason the daily run may remove images unattended
+// (docs/security.md, "Unattended destructive actions").
+const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or recent rollback deploy uses, and build cache unused for a day (never forced)"
+
+// UpdateCheckReason is the reason the daily run may ask registries for digests.
+const UpdateCheckReason = "daily housekeeping: ask registries whether a service's image tag points at a newer image (nothing is pulled or deployed)"
+
+// HousekeepingOps is what housekeeping asks of the agent: *agentops.Client.
+type HousekeepingOps interface {
+	ImageList(ctx context.Context) (agentops.ImageListResult, error)
+	ImageRemove(ctx context.Context, imageID string) error
+	BuildCache(ctx context.Context, prune bool, unusedH int) (agentops.BuildCacheResult, error)
+	ImageDistribution(ctx context.Context, ref, auth string) (string, error)
+	ImageInspect(ctx context.Context, refOrID string, byID bool) (agentops.ImageInfo, error)
+}
+
+// Housekeeping holds the cleanup, the update check and the daily run.
+type Housekeeping struct {
+	DB         *store.Store
+	Ops        HousekeepingOps
+	Registries PullAuther
+	Log        *slog.Logger
+	Now        func() time.Time
+	// Run invokes an action as the system actor (the daily run): *actions.SystemInvoker.
+	Run ActionRunner
+	// Daily, if set, is called by each daily run before the cleanup and the update check
+	// (the certificate check and the alert pruning, wired by the server).
+	Daily func(ctx context.Context)
+	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
+	Notice func(kind, key, title, detail string)
+
+	mu    sync.Mutex
+	parts []string // the summary of the daily run under way
+	ok    bool
+}
+
+func (h *Housekeeping) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
+}
+
+func (h *Housekeeping) log() *slog.Logger {
+	if h.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return h.Log
+}
+
+// ---- settings ----
+
+func (h *Housekeeping) metaGet(ctx context.Context, key string) (string, bool) {
+	var v string
+	if err := h.DB.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v); err != nil {
+		return "", false
+	}
+	return v, true
+}
+
+func (h *Housekeeping) metaSet(ctx context.Context, tx *sql.Tx, key, value string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+// flag reads an on/off setting; absent means on (both default on).
+func (h *Housekeeping) flag(ctx context.Context, key string) bool {
+	v, ok := h.metaGet(ctx, key)
+	return !ok || v != "0"
+}
+
+// lastRun is the recorded outcome of the daily run.
+type lastRun struct {
+	At      int64  `json:"at"`
+	Summary string `json:"summary"`
+	OK      bool   `json:"ok"`
+}
+
+// ---- the daily run (tasks of the housekeeping job) ----
+
+// note adds one part to the summary of the daily run under way and records it, so
+// housekeeping.status shows what the last run did.
+func (h *Housekeeping) note(ctx context.Context, part string, ok bool) {
+	h.mu.Lock()
+	h.parts = append(h.parts, part)
+	h.ok = h.ok && ok
+	lr := lastRun{At: h.now().Unix(), Summary: strings.Join(h.parts, "; "), OK: h.ok}
+	h.mu.Unlock()
+	b, _ := json.Marshal(lr)
+	if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error { return h.metaSet(ctx, tx, metaLastRun, string(b)) }); err != nil {
+		h.log().Warn("housekeeping: the daily run's outcome was not recorded", "err", err.Error())
+	}
+}
+
+// CertificatesTask opens a daily run: the certificate expiry check and the pruning of
+// old alert rows (Daily). It is the first M8 task of the housekeeping job.
+func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
+	h.mu.Lock()
+	h.parts, h.ok = nil, true
+	h.mu.Unlock()
+	if h.Daily != nil {
+		h.Daily(ctx)
+	}
+	return "Certificate expiry checked; old alerts pruned.", nil
+}
+
+// CleanupTask runs cleanup.run as the system when automatic cleanup is on; off, it is
+// skipped (housekeeping.ErrSkipped).
+func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
+	if !h.flag(ctx, metaAutoCleanup) || h.Run == nil {
+		h.note(ctx, "automatic cleanup is off", true)
+		return "Automatic cleanup is off.", housekeeping.ErrSkipped
+	}
+	res, err := h.Run.Invoke(ctx, "cleanup.run", json.RawMessage(`{}`), actions.Options{})
+	if err != nil {
+		msg := "cleanup failed: " + agent.CleanText(err.Error(), 200)
+		h.note(ctx, msg, false)
+		if h.Notice != nil {
+			h.Notice("cleanup_failed", "cleanup_failed", "Disk cleanup failed", "The daily disk cleanup did not finish: "+agent.CleanText(err.Error(), 200))
+		}
+		return msg, err
+	}
+	summary := ""
+	if o, isOut := res.Out.(CleanupOut); isOut {
+		summary = o.Summary
+	}
+	h.note(ctx, summary, true)
+	return summary, nil
+}
+
+// UpdatesTask runs updates.check as the system when the daily image update check is
+// on; off, it is skipped (housekeeping.ErrSkipped).
+func (h *Housekeeping) UpdatesTask(ctx context.Context) (string, error) {
+	if !h.flag(ctx, metaUpdateCheck) || h.Run == nil {
+		h.note(ctx, "update check is off", true)
+		return "The image update check is off.", housekeeping.ErrSkipped
+	}
+	res, err := h.Run.Invoke(ctx, "updates.check", json.RawMessage(`{}`), actions.Options{})
+	if err != nil {
+		h.note(ctx, "update check failed", false)
+		return "update check failed", err
+	}
+	o, _ := res.Out.(UpdatesOut)
+	n := 0
+	var names []string
+	for _, u := range o.Services {
+		if u.State == UpdateAvailable {
+			n++
+			names = append(names, u.Service)
+		}
+	}
+	msg := fmt.Sprintf("%d update(s) available", n)
+	h.note(ctx, msg, true)
+	if n > 0 && h.Notice != nil {
+		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
+			"A newer image is published for: "+strings.Join(names, ", ")+". ServerDock never updates an app by itself: redeploy it when you are ready.")
+	}
+	return msg, nil
+}
+
+// ---- disk cleanup ----
+
+// CleanupImage is one image cleanup would remove (or did).
+type CleanupImage struct {
+	ID      string   `json:"id"`
+	Refs    []string `json:"refs" doc:"its tags, or the reference ServerDock pulled it as"`
+	Size    int64    `json:"size" doc:"bytes; layers shared with kept images are not freed, so the total is an upper bound"`
+	Created string   `json:"created,omitempty"`
+	Outcome string   `json:"outcome,omitempty" doc:"run only: removed, in_use (a container uses it: kept) or gone"`
+}
+
+// CleanupOut is the output of cleanup.preview and cleanup.run.
+type CleanupOut struct {
+	Images      []CleanupImage `json:"images"`
+	ImagesBytes int64          `json:"images_bytes" doc:"the sizes added up (an upper bound)"`
+	Kept        int            `json:"kept" doc:"images ServerDock pulled that are kept (live, queued, running or recent rollback versions)"`
+	// The build cache: entries unused for a day.
+	BuildCacheBytes int64  `json:"build_cache_bytes" doc:"preview: the build cache unused for a day; run: what Docker reports reclaimed"`
+	BuildCacheKnown bool   `json:"build_cache_known" doc:"false when the build cache size could not be read"`
+	Skipped         string `json:"skipped,omitempty" doc:"why images were not touched (a deploy is queued or running)"`
+	Summary         string `json:"summary"`
+}
+
+// CleanupIn is the input of cleanup.run (nothing to choose: the rules decide).
+type CleanupIn struct{}
+
+// Validate implements actions.Validator.
+func (CleanupIn) Validate() error { return nil }
+
+// plan works out what cleanup would remove.
+func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, error) {
+	out := CleanupOut{Images: []CleanupImage{}}
+	if h.Ops == nil {
+		return out, actions.Unavailable("disk cleanup needs the local agent")
+	}
+	var busy int
+	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`).Scan(&busy); err != nil {
+		return out, err
+	}
+	if busy > 0 {
+		out.Skipped = "a deploy, restart or delete is queued or running: images are left alone until it ends"
+	} else {
+		keep := map[string]bool{}
+		rows, err := h.DB.R.QueryContext(ctx, `SELECT d.image_id FROM deploys d WHERE d.image_id IS NOT NULL AND (
+				d.id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL)
+				OR d.status IN ('queued', 'running')
+				OR d.id IN (SELECT r.id FROM deploys r WHERE r.service_id = d.service_id AND r.committed_at IS NOT NULL ORDER BY r.number DESC LIMIT ?))`, KeepRollbacks)
+		if err != nil {
+			return out, err
+		}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				keep[id] = true
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return out, err
+		}
+		managed := map[string]string{}
+		mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
+		if err != nil {
+			return out, err
+		}
+		for mr.Next() {
+			var id, ref string
+			if mr.Scan(&id, &ref) == nil {
+				managed[id] = ref
+			}
+		}
+		if err := mr.Close(); err != nil {
+			return out, err
+		}
+		list, err := h.Ops.ImageList(ctx)
+		if err != nil {
+			return out, actions.Unavailable("the image list could not be read from Docker")
+		}
+		for _, img := range list.Images {
+			ref, ours := managed[img.ID]
+			if !ours {
+				continue // never an image ServerDock did not pull
+			}
+			if keep[img.ID] {
+				out.Kept++
+				continue
+			}
+			ci := CleanupImage{ID: img.ID, Refs: img.RepoTags, Size: img.Size}
+			if len(ci.Refs) == 0 && ref != "" {
+				ci.Refs = []string{ref}
+			}
+			if ci.Refs == nil {
+				ci.Refs = []string{}
+			}
+			if img.Created > 0 {
+				ci.Created = time.Unix(img.Created, 0).UTC().Format(time.RFC3339)
+			}
+			out.Images = append(out.Images, ci)
+			out.ImagesBytes += img.Size
+		}
+	}
+	if bc, err := h.Ops.BuildCache(ctx, false, BuildCacheUnusedH); err == nil {
+		out.BuildCacheBytes, out.BuildCacheKnown = bc.Reclaimable, true
+	}
+	return out, nil
+}
+
+func sizeText(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.0f MiB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.0f KiB", float64(b)/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", b)
+}
+
+func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
+	out, err := h.plan(ctx)
+	if err != nil {
+		return out, err
+	}
+	s := fmt.Sprintf("%d old image(s), up to %s", len(out.Images), sizeText(out.ImagesBytes))
+	if out.BuildCacheKnown {
+		s += fmt.Sprintf("; build cache unused for a day: %s", sizeText(out.BuildCacheBytes))
+	} else {
+		s += "; build cache size unknown"
+	}
+	out.Summary = s + " would be removed."
+	return out, nil
+}
+
+func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
+	out, err := h.plan(ctx)
+	if err != nil {
+		return out, err
+	}
+	removed, inUse := 0, 0
+	var freed int64
+	for i := range out.Images {
+		img := &out.Images[i]
+		err := h.Ops.ImageRemove(ctx, img.ID)
+		switch {
+		case err == nil:
+			img.Outcome, removed, freed = "removed", removed+1, freed+img.Size
+		case agentops.IsCode(err, agent.CodeNotFound):
+			img.Outcome = "gone"
+		case agentops.IsCode(err, agent.CodeConflict):
+			img.Outcome, inUse = "in_use", inUse+1
+			continue
+		default:
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			return out, actions.Unavailable("Docker did not remove image %s; %d removed before it", shortImageID(img.ID), removed)
+		}
+		id := img.ID
+		_ = h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM managed_images WHERE image_id = ?`, id)
+			return err
+		})
+	}
+	out.ImagesBytes = freed
+	out.BuildCacheBytes, out.BuildCacheKnown = 0, false
+	if bc, err := h.Ops.BuildCache(ctx, true, BuildCacheUnusedH); err == nil {
+		out.BuildCacheBytes, out.BuildCacheKnown = bc.Reclaimed, true
+	}
+	s := fmt.Sprintf("%d image(s) removed (up to %s)", removed, sizeText(freed))
+	if inUse > 0 {
+		s += fmt.Sprintf(", %d kept because a container uses them", inUse)
+	}
+	if out.Skipped != "" {
+		s = "images left alone (a job is running)"
+	}
+	if out.BuildCacheKnown {
+		s += fmt.Sprintf("; build cache: %s reclaimed", sizeText(out.BuildCacheBytes))
+	} else {
+		s += "; build cache not pruned (its size could not be read)"
+	}
+	out.Summary = s + "."
+	return out, nil
+}
+
+func shortImageID(id string) string {
+	id = strings.TrimPrefix(id, "sha256:")
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// ---- update available ----
+
+// Update states.
+const (
+	UpdateUpToDate  = "up_to_date"
+	UpdateAvailable = "available"
+	UpdatePinned    = "pinned"
+	UpdateUnknown   = "unknown"
+)
+
+// UpdatesIn is the input of updates.check.
+type UpdatesIn struct {
+	Service string `json:"service,omitempty" doc:"<project>/<service>; empty checks every deployed service"`
+}
+
+// Validate implements actions.Validator.
+func (in UpdatesIn) Validate() error {
+	if in.Service == "" {
+		return nil
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
+// UpdateOut is one service's last check.
+type UpdateOut struct {
+	Service   string `json:"service"`
+	ImageRef  string `json:"image_ref" doc:"the reference of the live version"`
+	State     string `json:"state" doc:"up_to_date, available (the tag now points at another image), pinned (the reference names a digest) or unknown (the check failed; detail says why)"`
+	CheckedAt string `json:"checked_at"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+// UpdatesOut is the output of updates.check and updates.list.
+type UpdatesOut struct {
+	Services []UpdateOut `json:"services"`
+}
+
+type updTarget struct {
+	id                int64
+	ref, svc, imageID string
+	repoDigest        string
+	checkedAt         sql.NullInt64
+}
+
+func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTarget, error) {
+	q := `SELECT s.id, p.name || '/' || s.name, COALESCE(json_extract(d.snapshot_json, '$.image_ref'), s.image_ref), COALESCE(d.image_id, ''), COALESCE(d.repo_digest, ''), u.checked_at
+		FROM services s JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
+		LEFT JOIN image_updates u ON u.service_id = s.id`
+	args := []any{}
+	if only != "" {
+		pn, sn, _ := splitRef(only)
+		q += ` WHERE p.name = ? AND s.name = ?`
+		args = append(args, pn, sn)
+	}
+	rows, err := h.DB.R.QueryContext(ctx, q+` ORDER BY p.name, s.name`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []updTarget
+	for rows.Next() {
+		var t updTarget
+		if err := rows.Scan(&t.id, &t.svc, &t.ref, &t.imageID, &t.repoDigest, &t.checkedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// checkOne asks the registry for the tag's digest and compares it with the live image.
+func (h *Housekeeping) checkOne(ctx context.Context, t updTarget) (state, remote, detail string) {
+	if strings.Contains(t.ref, "@") {
+		return UpdatePinned, "", "the reference names a digest, so it never changes"
+	}
+	if _, err := policy.ParseRef(t.ref); err != nil {
+		return UpdateUnknown, "", "the image reference is not valid"
+	}
+	auth := ""
+	if h.Registries != nil {
+		a, err := h.Registries.ForPull(ctx, t.ref)
+		if err != nil {
+			var re *RegistryError
+			if errors.As(err, &re) {
+				return UpdateUnknown, "", re.Msg
+			}
+			return UpdateUnknown, "", "the registry settings could not be read"
+		}
+		auth = a
+	}
+	digest, err := h.Ops.ImageDistribution(ctx, t.ref, auth)
+	if err != nil {
+		var oe *agent.OpError
+		if errors.As(err, &oe) {
+			return UpdateUnknown, "", "the registry did not answer: " + agent.CleanText(oe.Msg, 160)
+		}
+		return UpdateUnknown, "", "the registry did not answer"
+	}
+	local := map[string]bool{}
+	if i := strings.LastIndex(t.repoDigest, "@"); i >= 0 {
+		local[t.repoDigest[i+1:]] = true
+	}
+	if t.imageID != "" {
+		if info, err := h.Ops.ImageInspect(ctx, t.imageID, true); err == nil {
+			for _, rd := range info.RepoDigests {
+				if i := strings.LastIndex(rd, "@"); i >= 0 {
+					local[rd[i+1:]] = true
+				}
+			}
+		}
+	}
+	if len(local) == 0 {
+		return UpdateUnknown, digest, "the live image's digest is not known (it was not pulled from a registry)"
+	}
+	if local[digest] {
+		return UpdateUpToDate, digest, ""
+	}
+	return UpdateAvailable, digest, "the tag now points at a newer image; redeploy to use it (ServerDock never updates by itself)"
+}
+
+func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesOut, error) {
+	if h.Ops == nil {
+		return UpdatesOut{}, actions.Unavailable("the update check needs the local agent")
+	}
+	ts, err := h.updateTargets(ctx, in.Service)
+	if err != nil {
+		return UpdatesOut{}, err
+	}
+	if in.Service != "" && len(ts) == 0 {
+		return UpdatesOut{}, actions.NotFound("no deployed service %s", in.Service)
+	}
+	now := h.now()
+	for _, t := range ts {
+		if t.checkedAt.Valid && now.Sub(time.Unix(t.checkedAt.Int64, 0)) < UpdateCheckMinGap {
+			continue // checked a moment ago: the stored answer stands
+		}
+		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		state, remote, detail := h.checkOne(cctx, t)
+		cancel()
+		var rem any
+		if remote != "" {
+			rem = remote
+		}
+		id, ref := t.id, t.ref
+		if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO image_updates(service_id, image_ref, checked_at, state, remote_digest, detail) VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(service_id) DO UPDATE SET image_ref = excluded.image_ref, checked_at = excluded.checked_at, state = excluded.state,
+				remote_digest = excluded.remote_digest, detail = excluded.detail`, id, ref, now.Unix(), state, rem, detail)
+			return err
+		}); err != nil {
+			return UpdatesOut{}, err
+		}
+		if ctx.Err() != nil {
+			return UpdatesOut{}, ctx.Err()
+		}
+	}
+	return h.listUpdates(ctx, in.Service)
+}
+
+func (h *Housekeeping) listUpdates(ctx context.Context, only string) (UpdatesOut, error) {
+	q := `SELECT p.name || '/' || s.name, u.image_ref, u.state, u.checked_at, u.detail FROM image_updates u
+		JOIN services s ON s.id = u.service_id JOIN projects p ON p.id = s.project_id`
+	args := []any{}
+	if only != "" {
+		pn, sn, _ := splitRef(only)
+		q += ` WHERE p.name = ? AND s.name = ?`
+		args = append(args, pn, sn)
+	}
+	rows, err := h.DB.R.QueryContext(ctx, q+` ORDER BY p.name, s.name`, args...)
+	if err != nil {
+		return UpdatesOut{}, err
+	}
+	defer rows.Close()
+	out := UpdatesOut{Services: []UpdateOut{}}
+	for rows.Next() {
+		var u UpdateOut
+		var at int64
+		if err := rows.Scan(&u.Service, &u.ImageRef, &u.State, &at, &u.Detail); err != nil {
+			return UpdatesOut{}, err
+		}
+		u.CheckedAt = time.Unix(at, 0).UTC().Format(time.RFC3339)
+		out.Services = append(out.Services, u)
+	}
+	return out, rows.Err()
+}
+
+// ---- housekeeping settings ----
+
+// HousekeepingOut is the output of housekeeping.status and housekeeping.set.
+type HousekeepingOut struct {
+	AutoCleanup bool   `json:"auto_cleanup" doc:"the daily run removes old images and build cache by itself"`
+	UpdateCheck bool   `json:"update_check" doc:"the daily run checks for newer app images (it never updates them)"`
+	LastRunAt   string `json:"last_run_at,omitempty"`
+	LastRun     string `json:"last_run,omitempty" doc:"what the last daily run did"`
+	LastRunOK   bool   `json:"last_run_ok"`
+	Schedule    string `json:"schedule"`
+}
+
+// HousekeepingSetIn is the input of housekeeping.set.
+type HousekeepingSetIn struct {
+	AutoCleanup bool `json:"auto_cleanup"`
+	UpdateCheck bool `json:"update_check"`
+}
+
+// Validate implements actions.Validator.
+func (HousekeepingSetIn) Validate() error { return nil }
+
+func (h *Housekeeping) status(ctx context.Context) HousekeepingOut {
+	out := HousekeepingOut{AutoCleanup: h.flag(ctx, metaAutoCleanup), UpdateCheck: h.flag(ctx, metaUpdateCheck),
+		Schedule: "once a day, about an hour after the server starts and then every 24 hours"}
+	if v, ok := h.metaGet(ctx, metaLastRun); ok {
+		var lr lastRun
+		if json.Unmarshal([]byte(v), &lr) == nil && lr.At > 0 {
+			out.LastRunAt, out.LastRun, out.LastRunOK = time.Unix(lr.At, 0).UTC().Format(time.RFC3339), lr.Summary, lr.OK
+		}
+	}
+	return out
+}
+
+// RegisterHousekeepingActions registers cleanup.preview, cleanup.run, updates.check,
+// updates.list, housekeeping.status and housekeeping.set.
+func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
+	if h == nil || h.DB == nil {
+		panic("deploy: RegisterHousekeepingActions needs a database")
+	}
+	actions.Register(r, actions.Def[actions.None, CleanupOut]{
+		Name: "cleanup.preview", Summary: "What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or recent rollback version (the newest 10 that were live) uses, and build cache unused for a day. Changes nothing.",
+		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (CleanupOut, error) { return h.preview(ctx) },
+	})
+	actions.Register(r, actions.Def[CleanupIn, CleanupOut]{
+		Name: "cleanup.run", Summary: "Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, System: CleanupReason,
+		Target: func(CleanupIn) string { return "images" },
+		DryRun: func(ctx context.Context, _ actions.Call, _ CleanupIn) (actions.Plan, error) {
+			p, err := h.preview(ctx)
+			if err != nil {
+				return actions.Plan{}, err
+			}
+			plan := actions.Plan{Summary: p.Summary}
+			for _, i := range p.Images {
+				plan.Steps = append(plan.Steps, "remove image "+shortImageID(i.ID)+" ("+strings.Join(i.Refs, ", ")+")")
+			}
+			return plan, nil
+		},
+		Execute: func(ctx context.Context, _ actions.Call, _ CleanupIn) (CleanupOut, error) { return h.run(ctx) },
+	})
+	actions.Register(r, actions.Def[UpdatesIn, UpdatesOut]{
+		Name: "updates.check", Summary: "Ask the registry whether each deployed service's image tag now points at a newer image (or one service's). Nothing is pulled or deployed: ServerDock never updates an app by itself. A service checked in the last minute keeps its stored answer.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, System: UpdateCheckReason,
+		Target: func(in UpdatesIn) string {
+			if in.Service == "" {
+				return "all services"
+			}
+			return in.Service
+		},
+		Execute: func(ctx context.Context, _ actions.Call, in UpdatesIn) (UpdatesOut, error) {
+			return h.checkUpdates(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[UpdatesIn, UpdatesOut]{
+		Name: "updates.list", Summary: "The last \"update available\" check of each service (or one): up to date, available, pinned or unknown, and when it was checked.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, in UpdatesIn) (UpdatesOut, error) {
+			return h.listUpdates(ctx, in.Service)
+		},
+	})
+	actions.Register(r, actions.Def[actions.None, HousekeepingOut]{
+		Name: "housekeeping.status", Summary: "The daily housekeeping settings (automatic cleanup, update check) and what the last daily run did.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (HousekeepingOut, error) {
+			return h.status(ctx), nil
+		},
+	})
+	actions.Register(r, actions.Def[HousekeepingSetIn, HousekeepingOut]{
+		Name: "housekeeping.set", Summary: "Turn the daily automatic cleanup and the daily update check on or off.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
+		Target: func(HousekeepingSetIn) string { return "housekeeping" },
+		Execute: func(ctx context.Context, _ actions.Call, in HousekeepingSetIn) (HousekeepingOut, error) {
+			b := func(v bool) string {
+				if v {
+					return "1"
+				}
+				return "0"
+			}
+			if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+				if err := h.metaSet(ctx, tx, metaAutoCleanup, b(in.AutoCleanup)); err != nil {
+					return err
+				}
+				return h.metaSet(ctx, tx, metaUpdateCheck, b(in.UpdateCheck))
+			}); err != nil {
+				return HousekeepingOut{}, err
+			}
+			return h.status(ctx), nil
+		},
+	})
+}
+
+// ---- certificate expiry (the daily alert check) ----
+
+// CertExpiry is one domain's certificate end date. NotAfter zero: unknown.
+type CertExpiry struct {
+	Domain   string
+	Service  int64
+	Upload   bool
+	NotAfter time.Time
+}
+
+// UploadLister is the uploaded certificates' summary: *domainstore.Store.
+type UploadLister interface {
+	Uploads(ctx context.Context) (map[string]domainstore.UploadSummary, error)
+}
+
+// CertExpiries lists the app and panel domains with their certificate's end date: an
+// uploaded certificate's from the database, an automatic one's from the agent
+// (cert_status, one call; test certificates are left out). A name whose state the agent
+// does not report has a zero NotAfter (no alert, never "expired").
+func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister) ([]CertExpiry, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT name, COALESCE(service_id, 0), cert_source, test_certs FROM domains ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	var out []CertExpiry
+	var auto []string
+	for rows.Next() {
+		var c CertExpiry
+		var src string
+		var test int
+		if err := rows.Scan(&c.Domain, &c.Service, &src, &test); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if test == 1 {
+			continue
+		}
+		c.Upload = src == domainstore.SourceUpload
+		if !c.Upload {
+			auto = append(auto, c.Domain)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	ups := map[string]domainstore.UploadSummary{}
+	if ds != nil {
+		if ups, err = ds.Uploads(ctx); err != nil {
+			return nil, err
+		}
+	}
+	st := map[string]agentops.HostCertStatus{}
+	if len(auto) > 0 && r != nil && r.dom != nil && r.dom.cfg.Status != nil {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if sts, err := r.dom.cfg.Status(cctx, auto); err == nil {
+			for _, s := range sts {
+				st[s.Host] = s
+			}
+		}
+		cancel()
+	}
+	for i := range out {
+		c := &out[i]
+		if c.Upload {
+			if u, ok := ups[c.Domain]; ok {
+				c.NotAfter = u.NotAfter
+			}
+			continue
+		}
+		if s, ok := st[c.Domain]; ok && s.Present {
+			if t, err := time.Parse(time.RFC3339, s.NotAfter); err == nil {
+				c.NotAfter = t
+			}
+		}
+	}
+	return out, nil
+}

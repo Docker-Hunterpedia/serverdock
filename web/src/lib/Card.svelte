@@ -4,6 +4,8 @@
 	type Props = {
 		id: string;
 		title: string;
+		/** A step number such as "2 · ": decoration, not read (the heading is its words). */
+		prefix?: string;
 		/** Words only a screen reader needs before the title (the Services page says "Project" before the project's name). */
 		srTitle?: string;
 		testid?: string;
@@ -15,13 +17,13 @@
 		actions?: Snippet;
 		children: Snippet;
 	};
-	let { id, title, srTitle, testid, strong, landmark = true, subpage, actions, children }: Props = $props();
+	let { id, title, prefix, srTitle, testid, strong, landmark = true, subpage, actions, children }: Props = $props();
 </script>
 
 <svelte:element this={landmark ? 'section' : 'div'} class="panel" class:strong role={landmark ? undefined : 'group'} aria-labelledby="{id}-title" data-testid={testid}>
 	<div class="panel-head">
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex (tabindex -1 only: programmatic focus after a route change, never a tab stop) -->
-		<h2 id="{id}-title" tabindex={subpage ? -1 : undefined} data-subpage={subpage ? '' : undefined}>{#if srTitle}<span class="sr">{srTitle} </span>{/if}{title}</h2>
+		<h2 id="{id}-title" tabindex={subpage ? -1 : undefined} data-subpage={subpage ? '' : undefined}>{#if prefix}<span aria-hidden="true">{prefix}</span>{/if}{#if srTitle}<span class="sr">{srTitle} </span>{/if}{title}</h2>
 		{#if actions}<div class="panel-actions">{@render actions()}</div>{/if}
 	</div>
 	<div class="panel-body">{@render children()}</div>

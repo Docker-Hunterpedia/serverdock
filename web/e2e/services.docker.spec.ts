@@ -16,14 +16,14 @@ test('New service validates, keeps typed input and deploys the test app for real
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/new`);
 		await expect(page.getByRole('heading', { name: 'Deploy a Docker image' })).toBeVisible();
-		await page.getByLabel('Name').fill('Bad Name');
+		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.getByRole('alert')).toContainText('fields need fixing');
-		await expect(page.getByLabel('Name')).toHaveValue('Bad Name');
+		await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Bad Name');
 		const project = uniqueProject();
 		await page.getByLabel('Project').fill(project);
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill(TEST_APP_IMAGE);
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill(TEST_APP_IMAGE);
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page).toHaveURL(new RegExp(`/services/${project}/web/deploys/1$`));
@@ -83,8 +83,8 @@ test('a deploy that fails shows on the list and the Overview, not as success', a
 		const project = uniqueProject();
 		await page.goto(`${server.baseURL}/services/new`);
 		await page.getByLabel('Project').fill(project);
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill('127.0.0.1:5000/sd-no-such-image:1');
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill('127.0.0.1:5000/sd-no-such-image:1');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page).toHaveURL(new RegExp(`/services/${project}/web/deploys/1$`));
 		await expect

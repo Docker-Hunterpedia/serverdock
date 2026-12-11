@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/memstat"
 )
 
@@ -35,10 +36,14 @@ const (
 	// DebugSocket: no credential (filesystem permissions); mounted only on the
 	// debug listener, never on the control plane.
 	DebugSocket
+	// Signature: the credential is the delivery's signature, checked by the handler
+	// before the body is parsed (the webhook routes, plan 0007). No cookie or token
+	// is read.
+	Signature
 )
 
 func (k AuthKind) String() string {
-	return [...]string{"Public", "SetupOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket"}[k]
+	return [...]string{"Public", "SetupOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket", "Signature"}[k]
 }
 
 // Route is one entry of the route table. Every route of the control plane and of
@@ -81,17 +86,39 @@ type Config struct {
 	// Panel follows the committed panel domain and decides the IP sign-in refusal
 	// (plan 0006 D14). Nil means no panel domain exists (tests, --proxy=false).
 	Panel PanelGuard
+	// Access is the ShieldDock panel IP allowlist (plan 0015 D9): it wraps every control
+	// plane route after the Host check. Nil means no allowlist (tests, agent mode). The
+	// agent listener never goes through it: it is the hub's own TLS listener.
+	Access AccessGate
 	// DebugExtra registers further debug routes (the hub's /debug/agents...).
 	DebugExtra []func(*http.ServeMux)
+	// Hooks verifies webhook deliveries (plan 0007); nil makes the webhook routes 404.
+	Hooks Hooks
+	// MCP is the read-only MCP endpoint (plan 0012); nil means POST /mcp answers 404.
+	MCP *mcp.Server
+	// LiveLogs opens a service's live output for the WebSocket route (plan 0011); nil
+	// means the route does not exist.
+	LiveLogs LiveLogOpener
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
 	Log         *slog.Logger
+	// WritesClosed, when set and true, answers 503 to every unsafe request except the
+	// actions route (the registry refuses non-read actions itself, so reads keep
+	// working): the M7b update closes writes before its rollback snapshot.
+	WritesClosed func() bool
+}
+
+// AccessGate is the panel IP allowlist as the control plane sees it.
+type AccessGate interface {
+	Wrap(next http.Handler) http.Handler
 }
 
 // AuthHandlers are the pre-session endpoints.
 type AuthHandlers struct {
 	SetupStatus, SetupEnroll, SetupComplete, Login, TwoFA, SessionInfo, Reauth, Logout http.Handler
+	// Passkey sign-in (plan 0013).
+	PasskeyBegin, PasskeyLogin, TwoFAPasskeyBegin http.Handler
 }
 
 // Server is the control-plane handler plus the debug handler.
@@ -104,11 +131,13 @@ type Server struct {
 	badTokens *limits.Keyed
 	// verifyLimiter is audit.verify's hard-coded REST limit (2 a minute per actor).
 	verifyLimiter *limits.Keyed
+	// liveSlots bounds the live log streams open at once (MaxLiveStreams).
+	liveSlots chan struct{}
 }
 
 // New builds the route table and the servers' muxes from it.
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens}
+	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams)}
 	if s.badTokens == nil {
 		s.badTokens = limits.NewKeyed(5, 10, 0, nil)
 	}
@@ -155,9 +184,20 @@ func (s *Server) table() []Route {
 		{Method: "POST", Pattern: "/api/v1/setup/complete", Auth: SetupOpen, Handler: or(a.SetupComplete)},
 		{Method: "POST", Pattern: "/api/v1/auth/login", Auth: Public, Handler: or(a.Login)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa", Auth: Pending2FA, Handler: or(a.TwoFA)},
+		{Method: "POST", Pattern: "/api/v1/auth/2fa/passkey/begin", Auth: Pending2FA, Handler: or(a.TwoFAPasskeyBegin)},
+		{Method: "POST", Pattern: "/api/v1/auth/passkey/begin", Auth: Public, Handler: or(a.PasskeyBegin)},
+		{Method: "POST", Pattern: "/api/v1/auth/passkey/login", Auth: Public, Handler: or(a.PasskeyLogin)},
 		{Method: "GET", Pattern: "/api/v1/auth/session", Auth: Session, Handler: or(a.SessionInfo)},
 		{Method: "POST", Pattern: "/api/v1/auth/reauth", Auth: Session, Handler: or(a.Reauth)},
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Auth: Session, Handler: or(a.Logout)},
+		// Webhooks (plan 0007): the signature is the credential.
+		{Method: "POST", Pattern: "/api/v1/hooks/github", Auth: Signature, Handler: s.hookHandler(true)},
+		{Method: "POST", Pattern: "/api/v1/hooks/{id}", Auth: Signature, Handler: s.hookHandler(false)},
+		// MCP (plan 0012): a read-scope bearer token only (the handler refuses sessions
+		// and higher scopes); no SSE stream and no sessions, so GET and DELETE are 405.
+		{Method: "POST", Pattern: "/mcp", Auth: SessionOrToken, Handler: http.HandlerFunc(s.mcpPost)},
+		{Method: "GET", Pattern: "/mcp", Auth: Public, Handler: http.HandlerFunc(mcpMethod)},
+		{Method: "DELETE", Pattern: "/mcp", Auth: Public, Handler: http.HandlerFunc(mcpMethod)},
 		// Debug socket only.
 		{Method: "GET", Pattern: "/debug/mem", Auth: DebugSocket, Handler: http.HandlerFunc(debugMem)},
 		{Method: "GET", Pattern: "/debug/goroutines", Auth: DebugSocket, Handler: http.HandlerFunc(debugGoroutines)},
@@ -165,6 +205,7 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/debug/agents/{id}/logs/{container}", Auth: DebugSocket, Handler: debugMux},
 	}
 	rs = append(rs, s.restRoutes()...)
+	rs = append(rs, s.liveRoutes()...)
 	return append(rs, s.cfg.ExtraRoutes...)
 }
 
@@ -206,4 +247,28 @@ func (s *Server) DebugHandler() http.Handler {
 		}
 	}
 	return headers(mux)
+}
+
+func mcpMethod(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", "POST")
+	WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "this MCP endpoint has no event stream and no sessions: send each JSON-RPC message with POST")
+}
+
+// mcpPost is POST /mcp: only a bearer API token whose scope is exactly read (plan 0012 D2).
+func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request) {
+	p := PrincipalFrom(r.Context())
+	if p.Kind != TokenPrincipal {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="serverdock-mcp"`)
+		WriteError(w, http.StatusUnauthorized, "mcp_token_required", "MCP needs an API token with read scope in the Authorization header (Settings › Security › API tokens)")
+		return
+	}
+	if p.Token.Scope != "read" {
+		WriteError(w, http.StatusForbidden, "mcp_read_token_only", "MCP accepts only tokens with read scope; this one has "+p.Token.Scope+" scope. Create a read token for your AI client.")
+		return
+	}
+	if s.cfg.MCP == nil {
+		WriteError(w, http.StatusNotFound, "not_found", "no such route")
+		return
+	}
+	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID)
 }

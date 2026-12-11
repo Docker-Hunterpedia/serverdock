@@ -49,7 +49,8 @@ const (
 // context); there is no transport-wide ResponseHeaderTimeout, which would cut
 // legitimate long calls such as stop?t=N.
 type Client struct {
-	hc *http.Client
+	hc     *http.Client
+	socket string // the daemon's socket (ExecStdin dials it itself to half-close stdin)
 
 	short time.Duration // deadline for short calls; DefaultCallTimeout, shortened in tests
 	slack time.Duration // added to a stop or restart grace period; stopMargin, shortened in tests
@@ -86,7 +87,7 @@ func New(socket string) *Client {
 	// A redirect is never followed: the daemon does not redirect, and a followed
 	// one could carry a request header (X-Registry-Auth) to another place.
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &Client{hc: hc, short: DefaultCallTimeout, slack: stopMargin, volRemove: VolumeRemoveTimeout}
+	return &Client{hc: hc, socket: socket, short: DefaultCallTimeout, slack: stopMargin, volRemove: VolumeRemoveTimeout}
 }
 
 // Close releases the client's idle connections. In-flight calls are not
@@ -386,6 +387,17 @@ func (c *Client) Logs(ctx context.Context, id string, tail int, w io.Writer) err
 // LogsFollow is Logs with an explicit follow flag. With follow false Docker
 // ends the stream after the tail, so the call returns when the tail is written.
 func (c *Client) LogsFollow(ctx context.Context, id string, tail int, follow bool, w io.Writer) error {
+	return c.logs(ctx, id, tail, follow, time.Time{}, w)
+}
+
+// LogsSince is LogsFollow (not following) for output since t only: a zero t means
+// all of it. The BuildKit readiness failure uses it with the container's last start,
+// so one app's build never shows an earlier run's lines (another app's build).
+func (c *Client) LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error {
+	return c.logs(ctx, id, tail, false, since, w)
+}
+
+func (c *Client) logs(ctx context.Context, id string, tail int, follow bool, since time.Time, w io.Writer) error {
 	if !agent.ValidContainerID(id) {
 		return errors.New("dockerapi: invalid container id")
 	}
@@ -411,6 +423,9 @@ func (c *Client) LogsFollow(ctx context.Context, id string, tail int, follow boo
 		followV = "1"
 	}
 	q := url.Values{"follow": {followV}, "stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
+	if !since.IsZero() {
+		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
+	}
 	resp, err := c.stream(ctx, http.MethodGet, "/containers/"+esc+"/logs?"+q.Encode(), nil)
 	if err != nil {
 		return err

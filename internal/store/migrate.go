@@ -43,6 +43,12 @@ type Options struct {
 	// runs on the migrating goroutine and must not block.
 	Status func(string)
 
+	// SkipPreMigrateBackup skips the pre-migrate VACUUM INTO. Only the M7b trial sets
+	// it: the server sets it when DATA/update.json says phase "trial" and its "to" is
+	// this very version, because the update's rollback snapshot was taken just before
+	// the swap (plan 0002 M7b step 8). Nothing else may set it.
+	SkipPreMigrateBackup bool
+
 	// afterBackup is a test hook run on the finished backup before it is verified.
 	afterBackup func(path string)
 }
@@ -303,7 +309,7 @@ func migrate(ctx context.Context, db *sql.DB, dir string, opts Options) (err err
 	// A database that has data is backed up before anything (adoption
 	// included) touches it, but only when a migration is actually pending; a
 	// new one has nothing to lose.
-	if !fresh && cur < len(ms) {
+	if !fresh && cur < len(ms) && !opts.SkipPreMigrateBackup {
 		opts.status("backing up the database before migrating")
 		if backup, err = backupBeforeMigrating(ctx, conn, dir, cur, len(ms), opts); err != nil {
 			backup = ""

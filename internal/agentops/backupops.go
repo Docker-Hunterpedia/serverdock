@@ -1,0 +1,464 @@
+package agentops
+
+import (
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+)
+
+// The backup ops (plan 0008 D9, ADR 0015). The bytes of a dump never cross the op
+// protocol: each op streams Docker exec, gzip, the backup format and S3 in one
+// goroutine on the agent side, with one 8 MiB part in memory. The args carry the
+// target's secret key and the backup's data key, so every args type hides them from
+// String, GoString and %v, and the ops are local-only (never sent to a remote agent).
+
+// S3Target is the S3 part of a backup op's args.
+type S3Target struct {
+	Endpoint     string `json:"endpoint"`
+	Region       string `json:"region"`
+	Bucket       string `json:"bucket"`
+	AccessKey    string `json:"access_key"`
+	SecretKey    string `json:"secret_key"` // secret
+	PathStyle    bool   `json:"path_style"`
+	AllowHTTP    bool   `json:"allow_http"`
+	AllowPrivate bool   `json:"allow_private"`
+}
+
+func (t S3Target) config() stream.S3Config {
+	return stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}
+}
+
+// DumpSpec says how to dump or restore one database inside its container.
+type DumpSpec struct {
+	Engine string   `json:"engine"` // postgres | mysql | redis
+	Cmd    []string `json:"cmd"`    // the dump argv (backup_run), or the restore argv (backup_restore; empty for redis)
+	Env    []string `json:"env"`    // NAME=value for the exec; may hold a secret
+}
+
+// BackupArgs are the args of backup_run, backup_verify and backup_restore.
+type BackupArgs struct {
+	Container string   `json:"container"` // the live container's full id (run, restore)
+	Service   int64    `json:"service"`   // its serverdock.service label must say this
+	Target    S3Target `json:"target"`
+	Key       string   `json:"key"`         // the object key
+	DataKey   string   `json:"data_key"`    // base64 of the raw 32-byte data key (secret)
+	Wrapped   string   `json:"wrapped_key"` // base64 of the data key sealed by the master key (run only)
+	Dump      DumpSpec `json:"dump"`
+	// Verify and restore: what the upload recorded.
+	DumpBytes  int64  `json:"dump_bytes,omitempty"`
+	DumpSHA256 string `json:"dump_sha256,omitempty"`
+	RawBytes   int64  `json:"raw_bytes,omitempty"`
+}
+
+// String, GoString and Format keep the secret key, the data key and the exec
+// environment out of any log line or error that prints the args.
+func (a BackupArgs) String() string {
+	return fmt.Sprintf("backup{service %d, %s, %s}", a.Service, a.Dump.Engine, a.Target.config())
+}
+func (a BackupArgs) GoString() string           { return a.String() }
+func (a BackupArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+
+// BackupResult is what backup_run and backup_verify return.
+type BackupResult struct {
+	DumpBytes   int64  `json:"dump_bytes"`   // the gzip stream (what is encrypted)
+	DumpSHA256  string `json:"dump_sha256"`  // its SHA-256
+	RawBytes    int64  `json:"raw_bytes"`    // the dump before compression
+	StoredBytes int64  `json:"stored_bytes"` // the object
+}
+
+var (
+	objectKeyRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}$`) })
+	sha256Re    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{64}$`) })
+)
+
+func (a BackupArgs) check(needContainer bool) ([]byte, error) {
+	if needContainer && !dockerapi.ValidFullID(a.Container) {
+		return nil, opErr(agent.CodeInvalid, "container must be a full id")
+	}
+	if a.Service < 1 {
+		return nil, opErr(agent.CodeInvalid, "service must be a positive id")
+	}
+	if !objectKeyRe().MatchString(a.Key) || strings.Contains(a.Key, "..") || strings.Contains(a.Key, "//") {
+		return nil, opErr(agent.CodeInvalid, "bad object key")
+	}
+	switch a.Dump.Engine {
+	case "postgres", "mysql", "redis":
+	default:
+		return nil, opErr(agent.CodeInvalid, "bad engine")
+	}
+	if len(a.Dump.Cmd) > 32 || len(a.Dump.Env) > 8 {
+		return nil, opErr(agent.CodeInvalid, "bad dump spec")
+	}
+	key, err := base64.StdEncoding.DecodeString(a.DataKey)
+	if err != nil || len(key) != 32 {
+		return nil, opErr(agent.CodeInvalid, "bad data key")
+	}
+	return key, nil
+}
+
+// ownContainer checks that the container is this install's and the service's.
+func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (dockerapi.ContainerInfo, error) {
+	info, err := h.Docker.ContainerInspect(ctx, id)
+	if err != nil {
+		return info, h.fail("container_inspect", err)
+	}
+	if !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) || info.Labels[LabelService] != strconv.FormatInt(service, 10) || info.ID != id {
+		return info, opErr(agent.CodeRefusedUnowned, "the container is not this service's ServerDock container")
+	}
+	return info, nil
+}
+
+func (h *handlers) s3(t S3Target) (*stream.S3, error) {
+	if h.S3Dial == nil {
+		return nil, opErr(agent.CodePolicy, "backups to S3 are not available on this agent")
+	}
+	s, err := stream.NewS3(t.config(), h.S3Dial(t.AllowPrivate))
+	if err != nil {
+		return nil, opErr(agent.CodeInvalid, "%v", err)
+	}
+	return s, nil
+}
+
+// counter counts and hashes what passes through it.
+type counter struct {
+	n int64
+	h hash.Hash
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	if c.h != nil {
+		c.h.Write(p)
+	}
+	return len(p), nil
+}
+
+// execText is the start of a failed command's stderr, cleaned, for the error. The
+// exec env is never part of it; a password the database echoes would be (none of the
+// three does), and the control plane redacts the text again with the service's secrets.
+func execText(stderr string) string {
+	s := agent.CleanText(strings.TrimSpace(stderr), 200)
+	if s == "" {
+		return "no message"
+	}
+	return s
+}
+
+func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	var a BackupArgs
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	key, err := a.check(true)
+	if err != nil {
+		return nil, err
+	}
+	wrapped, err := base64.StdEncoding.DecodeString(a.Wrapped)
+	if err != nil || len(wrapped) == 0 || len(a.Dump.Cmd) == 0 {
+		return nil, opErr(agent.CodeInvalid, "bad wrapped key or dump command")
+	}
+	if _, err := h.ownContainer(ctx, a.Container, a.Service); err != nil {
+		return nil, err
+	}
+	s3, err := h.s3(a.Target)
+	if err != nil {
+		return nil, err
+	}
+	defer s3.Close()
+	execID, err := h.Docker.ExecCreate(ctx, a.Container, a.Dump.Cmd, a.Dump.Env)
+	if err != nil {
+		return nil, h.fail("exec_create", err)
+	}
+	up, err := s3.NewUpload(ctx, a.Key)
+	if err != nil {
+		return nil, opErr(agent.CodeDocker, "%s", agent.CleanText(err.Error(), 240))
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			up.Abort()
+		}
+	}()
+	stored := &counter{}
+	enc, err := stream.NewWriter(io.MultiWriter(up, stored), key, wrapped)
+	if err != nil {
+		return nil, opErr(agent.CodeInvalid, "%v", err)
+	}
+	dump := &counter{h: sha256.New()}
+	gz, _ := gzip.NewWriterLevel(io.MultiWriter(enc, dump), gzip.BestSpeed)
+	rawCount := &counter{}
+	var stderr stderrTail
+	code, err := h.Docker.ExecStart(ctx, execID, io.MultiWriter(gz, rawCount), &stderr)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "exec stream") {
+			return nil, uploadErr("the dump could not be read or uploaded", err)
+		}
+		return nil, h.fail("exec_start", err)
+	}
+	rawN := rawCount.n
+	if code != 0 {
+		return nil, opErr(agent.CodeDocker, "the dump command failed (exit %d): %s", code, execText(stderr.String()))
+	}
+	if rawN == 0 {
+		return nil, opErr(agent.CodeDocker, "the dump command wrote nothing: %s", execText(stderr.String()))
+	}
+	if err := gz.Close(); err != nil {
+		return nil, uploadErr("the backup could not be compressed", err)
+	}
+	if err := enc.Close(); err != nil {
+		return nil, uploadErr("the backup could not be uploaded", err)
+	}
+	if err := up.Close(); err != nil {
+		return nil, uploadErr("the upload could not be completed", err)
+	}
+	ok = true
+	return BackupResult{DumpBytes: dump.n, DumpSHA256: hex.EncodeToString(dump.h.Sum(nil)), RawBytes: rawN, StoredBytes: stored.n}, nil
+}
+
+func uploadErr(what string, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return opErr(agent.CodeCancelled, "%s: stopped", what)
+	}
+	return opErr(agent.CodeDocker, "%s: %s", what, agent.CleanText(err.Error(), 200))
+}
+
+// open downloads and authenticates a backup, returning the decompressed dump reader
+// and the counters to check once it is read to the end.
+func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reader, *counter, *counter, func(), error) {
+	s3, err := h.s3(a.Target)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	body, _, err := s3.GetObject(ctx, a.Key)
+	if err != nil {
+		s3.Close()
+		return nil, nil, nil, nil, opErr(agent.CodeDocker, "%s", agent.CleanText(err.Error(), 240))
+	}
+	closeAll := func() { body.Close(); s3.Close() }
+	stored := &counter{}
+	_, rest, digest, err := stream.ReadHeader(io.TeeReader(body, stored))
+	if err != nil {
+		closeAll()
+		return nil, nil, nil, nil, opErr(agent.CodeInvalid, "%v", err)
+	}
+	dec, err := stream.NewReader(rest, key, digest)
+	if err != nil {
+		closeAll()
+		return nil, nil, nil, nil, opErr(agent.CodeInvalid, "%v", err)
+	}
+	dump := &counter{h: sha256.New()}
+	gz, err := gzip.NewReader(io.TeeReader(dec, dump))
+	if err != nil {
+		closeAll()
+		return nil, nil, nil, nil, verifyErr(err)
+	}
+	return gz, dump, stored, closeAll, nil
+}
+
+func verifyErr(err error) error {
+	switch {
+	case errors.Is(err, stream.ErrTampered), errors.Is(err, stream.ErrTruncated), errors.Is(err, stream.ErrFormat):
+		return opErr(agent.CodeInvalid, "%v", err)
+	case errors.Is(err, gzip.ErrChecksum), errors.Is(err, gzip.ErrHeader):
+		return opErr(agent.CodeInvalid, "backup: the compressed dump is damaged")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return opErr(agent.CodeCancelled, "stopped")
+	}
+	return opErr(agent.CodeDocker, "the backup could not be read: %s", agent.CleanText(err.Error(), 200))
+}
+
+func (a BackupArgs) matches(dump *counter, raw int64) error {
+	if (a.DumpSHA256 != "" && hex.EncodeToString(dump.h.Sum(nil)) != a.DumpSHA256) || (a.DumpBytes != 0 && dump.n != a.DumpBytes) || (a.RawBytes != 0 && raw != a.RawBytes) {
+		return opErr(agent.CodeInvalid, "backup: the downloaded backup is not the one that was uploaded (size or SHA-256 differs)")
+	}
+	return nil
+}
+
+func (h *handlers) backupVerify(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	var a BackupArgs
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	key, err := a.check(false)
+	if err != nil {
+		return nil, err
+	}
+	if !sha256Re().MatchString(a.DumpSHA256) || a.DumpBytes < 1 {
+		return nil, opErr(agent.CodeInvalid, "verify needs the recorded size and SHA-256")
+	}
+	r, dump, stored, closeAll, err := h.open(ctx, a, key)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAll()
+	n, err := io.Copy(io.Discard, r)
+	if err != nil {
+		return nil, verifyErr(err)
+	}
+	if err := a.matches(dump, n); err != nil {
+		return nil, err
+	}
+	return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: n, StoredBytes: stored.n}, nil
+}
+
+func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	var a BackupArgs
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	key, err := a.check(true)
+	if err != nil {
+		return nil, err
+	}
+	if !sha256Re().MatchString(a.DumpSHA256) || a.DumpBytes < 1 || a.RawBytes < 1 {
+		return nil, opErr(agent.CodeInvalid, "restore needs the recorded sizes and SHA-256")
+	}
+	if a.Dump.Engine != "redis" && len(a.Dump.Cmd) == 0 {
+		return nil, opErr(agent.CodeInvalid, "restore needs a restore command")
+	}
+	if _, err := h.ownContainer(ctx, a.Container, a.Service); err != nil {
+		return nil, err
+	}
+	r, dump, _, closeAll, err := h.open(ctx, a, key)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAll()
+	counted := &counter{}
+	// checked ends with io.EOF only once the whole stream was read, authenticated and
+	// matches what the upload recorded; otherwise it fails, and the consumer sees its
+	// input cut short rather than complete.
+	checked := &checkedReader{r: io.TeeReader(r, counted), done: func() error { return a.matches(dump, counted.n) }}
+	if a.Dump.Engine == "redis" {
+		// Redis loads /data/dump.rdb at start: stop it (its own save on shutdown is
+		// overwritten next), copy the file in as the redis user, start it. A failed copy
+		// leaves it stopped: a half-written file must not be loaded (the control plane
+		// flags the service restore_interrupted).
+		file := dockerapi.ArchiveFile{Name: "dump.rdb", Size: a.RawBytes, Mode: 0o600, UID: 999, GID: 1000}
+		if err := h.Docker.Stop(ctx, a.Container, 30); err != nil {
+			return nil, h.fail("container_stop", err)
+		}
+		perr := h.Docker.PutFile(ctx, a.Container, "/data", file, checked)
+		if perr == nil {
+			_, perr = io.Copy(io.Discard, checked) // the end of the stream must authenticate too
+		}
+		if perr != nil {
+			return nil, restoreErr(fmt.Errorf("%w; the database is left stopped so the partial file is not loaded", perr))
+		}
+		if err := h.Docker.ContainerStart(ctx, a.Container); err != nil {
+			return nil, h.fail("container_start", err)
+		}
+		return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
+	}
+	// Postgres and MySQL: the dump is streamed into the restore command's stdin; no
+	// file is written in the container.
+	execID, err := h.Docker.ExecCreateStdin(ctx, a.Container, a.Dump.Cmd, a.Dump.Env)
+	if err != nil {
+		return nil, h.fail("exec_create", err)
+	}
+	var stderr stderrTail
+	if err := h.Docker.ExecStdin(ctx, execID, checked, io.Discard, &stderr); err != nil {
+		var oe *agent.OpError
+		if errors.As(err, &oe) || errors.Is(err, stream.ErrTampered) || errors.Is(err, stream.ErrTruncated) || errors.Is(err, stream.ErrFormat) ||
+			errors.Is(err, gzip.ErrChecksum) || errors.Is(err, gzip.ErrHeader) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, restoreErr(err)
+		}
+		return nil, h.fail("exec", err)
+	}
+	code, err := h.Docker.ExecExitCode(ctx, execID)
+	if err != nil {
+		return nil, h.fail("exec_inspect", err)
+	}
+	if code != 0 {
+		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d): %s", code, execText(stderr.String()))
+	}
+	return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
+}
+
+// checkedReader runs done at the end of r: io.EOF is returned only when done says the
+// stream is the one that was uploaded.
+type checkedReader struct {
+	r    io.Reader
+	done func() error
+	err  error
+}
+
+func (c *checkedReader) Read(p []byte) (int, error) {
+	if c.err != nil {
+		return 0, c.err
+	}
+	n, err := c.r.Read(p)
+	if err == io.EOF {
+		if derr := c.done(); derr != nil {
+			c.err = derr
+			return n, derr
+		}
+	}
+	if err != nil {
+		c.err = err
+	}
+	return n, err
+}
+
+// stderrTail keeps the first 4 KiB written to it (a command's stderr, for the error text).
+type stderrTail struct{ b []byte }
+
+func (c *stderrTail) Write(p []byte) (int, error) {
+	if room := 4096 - len(c.b); room > 0 {
+		c.b = append(c.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (c *stderrTail) String() string { return string(c.b) }
+
+func restoreErr(err error) error {
+	var oe *agent.OpError
+	if errors.As(err, &oe) {
+		return oe
+	}
+	return verifyErr(err)
+}
+
+// ---- client side ----
+
+// BackupRun runs backup_run.
+func (c *Client) BackupRun(ctx context.Context, a BackupArgs) (BackupResult, error) {
+	return c.backupOp(ctx, agent.OpBackupRun, a)
+}
+
+// BackupVerify runs backup_verify.
+func (c *Client) BackupVerify(ctx context.Context, a BackupArgs) (BackupResult, error) {
+	return c.backupOp(ctx, agent.OpBackupVerify, a)
+}
+
+// BackupRestore runs backup_restore.
+func (c *Client) BackupRestore(ctx context.Context, a BackupArgs) (BackupResult, error) {
+	return c.backupOp(ctx, agent.OpBackupRestore, a)
+}
+
+func (c *Client) backupOp(ctx context.Context, op string, a BackupArgs) (BackupResult, error) {
+	var r BackupResult
+	if err := c.call(ctx, op, a, &r, nil); err != nil {
+		return BackupResult{}, err
+	}
+	if r.DumpBytes < 0 || r.RawBytes < 0 || r.StoredBytes < 0 || (r.DumpSHA256 != "" && !sha256Re().MatchString(r.DumpSHA256)) {
+		return BackupResult{}, bad(op, "bad sizes or digest")
+	}
+	return r, nil
+}

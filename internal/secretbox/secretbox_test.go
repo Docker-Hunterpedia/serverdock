@@ -332,7 +332,7 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 	}
 	// AppColumns are part of Columns, and Columns still has the admin ones. The uploaded
 	// certificate keys (plan 0006) are an app column: the start and `admin reset` refusal counts them.
-	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 3 {
+	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 10 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011)
 		t.Errorf("%v", Columns())
 	}
 	hasCertKey := false

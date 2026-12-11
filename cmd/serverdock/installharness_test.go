@@ -233,6 +233,8 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 		return nil, nil
 	case "setpriv":
 		return h.fakeVersion(args[len(args)-3])
+	case "apparmor_parser":
+		return nil, nil
 	}
 	return nil, fmt.Errorf("unexpected program %s", name)
 }

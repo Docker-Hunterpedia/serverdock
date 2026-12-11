@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 )
 
 // uninstallRunner adds userdel to the fake host's programs.
@@ -339,5 +341,29 @@ func TestUninstallNothingInstalled(t *testing.T) {
 	h.out.Reset()
 	if code := runUninstall(context.Background(), &installEnv{EUID: 1, RootUID: 0, Out: h.out}, uninstallOpts{}); code != 1 || !strings.Contains(h.out.String(), "must run as root") {
 		t.Fatal("must be root")
+	}
+}
+
+// Uninstall unloads and removes our BuildKit AppArmor profile, and never a file of
+// that name it did not write.
+func TestUninstallRemovesOurAppArmorProfileOnly(t *testing.T) {
+	for _, ours := range []bool{true, false} {
+		h := newHost(t)
+		h.uninstallSetup()
+		os.MkdirAll(h.p("/etc/apparmor.d"), 0o755)
+		body := build.AppArmorProfileText
+		if !ours {
+			body = "# someone else's profile\nprofile serverdock-buildkit {}\n"
+		}
+		os.WriteFile(h.p(build.AppArmorProfilePath), []byte(body), 0o644)
+		h.answers = []string{"y"}
+		code, out := h.uninstall(uninstallOpts{})
+		if code != 0 {
+			t.Fatalf("ours=%v: %d\n%s", ours, code, out)
+		}
+		unloaded := strings.Contains(strings.Join(h.calls, "\n"), "apparmor_parser -R")
+		if ours == h.exists(build.AppArmorProfilePath) || ours != unloaded || ours != strings.Contains(out, "BuildKit AppArmor profile") {
+			t.Fatalf("ours=%v: exists=%v unloaded=%v\n%s", ours, h.exists(build.AppArmorProfilePath), unloaded, out)
+		}
 	}
 }

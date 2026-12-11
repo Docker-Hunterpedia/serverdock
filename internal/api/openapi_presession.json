@@ -1,0 +1,1120 @@
+{
+ "/api/v1/auth/2fa": {
+  "post": {
+   "operationId": "auth.2fa",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "passkey": {
+         "additionalProperties": false,
+         "properties": {
+          "authenticator_data": {
+           "type": "string"
+          },
+          "client_data_json": {
+           "type": "string"
+          },
+          "credential_id": {
+           "type": "string"
+          },
+          "signature": {
+           "type": "string"
+          },
+          "user_handle": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "credential_id",
+          "client_data_json",
+          "authenticator_data",
+          "signature"
+         ],
+         "type": "object"
+        },
+        "recovery_code": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "csrf": {
+          "type": "string"
+         },
+         "mfa_fresh_until": {
+          "format": "date-time",
+          "type": "string"
+         },
+         "notice": {
+          "type": "object"
+         },
+         "username": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "username",
+         "csrf"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "Signed in."
+    },
+    "400": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_input)."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_code, code_reused or unauthenticated)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (audit_unavailable)."
+    }
+   },
+   "security": [
+    {
+     "pendingAuth": []
+    }
+   ],
+   "summary": "Second factor: a TOTP code or a recovery code; sets the session cookie.",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/auth/2fa/passkey/begin": {
+  "post": {
+   "operationId": "auth.2fa_passkey_begin",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {},
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "allow_credentials": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "challenge": {
+          "type": "string"
+         },
+         "rp_id": {
+          "type": "string"
+         },
+         "timeout_ms": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "challenge",
+         "rp_id",
+         "allow_credentials",
+         "timeout_ms"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "WebAuthn request options (base64url)."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (unauthenticated)."
+    },
+    "409": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (passkey_unavailable or no_passkey)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (busy)."
+    }
+   },
+   "security": [
+    {
+     "pendingAuth": []
+    }
+   ],
+   "summary": "A challenge for the pending user's passkeys, as the second factor (panel domain only).",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/auth/login": {
+  "post": {
+   "operationId": "auth.login_password",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "password": {
+         "format": "password",
+         "type": "string",
+         "writeOnly": true
+        },
+        "username": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "username",
+        "password"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "expires_in": {
+          "type": "integer"
+         },
+         "two_factor_required": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "two_factor_required",
+         "expires_in"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "Second factor required."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_credentials)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (audit_unavailable or busy)."
+    }
+   },
+   "security": [],
+   "summary": "Password step: sets the pending-2FA cookie (never a session).",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/auth/logout": {
+  "post": {
+   "operationId": "auth.logout",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {},
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "audit": {
+          "type": "string"
+         },
+         "ok": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "ok"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "Signed out."
+    }
+   },
+   "security": [
+    {
+     "cookieAuth": []
+    }
+   ],
+   "summary": "Sign out (always runs, even if the audit log is down).",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/auth/passkey/begin": {
+  "post": {
+   "operationId": "auth.passkey_begin",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {},
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "allow_credentials": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "challenge": {
+          "type": "string"
+         },
+         "rp_id": {
+          "type": "string"
+         },
+         "timeout_ms": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "challenge",
+         "rp_id",
+         "allow_credentials",
+         "timeout_ms"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "WebAuthn request options (base64url)."
+    },
+    "404": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (not_found)."
+    },
+    "409": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (passkey_unavailable)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (busy)."
+    }
+   },
+   "security": [],
+   "summary": "A challenge for a passkey-only sign-in (panel domain only; 2 minutes, single use).",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/auth/passkey/login": {
+  "post": {
+   "operationId": "auth.passkey_login",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "assertion": {
+         "additionalProperties": false,
+         "properties": {
+          "authenticator_data": {
+           "type": "string"
+          },
+          "client_data_json": {
+           "type": "string"
+          },
+          "credential_id": {
+           "type": "string"
+          },
+          "signature": {
+           "type": "string"
+          },
+          "user_handle": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "credential_id",
+          "client_data_json",
+          "authenticator_data",
+          "signature"
+         ],
+         "type": "object"
+        }
+       },
+       "required": [
+        "assertion"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "audit": {
+          "type": "string"
+         },
+         "csrf": {
+          "type": "string"
+         },
+         "mfa_fresh_until": {
+          "format": "date-time",
+          "type": "string"
+         },
+         "notice": {
+          "type": "object"
+         },
+         "username": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "username",
+         "csrf"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "Signed in."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (passkey_invalid or passkey_counter)."
+    },
+    "409": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (passkey_unavailable or passkey_expired)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (audit_unavailable)."
+    }
+   },
+   "security": [],
+   "summary": "Passkey-only sign-in (user verification required); sets the session cookie.",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/auth/reauth": {
+  "post": {
+   "operationId": "auth.reauth",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "code": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "mfa_fresh_until": {
+          "format": "date-time",
+          "type": "string"
+         }
+        },
+        "required": [
+         "mfa_fresh_until"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "The new window."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (revoked)."
+    },
+    "403": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_code or code_reused)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    }
+   },
+   "security": [
+    {
+     "cookieAuth": []
+    }
+   ],
+   "summary": "Step-up: a TOTP code extends the fresh-2FA window by 5 minutes.",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/auth/session": {
+  "get": {
+   "operationId": "auth.session",
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     },
+     "description": "The session."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (unauthenticated, idle_expired, absolute_expired or revoked)."
+    }
+   },
+   "security": [
+    {
+     "cookieAuth": []
+    }
+   ],
+   "summary": "The signed-in user, the CSRF token and the sign-in notice.",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/setup/complete": {
+  "post": {
+   "operationId": "setup.complete",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "enrollment_id": {
+         "format": "password",
+         "type": "string",
+         "writeOnly": true
+        },
+        "password": {
+         "format": "password",
+         "type": "string",
+         "writeOnly": true
+        },
+        "token": {
+         "format": "password",
+         "type": "string",
+         "writeOnly": true
+        },
+        "username": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "token",
+        "enrollment_id",
+        "username",
+        "password",
+        "code"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "audit": {
+          "type": "string"
+         },
+         "csrf": {
+          "type": "string"
+         },
+         "recovery_codes": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "username": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "username",
+         "recovery_codes",
+         "csrf"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "Signed in (session cookie set). The recovery codes are shown once."
+    },
+    "400": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_input)."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_token or invalid_code)."
+    },
+    "403": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (setup_token_expired)."
+    },
+    "404": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (not_found)."
+    },
+    "409": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (token_consumed or enrollment_replaced)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (audit_unavailable or busy)."
+    }
+   },
+   "security": [],
+   "summary": "Create the admin with a password and a confirmed authenticator; signs in.",
+   "tags": [
+    "setup"
+   ]
+  }
+ },
+ "/api/v1/setup/enroll": {
+  "post": {
+   "operationId": "setup.enroll",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "token": {
+         "format": "password",
+         "type": "string",
+         "writeOnly": true
+        },
+        "username": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "token",
+        "username"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "enrollment_id": {
+          "type": "string"
+         },
+         "otpauth_uri": {
+          "type": "string"
+         },
+         "secret": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "enrollment_id",
+         "secret",
+         "otpauth_uri"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "The key and the otpauth URI, shown once."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_token)."
+    },
+    "403": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (setup_token_expired)."
+    },
+    "404": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (not_found)."
+    },
+    "409": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (token_consumed)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    }
+   },
+   "security": [],
+   "summary": "Check the setup token and start the authenticator enrolment (404 once an admin exists).",
+   "tags": [
+    "setup"
+   ]
+  }
+ },
+ "/api/v1/setup/status": {
+  "get": {
+   "operationId": "setup.status",
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "passkey_sign_in": {
+          "description": "true only on the panel domain once an admin exists: passkey sign-in can be offered (plan 0013)",
+          "type": "boolean"
+         },
+         "server_time": {
+          "format": "date-time",
+          "type": "string"
+         },
+         "setup_required": {
+          "type": "boolean"
+         },
+         "token_expires_at": {
+          "format": "date-time",
+          "type": "string"
+         },
+         "token_file": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "setup_required",
+         "server_time"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "Setup state. Once an admin exists only setup_required (false) and server_time are returned."
+    }
+   },
+   "security": [],
+   "summary": "Whether first-run setup is open, and until when.",
+   "tags": [
+    "setup"
+   ]
+  }
+ },
+ "/mcp": {
+  "post": {
+   "operationId": "mcp",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "description": "One JSON-RPC 2.0 message: initialize, ping, tools/list, tools/call or a notification.",
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     },
+     "description": "A JSON-RPC response."
+    },
+    "202": {
+     "description": "A notification was accepted."
+    },
+    "400": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (a bad JSON-RPC message or MCP-Protocol-Version)."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (mcp_token_required)."
+    },
+    "403": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (mcp_read_token_only)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate limited)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (audit unavailable)."
+    }
+   },
+   "security": [
+    {
+     "bearerAuth": []
+    }
+   ],
+   "summary": "Read-only MCP endpoint (Streamable HTTP, JSON-RPC 2.0, JSON responses). Only a bearer token with read scope.",
+   "tags": [
+    "mcp"
+   ]
+  }
+ }
+}

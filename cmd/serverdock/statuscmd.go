@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 // `serverdock status | start | stop | bench` (plan 0009 D14, D17). status and bench read
@@ -171,7 +172,28 @@ func statusMain(args []string, stdout, stderr io.Writer) int {
 	}
 	env, closeDocker := serviceEnv(*data)
 	defer closeDocker()
-	return printStatus(env, *asJSON, stdout, stderr)
+	code := printStatus(env, *asJSON, stdout, stderr)
+	if !*asJSON {
+		printUpdateState(*data, stdout)
+	}
+	return code
+}
+
+// printUpdateState adds the self-update's state to the text report (plan 0002 M7b):
+// an update under way, or a stale update.json that no binary acts on.
+func printUpdateState(data string, w io.Writer) {
+	s, err := update.Read(data)
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "Update: %s could not be read (%v); it is not known whether an update is under way.\n", update.Path(data), err)
+	case s == nil:
+	case s.Terminal():
+		fmt.Fprintf(w, "Update: %s to %s ended %s; the server files it at its next start.\n", s.From, s.To, s.Phase)
+	case s.To == version:
+		fmt.Fprintf(w, "Update: %s to %s, phase %s, start %d of %d.\n", s.From, s.To, s.Phase, s.Attempts, update.MaxAttempts)
+	default:
+		fmt.Fprintf(w, "Update: stale update file (%s to %s, phase %s) addressed to another version than this one (%s); it is ignored. Look at %s.\n", s.From, s.To, s.Phase, version, update.Path(data))
+	}
 }
 
 func printStatus(env checks.Env, asJSON bool, stdout, stderr io.Writer) int {

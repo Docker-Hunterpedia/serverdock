@@ -2,7 +2,7 @@
 	// Tables (A9): from 900 px up a real <table> with a caption and <th scope>; below,
 	// the same rows as stacked cards (each card a list of labelled values). Both are
 	// in the DOM; CSS shows one, so each is exposed with the right semantics.
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 
 	type Column = { key: string; label: string };
 	type Props = {
@@ -15,8 +15,11 @@
 		empty: string;
 		/** The caption stays in the DOM and names the table, but is not drawn (the card's own heading says it). */
 		hideCaption?: boolean;
+		/** Above the phone switch, show the cards instead of a table that would scroll sideways (its columns hold
+		 *  actions that must stay in view). The table is still laid out, hidden, to know when it fits again. */
+		cardsWhenTight?: boolean;
 	};
-	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false }: Props = $props();
+	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false, cardsWhenTight = false }: Props = $props();
 
 	// One id per instance: the Services page renders a table for every project.
 	const uid = $props.id();
@@ -26,20 +29,52 @@
 	// The table scrolls inside its own box when it is wider than the content area (the width depends on the system
 	// font). The cue shows only while that is true; it is text, so forced colours cannot remove it.
 	let overflows = $state(false);
+	// With cardsWhenTight the overflowing table is not scrolled but swapped for the cards. It stays in the layout,
+	// invisible and out of the accessibility tree (visibility: hidden), across the same width, laid out at its
+	// min-content width, so the switch back compares that width with the container's and never the table's own
+	// visible size.
+	let tight = $state(false);
+	// Hysteresis: back to the table only once it fits with this much room to spare, so a page scrollbar that comes
+	// or goes with the switch (the cards are taller) cannot flip it back and forth.
+	const SLACK = 24;
 	// An attachment, so the observer lives exactly as long as the box: the box is not rendered while there are no rows
 	// (a fresh install has no tokens), and a mount-time observer would never see it appear or watch a replaced one.
 	function watchOverflow(box: HTMLDivElement) {
+		const container = box.parentElement as HTMLElement;
 		const measure = () => {
-			overflows = box.scrollWidth > box.clientWidth + 1;
+			const t = box.querySelector('table');
+			const room = container.clientWidth;
+			if (cardsWhenTight && t) {
+				// shown, the 100 % table is wider than the room only when it overflows; hidden, it is at its min-content
+				// width and comes back only with the slack to spare
+				tight = tight ? t.offsetWidth > room - SLACK : t.offsetWidth > room + 1;
+				overflows = tight;
+			} else {
+				overflows = box.scrollWidth > box.clientWidth + 1;
+			}
 		};
-		measure();
-		const ro = new ResizeObserver(measure);
-		ro.observe(box);
+		// Never change the layout inside the observer callback: the switch resizes what is observed, and a change made
+		// there is reported in the same frame ("ResizeObserver loop completed with undelivered notifications").
+		let frame = 0;
+		const schedule = () => {
+			if (!frame) frame = requestAnimationFrame(() => {
+				frame = 0;
+				measure();
+			});
+		};
+		// untracked: the attachment must not depend on the state it sets, or each switch would tear it down and rebuild it
+		untrack(measure);
+		// the system font may arrive after the first measure
+		void document.fonts?.ready.then(schedule);
+		const ro = new ResizeObserver(schedule);
+		ro.observe(container);
 		const t = box.querySelector('table');
 		if (t) ro.observe(t);
 		return () => {
 			ro.disconnect();
+			if (frame) cancelAnimationFrame(frame);
 			overflows = false;
+			tight = false;
 		};
 	}
 </script>
@@ -47,11 +82,12 @@
 {#if rows.length === 0}
 	<p class="empty-note">{empty}</p>
 {:else}
-	<p class="scroll-cue" id={cueId} hidden={!overflows}>Scroll sideways for more columns</p>
+	<div class="tables" class:tight class:dense={cardsWhenTight}>
+	<p class="scroll-cue" id={cueId} hidden={!overflows || cardsWhenTight}>Scroll sideways for more columns</p>
 	<!-- A focusable, named group: a keyboard user can scroll it with the arrow keys even when no cell holds a link
 	     (the Settings tables). role="group", not "region", so many tables do not each become a landmark. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows ? cueId : undefined}>
+	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows && !cardsWhenTight ? cueId : undefined}>
 	<table>
 		<caption id={captionId} class:sr={hideCaption}>{caption}</caption>
 		<thead>
@@ -70,7 +106,7 @@
 	</div>
 	<ul class="cards" role="list" aria-label={caption}>
 		{#each rows as r (rowKey(r))}
-			<li role="listitem" data-row={rowKey(r)}>
+			<li data-row={rowKey(r)}>
 				<p class="card-title">{@render cell(r, columns[0].key)}</p>
 				<dl>
 					{#each columns.slice(1) as c (c.key)}
@@ -80,6 +116,7 @@
 			</li>
 		{/each}
 	</ul>
+	</div>
 {/if}
 
 <style>
@@ -90,6 +127,28 @@
 	.table-wrap {
 		overflow-x: auto;
 		max-inline-size: 100%;
+	}
+	.tables {
+		position: relative;
+	}
+	.tight .table-wrap {
+		position: absolute;
+		inset-inline: 0;
+		block-size: 0;
+		overflow: hidden;
+		visibility: hidden;
+	}
+	/* Hidden, the table takes its narrowest width, which is what it needs to come back. */
+	.tight table {
+		width: min-content;
+	}
+	/* A table that swaps for the cards rather than scroll keeps tighter cells, so it stays a table at more widths. */
+	.dense th,
+	.dense td {
+		padding-inline: 0.5rem;
+	}
+	.tight .cards {
+		display: grid;
 	}
 	.table-wrap:focus-visible {
 		outline-offset: -2px;
@@ -121,11 +180,14 @@
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
 	}
-	/* A long image reference has no spaces, so it may break anywhere; so may a really long name (the page sets
-	   class "long-name" above about 16 characters). Short names keep "break-word" so they are never split. */
-	td :global(code),
+	/* A really long name may break anywhere (the page sets class "long-name" above about 16 characters). Short names
+	   keep "break-word" so they are never split. Code wraps only where the page put a <wbr> (image references,
+	   domains); a code value with no break point keeps its width and the table scrolls inside its own box. */
 	th[scope='row'] :global(a.long-name) {
 		overflow-wrap: anywhere;
+	}
+	td :global(code) {
+		overflow-wrap: break-word;
 	}
 	thead th {
 		background: var(--surface);

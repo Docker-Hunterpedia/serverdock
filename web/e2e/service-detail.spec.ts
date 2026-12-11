@@ -16,12 +16,12 @@ async function open(page: Page, baseURL: string, ref: string, sub = '') {
 }
 
 test.describe('Service detail: seeded history', () => {
-	test('the section tabs are links in a navigation, not tab roles; the heading outline is h1 then four h2', async ({ page, server, admin }) => {
+	test('the section tabs are links in a navigation, not tab roles; the heading outline is h1 then six h2', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		await expect(nav.getByRole('link')).toHaveText(['Deploys', 'Environment', 'Domains', 'Settings']);
+		await expect(nav.getByRole('link')).toHaveText(['Deploys', 'Environment', 'Domains', 'Builds', 'Logs', 'Settings']);
 		const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
 		await expect(crumbs.getByRole('listitem')).toHaveText(['Services', 'shop', 'api']);
 		await expect(crumbs.locator('[aria-current="page"]')).toHaveText('api');
@@ -29,7 +29,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys', 'Usage', 'Image updates']);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
@@ -37,7 +37,7 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		for (const name of ['Deploys', 'Environment', 'Domains', 'Settings']) {
+		for (const name of ['Deploys', 'Environment', 'Domains', 'Builds', 'Logs', 'Settings']) {
 			const link = nav.getByRole('link', { name, exact: true });
 			// Focusing a tab brings it fully into the strip (WebKit on macOS does not tab to links, so focus() is used).
 			await link.focus();
@@ -131,6 +131,56 @@ test.describe('Service detail: seeded history', () => {
 			);
 			expect(small, `targets under 44 px on ${sub || 'Deploys'}`).toEqual([]);
 		}
+	});
+
+	test('the Deploys list never scrolls sideways from 900 px up: the table where it fits (always from 1040 px, the website capture), else the cards, actions fully shown', async ({ page, server, admin }) => {
+		test.skip(isPhone(page), 'phones always show the cards');
+		seedHistory(server);
+		await signIn(page, server, admin);
+		const table = page.getByRole('table', { name: /Deploys of shop\/api/ });
+		const cards = page.getByRole('list', { name: /Deploys of shop\/api/ });
+		for (const width of [900, 1024, 1040, 1280, 1600]) {
+			await page.setViewportSize({ width, height: 900 });
+			await open(page, server.baseURL, 'shop/api');
+			await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
+			// the table's fit is measured after the fonts load, then the layout settles
+			await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+			// exactly one of the two is shown (and exposed), never both, never neither
+			const shown = (await table.isVisible()) ? table : cards;
+			if (width >= 1040) await expect(table, `the table is shown at ${width} px`).toBeVisible();
+			await expect(shown === table ? cards : table).toBeHidden();
+			await expect(page.getByRole(shown === table ? 'list' : 'table', { name: /Deploys of shop\/api/ })).toHaveCount(0);
+			const m = await shown.evaluate((el) => {
+				const box = (el.tagName === 'TABLE' ? el.parentElement : el) as HTMLElement;
+				const b = box.getBoundingClientRect();
+				const cut = [...el.querySelectorAll<HTMLElement>('a, button')]
+					.filter((e) => {
+						const r = e.getBoundingClientRect();
+						return r.left < b.left - 0.5 || r.right > b.right + 0.5;
+					})
+					.map((e) => e.textContent?.trim());
+				const code = el.querySelector<HTMLElement>('[data-row="1"] code') as HTMLElement;
+				const cs = getComputedStyle(code);
+				const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+				return { over: box.scrollWidth - box.clientWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth, cut, imageLines: Math.round(code.getBoundingClientRect().height / lh) };
+			});
+			expect(m.over, `the deploys scroll sideways at ${width} px`).toBeLessThanOrEqual(1);
+			expect(m.page, `the page scrolls sideways at ${width} px`).toBeLessThanOrEqual(0);
+			expect(m.cut, `actions cut off at ${width} px`).toEqual([]);
+			// at most "registry.example.com/", "shop/", "api", ":2.3.0": never a line per dot
+			expect(m.imageLines, `image reference lines at ${width} px`).toBeLessThanOrEqual(4);
+			await expect(page.getByText('Scroll sideways for more columns')).toBeHidden();
+		}
+		// The stages and the trigger are the Result and When cells' second lines; the Roll back button's name still says where to.
+		const row = (n: number) => page.locator(`[data-row="${n}"]:visible`);
+		await expect(table.getByRole('columnheader')).toHaveText(['Deploy', 'Result', 'Image', 'When', 'Actions']);
+		await expect(row(2)).toContainText('Stopped at: health check');
+		await expect(row(8)).toContainText('All stages done');
+		await expect(row(7)).toContainText('by API token');
+		await expect(row(1).getByRole('button', { name: 'Roll back to #1', exact: true })).toBeVisible();
+		await expectNoAxeViolations(page, 'service detail, deploys table at 1600 px');
+		await page.setViewportSize({ width: 900, height: 900 });
+		await expectNoAxeViolations(page, 'service detail, deploys at 900 px');
 	});
 
 	test('an unknown service says so', async ({ page, server, admin }) => {
@@ -487,7 +537,7 @@ test.describe('Service detail: every dialog', () => {
 		await page.waitForTimeout(300);
 		expect(reqs.seen.filter((p) => /services\.(deploy|redeploy|restart|rollback)$/.test(p))).toEqual([]);
 		expect(server.query(`SELECT 1 FROM deploys WHERE service_id = (SELECT id FROM services WHERE name = 'api')`).length).toBe(9);
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 	});
 
 	test('the Deploy dialog refuses an empty image and keeps the dialog open', async ({ page, server, admin }) => {
@@ -500,7 +550,7 @@ test.describe('Service detail: every dialog', () => {
 		await d.getByRole('button', { name: 'Deploy', exact: true }).click();
 		await expect(d).toBeVisible();
 		await expect(d).toContainText('Enter the image to deploy');
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 		await expectNoAxeViolations(page, 'deploy dialog, empty image');
 	});
 
@@ -569,7 +619,7 @@ test.describe('Service detail: refusals and errors', () => {
 		await expect(page.locator('[data-row="1"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
 		await page.getByRole('button', { name: 'Redeploy', exact: true }).click({ force: true });
 		await expect(dialog(page, /Redeploy/)).toHaveCount(0); // no live deploy: no dialog, no job
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 	});
 });
 
@@ -692,7 +742,7 @@ test.describe('Service detail: keyboard only', () => {
 		await expect(step).toBeHidden();
 		await expect(page.getByRole('status').filter({ hasText: 'Cancelled. Nothing was deleted.' })).toBeVisible();
 		expect(server.query(`SELECT 1 FROM services WHERE name = 'api'`).length).toBe(1);
-		expect(server.query(`SELECT 1 FROM jobs`).length).toBe(0);
+		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 		expect(reqs.seen.filter((p) => p.endsWith('services.delete')).length).toBe(1); // the one the server refused for the missing step-up
 	});
 

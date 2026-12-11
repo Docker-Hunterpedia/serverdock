@@ -5,6 +5,7 @@ import { runAction } from './api';
 import type { components } from './api-types';
 import { domainPath, splitHeading, type Domain, type DomainList, type PanelStatus } from './domains';
 import { checkState, byLabel, deployWord, kindLabel, reasonLabel, statusWord } from './labels';
+import { attentionLinkText, attentionSymbol, type Maintenance } from './maintenance';
 export { checkState };
 import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
 
@@ -30,7 +31,7 @@ export function clockText(iso: string, now: Date = new Date()): string {
 
 export type Entry = {
 	key: string;
-	kind: 'service' | 'docker' | 'check' | 'exposure' | 'domain' | 'proxy' | 'panel';
+	kind: 'service' | 'docker' | 'check' | 'exposure' | 'domain' | 'proxy' | 'panel' | 'maintenance';
 	symbol: string;
 	text: string;
 	service?: Service;
@@ -75,6 +76,8 @@ export type AttentionInput = {
 	exposed?: number;
 	domains?: DomainList;
 	panel?: PanelStatus;
+	/** State backups and the self-update (plan 0010): the server words each item. */
+	maintenance?: Maintenance;
 };
 
 /**
@@ -101,6 +104,9 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 		out.push({ key: 'proxy', kind: 'proxy', symbol: '▲', text: `Proxy configuration: The proxy couldn't apply the latest configuration: ${proxy}. Apps keep serving with the previous configuration; new domains and changes wait.`, href: i.domains?.domains[0] ? `/services/${i.domains.domains[0].service}/domains` : '/services', hrefText: 'Open Domains' });
 	}
 	out.push(...panelEntries(i.panel));
+	for (const a of i.maintenance?.attention ?? []) {
+		out.push({ key: `maintenance:${a.code}`, kind: 'maintenance', symbol: attentionSymbol(a), text: a.text, href: a.link, hrefText: attentionLinkText(a) });
+	}
 	return out;
 }
 

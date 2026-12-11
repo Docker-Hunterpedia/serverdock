@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 func startServer(t *testing.T, cfg serverConfig) (serverAddrs, func() error) {
@@ -480,3 +481,25 @@ func newData(t *testing.T) string {
 }
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// A clean stop leaves no unmerged write-ahead log: every start-up goroutine that uses
+// the store (the follow-up of interrupted backups, the BuildKit sweep, the scheduler's
+// first queueing) is joined before the store's final close. Stopped right after it is
+// ready, many times, the server must always leave a database OpenReadOnly can read.
+func TestCleanStopLeavesNoUnmergedWAL(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts the server 40 times")
+	}
+	data := newData(t)
+	for i := range 40 {
+		_, stop := startServer(t, serverConfig{Data: data, ControlSocket: shortSock(t)})
+		if err := stop(); err != nil {
+			t.Fatalf("stop %d: %v", i, err)
+		}
+		ro, err := store.OpenReadOnly(data, store.ReadOnlyOptions{})
+		if err != nil {
+			t.Fatalf("after stop %d: %v", i, err)
+		}
+		ro.Close()
+	}
+}

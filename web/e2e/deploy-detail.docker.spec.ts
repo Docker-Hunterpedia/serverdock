@@ -18,8 +18,8 @@ test('a real deploy is followed live to Live, then Redeploy opens the next deplo
 		const project = uniqueProject();
 		await page.goto(`${server.baseURL}/services/new`);
 		await page.getByLabel('Project').fill(project);
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill(TEST_APP_IMAGE);
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill(TEST_APP_IMAGE);
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page).toHaveURL(new RegExp(`/services/${project}/web/deploys/1$`));
@@ -98,8 +98,8 @@ test('Cancel works while a real image is pulling from a slow registry, and the p
 		const project = uniqueProject();
 		await page.goto(`${server.baseURL}/services/new`);
 		await page.getByLabel('Project').fill(project);
-		await page.getByLabel('Name').fill('slow');
-		await page.getByLabel('Image').fill(registry.image);
+		await page.getByLabel('Name', { exact: true }).fill('slow');
+		await page.getByLabel('Image', { exact: true }).fill(registry.image);
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page).toHaveURL(new RegExp(`/services/${project}/slow/deploys/1$`));

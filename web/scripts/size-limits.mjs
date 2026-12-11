@@ -1,10 +1,38 @@
 // The size limits (plans 0003 and 0016), apart from the check so the tests can read them.
 //
-// The baselines are the figures measured on main (eb1c317) before plan 0016 changed anything:
-// total gzip of everything under build/_app/immutable (CSS summed per file).
+// Sizes are the total gzip of everything under build/_app/immutable (each file compressed on its
+// own, CSS summed per file); 1 KB = 1000 bytes like the bench.
 // Raising one needs a written reason in the plan or an ADR, and a `footprint` review.
-export const BUDGET = 250 * 1000; // 250 KB of gzip, 1 KB = 1000 bytes like the bench
+export const BUDGET = 250 * 1000; // the hard JS budget (plan 0003); never raised
+
+// The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
-export const JS_ALLOWANCE = 12 * 1000;
+
+// The JS allowance over that baseline, one entry per track, consolidated at the Phase 1 integration
+// (raises approved by the maintainer (2026-12-10); footprint review: required). Each track's growth is in lazy route chunks (its own screens),
+// loaded only when a screen is opened; none of it is in the first load (index.html's preloads).
+export const JS_TRACKS = {
+	// Plan 0016 R5 (Panel v2): tokens, components, shell, Overview, Services and Deploy pages.
+	panelV2: 12_000,
+	// Plan 0010 (M7b): the Backups and updates page and its Overview items, measured +6.5 KB.
+	m7b: 6_500,
+	// Plan 0008 (M6): Databases, one database, Settings > Backups, Compose stack, measured +15.2 KB.
+	m6: 15_200,
+	// Plan 0015 P1-4 (ShieldDock): the ShieldDock page, its Overview card and the step-up dialog's
+	// shared chunk, measured +7.0 KB.
+	shieldDock: 7_000,
+	// Plans 0011, 0012 and 0013 (M8, M9, M4b): passkey screens, Usage card, Settings > Notifications and
+	// Housekeeping, the service's Logs tab and the Image updates card, measured +20.4 KB.
+	m8m4bM9: 20_400,
+	// Plan 0007 (M5, Git builds and push-to-deploy): Settings > Builds, the service's
+	// Builds tab, the Git source form and the build log, measured +18.3 KB.
+	m5: 18_300,
+	// Phase 1 integration: the src/lib modules three or more routes share now ship as one chunk
+	// (vite.config.ts) instead of about 40 small ones, measured -9.2 KB. Kept as a credit so the
+	// allowance follows the build and stays below the hard budget.
+	sharedLibChunk: -9_200
+};
+export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
+
 export const CSS_BASELINE = 12_567;
 export const CSS_ALLOWANCE = 8 * 1000;

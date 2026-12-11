@@ -63,6 +63,12 @@ type AuthDeps struct {
 	Audit  AuditSink
 	Limits *Limits
 	Log    *slog.Logger
+	// SignInFailed, when set, hears every failed sign-in, 2FA or setup-token attempt
+	// (the ShieldDock sign-in surge alert, plan 0015 D11). It must not block.
+	SignInFailed func(ctx context.Context)
+	// PanelDomain is the committed panel domain ("" when none): the passkey RP ID
+	// (plan 0013). Nil means passkeys are never offered.
+	PanelDomain func() string
 }
 
 type authAPI struct {
@@ -82,6 +88,7 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 		SetupStatus: http.HandlerFunc(a.setupStatus), SetupEnroll: http.HandlerFunc(a.setupEnroll), SetupComplete: http.HandlerFunc(a.setupComplete),
 		Login: http.HandlerFunc(a.login), TwoFA: http.HandlerFunc(a.twoFA), SessionInfo: http.HandlerFunc(a.sessionInfo),
 		Reauth: http.HandlerFunc(a.reauth), Logout: http.HandlerFunc(a.logout),
+		PasskeyBegin: http.HandlerFunc(a.passkeyBegin), PasskeyLogin: http.HandlerFunc(a.passkeyLogin), TwoFAPasskeyBegin: http.HandlerFunc(a.twoFAPasskeyBegin),
 	}
 }
 
@@ -137,6 +144,9 @@ func (a *authAPI) checkIP(w http.ResponseWriter, r *http.Request, known bool) bo
 }
 
 func (a *authAPI) failIP(r *http.Request, known bool) {
+	if a.SignInFailed != nil {
+		a.SignInFailed(r.Context())
+	}
 	a.Limits.IP64.Fail(limits.ClientIP(r), known)
 	a.Limits.IP48.Fail(limits.ClientIP48(r), known)
 }
@@ -226,6 +236,10 @@ func (a *authAPI) setupStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"setup_required": st.Required, "server_time": st.ServerTime.Format(time.RFC3339)}
+	// Passkey sign-in is offered only on the panel domain (plan 0013 D4). This says
+	// nothing about whether any passkey exists.
+	_, _, pk := a.passkeyRP(r)
+	out["passkey_sign_in"] = pk && !st.Required
 	if st.Required {
 		// Never the certificate fingerprint here: an on-path attacker could show any
 		// value on an unauthenticated page. The token's location is not secret.
@@ -469,15 +483,30 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 func (a *authAPI) twoFA(w http.ResponseWriter, r *http.Request) {
 	p := PrincipalFrom(r.Context())
 	var in struct {
-		Code         string `json:"code"`
-		RecoveryCode string `json:"recovery_code"`
+		Code         string                 `json:"code"`
+		RecoveryCode string                 `json:"recovery_code"`
+		Passkey      *auth.PasskeyAssertion `json:"passkey"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if (in.Code == "") == (in.RecoveryCode == "") {
-		WriteError(w, http.StatusBadRequest, "invalid_input", "send either code or recovery_code")
+	given := 0
+	for _, b := range []bool{in.Code != "", in.RecoveryCode != "", in.Passkey != nil} {
+		if b {
+			given++
+		}
+	}
+	if given != 1 {
+		WriteError(w, http.StatusBadRequest, "invalid_input", "send exactly one of code, recovery_code and passkey")
 		return
+	}
+	rpID, origin := "", ""
+	if in.Passkey != nil {
+		var ok bool
+		if rpID, origin, ok = a.passkeyRP(r); !ok {
+			passkeyUnavailable(w)
+			return
+		}
 	}
 	a.hygiene(w, r, p) // a stale session cookie is cleared; a valid one is revoked on success
 	ctx := r.Context()
@@ -491,14 +520,18 @@ func (a *authAPI) twoFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method := "totp"
-	if in.RecoveryCode != "" {
+	switch {
+	case in.RecoveryCode != "":
 		method = "recovery"
+	case in.Passkey != nil:
+		method = "passkey"
 	}
 	username, _ := a.Auth.Username(ctx, p.PendingUserID)
 	kind, id := userActor(p.PendingUserID)
 	out, err := execute(ctx, a, kind, id, "auth.login", username, map[string]any{"username": username, "ip_key": limits.ClientIP(r), "method": method},
 		func(ctx context.Context) (auth.LoginResult, error) {
 			return a.Auth.CompleteLogin(ctx, auth.LoginInput{PendingSecret: p.PendingSecret, Code: in.Code, RecoveryCode: in.RecoveryCode,
+				Passkey: in.Passkey, PasskeyRPID: rpID, PasskeyOrigin: origin,
 				OldSessionSecret: p.OldSessionSecret, IPKey: limits.ClientIP(r), UserAgent: r.UserAgent()})
 		})
 	if errors.Is(err, audit.ErrAuditUnavailable) {
@@ -520,6 +553,11 @@ func (a *authAPI) twoFA(w http.ResponseWriter, r *http.Request) {
 			WriteErrorFields(w, http.StatusUnauthorized, "invalid_code", "That code is wrong. Check your device's clock and try the next code.", map[string]any{"tries_left": tries})
 		case errors.Is(err, auth.ErrCodeReused):
 			WriteError(w, http.StatusUnauthorized, "code_reused", "That code was already used. Wait for the next one.")
+		case errors.Is(err, auth.ErrPasskeyCounter):
+			a.failIP(r, known)
+			a.Limits.Account2FA.Fail(acct, false)
+			a.denied(ctx, "auth.login", username, r, "passkey_counter")
+			WriteErrorFields(w, http.StatusUnauthorized, "passkey_counter", "This passkey's signature counter went backwards, so it may have been copied. Use a code from your authenticator app, then check your passkeys in Settings › Security.", map[string]any{"tries_left": tries})
 		case errors.Is(err, auth.ErrPendingInvalid):
 			ClearCookie(w, PendingCookie)
 			WriteError(w, http.StatusUnauthorized, "unauthenticated", "This step expired or ran out of tries. Sign in again.")

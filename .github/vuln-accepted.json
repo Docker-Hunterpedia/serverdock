@@ -1,0 +1,7 @@
+{
+  "comment": "Narrow govulncheck exception, maintainer accepted 2026-12-11. Read by .github/scripts/vulnfilter; the reasons are in docs/security-evidence.md (Accepted govulncheck findings). Re-check when go-jose v3, smallstep/certificates or caddy releases. Remove an ID as soon as govulncheck stops reporting it.",
+  "module": "github.com/go-jose/go-jose/v3",
+  "version": "v3.0.5",
+  "expires": "2027-03-31",
+  "ids": ["GO-2026-6810", "GO-2026-6811", "GO-2026-6812", "GO-2026-6813"]
+}

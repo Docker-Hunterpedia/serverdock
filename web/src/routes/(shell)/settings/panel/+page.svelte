@@ -12,7 +12,6 @@
 	import DomainState from '../../../../lib/DomainState.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { Poller } from '../../../../lib/domainwatch.svelte';
@@ -214,6 +213,7 @@
 				'Once the domain works, the IP address sends you to it, and signing in on the IP address is switched off, except over an SSH tunnel.',
 				'Your first visit to the domain needs a new sign-in.',
 				'Then you set up your authenticator again at the domain (a checklist shows in Settings › Security).',
+				...(st?.domain && st.domain !== n ? [`Passkeys made for ${st.domain} stop working at ${n}. They work again only if you set ${st.domain} back. Add new passkeys at ${n}.`] : []),
 				'You will be asked for a fresh code from your authenticator app.'
 			],
 			confirm: `Use ${n}`
@@ -246,7 +246,7 @@
 		const n = st.domain;
 		const ok = await confirm?.ask({
 			title: `Stop using ${n} for the panel?`,
-			lines: [`The panel is only reachable at https://${location.hostname === n ? 'the IP address of this server' : here} again, with its self-signed certificate. Signing in on the IP address works again. ServerDock keeps the stored certificate for ${n}.`, 'You will be asked for a fresh code from your authenticator app.'],
+			lines: [`The panel is only reachable at https://${location.hostname === n ? 'the IP address of this server' : here} again, with its self-signed certificate. Signing in on the IP address works again. ServerDock keeps the stored certificate for ${n}.`, `Passkeys made for ${n} stop working until you set it back; sign in with your password and authenticator app.`, 'You will be asked for a fresh code from your authenticator app.'],
 			confirm: `Stop using ${n}`,
 			danger: true
 		});
@@ -305,8 +305,6 @@
 
 <ConfirmDialog bind:this={confirm} />
 <StepUpDialog bind:this={stepUp} />
-
-<SettingsNav current="panel" />
 <PageHeading>Panel address</PageHeading>
 
 <Alerts {error} {links} {status} bind:this={alerts} />
@@ -315,7 +313,7 @@
 	{#if !error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => load(false)}>Try again</button></div>{/if}
 {:else}
 	{#if st.config_error}<DomainMessage message={{ code: 'proxy_config_failed', heading: '▲ Proxy configuration not applied', happened: `The proxy couldn't apply the latest configuration: ${st.config_error}. Apps keep serving with the previous configuration; new domains and changes wait.`, todo: 'Fix the cause, then press Try again.' }} />{/if}
-	<section aria-labelledby="access-h" class="block">
+	<section aria-labelledby="access-h">
 		<h2 id="access-h">Current access</h2>
 		<p>{access}</p>
 		{#if st.trusted && st.domain && !onDomain}
@@ -323,7 +321,7 @@
 		{/if}
 	</section>
 
-	<section aria-labelledby="panel-domain-h" class="block">
+	<section aria-labelledby="panel-domain-h">
 		<h2 id="panel-domain-h" tabindex="-1">Panel domain</h2>
 		{#if setUp}
 			<dl class="kv">
@@ -374,7 +372,7 @@
 		{/if}
 	</section>
 
-	<section aria-labelledby="keep-h" class="block">
+	<section aria-labelledby="keep-h">
 		<h2 id="keep-h">Keep the panel working on the IP address</h2>
 		<label class="chk">
 			<input type="checkbox" role="switch" id="keep-switch" checked={keepOn} aria-disabled={flag || busy ? 'true' : undefined} aria-describedby="keep-h2" onchange={toggleKeep} onclick={(e) => { if (flag || busy) e.preventDefault(); }} />
@@ -389,24 +387,8 @@
 {/if}
 
 <style>
-	.block {
-		margin: 0 0 1.5rem;
-		max-width: 44rem;
-	}
 	h2:focus {
 		outline: none;
-	}
-	.kv {
-		display: grid;
-		grid-template-columns: minmax(7rem, 11rem) 1fr;
-		gap: 0.25rem 1rem;
-		margin: 0 0 0.75rem;
-	}
-	.kv dt {
-		font-weight: 600;
-	}
-	.kv dd {
-		margin: 0;
 	}
 	.dns {
 		margin-top: 0;

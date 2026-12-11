@@ -337,7 +337,7 @@ func expect(rt Route, c string) (status int, code string) {
 		return 200, ""
 	}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket:
+	case Public, SetupOpen, DebugSocket, Signature:
 		return 200, ""
 	case Pending2FA:
 		if hasPending {
@@ -382,7 +382,13 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 		"POST /api/v1/auth/login":     {401, "invalid_credentials", "the matrix sends {}: an empty user name is treated as unknown and the dummy hash says no"},
 		"POST /api/v1/auth/2fa":       {400, "invalid_input", "the matrix sends {}: neither code nor recovery_code is given"},
 		"POST /api/v1/auth/reauth":    {403, "invalid_code", "the matrix sends {}: an empty code is a wrong code"},
-		"POST /api/v1/actions/{name}": {404, "unknown_action", "the matrix asks for the action named x, which does not exist"},
+		"POST /api/v1/hooks/github":   {404, "not_found", "the fixture wires no webhook verifier (cookies and tokens are never read on a Signature route)"},
+		"POST /api/v1/hooks/{id}":     {404, "not_found", "the fixture wires no webhook verifier (cookies and tokens are never read on a Signature route)"},
+		// Passkeys (plan 0013): the matrix's Host is not a panel domain, so every ceremony is refused.
+		"POST /api/v1/auth/2fa/passkey/begin": {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
+		"POST /api/v1/auth/passkey/begin":     {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
+		"POST /api/v1/auth/passkey/login":     {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
+		"POST /api/v1/actions/{name}":         {404, "unknown_action", "the matrix asks for the action named x, which does not exist"},
 	}
 	if ex, ok := exceptions[rt.Method+" "+rt.Pattern]; ok {
 		if ex.why == "" {
@@ -391,6 +397,26 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 		return ex.status, ex.code
 	}
 	return status, code
+}
+
+// mcpBehaviour is what /mcp answers past the middleware (plan 0012 D2): only a read
+// token reaches the MCP server (none in this fixture: 404); a session is 401 and a
+// write or admin token 403. GET and DELETE are 405 for everyone.
+func mcpBehaviour(rt Route, c string, status int, code string) (int, string) {
+	if rt.Pattern != "/mcp" || status != 200 {
+		return status, code
+	}
+	switch {
+	case rt.Method == "DELETE" && (c == "cross-site origin" || c == "origin null" || c == "app origin"):
+		return 403, "origin" // an unsafe method: the Origin rule runs first, as on every route
+	case rt.Method != "POST":
+		return 405, "method_not_allowed"
+	case c == "token read":
+		return 404, "not_found"
+	case strings.HasPrefix(c, "token "):
+		return 403, "mcp_read_token_only"
+	}
+	return 401, "mcp_token_required"
 }
 
 // known is every route this matrix covers. A route in the table that is missing
@@ -405,11 +431,19 @@ func known() map[string]AuthKind {
 		"POST /api/v1/setup/complete":             SetupOpen,
 		"POST /api/v1/auth/login":                 Public,
 		"POST /api/v1/auth/2fa":                   Pending2FA,
+		"POST /api/v1/auth/2fa/passkey/begin":     Pending2FA,
+		"POST /api/v1/auth/passkey/begin":         Public,
+		"POST /api/v1/auth/passkey/login":         Public,
 		"GET /api/v1/auth/session":                Session,
 		"POST /api/v1/auth/reauth":                Session,
 		"POST /api/v1/auth/logout":                Session,
+		"POST /api/v1/hooks/github":               Signature,
+		"POST /api/v1/hooks/{id}":                 Signature,
 		"POST /api/v1/actions/{name}":             SessionOrToken,
 		"GET /api/v1/openapi.json":                SessionOrToken,
+		"POST /mcp":                               SessionOrToken,
+		"GET /mcp":                                Public,
+		"DELETE /mcp":                             Public,
 		"GET /debug/mem":                          DebugSocket,
 		"GET /debug/goroutines":                   DebugSocket,
 		"GET /debug/agents":                       DebugSocket,
@@ -450,7 +484,7 @@ func TestRouteMatrix(t *testing.T) {
 		if rt.Auth == DebugSocket {
 			continue
 		}
-		path := strings.NewReplacer("{name}", "x").Replace(rt.Pattern)
+		path := strings.NewReplacer("{name}", "x", "{id}", "0123456789abcdef01234567").Replace(rt.Pattern)
 		if path == "/" || strings.HasSuffix(path, "/") && path != "/" {
 			// "/" and "/agent/" are prefix patterns: ask for a concrete path under them.
 			path = strings.TrimSuffix(path, "/") + "/p"
@@ -480,6 +514,7 @@ func TestRouteMatrix(t *testing.T) {
 				f.h.ServeHTTP(rec, r)
 				wantStatus, wantCode := expect(rt, c.name)
 				wantStatus, wantCode = realBehaviour(rt, wantStatus, wantCode)
+				wantStatus, wantCode = mcpBehaviour(rt, c.name, wantStatus, wantCode)
 				// Prefix routes with no real content: the SPA root is 200, /agent/... is 404.
 				if rt.Pattern == "/agent/" && wantStatus == 200 {
 					wantStatus = 404
@@ -789,6 +824,10 @@ func TestCSPHashesMatchTheEmbeddedIndex(t *testing.T) {
 		if !strings.Contains(csp, want) {
 			t.Errorf("CSP lacks %q: %s", want, csp)
 		}
+	}
+	// form-action names the two manifest addresses, never all of github.com (L4).
+	if !strings.Contains(csp, "form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/;") || strings.Contains(csp, "https://github.com;") {
+		t.Errorf("form-action: %s", csp)
 	}
 	// Served with the HTML, computed from the file actually embedded.
 	spa := fstest.MapFS{"index.html": {Data: []byte(html)}}

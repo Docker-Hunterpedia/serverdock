@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -154,6 +156,13 @@ func (s *Scheduler) Pause() {
 	s.mu.Lock()
 	s.paused = true
 	s.mu.Unlock()
+}
+
+// Paused reports whether Pause is in effect.
+func (s *Scheduler) Paused() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paused
 }
 
 // Resume undoes Pause.
@@ -491,9 +500,33 @@ func (s *Scheduler) endPick() {
 	s.mu.Unlock()
 }
 
+// errJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
+var errJobTimeout = errors.New("jobs: the job ran past its time limit")
+
+// watchdog is the scheduler's limit for j: the job's timeout_s for the long kinds
+// (LongKinds), 0 for the others. A deploy enforces its own watchdog only before its
+// switch (plan 0004), and a restart's, a delete's and the system kinds' timeout_s are
+// recorded budgets whose steps each run under their own bound.
+func watchdog(j Job) time.Duration {
+	if j.TimeoutS <= 0 || !slices.Contains(LongKinds, j.Kind) {
+		return 0
+	}
+	return time.Duration(j.TimeoutS) * time.Second
+}
+
 func (s *Scheduler) work(ctx context.Context, cancel context.CancelCauseFunc, j Job) {
 	defer s.wg.Done()
-	err := s.safeRun(ctx, j)
+	rctx := ctx
+	limit := watchdog(j)
+	stop := context.CancelFunc(func() {})
+	if limit > 0 {
+		rctx, stop = context.WithTimeoutCause(ctx, limit, errJobTimeout)
+	}
+	err := s.safeRun(rctx, j)
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), errJobTimeout) {
+		err = fmt.Errorf("the job ran past its time limit (%s) and was stopped", limit)
+	}
+	stop()
 	cause := context.Cause(ctx)
 	cancel(nil)
 	// Leave the cancel map before the result is recorded: a cancel that arrives
@@ -559,6 +592,8 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 		return
 	case cancelled:
 		err = try(func() error { return st.Finish(ctx, j.ID, StateCancelled, cc.Reason) })
+	case IsDeferred(runErr):
+		err = try(func() error { return st.Finish(ctx, j.ID, StateDeferred, runErr.Error()) })
 	case IsRetryable(runErr) && j.Attempt < j.MaxAttempts:
 		err = try(func() error {
 			ok, err := st.Requeue(ctx, j.ID, s.cfg.RetryDelay(j.Attempt), runErr.Error())

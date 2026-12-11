@@ -72,6 +72,8 @@ type flow struct {
 	seed   []byte
 	userID int64
 	codes  []string
+	// panel is the panel domain the passkey handlers see ("" = none).
+	panel string
 }
 
 type lockedBuffer struct {
@@ -107,7 +109,7 @@ func newFlow(t *testing.T) *flow {
 	f.lim = NewLimits(f.clk.Now)
 	f.srv = New(Config{
 		SPA: fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}, Sessions: f.as, PanelHosts: []string{"panel.example.com"}, Log: log,
-		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: f.hasher, Audit: f.aud, Limits: f.lim, Log: log}),
+		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: f.hasher, Audit: f.aud, Limits: f.lim, Log: log, PanelDomain: func() string { return f.panel }}),
 	})
 	f.h = f.srv.Handler()
 	if _, err := f.as.PrepareSetup(context.Background()); err != nil {
@@ -130,6 +132,7 @@ type client struct {
 	remote  string
 	cookies map[string]string
 	csrf    string
+	host    string // the Host header; "" means 127.0.0.1:8443
 }
 
 func (f *flow) client(remote string) *client {
@@ -152,6 +155,9 @@ func (c *client) do(method, path string, body any, mut ...func(*http.Request)) r
 	}
 	r := httptest.NewRequest(method, path, rd)
 	r.Host, r.RemoteAddr = "127.0.0.1:8443", c.remote
+	if c.host != "" {
+		r.Host = c.host
+	}
 	if method == "POST" {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", "https://"+r.Host)
@@ -283,7 +289,7 @@ func TestFirstRunOverHTTP(t *testing.T) {
 		}
 	}
 	st = c.do("GET", "/api/v1/setup/status", nil)
-	if st.Body["setup_required"] != false || st.Body["token_file"] != nil || st.Body["token_expires_at"] != nil || len(st.Body) != 2 {
+	if st.Body["setup_required"] != false || st.Body["token_file"] != nil || st.Body["token_expires_at"] != nil || st.Body["passkey_sign_in"] != false || len(st.Body) != 3 {
 		t.Fatalf("status after setup: %s", st.Raw)
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, auth.SetupTokenFile)); err == nil {

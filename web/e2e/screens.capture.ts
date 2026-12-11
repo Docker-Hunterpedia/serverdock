@@ -37,9 +37,10 @@ type View = { id: string; route: string; viewport: Viewport; title: string; clip
 
 /** The route allowlist: the only views this spec can capture. (auth) routes and settings/ are never in it. */
 export const VIEWS: View[] = [
+	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 900 },
 	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 820 },
 	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 600 },
-	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 620, scrollTo: 'Deploys' },
+	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 1000, scrollTo: 'Deploys' },
 	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 760 },
 	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 560 },
 	{ id: 'phone-deploy', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'phone', title: 'the live deploy page on a phone', clipHeight: 560, scrollTo: 'Stages' }
@@ -89,6 +90,67 @@ const SERVICES = {
 		})
 	]
 } satisfies Schemas['ServicesListOutput'];
+
+const GIB = 1024 ** 3;
+/** The demo host for "This server" (plan 0016 step 3): a name that is not this machine's, and round figures. */
+const HOST = { hostname: 'demo-server', mem_total_bytes: 4 * GIB, mem_available_bytes: Math.round(2.1 * GIB), disk_total_bytes: 80 * GIB, disk_free_bytes: 47 * GIB } satisfies Schemas['SystemHostOutput'];
+const DOCKER = { available: true, engine: '29.7.2', api: '1.50', ncpu: 4, mem_total_mb: 4096, binds_enabled: false } satisfies Schemas['SystemDockerOutput'];
+const CHECKS = {
+	checks: [
+		{ id: 'supervised', title: 'ServerDock restarts by itself', detail: 'It runs under a service manager that starts it again if it stops.', docs: 'https://example.test/docs', state: 'ok' },
+		{ id: 'disk-data', title: 'Free disk space', detail: '47 GB free where ServerDock keeps its data.', docs: 'https://example.test/docs', state: 'ok' },
+		{ id: 'clock', title: 'Clock', detail: 'The clock matches the time servers.', docs: 'https://example.test/docs', state: 'ok' }
+	]
+} satisfies Schemas['SystemChecksOutput'];
+const EXPOSURE = { checked_at: DEMO.at, containers: [] } satisfies Schemas['SystemExposureOutput'];
+const DOMAINS = { domains: [] } satisfies Schemas['DomainsListOutput'];
+const ACTIVITY = {
+	items: [
+		{ kind: 'deploy', at: iso(3), by: 'you', result: 'ok', subject: `${DEMO.project}/api`, number: 7, status: 'running', deploy_kind: 'deploy', active_number: 6 },
+		{ kind: 'signed_in', at: iso(25), by: 'you', result: 'ok' },
+		{ kind: 'environment_changed', at: iso(95), by: 'you', result: 'ok', subject: `${DEMO.project}/api` },
+		{ kind: 'deploy', at: iso(1500), by: 'you', result: 'ok', subject: `${DEMO.project}/web`, number: 3, status: 'succeeded', deploy_kind: 'deploy', active_number: 3 }
+	]
+} satisfies Schemas['ActivityRecentOutput'];
+
+// The status footer (outside every clip, but still a real read of the capture host).
+const INFO = { version: '0.9.0', uptime_seconds: 3 * 86400, cpu_seconds: 412, goroutines: 48, rss_bytes: 38 * 1024 * 1024, audit_head: DEMO.digests[0].slice(7), audit_rows: 214 } satisfies Schemas['SystemInfoOutput'];
+// The ShieldDock card: every host check passes, as on a looked-after demo server (never the runner's own state).
+const SHIELD = {
+	access: { enabled: false, entries: 0, pending: false, unreadable: false },
+	alerts: [],
+	checks: [
+		{ id: 'ssh-password', title: 'SSH password sign-in', source: 'service', state: 'ok', detail: 'SSH accepts keys only.', docs: 'https://example.test/docs#ssh-password', checked_at: iso(10) },
+		{ id: 'updates', title: 'System updates', source: 'service', state: 'ok', detail: 'No pending updates. Automatic security updates are on.', docs: 'https://example.test/docs#updates', checked_at: iso(10) },
+		{ id: 'open-ports', title: 'Open ports', source: 'service', state: 'ok', detail: "Only the expected TCP ports listen on public addresses (SSH, 80, 443 and ServerDock's own).", docs: 'https://example.test/docs#open-ports', checked_at: iso(10) },
+		{ id: 'firewall', title: 'Firewall', source: 'doctor', state: 'ok', detail: 'ufw is active.', docs: 'https://example.test/docs#firewall', checked_at: iso(10) }
+	]
+} satisfies Schemas['ShieldStatusOutput'];
+// Backups and updates with nothing to say: a passphrase set, a recent archive, no newer release.
+const MAINTENANCE = {
+	backup: { passphrase_set: true, daily_on: true, local_only: true, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false, newest: iso(300) },
+	update: { current: '0.9.0', check_on: true, newer: false, stale_file: false, releases_url: 'https://example.test/releases', self_update: true, checked_at: iso(120) },
+	attention: []
+} satisfies Schemas['SystemMaintenanceOutput'];
+// No panel domain yet: the panel answers on the server's address (none is shown in the captured views).
+const PANEL = { applied: true, trusted: false, trusted_for_redirects: false, keep_ip: false, keep_ip_source: 'none', dropped_events: 0 } satisfies Schemas['PanelStatusOutput'];
+// The service page's usage chart and image-update line: demo figures, never the capture host's containers.
+const METRICS = {
+	service: `${DEMO.project}/api`,
+	range: '1h',
+	step_s: 60,
+	collected: true,
+	mem_limit_bytes: 512 * 1024 * 1024,
+	latest: { t: iso(0), cpu_pct: 3.2, mem_bytes: 96 * 1024 * 1024 },
+	points: Array.from({ length: 60 }, (_, i) => ({ t: iso(59 - i), cpu_pct: Math.round((2.5 + 1.5 * Math.sin(i / 6)) * 10) / 10, mem_bytes: Math.round((90 + 6 * Math.sin(i / 9)) * 1024 * 1024) }))
+} satisfies Schemas['MetricsServiceOutput'];
+const UPDATES = { services: [] } satisfies Schemas['UpdatesListOutput'];
+const ENV = { service: `${DEMO.project}/api`, version: 3, live_version: 3, applied: true, lost: false, vars: [{ name: 'LOG_LEVEL', secret: false, value: 'info' }, { name: 'DATABASE_URL', secret: true }] } satisfies Schemas['ServicesEnvGetOutput'];
+
+/** What every view reads through the shell: the status footer. */
+async function mockShell(page: Page) {
+	await mockAction(page, 'system.info', INFO);
+}
 
 const deploy = (number: number, over: Partial<Schemas['DeploysListOutput']['deploys'][number]> = {}): Schemas['DeploysListOutput']['deploys'][number] => ({
 	number,
@@ -413,6 +475,40 @@ test.afterAll(() => {
 
 test.use({ storageState: { cookies: [], origins: [] }, reducedMotion: 'reduce', colorScheme: 'dark' });
 
+// ---- unmocked actions ------------------------------------------------------------------------------
+// The capture server runs on the CI runner, so any action that reads the host (system.*, shield.*, metrics,
+// updates, the panel's addresses...) would show the runner's real state. Every action a view calls must be
+// mocked, except these, which only read the capture's own fresh database (the demo rows seedService wrote).
+export const REAL_ACTIONS_ALLOWED = ['services.get', 'deploys.list', 'deploys.get', 'deploys.log', 'projects.list'];
+
+/**
+ * Registered before the view's mocks (Playwright tries the newest route first, so the mocks win): an action that
+ * reaches it was not mocked. An allowed one goes to the server; any other is answered with an error, so nothing
+ * real is drawn, and recorded, so the capture fails and names it.
+ */
+type Guard = { armed: boolean; unmocked: string[] };
+const guards = new WeakMap<Page, Guard>();
+
+async function guardActions(page: Page) {
+	const g: Guard = { armed: false, unmocked: [] };
+	guards.set(page, g);
+	await page.route('**/api/v1/actions/**', (route) => {
+		const name = new URL(route.request().url()).pathname.split('/').pop() ?? '';
+		// armed by open() once signed in: the first run and the sign-in pages are never captured
+		if (!g.armed || REAL_ACTIONS_ALLOWED.includes(name)) return route.continue();
+		if (!g.unmocked.includes(name)) g.unmocked.push(name);
+		return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'not mocked in the capture' } }) });
+	});
+}
+
+/** Fails when the view called an action that is neither mocked nor in REAL_ACTIONS_ALLOWED. */
+function assertAllMocked(page: Page, what: string) {
+	const g = guards.get(page);
+	expect(g?.armed, `${what}: the capture runs without guardActions`).toBe(true);
+	expect(g!.unmocked, `${what} called actions that are not mocked (they would show the capture host's real state)`).toEqual([]);
+}
+
+
 /** Starts a server with the first run done, signs the page in, fixes the clock. Returns the leak-check secrets. */
 async function open(page: Page, server: TestServer): Promise<Secrets> {
 	const token = server.token(); // read before the first run consumes it
@@ -423,6 +519,8 @@ async function open(page: Page, server: TestServer): Promise<Secrets> {
 	const session = await page.request.get(`${server.baseURL}/api/v1/auth/session`);
 	const { csrf } = (await session.json()) as { csrf: string };
 	const cookies = (await page.context().cookies()).map((c) => c.value);
+	const g = guards.get(page);
+	if (g) g.armed = true;
 	return exactSecrets(token, admin, server, [csrf, ...cookies]);
 }
 
@@ -449,6 +547,7 @@ async function capture(page: Page, server: TestServer, secrets: Secrets, view: V
 	for (const theme of THEMES) {
 		await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
 		await page.waitForTimeout(150);
+		assertAllMocked(page, `${view.id} (${theme})`);
 		await assertNoLeaks(page, secrets, `${view.id} (${theme})`, clip);
 		const png = await page.screenshot({ clip, animations: 'disabled', caret: 'hide', type: 'png' });
 		const encoded = await encodeAll(page, png, clip, WIDTHS[view.viewport]);
@@ -467,9 +566,36 @@ const byId = (id: string) => VIEWS.find((v) => v.id === id)!;
 test.describe('desktop views', () => {
 	test.use({ viewport: { width: 1040, height: 1000 }, deviceScaleFactor: 2 });
 
+	test('overview', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await mockShell(page);
+			await mockAction(page, 'services.list', SERVICES);
+			await mockAction(page, 'system.host', HOST);
+			await mockAction(page, 'system.docker', DOCKER);
+			await mockAction(page, 'system.checks', CHECKS);
+			await mockAction(page, 'system.exposure', EXPOSURE);
+			await mockAction(page, 'domains.list', DOMAINS);
+			await mockAction(page, 'activity.recent', ACTIVITY);
+			await mockAction(page, 'shield.status', SHIELD);
+			await mockAction(page, 'system.maintenance', MAINTENANCE);
+			await mockAction(page, 'panel.status', PANEL);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/`);
+			await expect(page.getByTestId('services-card')).toBeVisible();
+			await expect(page.getByText('demo-server')).toBeVisible();
+			await capture(page, server, secrets, byId('overview'));
+		} finally {
+			await server.stop();
+		}
+	});
+
 	test('deploy-live', async ({ page }) => {
 		const server = await startServer();
 		try {
+			await guardActions(page);
+			await mockShell(page);
 			seedService(server, { project: DEMO.project, name: 'api', image: `${DEMO.registry}/api:1.4.0`, containerPort: 8080, deploys: [{ number: 6, live: true }, { number: 7, status: 'queued' }] });
 			await mockDeployGet(page, () => LIVE_DEPLOY);
 			const secrets = await open(page, server);
@@ -484,6 +610,8 @@ test.describe('desktop views', () => {
 	test('services', async ({ page }) => {
 		const server = await startServer();
 		try {
+			await guardActions(page);
+			await mockShell(page);
 			await mockAction(page, 'services.list', SERVICES);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services`);
@@ -497,8 +625,13 @@ test.describe('desktop views', () => {
 	test('service-detail', async ({ page }) => {
 		const server = await startServer();
 		try {
+			await guardActions(page);
+			await mockShell(page);
 			await mockAction(page, 'services.get', service('api'));
 			await mockAction(page, 'deploys.list', HISTORY);
+			await mockAction(page, 'metrics.service', METRICS);
+			await mockAction(page, 'updates.list', UPDATES);
+			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);
 			await expect(page.locator('[data-row="5"]:visible')).toBeVisible();
@@ -511,8 +644,13 @@ test.describe('desktop views', () => {
 	test('rollback-dialog', async ({ page }) => {
 		const server = await startServer();
 		try {
+			await guardActions(page);
+			await mockShell(page);
 			await mockAction(page, 'services.get', service('api'));
 			await mockAction(page, 'deploys.list', HISTORY);
+			await mockAction(page, 'metrics.service', METRICS);
+			await mockAction(page, 'updates.list', UPDATES);
+			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);
 			await page.locator('[data-row="5"]:visible').getByRole('button', { name: 'Roll back to #5' }).click();
@@ -527,12 +665,14 @@ test.describe('desktop views', () => {
 	test('new-service', async ({ page }) => {
 		const server = await startServer();
 		try {
+			await guardActions(page);
+			await mockShell(page);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/new`);
 			await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeVisible();
 			await page.getByLabel('Project').fill(DEMO.project);
-			await page.getByLabel('Name').fill('web');
-			await page.getByLabel('Image').fill(`${DEMO.registry}/web:2.1.0`);
+			await page.getByLabel('Name', { exact: true }).fill('web');
+			await page.getByLabel('Image', { exact: true }).fill(`${DEMO.registry}/web:2.1.0`);
 			await page.getByLabel('Port your app listens on (optional)').fill('8080');
 			await capture(page, server, secrets, byId('new-service'));
 		} finally {
@@ -547,6 +687,8 @@ test.describe('phone views', () => {
 	test('phone-deploy', async ({ page }) => {
 		const server = await startServer();
 		try {
+			await guardActions(page);
+			await mockShell(page);
 			seedService(server, { project: DEMO.project, name: 'api', image: `${DEMO.registry}/api:1.4.0`, containerPort: 8080, deploys: [{ number: 6, live: true }, { number: 7, status: 'queued' }] });
 			await mockDeployGet(page, () => LIVE_DEPLOY);
 			const secrets = await open(page, server);
@@ -585,6 +727,19 @@ test.describe('leak check', () => {
 		await assertNoLeaks(page, secrets, 'clean page', box);
 		await page.setContent('<main><p style="margin-top:900px">planted-runtime-value-123</p></main>');
 		await assertNoLeaks(page, secrets, 'text below the clip is not in the image', box);
+	});
+	test('an action the view calls without a mock fails the capture and is answered with an error, not real data', async ({ page, allow5xx }) => {
+		allow5xx();
+		await guardActions(page);
+		await mockAction(page, 'system.info', INFO);
+		guards.get(page)!.armed = true;
+		await page.route('**/planted', (route) => route.fulfill({ contentType: 'text/html', body: '<main></main>' }));
+		await page.goto('https://capture.example.test/planted');
+		const status = (name: string) => page.evaluate((n) => fetch(`/api/v1/actions/${n}`, { method: 'POST' }).then((r) => r.status), name);
+		expect(await status('system.info')).toBe(200); // mocked
+		expect(await status('shield.status')).toBe(503); // not mocked: never reaches a server
+		expect(() => assertAllMocked(page, 'planted')).toThrow(/not mocked/);
+		expect(guards.get(page)!.unmocked).toEqual(['shield.status']);
 	});
 	test('stripWebpMetadata drops ICCP, EXIF and XMP and keeps the image chunks', () => {
 		const chunk = (id: string, body: number[]) => Buffer.concat([Buffer.from(id, 'latin1'), Buffer.from(new Uint32Array([body.length]).buffer), Buffer.from(body), Buffer.from(body.length % 2 ? [0] : [])]);

@@ -6,7 +6,10 @@ import { ApiError, NETWORK_MESSAGE, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
 import { absolute } from './time';
 
-export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/tree/main/docs';
+/** The first-deploy guide (plan 0012): where every empty state about services points. */
+export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md';
+/** The read-only MCP guide (plan 0012). */
+export const MCP_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/mcp.md';
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
 export type ServiceState = 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown';
@@ -158,6 +161,9 @@ export function attentionOf(s: Service): Attention[] {
 			break;
 		case 'delete_confirm_again':
 			out.push({ symbol: '▲', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
+			break;
+		case 'restore_interrupted':
+			out.push({ symbol: '▲', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });
 			break;
 		case 'previous_version_down':
 			out.push({ symbol: '▲', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
@@ -634,3 +640,19 @@ export function stopFirstReason(mounts: Mount[] | undefined): string {
 
 /** An image reference as text parts, each ending at a "/", ":" or "." so the page can offer a line break (a wbr) after it: a long reference then wraps at those points, never in the middle of a word. */
 export const breakable = (s: string): string[] => s.match(/[^/:.]*[/:.]?/g)?.filter(Boolean) ?? [s];
+
+/** An image reference split for a table cell, with fewer break points than `breakable`: after each "/" and before the
+ * tag (":tag") or digest ("@sha256:…"), so "registry.example.com/shop/api:2.4.1" wraps into a few path parts and the
+ * tag, never after every dot. A digest also breaks after its colon, as its hex is long. */
+export function imageParts(s: string): string[] {
+	const slash = s.lastIndexOf('/');
+	const at = s.indexOf('@', slash + 1);
+	const cut = at >= 0 ? at : s.indexOf(':', slash + 1);
+	const path = cut >= 0 ? s.slice(0, cut) : s;
+	const parts = path.match(/[^/]*\/?/g)?.filter(Boolean) ?? [path];
+	if (cut >= 0) {
+		const rest = s.slice(cut);
+		parts.push(...(at >= 0 ? (rest.match(/[^:]*:?/g)?.filter(Boolean) ?? [rest]) : [rest]));
+	}
+	return parts;
+}

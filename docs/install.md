@@ -1,0 +1,143 @@
+# Install, update and recover ServerDock
+
+> **Not released yet.** No signed release exists, so nothing on this page can be run yet. The commands describe how the first release (v0.1.0, plan 0009) and the self-update (plan 0010) work as built. This notice goes away when v0.1.0 is published.
+
+ServerDock is early software (pre-1.0). Use it only for apps whose data is disposable or backed up elsewhere, until app-data backups arrive (M6).
+
+## Requirements
+
+| What | Supported |
+|---|---|
+| Operating system | Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, with systemd. Other systemd distributions are refused unless you pass `--skip-check os` (untested). |
+| Architecture | amd64 and arm64. The site lists only the pairs with a recorded real install. |
+| Docker | Docker Engine 25 or later, on the default socket. The installer offers to install it from Docker's own apt repository, only after asking. |
+| Tools on the server | `curl`, `openssl` (present wherever `ca-certificates` is), `sha256sum` |
+| Ports | 80 and 443 free |
+| Memory | 1 GB is the target host size; ServerDock itself uses about 50 to 60 MB |
+
+## Install
+
+One command, as root, on a fresh server:
+
+```sh
+curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
+```
+
+The script verifies the signed release manifest with `openssl` against the release keys it carries, checks the server, and hands over to the verified binary (`serverdock install`), which does the install. It refuses when it cannot verify; there is no `--no-verify`.
+
+### Verify first (recommended)
+
+The one-line form trusts `install.sh` as GitHub serves it over HTTPS. To trust only the release keys instead, verify before running anything:
+
+```sh
+base=https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download
+curl -fsSLO --proto '=https' "$base/install.sh"
+curl -fsSLO --proto '=https' "$base/serverdock-release.txt"
+curl -fsSLO --proto '=https' "$base/serverdock-release.txt.sig"
+# KEY.pem: a release public key from SECURITY.md (or /etc/serverdock/keys/<id>.pem on an installed server)
+openssl dgst -sha256 -verify KEY.pem -signature serverdock-release.txt.sig serverdock-release.txt   # must print "Verified OK"
+grep ' install.sh ' serverdock-release.txt   # the last field is the SHA-256 install.sh must have
+sha256sum install.sh
+sudo sh install.sh
+```
+
+**What trusts what.** Updates and repairs of a working install (`serverdock upgrade`, `serverdock upgrade --reinstall`, and the self-update) never run a new `install.sh`: the installed binary verifies the new release with its own embedded keys. Every `install.sh` run (a fresh install, `--reinstall` on a broken install, restoring into an emptied data directory) does trust `install.sh` from GitHub over HTTPS, unless you use the verify-first form.
+
+### What the installer does
+
+- Creates the system user `serverdock` (home `/var/lib/serverdock`, no login shell) and gives it the checked Docker group through the unit.
+- Puts the binary in `/var/lib/serverdock/bin/serverdock` (writable by the service, so it can update itself) with the signed manifest of each installed version beside it, and a root-owned wrapper at `/usr/local/bin/serverdock` that verifies that binary against its manifest before root runs it.
+- Writes the release keys to `/etc/serverdock/keys/`, the security floor to `/etc/serverdock/floor`, `/etc/serverdock/server.env` (yours: written once, never changed), and the unit `/etc/systemd/system/serverdock.service` (ours: replaced on every install; put your changes in a drop-in with `sudo systemctl edit serverdock`).
+- Starts the service and reports success only after the server says it is ready.
+
+See [architecture.md, Install shape](architecture.md#install-shape-m7a) for the full layout and the hardened unit.
+
+### First run
+
+Open `https://SERVER-IP/` (a self-signed certificate: compare its fingerprint with the one in `journalctl -u serverdock`). The setup token is in `/var/lib/serverdock/setup-token` (read it with `sudo cat`); it is never printed. Create the admin, scan the authenticator code, and keep the recovery codes.
+
+### The panel domain
+
+To reach the panel at a name, point a DNS A (and, if you use IPv6, AAAA) record at the server and set the name in Settings > Panel address. Allow 80 and 443 in the firewall. Behind Cloudflare, use DNS only (grey cloud) until the certificate is issued, or upload a Cloudflare Origin CA certificate. Until passkeys arrive (M4b), prefer reaching the panel over an SSH tunnel (`ssh -L 8443:127.0.0.1:443 you@SERVER`) or allow 443 only from your own addresses.
+
+## Server checks
+
+The Overview shows three server checks; `sudo serverdock doctor` shows the same and more.
+
+- **Supervision.** ServerDock should run under systemd (`Type=notify`). If it does not look supervised, check `sudo serverdock status`.
+- **Free disk space** where ServerDock keeps its data: a warning below 3 GiB, a problem below 1 GiB. Free space with `df -h`, and prune old images with care (`docker image prune`), keeping the images of deploys you may roll back to.
+- **Clock.** Certificates and two-factor codes need a synchronised clock: `timedatectl` should say "System clock synchronized: yes".
+
+## State backups and restore
+
+ServerDock backs up its own state every day once a backup passphrase is set (Settings > Backups and updates). Each archive holds the database, `DATA/keys` and `DATA/pki`, encrypted so that only the passphrase opens it: the server keeps only a public key and can back up on its own, but cannot read an archive. Your apps' volumes are **not** in it.
+
+- **Archives are stored only on this server**, in `/var/lib/serverdock/backups/state/` (the newest 7). Copy them off by hand: `scp root@SERVER:/var/lib/serverdock/backups/state/state-<time>.sdstate .`
+- **Keep the passphrase safe.** Without it no archive can be restored, and ServerDock cannot show it again. Archives made before a passphrase change still need the passphrase they were made with.
+- **Once an archive is copied off**, destroy the raw `DATA` copies you made under the early-use rules: they hold the master key unencrypted.
+
+**Rehearse a restore** (nothing changes; the server can keep running):
+
+```sh
+sudo -u serverdock serverdock state restore --rehearse /path/to/state-<time>.sdstate
+```
+
+It decrypts into `DATA/tmp/`, checks the database (`integrity_check`), the audit chain and its head against the archive's record, migrates a scratch copy, reports, and removes what it wrote.
+
+**Restore** (from the console only, with the service stopped):
+
+```sh
+sudo systemctl stop serverdock
+sudo -u serverdock serverdock state restore /path/to/state-<time>.sdstate
+sudo systemctl start serverdock
+```
+
+The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. On a fresh install, install first, then restore the same way.
+
+> [!WARNING]
+> Restoring an older state makes the reconciler remove the containers of apps the older database does not know (architecture.md, Failure-handling rules). Apps deployed after the archive was made are removed and must be deployed again.
+
+## Update
+
+Once ServerDock 0.2 or later is installed it updates itself: open Settings > Backups and updates and choose **Update now** (it asks for a fresh two-factor code). The daily update check (on by default, one download of the signed release manifest; turn it off on the same page) shows when a release is available. `sudo serverdock update` on the server prints the update state and where to start one.
+
+What an update does:
+
+1. Waits until no other job runs (up to 10 minutes; otherwise it ends **deferred** and the Overview says which job blocked it).
+2. Verifies the signed manifest with the running binary's keys, requires the signing key to be in `/etc/serverdock/keys/` and not retired, refuses an older or equal version, downloads the binary and checks its SHA-256, and runs the new binary's self-check.
+3. Refuses changes for a moment, takes a rollback snapshot of the database, swaps the binaries and restarts.
+4. The new version starts in a **trial**: it migrates, serves only the panel and runs a health check. On success it continues normally. If it crashes, hangs or fails the check three times, it **rolls back by itself**: the database snapshot and the previous binary come back, changes made during the trial are discarded, and the audit log records it.
+
+Apps keep running during an update; the proxy and the panel are away for a few seconds.
+
+**From 0.1 (M7a) to the first self-updating release**, update once the old way: `sudo serverdock upgrade`. That also rewrites the unit with what the self-update needs.
+
+Updating an install that cannot update itself, or repairing a working install: `sudo serverdock upgrade` (`--reinstall` to repair with the same version). `install.sh --reinstall` is only for an install whose binary is missing or fails the wrapper's check.
+
+## Downgrade
+
+The self-update never goes back. To go back after a bad update that did not roll back by itself: stop the service, restore a state archive (or a raw `DATA` copy) from before the update, then install the older version with explicit consent, which never skips signature verification:
+
+```sh
+sudo serverdock upgrade --version X.Y.Z --downgrade-to X.Y.Z
+```
+
+It refuses while the database is newer than the target version.
+
+## Lost password or authenticator
+
+On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. A new setup token is written to `/var/lib/serverdock/setup-token`.
+
+## Uninstall
+
+`sudo serverdock uninstall` removes the service, the wrapper and `/etc/serverdock`; it keeps `/var/lib/serverdock` (your data) unless you add `--purge`. `--dry-run` shows what it would do.
+
+## Support bundle
+
+`sudo serverdock doctor --bundle` writes a redacted archive for a bug report. It leaves out `DATA/keys`, `DATA/pki`, `DATA/caddy`, the setup and agent tokens, and `DATA/backups`, and reads the database read-only.
+
+## Troubleshooting
+
+- **The service stops with exit code 78.** It refused to start for a reason a restart cannot fix (a newer database, a migration that could not finish within 10 minutes, no space for the pre-migrate backup, a bad flag). `journalctl -u serverdock -n 50` says which, and systemd does not retry.
+- **Exit code 75** after an update: the trial failed and the previous version was put back; systemd starts it at once.
+- **`sudo serverdock status`** shows the service, the jobs, and an update under way (or a stale update file that no version acts on).

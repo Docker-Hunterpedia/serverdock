@@ -65,8 +65,10 @@ jobs:
         env:
           SERVERDOCK_SCRIPT_TOOLS: "1"
         run: go test -count=1 -v -run 'TestScriptsAre|TestScriptsPass|TestDockerKey|TestScriptStamped|TestScriptRefusesUnstamped|TestWrapperTemplate|TestWrapperUsesNoTmpfs|TestWrapperVerifies|TestScriptCurl' ./cmd/serverdock
-      - name: bench trigger and CI scope script tests
+      - name: bench trigger and CI scope script tests, and the govulncheck filter (./... skips .github)
         run: |
+          go vet ./.github/scripts/vulnfilter
+          go test -count=1 ./.github/scripts/vulnfilter
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
@@ -75,7 +77,13 @@ jobs:
         # The whole package, so the checker sees every runner, resync, watcher and
         # delete test: any lock taken out of order fails the run (TestMain).
         run: go test -race -tags testhooks -count=1 ./internal/deploy
-      - run: go run golang.org/x/vuln/cmd/govulncheck@"${GOVULNCHECK_VERSION}" ./...
+      - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
+        # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
+        # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
+        # Reasons: docs/security-evidence.md (Accepted govulncheck findings).
+        run: |
+          set -euo pipefail
+          go run golang.org/x/vuln/cmd/govulncheck@"${GOVULNCHECK_VERSION}" -format json ./... | go run ./.github/scripts/vulnfilter
 
   # build/install.sh and the root wrapper run in real Debian and Ubuntu containers (plan 0009 step 7),
   # against a local HTTPS release server with throwaway test keys, a stub systemctl and a stub binary. The
@@ -156,12 +164,14 @@ jobs:
   e2e-ui:
     needs: web
     runs-on: ubuntu-latest
-    timeout-minutes: 40 # a shard takes 12-15 min in CI (plan 0004 Revision 20); the browser install can take
-    # 20+ min when the runner's apt mirror is slow (seen twice on 2026-12-02), so 40, not 25
+    timeout-minutes: 45 # the browser install can take 20+ min when the runner's apt mirror is slow (seen on
+    # 2026-12-02 and 2026-12-10). With three shards a shard grew to 22-24 min of tests (about 1250 each after the
+    # phase 1 specs), and a slow install then hit the old 40-min ceiling mid-run (PR #63). Four shards bring it back
+    # to about 17 min; 45 leaves room for that plus a slow install.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -191,10 +201,10 @@ jobs:
           printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
           npx playwright install --with-deps chromium webkit
         working-directory: web
-      - name: playwright (UI projects, one shard of 3)
+      - name: playwright (UI projects, one shard of 4)
         env:
           SHARD: ${{ matrix.shard }}
-        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/3"
+        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/4"
         working-directory: web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -642,9 +652,16 @@ jobs:
         run: |
           docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
           docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (what serverdock install does on Ubuntu 23.10 and later)
+        # The runners restrict unprivileged user namespaces; rootless BuildKit needs this profile (ADR 0021).
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
-        run: go test -race -tags integration -count=1 ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/...
+        run: go test -race -tags integration -count=1 ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/... ./internal/build/...
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
         # The real binary (built with the test hooks by internal/testbin) is killed with
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
@@ -775,10 +792,17 @@ jobs:
         run: |
           docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
           docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (what serverdock install does on Ubuntu 23.10 and later)
+        # The runners restrict unprivileged user namespaces; rootless BuildKit needs this profile (ADR 0021).
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
       - name: go test -race -tags integration
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
-        run: go test -race -tags integration -count=1 ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/...
+        run: go test -race -tags integration -count=1 ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/... ./internal/build/...
       - name: go test -race -tags integration, the kill -9 suite
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)

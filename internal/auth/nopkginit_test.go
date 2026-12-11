@@ -19,7 +19,7 @@ func TestNoPackageLevelWorkInNewPackages(t *testing.T) {
 	// adds netpolicy and domaincheck.
 	// M3a step 4a adds the deploy packages: jobs, deploy, agentops (and policy, once
 	// step 5 creates it: a missing directory is skipped, never silently passed).
-	dirs := []string{".", "../secretbox", "../datadir", "../api", "../jobs", "../deploy", "../agentops", "../policy", "../agent/dockerapi", "../agent/proxy", "../domains", "../domainstore", "../netpolicy", "../domaincheck", "../sdnotify", "../release", "../checks"}
+	dirs := []string{".", "../secretbox", "../datadir", "../api", "../jobs", "../deploy", "../agentops", "../policy", "../agent/dockerapi", "../agent/proxy", "../domains", "../domainstore", "../netpolicy", "../domaincheck", "../sdnotify", "../release", "../checks", "../shield", "../mcp", "../metrics", "../alerts", "../housekeeping", "../build", "../backup", "../compose", "../databases", "../update", "../notify", "../statebackup"}
 	fset := token.NewFileSet()
 	checked := 0
 	for _, dir := range dirs {
@@ -73,7 +73,7 @@ func TestNoPackageLevelWorkInNewPackages(t *testing.T) {
 			}
 		}
 	}
-	for _, must := range []string{"../jobs", "../deploy", "../agentops", "../policy", "../agent/dockerapi", "../agent/proxy", "../domains", "../domainstore", "../netpolicy", "../domaincheck", "../sdnotify", "../release", "../checks"} {
+	for _, must := range []string{"../jobs", "../deploy", "../agentops", "../policy", "../agent/dockerapi", "../agent/proxy", "../domains", "../domainstore", "../netpolicy", "../domaincheck", "../sdnotify", "../release", "../checks", "../shield"} {
 		if files, _ := filepath.Glob(filepath.Join(must, "*.go")); len(files) == 0 {
 			t.Errorf("%s has no files: the package moved, update this list", must)
 		}

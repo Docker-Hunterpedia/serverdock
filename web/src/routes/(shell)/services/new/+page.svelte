@@ -3,6 +3,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
+	import Card from '../../../../lib/Card.svelte';
 	import EnvEditor from '../../../../lib/EnvEditor.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import { checkRows, createVars, envFieldId, hasProblems, mapServerError, type EnvRow, type RowErrors } from '../../../../lib/env';
@@ -258,96 +259,131 @@
 	<title>Deploy a Docker image · ServerDock</title>
 </svelte:head>
 
-<PageHeading>Deploy a Docker image</PageHeading>
-<p class="note">ServerDock pulls the image, starts it, checks that it is healthy and only then sends traffic to it. Git, Compose and databases come in later versions.</p>
+<nav aria-label="Breadcrumb">
+	<ol class="crumbs" role="list">
+		<li><a href="/services">Services</a></li>
+		<li><span aria-current="page">New service</span></li>
+	</ol>
+</nav>
+<div class="head">
+	<div>
+		<PageHeading>Deploy a Docker image</PageHeading>
+		<p class="sub">ServerDock pulls the image, starts it, checks that it is healthy and only then sends traffic to it. Git, Compose and databases come in later versions.</p>
+	</div>
+</div>
 
 <Alerts error={summary} {links} {status} bind:this={alerts} />
 
+<!-- The kinds are radios, so the chosen one is said by the control and not only by its border. Only the Docker image exists today;
+     the others are disabled, dashed and say their phase. -->
+<fieldset class="kinds">
+	<legend><span aria-hidden="true">{'1 · '}</span>What are you deploying?</legend>
+	<div class="kindlist">
+		<label class="kind"><input type="radio" name="kind" value="image" checked aria-describedby="kind-image" /><b>Docker image</b><small id="kind-image">Any registry, public or private (add a private one in Settings › Registries)</small></label>
+		<label class="kind later"><input type="radio" name="kind" value="git" disabled aria-describedby="kind-git" /><b>Git repository</b><small id="kind-git">Later version</small></label>
+		<label class="kind later"><input type="radio" name="kind" value="compose" disabled aria-describedby="kind-compose" /><b>Docker Compose</b><small id="kind-compose">Later version</small></label>
+		<label class="kind later"><input type="radio" name="kind" value="database" disabled aria-describedby="kind-database" /><b>Database</b><small id="kind-database">Later version</small></label>
+	</div>
+</fieldset>
+
 <form novalidate onsubmit={submit} oninput={clearError} class="form">
-	<Field id="f-project" label="Project" bind:value={project} list="project-list" error={errors.project} hint="Projects group services. A new name creates a project." />
-	<datalist id="project-list">{#each projects as p (p)}<option value={p}></option>{/each}</datalist>
-	<Field id="f-name" label="Name" bind:value={name} autocomplete="off" error={errors.name} hint="Lowercase letters, digits and -, for example web." />
-	<Field id="f-image" label="Image" bind:value={image} error={errors.image} hint="A tag or digest from a registry, for example nginx:1.27. Pin a version rather than latest." />
-	<Field
-		id="f-container-port"
-		label="Port your app listens on (optional)"
-		bind:value={containerPort}
-		inputmode="numeric"
-		error={errors.containerPort}
-		describedby={suggestion ? 'port-suggestion' : undefined}
-		hint="Leave empty for a worker that serves no web traffic."
-	/>
-	{#if suggestion}
-		<p id="port-suggestion" class="hint suggestion">
-			Suggested for {suggestion.image}: port {suggestion.port}.
-			{#if containerPort.trim() !== String(suggestion.port)}
-				<button type="button" onclick={() => usePort(suggestion.port)}>Use port {suggestion.port}</button>
+	<Card id="c-image" prefix="2 · " title="Image and name" landmark={false}>
+		<div class="formgrid">
+			<Field id="f-project" label="Project" bind:value={project} list="project-list" error={errors.project} hint="Projects group services. A new name creates a project." />
+			<datalist id="project-list">{#each projects as p (p)}<option value={p}></option>{/each}</datalist>
+			<Field id="f-name" label="Name" bind:value={name} autocomplete="off" error={errors.name} hint="Lowercase letters, digits and -, for example web." />
+			<Field id="f-image" label="Image" bind:value={image} error={errors.image} hint="A tag or digest from a registry, for example nginx:1.27. Pin a version rather than latest." />
+			<div>
+				<Field
+					id="f-container-port"
+					label="Port your app listens on (optional)"
+					bind:value={containerPort}
+					inputmode="numeric"
+					error={errors.containerPort}
+					describedby={suggestion ? 'port-suggestion' : undefined}
+					hint="Leave empty for a worker that serves no web traffic."
+				/>
+				{#if suggestion}
+					<p id="port-suggestion" class="hint suggestion">
+						Suggested for {suggestion.image}: port {suggestion.port}.
+						{#if containerPort.trim() !== String(suggestion.port)}
+							<button type="button" onclick={() => usePort(suggestion.port)}>Use port {suggestion.port}</button>
+						{/if}
+					</p>
+				{/if}
+			</div>
+			<div>
+				<Field
+					id="f-public-port"
+					label="Public port (optional)"
+					bind:value={publicPort}
+					inputmode="numeric"
+					error={errors.publicPort}
+					describedby={publicPort.trim() ? 'public-sec6' : undefined}
+					hint={publicNumber
+						? `Exposes the app on the internet at http://${host}:${publicNumber}, unless your host's firewall blocks the port.`
+						: "Leave empty to keep the app private. A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port."}
+				/>
+				<p id="public-sec6" class="hint sec6">
+					<span aria-hidden="true">▲</span>
+					{sharesPanelDraft(publicNumber)}
+					<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
+				</p>
+				{#if publicNumber}<p class="hint">After the deploy the app will be at <code>{appAddress(publicNumber)}</code>.</p>{/if}
+			</div>
+			<Field
+				id="f-domain"
+				label="Domain (optional)"
+				bind:value={domain}
+				autocomplete="off"
+				error={errors.domain}
+				hint="Serve this service on its own name, for example shop.example.com. ServerDock sets up HTTPS with an automatic Let's Encrypt certificate; you can change that on the domain's page. Point the domain at this server first: {recordsHint()}. It needs the port your app listens on."
+			/>
+		</div>
+	</Card>
+
+	<div class="formgrid">
+		<fieldset aria-describedby="health-hint">
+			<legend>Health check</legend>
+			<p class="hint" id="health-hint">How ServerDock decides the new version is ready before it takes traffic.{healthKind === undefined ? " Chosen for you (TCP when you give a port, otherwise stays running) until you pick one." : ""}</p>
+			<div class="choices">
+				<label class="choice"><input type="radio" name="health" value="tcp" checked={effectiveKind === 'tcp'} onchange={() => (healthKind = 'tcp')} /> TCP: the port accepts connections</label>
+				<label class="choice"><input type="radio" name="health" value="http" checked={effectiveKind === 'http'} onchange={() => (healthKind = 'http')} /> HTTP: a path answers with success</label>
+				<label class="choice"><input type="radio" name="health" value="running" checked={effectiveKind === 'running'} onchange={() => (healthKind = 'running')} /> Stays running: no port check</label>
+			</div>
+			{#if effectiveKind === 'http'}
+				<Field id="f-health-path" label="Health check path" bind:value={healthPath} error={errors.healthPath} hint="Starts with /, for example /health." />
 			{/if}
-		</p>
-	{/if}
-	<Field
-		id="f-public-port"
-		label="Public port (optional)"
-		bind:value={publicPort}
-		inputmode="numeric"
-		error={errors.publicPort}
-		describedby={publicPort.trim() ? 'public-sec6' : undefined}
-		hint={publicNumber
-			? `Exposes the app on the internet at http://${host}:${publicNumber}, unless your host's firewall blocks the port.`
-			: "Leave empty to keep the app private. A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port."}
-	/>
-	<p id="public-sec6" class="hint sec6">
-		<span aria-hidden="true">▲</span>
-		{sharesPanelDraft(publicNumber)}
-		<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
-	</p>
-	{#if publicNumber}<p class="hint">After the deploy the app will be at <code>{appAddress(publicNumber)}</code>.</p>{/if}
+		</fieldset>
 
-	<Field
-		id="f-domain"
-		label="Domain (optional)"
-		bind:value={domain}
-		autocomplete="off"
-		error={errors.domain}
-		hint="Serve this service on its own name, for example shop.example.com. ServerDock sets up HTTPS with an automatic Let's Encrypt certificate; you can change that on the domain's page. Point the domain at this server first: {recordsHint()}. It needs the port your app listens on."
-	/>
-
-	<fieldset aria-describedby="health-hint">
-		<legend>Health check</legend>
-		<p class="hint" id="health-hint">How ServerDock decides the new version is ready before it takes traffic.{healthKind === undefined ? " Chosen for you (TCP when you give a port, otherwise stays running) until you pick one." : ""}</p>
-		<div class="choices">
-			<label class="choice"><input type="radio" name="health" value="tcp" checked={effectiveKind === 'tcp'} onchange={() => (healthKind = 'tcp')} /> TCP: the port accepts connections</label>
-			<label class="choice"><input type="radio" name="health" value="http" checked={effectiveKind === 'http'} onchange={() => (healthKind = 'http')} /> HTTP: a path answers with success</label>
-			<label class="choice"><input type="radio" name="health" value="running" checked={effectiveKind === 'running'} onchange={() => (healthKind = 'running')} /> Stays running: no port check</label>
-		</div>
-		{#if effectiveKind === 'http'}
-			<Field id="f-health-path" label="Health check path" bind:value={healthPath} error={errors.healthPath} hint="Starts with /, for example /health." />
-		{/if}
-	</fieldset>
-
-	<fieldset>
-		<legend>Strategy</legend>
-		<div class="choices">
-			<div class="choice">
-				<label><input type="radio" name="strategy" value="blue_green" aria-describedby="strategy-bg" bind:group={strategy} /> Blue-green</label>
-				<p id="strategy-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
+		<fieldset>
+			<legend>Strategy</legend>
+			<div class="choices">
+				<div class="choice">
+					<input type="radio" id="st-bg" name="strategy" value="blue_green" aria-describedby="strategy-bg" bind:group={strategy} />
+					<label for="st-bg">Blue-green</label>
+					<p id="strategy-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
+				</div>
+				<div class="choice">
+					<input type="radio" id="st-sf" name="strategy" value="stop_first" aria-describedby="strategy-sf" bind:group={strategy} />
+					<label for="st-sf">Stop-first</label>
+					<p id="strategy-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs. Use it for apps that cannot run twice.</p>
+				</div>
 			</div>
-			<div class="choice">
-				<label><input type="radio" name="strategy" value="stop_first" aria-describedby="strategy-sf" bind:group={strategy} /> Stop-first</label>
-				<p id="strategy-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs. Use it for apps that cannot run twice.</p>
-			</div>
-		</div>
-	</fieldset>
+		</fieldset>
+	</div>
 
-	<details bind:open={advancedOpen}>
+	<details class="more" bind:open={advancedOpen}>
 		<summary>Advanced</summary>
-		<Field id="f-timeout" label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={errors.timeoutS} hint="How long the new version has to become healthy. 5 to 600, default 60." />
-		<Field id="f-passes" label="Health passes" bind:value={passes} inputmode="numeric" error={errors.passes} hint="Consecutive passing checks needed. 1 to 10, default 3." />
-		<Field id="f-drain" label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={errors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300, default 10." />
-		<Field id="f-grace" label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={errors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300, default 10." />
+		<div class="formgrid">
+			<Field id="f-timeout" label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={errors.timeoutS} hint="How long the new version has to become healthy. 5 to 600, default 60." />
+			<Field id="f-passes" label="Health passes" bind:value={passes} inputmode="numeric" error={errors.passes} hint="Consecutive passing checks needed. 1 to 10, default 3." />
+			<Field id="f-drain" label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={errors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300, default 10." />
+			<Field id="f-grace" label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={errors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300, default 10." />
+		</div>
 	</details>
 
-	<details bind:open={envOpen}>
+	<details class="more" bind:open={envOpen}>
 		<summary>Environment variables (optional)</summary>
 		<p class="hint">Saved with the service as version 1 and used by the first deploy. Secrets are hidden after the service is created.</p>
 		<EnvEditor
@@ -379,57 +415,7 @@
 </form>
 
 <style>
-	.form {
-		max-width: 40rem;
-	}
-	fieldset {
-		border: 1px solid var(--field);
-		border-radius: 0.5rem;
-		margin: 0 0 1rem;
-		padding: 0.75rem 1rem;
-		min-width: 0;
-	}
-	legend {
-		font-weight: 600;
-		padding: 0 0.25rem;
-	}
-	.choices {
-		display: grid;
-		gap: 0.25rem;
-	}
-	.choice {
-		display: block;
-		padding: 0.5rem 0;
-		min-height: var(--target);
-	}
-	.choice input {
-		width: 1.25rem;
-		height: 1.25rem;
-		margin: 0 0.5rem 0 0;
-		vertical-align: middle;
-	}
-	.choice label {
-		display: inline-block;
-		min-height: var(--target);
-		line-height: var(--target);
-	}
-	.choice .hint {
-		margin: 0 0 0 1.75rem;
-	}
-	.sec6 {
-		border-left: 4px solid var(--field);
-		padding-left: 0.75rem;
-	}
 	.suggestion {
 		margin-top: -0.5rem;
-	}
-	details {
-		margin: 0 0 1rem;
-	}
-	summary {
-		display: list-item;
-		padding: 0.625rem 0;
-		cursor: pointer;
-		font-weight: 600;
 	}
 </style>

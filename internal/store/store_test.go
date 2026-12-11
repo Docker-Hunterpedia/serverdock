@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -197,5 +199,65 @@ func TestDSNEscapesPath(t *testing.T) {
 	d := dsn("/tmp/with space/db?x#.db", true)
 	if !strings.Contains(d, "%20") || strings.Contains(d, "db?x") {
 		t.Fatalf("path not escaped: %s", d)
+	}
+}
+
+// Close waits for a connection still in use (rows not yet closed by another
+// goroutine) before closing, so that connection is not the last one closed after the
+// lock is released; the hook names the case.
+func TestCloseWaitsForConnectionsInUse(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hooked int
+	CloseHook = func(n int) { hooked = n }
+	defer func() { CloseHook = nil }()
+	rows, err := s.R.Query(`SELECT 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan time.Time, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		released <- time.Now()
+		rows.Close()
+	}()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closedAt := time.Now()
+	if at := <-released; closedAt.Before(at) || hooked != 1 {
+		t.Fatalf("Close returned before the rows were released (hook saw %d)", hooked)
+	}
+	s2, err := Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2.Close()
+}
+
+// When the wait runs out, Close says how many connections were still in use.
+func TestCloseWarnsWhenTheWaitRunsOut(t *testing.T) {
+	s, err := Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+	old := CloseWait
+	CloseWait = 50 * time.Millisecond
+	defer func() { CloseWait = old }()
+	rows, err := s.R.Query(`SELECT 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	rows.Close()
+	if !strings.Contains(buf.String(), "connections still in use") || !strings.Contains(buf.String(), "in_use=1") {
+		t.Fatalf("log: %q", buf.String())
 	}
 }

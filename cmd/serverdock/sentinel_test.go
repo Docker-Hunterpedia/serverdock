@@ -2,7 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"database/sql"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
@@ -21,6 +27,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
@@ -383,6 +390,19 @@ func TestSecretsNeverLeak(t *testing.T) {
 	tc := newClient()
 	tc.do("POST", "/api/v1/actions/tokens.create", map[string]any{"name": "x", "scope": "read"}, map[string]string{"Authorization": "Bearer " + tok1}, al())
 	c.do("POST", "/api/v1/actions/tokens.list", map[string]string{}, nil, al())
+	// MCP (plan 0012): every tool, called with the read token; no output may carry a secret.
+	mc := newClient()
+	mcpHdr := map[string]string{"Authorization": "Bearer " + tok2}
+	mc.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-06-18"}}, mcpHdr, al())
+	code, tl := mc.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, mcpHdr, al())
+	toolsList, _ := tl["result"].(map[string]any)["tools"].([]any)
+	if code != 200 || len(toolsList) == 0 {
+		t.Fatalf("mcp tools/list: %d %v", code, tl)
+	}
+	for i, x := range toolsList {
+		name := x.(map[string]any)["name"].(string)
+		mc.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call", "params": map[string]any{"name": name, "arguments": map[string]any{}}}, mcpHdr, al())
+	}
 	snap("after tokens")
 
 	// ---- the ACME contact e-mail (plan 0006 step 8): in the database and in acme.get for
@@ -393,6 +413,122 @@ func TestSecretsNeverLeak(t *testing.T) {
 		t.Fatalf("acme.set: %d %v", code, r)
 	}
 	c.do("POST", "/api/v1/actions/acme.get", map[string]string{}, nil, al(contact))
+
+	// ---- builds (plan 0007): a git token and a webhook secret. The token is never
+	// returned; the webhook secret is returned once, by webhooks.create ----
+	const gitToken = "glpat-SENTINEL-git-token-0123456789"
+	S.str("git token", gitToken)
+	if code, r := c.do("POST", "/api/v1/actions/git_tokens.set", map[string]string{"name": "ci", "host": "gitlab.example.com", "username": "deploy-bot", "token": gitToken}, nil, al()); code != 200 {
+		t.Fatalf("git_tokens.set: %d %v", code, r)
+	}
+	c.do("POST", "/api/v1/actions/git_tokens.list", map[string]string{}, nil, al())
+	if code, r := c.do("POST", "/api/v1/actions/services.create", map[string]any{"project": "sent", "name": "built",
+		"git": map[string]any{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main"}}, nil, al()); code != 200 {
+		t.Fatalf("services.create with git: %d %v", code, r)
+	}
+	if code, r := c.do("POST", "/api/v1/actions/services.set_git_source", map[string]any{"service": "sent/built",
+		"git": map[string]any{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main", "credential": "ci"}}, nil, al()); code != 200 {
+		t.Fatalf("services.set_git_source: %d %v", code, r)
+	}
+	var hookSecret string
+	code, hr := c.do("POST", "/api/v1/actions/webhooks.create", map[string]string{"service": "sent/built"}, nil, al(&hookSecret))
+	if code != 200 {
+		t.Fatalf("webhooks.create: %d %v", code, hr)
+	}
+	hookSecret = hr["data"].(map[string]any)["secret"].(string)
+	S.str("webhook secret", hookSecret)
+	c.do("POST", "/api/v1/actions/webhooks.get", map[string]string{"service": "sent/built"}, nil, al())
+	snap("after builds")
+
+	// ---- the integration's secrets (L1): the S3 secret key, the notification channels'
+	// secrets, the state-archive passphrase and the GitHub App's key and secrets ----
+	const s3Secret = "S3-secret-key-SENTINEL-0123456789abcdef"
+	S.str("S3 secret key", s3Secret)
+	if code, r := c.do("POST", "/api/v1/actions/backups.target_set", map[string]any{"endpoint": "https://s3.example.com", "region": "eu-central-1", "bucket": "sentinel-bkt",
+		"access_key": "AKIDSENTINELPUBLIC", "secret_key": s3Secret}, nil, al()); code != 200 {
+		t.Fatalf("backups.target_set: %d %v", code, r)
+	}
+	c.do("POST", "/api/v1/actions/backups.target_get", map[string]string{}, nil, al())
+	const hookURL = "https://hooks.example.com/services/T000/B000/SENTINEL-webhook-url-token"
+	const hookKey = "notify-signing-key-SENTINEL-0123456789"
+	const botToken = "123456789:SENTINEL-bot-token-abcdefghijklmnopqrstu"
+	const smtpPW = "smtp-password-SENTINEL-0123456789"
+	S.str("notification webhook URL", hookURL)
+	S.str("notification webhook URL token", "SENTINEL-webhook-url-token")
+	S.str("notification signing key", hookKey)
+	S.str("Telegram bot token", botToken)
+	S.str("SMTP password", smtpPW)
+	// The host checks may refuse these without a network; the secrets still flow
+	// through the request, the refusal and the audit row.
+	c.do("POST", "/api/v1/actions/notify.set", map[string]any{"name": "hook", "kind": "webhook", "url": hookURL, "signing_key": hookKey}, nil, al())
+	c.do("POST", "/api/v1/actions/notify.set", map[string]any{"name": "tg", "kind": "telegram", "bot_token": botToken, "chat_id": "-1001234567"}, nil, al())
+	c.do("POST", "/api/v1/actions/notify.set", map[string]any{"name": "mail", "kind": "email", "smtp_host": "smtp.example.com", "smtp_port": 587,
+		"username": "ops", "password": smtpPW, "from": "ops@example.com", "to": []string{"admin@example.com"}}, nil, al())
+	c.do("POST", "/api/v1/actions/notify.list", map[string]string{}, nil, al())
+	const passphrase = "state archive passphrase SENTINEL-four"
+	S.str("state-archive passphrase", passphrase)
+	if code, r := c.do("POST", "/api/v1/actions/state.set_passphrase", map[string]any{"passphrase": passphrase, "accept_weak": true}, nil, al()); code != 200 {
+		t.Fatalf("state.set_passphrase: %d %v", code, r)
+	}
+	c.do("POST", "/api/v1/actions/system.maintenance", map[string]string{}, nil, al())
+	// The GitHub App: github.complete needs GitHub and a panel domain, so its row is
+	// sealed with the master key and written here, as complete would; then the status
+	// and two webhook deliveries (a good and a bad signature) run through the server.
+	ghKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghDER := x509.MarshalPKCS1PrivateKey(ghKey)
+	ghPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: ghDER})
+	S.bytes("GitHub App private key", ghDER)
+	for _, ln := range strings.Split(strings.TrimSpace(string(ghPEM)), "\n") {
+		S.str("GitHub App private key (PEM line)", ln)
+	}
+	const ghClientSecret = "gh-client-secret-SENTINEL-0123456789abcdef"
+	const ghHookSecret = "gh-webhook-secret-SENTINEL-0123456789abcdef"
+	S.str("GitHub App client secret", ghClientSecret)
+	S.str("GitHub App webhook secret", ghHookSecret)
+	{
+		mk, err := os.ReadFile(filepath.Join(data, "keys", "master.key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, err := secretbox.New(mk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seal := func(what string, v []byte) []byte {
+			b, err := box.Seal("github_app/77/"+what, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(data, "serverdock.db")+"?_pragma=busy_timeout(10000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec(`INSERT INTO github_app(id, app_id, slug, html_url, client_id, private_key, webhook_secret, client_secret, created_at)
+			VALUES (1, 77, 'sentinel-app', 'https://github.com/apps/sentinel-app', 'Iv1.sentinel', ?, ?, ?, '2026-12-10T00:00:00Z')`,
+			seal("private_key", ghPEM), seal("webhook_secret", []byte(ghHookSecret)), seal("client_secret", []byte(ghClientSecret)))
+		db.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.do("POST", "/api/v1/actions/github.status", map[string]string{}, nil, al())
+	ping := `{"zen":"Keep it logically awesome.","hook_id":1}`
+	mac := hmac.New(sha256.New, []byte(ghHookSecret))
+	mac.Write([]byte(ping))
+	for i, sig := range []string{"sha256=" + hex.EncodeToString(mac.Sum(nil)), "sha256=" + strings.Repeat("0", 64)} {
+		hc := newClient()
+		code, _ := hc.do("POST", "/api/v1/hooks/github", ping, map[string]string{"X-Hub-Signature-256": sig, "X-GitHub-Event": "ping",
+			"X-GitHub-Delivery": fmt.Sprintf("sentinel-delivery-%d", i)}, al())
+		if want := []int{200, 401}[i]; code != want && !(i == 0 && code == 202) && !(i == 0 && code == 204) {
+			t.Errorf("GitHub delivery %d: %d", i, code)
+		}
+	}
+	snap("after integration secrets")
 
 	// ---- recovery codes regenerated ----
 	var rec2 []string

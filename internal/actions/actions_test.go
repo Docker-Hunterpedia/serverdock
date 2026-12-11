@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -637,5 +638,22 @@ func TestSystemDockerShowsTheBindFactsOnlyWhenTheServerKnowsThem(t *testing.T) {
 	}
 	if adm := res.Out.(DockerInfo); len(adm.BindWarnings) != 1 {
 		t.Errorf("an admin caller sees the warnings: %+v", adm)
+	}
+}
+
+// A webhook delivery's sender address is recorded in its audit row (it may have passed
+// the panel allowlist on its signature alone).
+func TestWebhookSenderIPIsAudited(t *testing.T) {
+	e := newEnv(t)
+	hook := WebhookActor("hook-1", "app:web").WithPeer(netip.MustParseAddr("140.82.112.1"))
+	if _, err := e.reg.Invoke(ctx, hook, "t.mutate_hook", raw("web"), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var args string
+	if err := e.st.R.QueryRow(`SELECT args_json FROM audit_log WHERE action = 't.mutate_hook' AND phase = 'intent'`).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(args, `"sender_ip":"140.82.112.1"`) {
+		t.Fatalf("args %s", args)
 	}
 }

@@ -24,8 +24,10 @@ lint:
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
 
+# govulncheck through the narrow accepted list (.github/vuln-accepted.json; docs/security-evidence.md,
+# Accepted govulncheck findings). bash for pipefail: a failed scan must fail the target.
 vuln:
-	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+	bash -c 'set -euo pipefail; go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) -format json ./... | go run ./.github/scripts/vulnfilter'
 
 fmt:
 	gofmt -w .

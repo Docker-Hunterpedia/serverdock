@@ -207,7 +207,7 @@
 	<title>{title} · ServerDock</title>
 </svelte:head>
 
-<ol class="stepper" aria-label="Setup progress">
+<ol class="stepper" role="list" aria-label="Setup progress">
 	<li aria-current={step === 1 ? 'step' : undefined}>Step 1 of 2: Prove you own this server</li>
 	<li aria-current={step === 2 ? 'step' : undefined}>Step 2 of 2: Admin account and two-factor</li>
 </ol>
@@ -216,7 +216,7 @@
 
 <Alerts bind:this={alerts} {error} {links} {status} />
 {#if countdown.active}
-	<p class="banner">Try again in {countdown.text}</p>
+	<p class="banner countdown">Try again in {countdown.text} (minutes:seconds)</p>
 {/if}
 
 {#if stage === 'token'}

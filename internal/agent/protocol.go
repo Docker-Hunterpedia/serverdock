@@ -45,6 +45,15 @@ const (
 	OpTLSCertDrop = "tls_cert_drop"
 	OpTLSCertList = "tls_cert_list"
 	OpCertStatus  = "cert_status"
+	// Plan 0008: database backups. Local-only: they carry secrets and change state.
+	OpBackupRun     = "backup_run"
+	OpBackupVerify  = "backup_verify"
+	OpBackupRestore = "backup_restore"
+	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only.
+	OpImageList         = "image_list"
+	OpImageRemove       = "image_remove"
+	OpBuildCache        = "build_cache"
+	OpImageDistribution = "image_distribution"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -104,9 +113,22 @@ var opSpecs = []OpSpec{
 	{Name: OpTLSCertDrop, Timeout: certOpTimeout},
 	{Name: OpTLSCertList, MaxResult: 128 << 10, Timeout: certOpTimeout},
 	{Name: OpCertStatus, MaxResult: 192 << 10, Timeout: certOpTimeout},
+	// Plan 0008. A dump, its upload and its verification are bounded by BackupOpTimeout.
+	{Name: OpBackupRun, Timeout: BackupOpTimeout},
+	{Name: OpBackupVerify, Timeout: BackupOpTimeout},
+	{Name: OpBackupRestore, Timeout: BackupOpTimeout},
+	// Plan 0011 (M8). Local-only: removal changes Docker state, and the list and the
+	// digest check read it widely.
+	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
+	{Name: OpImageRemove, Timeout: shortOpTimeout},
+	{Name: OpBuildCache, Timeout: volumeRemoveOpTimeout}, // a prune of a large cache: up to 5 min
+	{Name: OpImageDistribution, Timeout: shortOpTimeout},
 }
 
 const (
+	// BackupOpTimeout bounds one backup, verify or restore op (plan 0008): a large
+	// database over a slow link, with a margin. The job's own timeout is longer.
+	BackupOpTimeout = 6 * time.Hour
 	// ProxyApplyTimeout bounds proxy_apply.
 	ProxyApplyTimeout = 20 * time.Second
 	// MaxPullProgressLines bounds the progress lines of one image_pull (the

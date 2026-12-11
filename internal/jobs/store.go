@@ -51,7 +51,7 @@ type NewJob struct {
 
 func (n NewJob) validate() error {
 	switch n.Kind {
-	case KindDeploy, KindRestart, KindServiceDelete:
+	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore:
 	default:
 		return invalid("unknown job kind %q", n.Kind)
 	}
@@ -115,7 +115,7 @@ func (s *Store) Get(ctx context.Context, id int64) (Job, error) {
 // references a pruned job keeps its row with job_id NULL (ON DELETE SET NULL).
 func pruneFinished(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM jobs WHERE id IN (
-		SELECT id FROM jobs WHERE state IN ('succeeded', 'failed', 'cancelled') AND finished_at IS NOT NULL AND finished_at < ?
+		SELECT id FROM jobs WHERE state IN ('succeeded', 'failed', 'cancelled', 'deferred') AND finished_at IS NOT NULL AND finished_at < ?
 		ORDER BY finished_at, id LIMIT ?)`, FormatTime(now.Add(-FinishedJobKeep)), PruneBatch)
 	return err
 }
@@ -469,8 +469,15 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 	return nil
 }
 
+// longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
+// restore, the daily housekeeping): at most one of them runs at a time, so of the two
+// workers one is always free for a deploy, a restart or a delete (LongKinds).
+const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping')"
+
 // Pick moves the next due job to running, or returns (zero, false). A job is due
-// when its run_after has passed and no job with the same lock key is running; the
+// when its run_after has passed, no job with the same lock key is running and, for a
+// long kind, no other long job is running (a long job that waits stays queued and
+// holds no worker); the
 // partial unique index jobs_one_running_per_lock makes a second running job per
 // key impossible even if two pickers race.
 func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
@@ -482,6 +489,7 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 		row := tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', boot_id = ?, started_at = ?, request_id = 'job-' || id || '-a' || attempt
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
+				AND (kind NOT IN `+longKindsSQL+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL+`))
 				ORDER BY run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error
@@ -541,7 +549,7 @@ func (s *Store) Finish(ctx context.Context, id int64, state, errText string) err
 // the text), so a deploy the runner left live ends with code "denied".
 func (s *Store) finish(ctx context.Context, id int64, state, errText string, denied bool) error {
 	switch state {
-	case StateSucceeded, StateFailed, StateCancelled:
+	case StateSucceeded, StateFailed, StateCancelled, StateDeferred:
 	default:
 		return invalid("finish state %q", state)
 	}
@@ -558,6 +566,9 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 		n, _ := res.RowsAffected()
 		switch {
 		case n == 1 && (state == StateFailed || state == StateCancelled):
+			if err := endBuildTx(ctx, tx, id, state, errText, denied, now); err != nil {
+				return err
+			}
 			return endDeployTx(ctx, tx, id, state, errText, denied, now)
 		case n == 1 && state == StateSucceeded:
 			return settleCommittedDeployTx(ctx, tx, id, now)
@@ -615,6 +626,29 @@ func endDeployTx(ctx context.Context, tx *sql.Tx, job int64, state, errText stri
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE deploy_stages SET state = 'skipped' WHERE state = 'pending' AND deploy_id IN (SELECT id FROM deploys WHERE job_id = ?)`, job)
+	return err
+}
+
+// endBuildTx is the build's backstop (plan 0007): when a build job reaches a failed
+// or cancelled end, the same transaction ends its build row if the runner has not,
+// so a build never shows "running" after its job is over.
+func endBuildTx(ctx context.Context, tx *sql.Tx, job int64, state, errText string, denied bool, now time.Time) error {
+	status, code, reason := "failed", "job_failed", clip(errText, 512)
+	switch {
+	case state == StateCancelled && errText == "superseded":
+		status, code, reason = "superseded", "superseded", "superseded by a newer build"
+	case state == StateCancelled:
+		status, code = "cancelled", "cancelled"
+		if reason == "" {
+			reason = "cancelled"
+		}
+	case denied:
+		code, reason = "denied", "the caller that queued this build can no longer run it"
+	case reason == "":
+		reason = "the build's job failed"
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
+		WHERE job_id = ? AND status IN ('queued', 'running')`, status, code, reason, FormatTime(now), job)
 	return err
 }
 
@@ -696,8 +730,18 @@ func (s *Store) cancelTx(ctx context.Context, tx *sql.Tx, id int64, reason strin
 		}
 		// The deploy of a queued job (never started, or waiting to retry) ends
 		// with it, in the same transaction.
-		_, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
-			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id)
+		if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id); err != nil {
+			return "", err
+		}
+		// A queued build (plan 0007) ends with its job too: superseded by a newer build,
+		// or cancelled.
+		bStatus, bReason := "cancelled", reason
+		if reason == ReasonSuperseded {
+			bStatus, bReason = "superseded", "superseded by a newer build"
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, bStatus, bStatus, bReason, ts, id)
 		return StateCancelled, err
 	case StateRunning:
 		_, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = COALESCE(cancel_reason, ?) WHERE id = ?`, reason, id)

@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
@@ -476,6 +478,7 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			return e.writeSystemFile(instUnit, []byte(unitText(group)), 0o644)
 		}},
 		{"wrapper", func() error { return e.writeSystemFile(instWrapper, []byte(wrapperScript), 0o755) }},
+		{"apparmor", func() error { return e.ensureBuildKitProfile(ctx) }},
 		{"floor", func() error { return e.writeFloor(st, o, m) }},
 	}
 	for _, s := range rest {
@@ -925,4 +928,35 @@ func (e *installEnv) writeFloorValue(next string) error {
 	}
 	e.logf("write floor %s", next)
 	return e.writeSystemFile(instFloor, []byte(next+"\n"), 0o644)
+}
+
+// buildKitProfileNote is said when the profile is loaded: what it means for local users.
+const buildKitProfileNote = "Loaded the BuildKit AppArmor profile " + build.AppArmorProfile + " (user namespaces for rootless builds). Any local user can enter it with aa-exec, as with Ubuntu's own user-namespace profiles; to enforce the restriction on local users, set kernel.apparmor_restrict_unconfined=1."
+
+// ensureBuildKitProfile writes and loads the BuildKit container's AppArmor profile
+// (internal/build/apparmor.go) on a kernel that can restrict unprivileged user
+// namespaces (Ubuntu 23.10 and later have the sysctl; elsewhere nothing is written).
+// A load that fails does not fail the install: builds then say what to run.
+func (e *installEnv) ensureBuildKitProfile(ctx context.Context) error {
+	if _, err := os.Stat(e.p(build.UserNSRestrictSysctl)); err != nil {
+		return nil
+	}
+	if fi, err := os.Stat(e.p(filepath.Dir(build.AppArmorProfilePath))); err != nil || !fi.IsDir() {
+		e.say("This kernel can restrict user namespaces but has no %s, so the BuildKit AppArmor profile was not installed; builds from Git may not start.", filepath.Dir(build.AppArmorProfilePath))
+		return nil
+	}
+	if k, _, _ := lstatKind(e.p(build.AppArmorProfilePath)); k != "" && k != "file" {
+		e.say("%s is not a plain file, so it was not replaced; builds from Git may not start.", build.AppArmorProfilePath)
+		return nil
+	}
+	if err := e.writeSystemFile(build.AppArmorProfilePath, []byte(build.AppArmorProfileText), 0o644); err != nil {
+		return err
+	}
+	e.logf("apparmor_parser -r %s", build.AppArmorProfilePath)
+	if out, err := e.run(ctx, limitProgram, "apparmor_parser", "-r", e.p(build.AppArmorProfilePath)); err != nil {
+		e.say("The BuildKit AppArmor profile could not be loaded (%v %s); builds from Git may not start until it is: sudo apparmor_parser -r %s", err, agent.CleanText(string(out), 300), build.AppArmorProfilePath)
+		return nil
+	}
+	e.say("%s", buildKitProfileNote)
+	return nil
 }

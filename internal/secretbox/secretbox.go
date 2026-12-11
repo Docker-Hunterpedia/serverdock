@@ -39,7 +39,7 @@ const (
 )
 
 // lostKeyHint is the one recovery sentence every lost-or-wrong-key refusal ends with.
-const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, registry credentials and uploaded certificate keys the lost key protected"
+const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, registry credentials, uploaded certificate keys, build credentials (git tokens, webhook secrets, the GitHub App) and the S3 backup target the lost key protected"
 
 // ErrWrongKey is returned by Open when the ciphertext was sealed under a
 // different key than the one loaded.
@@ -385,6 +385,14 @@ func AppColumns() []Column {
 		{"service_env_versions", "ciphertext"},
 		{"registries", "secret"},
 		{"domain_certificates", "key_ciphertext"},
+		// M5 (plan 0007): git tokens, webhook secrets and the GitHub App's keys.
+		{"git_credentials", "token"},
+		{"webhooks", "secret"},
+		{"github_app", "private_key"},
+		{"github_app", "webhook_secret"},
+		{"github_app", "client_secret"},
+		{"backup_target", "secret"},
+		{"notify_channels", "secret"}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
 	}
 }
 

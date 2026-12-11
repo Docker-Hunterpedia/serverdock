@@ -1,0 +1,151 @@
+package databases
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+type nopProxy struct{}
+
+func (nopProxy) ProxyApply(context.Context, []agentops.Route, bool) (agentops.ApplyResult, error) {
+	return agentops.ApplyResult{}, nil
+}
+
+type hostFacts struct{}
+
+func (hostFacts) Facts(context.Context) (dockerapi.HostFacts, error) {
+	return dockerapi.HostFacts{Version: "29.9.3", MemTotal: 4 << 30, NCPU: 4}, nil
+}
+
+type rig struct {
+	t   *testing.T
+	st  *store.Store
+	reg *actions.Registry
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	al, err := audit.New(st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(al, log)
+	box, _ := secretbox.New(bytes.Repeat([]byte{3}, 32))
+	sched, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, nopProxy{}, log), Box: box, Jobs: sched, Host: hostFacts{}, Log: log})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	Register(reg, Deps{DB: st, Registry: reg})
+	return &rig{t: t, st: st, reg: reg}
+}
+
+func (g *rig) call(a actions.Actor, name string, in any) (any, error) {
+	g.t.Helper()
+	raw, _ := json.Marshal(in)
+	res, err := g.reg.Invoke(context.Background(), a, name, raw, actions.Options{})
+	return res.Out, err
+}
+
+var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+
+func TestCreateEachEngine(t *testing.T) {
+	g := newRig(t)
+	for _, e := range []string{Postgres, MySQL, Redis} {
+		out, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": e + "db", "engine": e, "deploy": true})
+		if err != nil {
+			t.Fatalf("%s: %v", e, err)
+		}
+		co := out.(CreateOut)
+		if co.Job == 0 || co.Database.Engine != e || strings.Contains(co.Database.URL, "password>") == false {
+			t.Fatalf("%s: %+v", e, co)
+		}
+		so, err := g.call(admin(), "services.get", map[string]any{"service": "shop/" + e + "db"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := so.(deploy.ServiceOut)
+		tpl := templates[e]
+		if s.ImageRef != tpl.Image || s.Strategy != "stop_first" || s.PublicPort != nil || !s.NoNewPrivileges || len(s.Volumes) != 1 {
+			t.Fatalf("%s: %+v", e, s)
+		}
+		env, _ := g.call(admin(), "services.env_get", map[string]any{"service": "shop/" + e + "db"})
+		for _, v := range env.(deploy.EnvGetOut).Vars {
+			if v.Name == tpl.PassVar && (!v.Secret || v.Value != nil) {
+				t.Fatalf("%s: the password is not a hidden secret: %+v", e, v)
+			}
+		}
+	}
+	if strings.Join(templates[Redis].Command, " ") != "redis-server --requirepass $(REDIS_PASSWORD) --appendonly no" {
+		t.Fatal("redis command")
+	}
+	lo, err := g.call(actions.TokenActor("r", actions.ScopeRead), "databases.list", map[string]any{})
+	if err != nil || len(lo.(ListOut).Databases) != 3 {
+		t.Fatalf("%v %+v", err, lo)
+	}
+	// No generated password reaches the audit log: reveal each one and look for it.
+	var args string
+	g.st.R.QueryRow(`SELECT group_concat(args_json, '|') FROM audit_log`).Scan(&args)
+	for _, e := range []string{Postgres, MySQL, Redis} {
+		out, err := g.call(admin(), "services.env_reveal", map[string]any{"service": "shop/" + e + "db", "name": templates[e].PassVar})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(out)
+		var r struct{ Value string }
+		json.Unmarshal(raw, &r)
+		if len(r.Value) != 32 || strings.Contains(args, r.Value) {
+			t.Fatalf("%s: password %d chars, in audit: %v", e, len(r.Value), strings.Contains(args, r.Value))
+		}
+	}
+}
+
+func TestCreatePolicyAndValidation(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "databases.create", map[string]any{"project": "p", "name": "db", "engine": "postgres"}); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("token: %v", err)
+	}
+	for _, in := range []map[string]any{
+		{"project": "p", "name": "db", "engine": "mongo"},
+		{"project": "p", "name": "db", "engine": "redis", "db_name": "x"},
+		{"project": "p", "name": "db", "engine": "postgres", "db_name": "Bad-Name"},
+	} {
+		if _, err := g.call(admin(), "databases.create", in); !errors.Is(err, actions.ErrInvalidInput) {
+			t.Errorf("%v: %v", in, err)
+		}
+	}
+	// A name that is taken is refused before anything is created.
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "p", "name": "db", "engine": "postgres"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "p", "name": "db", "engine": "mysql"}); err == nil {
+		t.Fatal("a duplicate was created")
+	}
+	i, err := LookupRef(context.Background(), g.st.R, "p/db")
+	if err != nil || i.Engine != Postgres || i.DBName != "app" || i.User != "app" || i.TZ != "UTC" || i.Keep != 7 {
+		t.Fatalf("%+v %v", i, err)
+	}
+}

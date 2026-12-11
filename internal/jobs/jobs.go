@@ -24,7 +24,21 @@ const (
 	KindDeploy        = "deploy"
 	KindRestart       = "restart"
 	KindServiceDelete = "service_delete"
+	// KindBuild builds a service's git source and, on success, queues a deploy of the
+	// built image (plan 0007). Its lock key is the service's.
+	KindBuild = "build"
+	// Plan 0008: a database backup run by a user ("run now"), its restore, and a
+	// scheduled backup (queued by the schedule, run as the system).
+	KindBackup          = "backup"
+	KindRestore         = "restore"
+	KindBackupScheduled = "backup_scheduled"
 )
+
+// LongKinds are the kinds that share one running slot (Store.Pick): a build, a backup
+// (manual or scheduled), a restore and the daily housekeeping. Of the two workers one
+// always stays free for deploys, restarts and deletes. This replaces the build
+// concurrency setting of plan 0007 D13 (builds now run one at a time).
+var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindHousekeeping}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).
@@ -34,6 +48,9 @@ const (
 	StateSucceeded = "succeeded"
 	StateFailed    = "failed"
 	StateCancelled = "cancelled"
+	// StateDeferred is the terminal state of an update that waited too long for other
+	// jobs to finish (M7b, plan 0010 D4). Its error names the blocking job.
+	StateDeferred = "deferred"
 )
 
 // Deploy row statuses the queue itself sets (the runner owns the rest).

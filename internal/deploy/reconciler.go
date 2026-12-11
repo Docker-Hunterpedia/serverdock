@@ -99,7 +99,11 @@ type ReconcilerConfig struct {
 	// successful events (re)connect (plan 0005 step 11). A failed read never fails the
 	// resync.
 	Engine *Engine
-	Log    *slog.Logger
+	// OnContainer, if set, is told each container the event handler put in the state
+	// map: its service, deploy and Docker state (plan 0011, M8: the "service stopped
+	// outside a deploy" alert). It runs on the reconciler's goroutine and must not block.
+	OnContainer func(service, deploy int64, state string)
+	Log         *slog.Logger
 
 	// Tunables (zero means the default; tests shorten them).
 	BackoffMin time.Duration // 1 s
@@ -569,6 +573,9 @@ func (rc *Reconciler) handle(ctx context.Context, e queued) error {
 	}
 	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
 	rc.cfg.Routes.State().ClearUnknown(c.Service)
+	if rc.cfg.OnContainer != nil {
+		rc.cfg.OnContainer(c.Service, c.Deploy, c.State)
+	}
 	return nil
 }
 

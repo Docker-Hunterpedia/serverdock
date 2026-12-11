@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
@@ -1018,5 +1019,48 @@ func TestRestartIssuedIsReportedAfterTheLastStepAndBeforeTheWait(t *testing.T) {
 	code, out := h.run(h.release("0.2.0", "0.1.0"))
 	if code != 1 || !strings.Contains(out, "ended after step restart-issued") || strings.Contains(out, "is installed and running") {
 		t.Fatalf("%d %s", code, out)
+	}
+}
+
+// On a kernel that can restrict unprivileged user namespaces (the sysctl exists), the
+// install writes the BuildKit AppArmor profile and loads it; a load that fails is
+// said and does not fail the install; elsewhere nothing is written.
+func TestInstallWritesAndLoadsTheBuildKitAppArmorProfile(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		sysctl, failRun bool
+	}{{"restricting kernel", true, false}, {"parser fails", true, true}, {"no such sysctl", false, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHost(t)
+			os.MkdirAll(h.p("/etc/apparmor.d"), 0o755)
+			if c.sysctl {
+				os.MkdirAll(h.p("/proc/sys/kernel"), 0o755)
+				os.WriteFile(h.p(build.UserNSRestrictSysctl), []byte("1\n"), 0o644)
+			}
+			if c.failRun {
+				h.failCalls = append(h.failCalls, "apparmor_parser")
+			}
+			code, out := h.run(h.release("0.2.0", "0.1.0"))
+			if code != 0 {
+				t.Fatalf("%d %s", code, out)
+			}
+			b, err := os.ReadFile(h.p(build.AppArmorProfilePath))
+			loaded := strings.Contains(strings.Join(h.calls, "\n"), "apparmor_parser -r "+h.p(build.AppArmorProfilePath))
+			if !c.sysctl {
+				if err == nil || loaded {
+					t.Fatalf("written or loaded without the sysctl: %v %v", err, loaded)
+				}
+				return
+			}
+			if err != nil || string(b) != build.AppArmorProfileText || !loaded {
+				t.Fatalf("profile %q %v loaded=%v", b, err, loaded)
+			}
+			if c.failRun != strings.Contains(out, "sudo apparmor_parser -r "+build.AppArmorProfilePath) {
+				t.Fatalf("failRun=%v but the output is:\n%s", c.failRun, out)
+			}
+			if !c.failRun != strings.Contains(out, "aa-exec") || !c.failRun != strings.Contains(out, "kernel.apparmor_restrict_unconfined=1") {
+				t.Fatalf("the local-user note: failRun=%v, output:\n%s", c.failRun, out)
+			}
+		})
 	}
 }

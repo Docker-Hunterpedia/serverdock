@@ -8,7 +8,6 @@
 	import DomainMessage from '../../../../lib/DomainMessage.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, getAcme, listDomains, rememberAddrs, serverAddrs, type AcmeInfo, type AcmeSet, type DnsCheck, type DomainList } from '../../../../lib/domains';
 	import { mutationMessage } from '../../../../lib/services';
@@ -123,8 +122,6 @@
 <svelte:head>
 	<title>HTTPS · ServerDock</title>
 </svelte:head>
-
-<SettingsNav current="https" />
 <PageHeading>HTTPS</PageHeading>
 
 <Alerts {error} {links} {status} bind:this={alerts} />
@@ -133,13 +130,13 @@
 	{#if !error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={loadAll}>Try again</button></div>{/if}
 {:else}
 	{#if list?.no_roots}
-		<section aria-labelledby="nr-h" class="block">
+		<section aria-labelledby="nr-h">
 			<h2 id="nr-h">Certificate trust</h2>
 			<DomainMessage message={{ code: 'no_roots', heading: "◌ Can't check trust", happened: "This server has no system CA certificates, so ServerDock can't confirm certificates are trusted.", todo: "Install your system's CA certificates package (for example ca-certificates)." }} />
 		</section>
 	{/if}
 
-	<section aria-labelledby="email-h" class="block">
+	<section aria-labelledby="email-h">
 		<h2 id="email-h">Contact email</h2>
 		{#if contactProblem}<DomainMessage message={contactProblem} />{/if}
 		<form novalidate onsubmit={save} aria-busy={busy}>
@@ -156,7 +153,7 @@
 		</form>
 	</section>
 
-	<section aria-labelledby="ca-h" class="block">
+	<section aria-labelledby="ca-h">
 		<h2 id="ca-h">Certificate authority in use</h2>
 		<dl class="kv">
 			<dt>Authority</dt><dd>{authority}</dd>
@@ -169,7 +166,7 @@
 		{/if}
 	</section>
 
-	<section aria-labelledby="ad-h" class="block">
+	<section aria-labelledby="ad-h">
 		<h2 id="ad-h">This server's addresses</h2>
 		{#if addrs.length}
 			<ul class="addrs">{#each addrs as a (a)}<li><code>{a}</code></li>{/each}</ul>
@@ -188,22 +185,6 @@
 {/if}
 
 <style>
-	.block {
-		margin: 0 0 1.5rem;
-		max-width: 44rem;
-	}
-	.kv {
-		display: grid;
-		grid-template-columns: minmax(7rem, 11rem) 1fr;
-		gap: 0.25rem 1rem;
-		margin: 0 0 0.5rem;
-	}
-	.kv dt {
-		font-weight: 600;
-	}
-	.kv dd {
-		margin: 0;
-	}
 	.addrs {
 		list-style: none;
 		padding: 0;

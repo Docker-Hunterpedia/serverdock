@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 )
@@ -63,6 +64,17 @@ type startHooks struct {
 	Event func(string)
 	// Health replaces the real health request.
 	Health func(context.Context) error
+	// Trial is told the M7b trial's steps: "trial-ready", "scheduler-start",
+	// "buildkit-sweep", "reconciler-start" (the last three also outside a trial).
+	Trial func(string)
+	// Registry is handed the action registry once it is built (tests).
+	Registry func(*actions.Registry)
+}
+
+func (h startHooks) trial(s string) {
+	if h.Trial != nil {
+		h.Trial(s)
+	}
 }
 
 func (h startHooks) event(s string) {

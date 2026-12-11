@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -185,6 +186,12 @@ func wipeLeftovers(dir string) error {
 	if err != nil {
 		return err
 	}
+	// M7b: a half-written state archive (backups/state/*.tmp) never counts as one.
+	stateTmps, err := filepath.Glob(filepath.Join(dir, backupDir, "state", "*.tmp"))
+	if err != nil {
+		return err
+	}
+	tmps = append(tmps, stateTmps...)
 	for _, p := range tmps {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("store: wipe %s: %w", p, err)
@@ -216,8 +223,32 @@ func (s *Store) WriteTx(ctx context.Context, fn func(*sql.Tx) error) (err error)
 	return tx.Commit()
 }
 
-// Close closes both pools and releases the one-server lock.
+// CloseWait bounds how long Close waits for connections still in use.
+var CloseWait = 5 * time.Second
+
+// CloseHook, when set (tests only), is called by Close when connections are still in
+// use as it starts: some goroutine is still in a query or holds rows or a
+// transaction, i.e. outlived the work that should have ended before the close.
+var CloseHook func(inUse int)
+
+// Close closes both pools and releases the one-server lock. database/sql's Close
+// does not wait for connections in use: one returned after it would be the last to
+// close, after the lock is released, and its close could not merge the write-ahead
+// log while the next opener writes (SQLITE_BUSY). So Close first waits, at most
+// CloseWait in 5 ms steps (only at shutdown), until none is in use.
 func (s *Store) Close() error {
+	inUse := func() int { return s.R.Stats().InUse + s.W.Stats().InUse }
+	if n := inUse(); n > 0 {
+		if CloseHook != nil {
+			CloseHook(n)
+		}
+		for deadline := time.Now().Add(CloseWait); inUse() > 0 && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if n := inUse(); n > 0 {
+			slog.Warn("store: closing with connections still in use after the wait; the write-ahead log may stay unmerged until the next start", "in_use", n, "waited", CloseWait.String())
+		}
+	}
 	rerr := s.R.Close()
 	werr := s.W.Close()
 	if s.lock != nil {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -78,6 +79,15 @@ type fakeDocker struct {
 	createNotFound func()
 	// pullErr makes /images/create answer 500 with this message.
 	pullErr string
+
+	// Plan 0008: exec and archive upload.
+	execOut    []byte            // what an exec writes to stdout
+	execStderr string            // and to stderr
+	execCode   int               // its exit code
+	execs      []execCall        // every exec created
+	execStdin  [][]byte          // what each exec started with stdin attached received (until a clean end of input)
+	execCut    int               // execs whose input was cut short (the connection closed without a clean end)
+	archives   map[string][]byte // "<dir>/<name>" -> content, from PUT archive
 }
 
 type fakeVolume struct {
@@ -392,6 +402,14 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"NetworkSettings": map[string]any{"Networks": map[string]any{testNet: map[string]any{
 					"IPAddress": c.IP, "IPAMConfig": map[string]string{"IPv4Address": c.Configured}}}},
 			})
+		case action == "exec" && r.Method == http.MethodPost:
+			var x struct{ Cmd, Env []string }
+			json.Unmarshal(body, &x)
+			f.execs = append(f.execs, execCall{Container: c.ID, Cmd: x.Cmd, Env: x.Env})
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(map[string]string{"Id": containerID(fmt.Sprint("exec", len(f.execs)))})
+		case action == "archive" && r.Method == http.MethodPut:
+			f.putArchive(r.URL.Query().Get("path"), body)
 		case action == "start":
 			if c.State == "running" {
 				w.WriteHeader(304)
@@ -422,6 +440,37 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			jerr(400, "unsupported")
 		}
+	case strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/start") && r.Header.Get("Upgrade") == "tcp":
+		// An attach with stdin: hijack, read stdin to its end, then answer like a process
+		// that ran on it. A connection closed without a half-close is an input cut short.
+		conn, brw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		brw.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+		brw.Flush()
+		in, err := io.ReadAll(brw)
+		if err != nil {
+			f.execCut++
+			return
+		}
+		if _, werr := conn.Write(dockerFrame(1, f.execOut)); werr != nil {
+			f.execCut++ // the client went away: it closed the whole connection
+			return
+		}
+		f.execStdin = append(f.execStdin, in)
+		if f.execStderr != "" {
+			conn.Write(dockerFrame(2, []byte(f.execStderr)))
+		}
+	case strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/start"):
+		w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
+		w.Write(dockerFrame(1, f.execOut))
+		if f.execStderr != "" {
+			w.Write(dockerFrame(2, []byte(f.execStderr)))
+		}
+	case strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/json"):
+		json.NewEncoder(w).Encode(map[string]any{"Running": false, "ExitCode": f.execCode})
 	case path == "/events":
 		f.mu.Unlock()
 		f.events(w, r)
@@ -450,6 +499,7 @@ func newFake() *fakeDocker {
 
 		volumes: map[string]*fakeVolume{}, volInUse: map[string]bool{},
 		pnets: map[string]*fakeNet{}, pnetEndpoint: map[string]bool{},
+		archives: map[string][]byte{},
 	}
 	f.pull = func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"status":"Status: Image is up to date for x"}`+"\n")

@@ -674,9 +674,10 @@ func TestDoctorNeverOpensTheControlSocket(t *testing.T) {
 			t.Errorf("the doctor touched %s", p)
 		}
 	}
-	// No program in the list could reach it either: the only programs are systemctl and ufw.
+	// No program in the list could reach it either: the only programs are systemctl, ufw
+	// and sshd -T (the ShieldDock SSH check, plan 0015 D10).
 	for _, c := range env.Run.(*fakeRunner).calls {
-		if !strings.HasPrefix(c, "systemctl ") && !strings.HasPrefix(c, "ufw ") {
+		if !strings.HasPrefix(c, "systemctl ") && !strings.HasPrefix(c, "ufw ") && c != "sshd -T" {
 			t.Errorf("unexpected program: %s", c)
 		}
 	}

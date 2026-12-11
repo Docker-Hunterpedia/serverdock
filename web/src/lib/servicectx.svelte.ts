@@ -132,9 +132,17 @@ export class ServiceCtx {
 	async deployNow() {
 		const live = this.live;
 		const ref = this.ref;
-		const end = this.begin(live ? 'Redeploy request sent, waiting for the answer…' : 'Deploy request sent, waiting for the answer…');
+		const build = !live && !!this.service?.git; // a git service with nothing live: the first deploy is a build (services.deploy is refused)
+		const end = this.begin(live ? 'Redeploy request sent, waiting for the answer…' : build ? 'Build request sent, waiting for the answer…' : 'Deploy request sent, waiting for the answer…');
 		if (!end) return;
 		try {
+			if (build) {
+				const b = await runAction<{ build: number }>('builds.start', { service: ref });
+				if (this.ref !== ref) return;
+				await this.load(false);
+				if (this.ref === ref) this.say(`Build #${b.build} queued. It builds, then deploys. See the Builds tab for its log.`);
+				return;
+			}
 			const out = await runAction<QueuedDeploy>(live ? 'services.redeploy' : 'services.deploy', { service: ref });
 			if (this.ref !== ref) return;
 			await this.load(false);

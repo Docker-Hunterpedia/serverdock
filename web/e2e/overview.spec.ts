@@ -57,7 +57,7 @@ test.describe('Overview structure (D9)', () => {
 		await open(page, server);
 		await expect(page.getByRole('heading', { name: 'Domains setting up' })).toBeVisible();
 		const levels = await page.locator('main :is(h1,h2,h3,h4)').evaluateAll((hs) => hs.map((h) => [Number(h.tagName[1]), h.textContent?.trim() ?? '']));
-		expect(levels.map((l) => l[1])).toEqual(['Overview', 'Needs attention', 'This server', 'Server checks', 'Services', 'Recent activity', 'Domains setting up']);
+		expect(levels.map((l) => l[1])).toEqual(['Overview', 'Needs attention', 'This server', 'Server checks', 'ShieldDock', 'Services', 'Recent activity', 'Domains setting up']);
 		// R13: one h1, and no level is skipped.
 		expect(levels.filter((l) => l[0] === 1)).toHaveLength(1);
 		let prev = 0;

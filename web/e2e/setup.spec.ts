@@ -293,7 +293,7 @@ test.describe('sign in', () => {
 		await expectNoAxeViolations(page, 'sign in');
 
 		// Empty: both fields are named.
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(alert(page)).toBeFocused();
 		await expect(alert(page)).toContainText('Fill in both fields.');
 		await expectNoAxeViolations(page, 'sign in, empty');
@@ -301,14 +301,14 @@ test.describe('sign in', () => {
 		// Wrong password: the username stays, the password goes, the message says what to do next.
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('not the password at all');
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(alert(page)).toContainText('Wrong username or password. Check both and try again. Forgot it? Ask the server\'s operator to run `serverdock admin reset`.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await expect(page.getByLabel('Password')).toHaveValue('');
 		await expectNoAxeViolations(page, 'sign in, wrong credentials');
 
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(h1(page, 'Two-factor sign-in')).toBeFocused();
 		await expect(page.getByText('Signing in as admin.')).toBeVisible();
 		await expect(page.getByText(/5 minutes/)).toBeVisible();
@@ -339,7 +339,7 @@ test.describe('sign in', () => {
 		await page.goto(url(server, '/login'));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await page.getByRole('button', { name: 'Use a recovery code instead' }).click();
 		const field = page.getByLabel('Recovery code');
 		await expect(page.locator(`#${(await field.getAttribute('aria-describedby'))!}`)).toContainText('Each works once');
@@ -362,7 +362,7 @@ test.describe('sign in', () => {
 		});
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('whatever password');
-		const submit = page.getByRole('button', { name: 'Sign in' });
+		const submit = page.getByRole('button', { name: 'Sign in', exact: true });
 		await submit.click();
 		await expect(page.locator('form')).toHaveAttribute('aria-busy', 'true');
 		await expect(status(page)).toHaveText('Signing in…');
@@ -383,13 +383,13 @@ test.describe('sign in', () => {
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('whatever password');
 		await page.route('**/api/v1/auth/login', (r) => r.abort());
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(alert(page)).toContainText('Could not reach the server. Nothing was changed.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await page.unroute('**/api/v1/auth/login');
 		await page.route('**/api/v1/auth/login', (r) => r.fulfill({ status: 503, headers: { 'Retry-After': '2' }, contentType: 'application/json', body: '{"error":{"code":"busy","message":"x","request_id":"r"}}' }));
 		await page.getByLabel('Password').fill('whatever password');
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(alert(page)).toContainText('The server is busy. Try again in a moment. Nothing was changed.');
 		await expectNoAxeViolations(page, 'sign in, busy server');
 	});
@@ -404,7 +404,7 @@ test.describe('sign in', () => {
 		await page.route('**/api/v1/auth/login', (r) => r.fulfill({ status: 429, headers: { 'Retry-After': '125' }, contentType: 'application/json', body: '{"error":{"code":"rate_limited","message":"x","request_id":"r"}}' }));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('whatever password');
-		const submit = page.getByRole('button', { name: 'Sign in' });
+		const submit = page.getByRole('button', { name: 'Sign in', exact: true });
 		await submit.click();
 		await expect(status(page)).toHaveText('Too many attempts. Try again in 3 minutes.');
 		await expect(submit).toHaveAttribute('aria-disabled', 'true');
@@ -422,7 +422,7 @@ test.describe('sign in', () => {
 		await expect(status(page)).toHaveText('Try again in 10 seconds.');
 		await page.clock.runFor(10_000);
 		await expect(status(page)).toHaveText('You can try again now.');
-		await expect(submit).toHaveAttribute('aria-disabled', 'false');
+		await expect(submit).not.toHaveAttribute('aria-disabled');
 	});
 
 	test('the back-off state has no axe violations', async ({ page, server, admin }) => {
@@ -431,7 +431,7 @@ test.describe('sign in', () => {
 		await page.route('**/api/v1/auth/login', (r) => r.fulfill({ status: 429, headers: { 'Retry-After': '125' }, contentType: 'application/json', body: '{"error":{"code":"rate_limited","message":"x","request_id":"r"}}' }));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('whatever password');
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(status(page)).toHaveText('Too many attempts. Try again in 3 minutes.');
 		await expectNoAxeViolations(page, 'sign in, back-off');
 	});
@@ -442,7 +442,7 @@ test.describe('sign in', () => {
 		await page.goto(url(server, '/login'));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		const code = page.getByLabel('Code from your authenticator');
 		await expect(code).toBeVisible();
 		await code.focus();
@@ -467,7 +467,7 @@ test.describe('sign in', () => {
 		await page.goto(url(server, '/login'));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await page.route('**/api/v1/auth/2fa', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"code_reused","message":"x","request_id":"r"}}' }));
 		await page.getByLabel('Code from your authenticator').fill('123456');
 		await page.getByRole('button', { name: 'Verify' }).click();
@@ -520,7 +520,7 @@ test.describe('step 12 review fixes', () => {
 		await page.goto(url(server, '/login'));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(page.getByLabel('Code from your authenticator')).toBeVisible();
 		await page.clock.runFor(301_000);
 		await expect(alert(page)).toContainText('This step expired. Sign in again.');
@@ -537,9 +537,9 @@ test.describe('step 12 review fixes', () => {
 		await page.route('**/api/v1/auth/login', (r) => r.fulfill({ status: 429, headers: { 'Retry-After': '125' }, contentType: 'application/json', body: '{"error":{"code":"rate_limited","message":"x","request_id":"r"}}' }));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('whatever password');
-		const submit = page.getByRole('button', { name: 'Sign in' });
+		const submit = page.getByRole('button', { name: 'Sign in', exact: true });
 		await submit.click();
-		const banner = page.getByText(/^Try again in \d+:\d\d$/);
+		const banner = page.getByText(/^Try again in \d+:\d\d \(minutes:seconds\)$/);
 		await expect(banner).toBeVisible();
 		await expect(banner).not.toHaveAttribute('aria-hidden', /.*/);
 		expect(await banner.evaluate((e) => !!e.closest('[aria-hidden="true"]'))).toBe(false);
@@ -556,7 +556,7 @@ test.describe('step 12 review fixes', () => {
 		await page.goto(url(server, '/login'));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await page.getByRole('button', { name: 'Use a recovery code instead' }).click();
 		await expect(page.getByLabel('Recovery code')).toBeFocused();
 		await expect(status(page)).toHaveText('Enter one of your recovery codes instead.');
@@ -574,7 +574,7 @@ test.describe('step 12 review fixes', () => {
 		await page.goto(url(server, '/login'));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(page.getByText('You have 5 minutes to finish this step.')).toBeVisible();
 		await page.reload();
 		await expect(h1(page, 'Two-factor sign-in')).toBeVisible();
@@ -591,7 +591,7 @@ test.describe('step 12 review fixes', () => {
 		await page.goto(url(server, '/login'));
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		// One wrong code now, so the next sign-in carries a notice; then mark the audit as unrecorded.
 		await page.getByLabel('Code from your authenticator').fill('000000');
 		await page.getByRole('button', { name: 'Verify' }).click();

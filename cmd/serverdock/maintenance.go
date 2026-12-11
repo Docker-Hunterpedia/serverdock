@@ -1,0 +1,577 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
+)
+
+// M7b wiring (plan 0010): the daily housekeeping job's tasks, the boot-time update
+// steps that need the database, and the actions behind the Backups and Updates pages.
+
+const (
+	metaBackupKey = "state_backup_key"
+	// metaBackupMAC is the archive MAC key (statebackup.NewKey), sealed with the master
+	// key, base64 (M1: it proves an archive was made by this server).
+	metaBackupMAC      = "state_backup_mac"
+	backupMACAAD       = "meta/state_backup_mac"
+	metaUpdateAvail    = "update_available"
+	metaUpdateDeferred = "update_deferred"
+	metaRollbackAudit  = "update_rollback_audit_" // + started_at stamp
+	// staleArchiveAge is when the newest archive counts as too old (the daily task
+	// failed or was turned off): about 48 h (plan 0002 M7b).
+	staleArchiveAge = 48 * time.Hour
+	releasesPage    = "https://github.com/Docker-Hunterpedia/serverdock/releases"
+	actRecordRollbk = "system.record_update_rollback"
+)
+
+// maintenance holds what the M7b actions and the boot steps share.
+type maintenance struct {
+	data    string
+	version string
+	st      *store.Store
+	jobs    *jobs.Store
+	sched   *jobs.Scheduler
+	upd     *updater
+	log     *slog.Logger
+	now     func() time.Time
+	// boot is what update.Boot decided at this start (stale files are shown).
+	boot update.Decision
+	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
+	daily *deploy.Housekeeping
+	// box seals the state archives' MAC key.
+	box *secretbox.Box
+}
+
+func (m *maintenance) getMeta(ctx context.Context, key string) (string, bool, error) {
+	var v string
+	err := m.st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+func (m *maintenance) setMeta(ctx context.Context, key, val string) error {
+	_, err := m.st.W.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, val)
+	return err
+}
+
+func (m *maintenance) delMeta(ctx context.Context, key string) error {
+	_, err := m.st.W.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, key)
+	return err
+}
+
+// backupKey is the kept public key, if a passphrase was set.
+func (m *maintenance) backupKey(ctx context.Context) (statebackup.PublicKey, bool, error) {
+	v, ok, err := m.getMeta(ctx, metaBackupKey)
+	if err != nil || !ok {
+		return statebackup.PublicKey{}, false, err
+	}
+	var k statebackup.PublicKey
+	if err := json.Unmarshal([]byte(v), &k); err != nil {
+		return statebackup.PublicKey{}, false, fmt.Errorf("the stored backup key is not readable: %w", err)
+	}
+	if err := k.Check(); err != nil {
+		return statebackup.PublicKey{}, false, err
+	}
+	return k, true, nil
+}
+
+// backupMAC opens the sealed archive MAC key.
+func (m *maintenance) backupMAC(ctx context.Context) ([]byte, error) {
+	v, ok, err := m.getMeta(ctx, metaBackupMAC)
+	if err != nil {
+		return nil, err
+	}
+	ct, derr := base64.StdEncoding.DecodeString(v)
+	if !ok || derr != nil || m.box == nil {
+		return nil, errors.New("the state archives' authentication key is missing; set the backup passphrase again")
+	}
+	mac, err := m.box.Open(backupMACAAD, ct)
+	if err != nil {
+		return nil, errors.New("the state archives' authentication key cannot be opened (the master key changed?); set the backup passphrase again")
+	}
+	return mac, nil
+}
+
+// ---- housekeeping tasks ----
+
+func (m *maintenance) tasks() []housekeeping.Task {
+	t := []housekeeping.Task{
+		{Name: housekeeping.TaskUpdateCheck, Run: m.taskUpdateCheck},
+		{Name: housekeeping.TaskStateBackup, Run: m.taskStateBackup},
+	}
+	// M8 (plan 0011): the certificate check, the disk cleanup and the image update
+	// check, each with its own switch (housekeeping.set); the cleanup and the check
+	// report "skipped" when theirs is off.
+	if m.daily != nil {
+		t = append(t,
+			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
+			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
+			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask})
+	}
+	return t
+}
+
+// runHousekeeping is the housekeeping job: the tasks, then the next run 24 h later.
+func (m *maintenance) runHousekeeping(ctx context.Context) error {
+	// The webhook replay table's expired ids (plan 0007): pruned lazily per source on
+	// insert, and here for all sources, so a quiet source leaves no rows behind.
+	if n, perr := (webhook.DBReplay{DB: m.st}).PruneExpired(ctx, m.now()); perr != nil {
+		m.log.Warn("expired webhook delivery ids could not be pruned", "err", perr.Error())
+	} else if n > 0 {
+		m.log.Info("expired webhook delivery ids pruned", "rows", n)
+	}
+	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
+	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
+		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
+	}
+	if m.sched != nil {
+		m.sched.Notify()
+	}
+	return err
+}
+
+// availableUpdate is meta update_available.
+type availableUpdate struct {
+	Version   string    `json:"version"`
+	Newer     bool      `json:"newer"`
+	CheckedAt time.Time `json:"checked_at"`
+}
+
+func (m *maintenance) taskUpdateCheck(ctx context.Context) (string, error) {
+	a, err := m.checkUpdate(ctx)
+	if err != nil {
+		return "", err
+	}
+	if a.Newer {
+		return "ServerDock " + a.Version + " is available.", nil
+	}
+	return "ServerDock is up to date (" + m.version + ").", nil
+}
+
+// checkUpdate fetches the latest release's signed manifest, verifies its signature
+// and records what it found. It changes nothing else.
+func (m *maintenance) checkUpdate(ctx context.Context) (availableUpdate, error) {
+	u := m.upd
+	base, err := validateBaseURL(u.BaseURL)
+	if err != nil {
+		return availableUpdate{}, err
+	}
+	mb, err := fetchCapped(ctx, u.HTTP, downloadURL(base, "", manifestFileName), release.MaxManifestSize)
+	if err != nil {
+		return availableUpdate{}, fmt.Errorf("the release manifest could not be downloaded: %v", err)
+	}
+	sb, err := fetchCapped(ctx, u.HTTP, downloadURL(base, "", sigFileName), release.MaxSignatureSize)
+	if err != nil {
+		return availableUpdate{}, fmt.Errorf("the release signature could not be downloaded: %v", err)
+	}
+	keys, err := u.Keys()
+	if err != nil {
+		return availableUpdate{}, err
+	}
+	man, _, err := release.Check(mb, sb, keys)
+	if err != nil {
+		return availableUpdate{}, fmt.Errorf("the latest release could not be verified: %v", err)
+	}
+	a := availableUpdate{Version: man.Version, CheckedAt: m.now().UTC()}
+	if c, err := release.CompareVersions(man.Version, m.version); err == nil && c > 0 {
+		a.Newer = true
+	}
+	b, _ := json.Marshal(a)
+	if err := m.setMeta(ctx, metaUpdateAvail, string(b)); err != nil {
+		return a, err
+	}
+	return a, nil
+}
+
+func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
+	k, ok, err := m.backupKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "No backup passphrase is set, so no state archive was made.", housekeeping.ErrSkipped
+	}
+	mac, err := m.backupMAC(ctx)
+	if err != nil {
+		return "", err
+	}
+	c, err := statebackup.Create(ctx, statebackup.CreateConfig{Data: m.data, Pub: k, MACKey: mac, Version: m.version, Snapshot: m.st.Snapshot, Now: m.now})
+	if err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("Archive %s written and verified (%s), stored on this server only.", c.Name, humanBytes(c.Size))
+	if len(c.Pruned) > 0 {
+		msg += fmt.Sprintf(" %d older %s removed (the newest %d are kept).", len(c.Pruned), plural(len(c.Pruned), "archive", "archives"), statebackup.Keep)
+	}
+	return msg, nil
+}
+
+// ---- boot-time update steps (after the database is open) ----
+
+// afterOpen runs the update steps that need the database, before the scheduler
+// runs: the old binary records a rollback, any binary finishes a "done" file, and
+// update jobs left running by older boots are settled from update.json (settle
+// before archiving; plan 0002 M7b).
+func (m *maintenance) afterOpen(ctx context.Context, inv *actions.SystemInvoker) {
+	switch m.boot.Mode {
+	case update.RecordRollback:
+		m.recordRollback(ctx, inv, m.boot.State)
+	case update.Finish:
+		m.finish(ctx, m.boot.State)
+	}
+	m.settleOrphanUpdates(ctx)
+}
+
+// finish is the end of a good update: done (idempotent), the job succeeded, the old
+// manifest pair removed, the deferral cleared, the file archived.
+func (m *maintenance) finish(ctx context.Context, s *update.State) {
+	if err := update.MarkDone(m.data, s); err != nil {
+		m.log.Error("update: could not mark the update done", "err", err.Error())
+		return
+	}
+	if s.JobID > 0 {
+		if _, err := m.jobs.SettleRunning(ctx, s.JobID, jobs.StateSucceeded, ""); err != nil {
+			m.log.Error("update: could not settle the update job; update.json is kept until it is", "err", err.Error())
+			return
+		}
+	}
+	_ = m.delMeta(ctx, metaUpdateDeferred)
+	if s.From != s.To {
+		removeManifestPair(filepath.Join(m.data, update.BinDir), s.From)
+	}
+	if err := update.Archive(m.data, s); err != nil {
+		m.log.Warn("update: could not archive update.json", "err", err.Error())
+	}
+	m.log.Info("update: finished", "from", s.From, "to", s.To)
+}
+
+// recordRollback is plan 0002 M7b step 7: one system audit row for the discarded
+// window, once (keyed by started_at), the job failed ("rolled back"), the candidate's
+// manifest pair removed, the file archived.
+func (m *maintenance) recordRollback(ctx context.Context, inv *actions.SystemInvoker, s *update.State) {
+	key := metaRollbackAudit + s.StartedAt.UTC().Format("20060102T150405.000Z")
+	if v, ok, _ := m.getMeta(ctx, key); ok {
+		_, _ = fmt.Sscan(v, &s.AuditID)
+	} else {
+		raw, _ := json.Marshal(rollbackIn{From: s.From, To: s.To, StartedAt: s.StartedAt, EndedAt: s.EndedAt, TrialHead: s.TrialHead, TrialRows: s.TrialRows, Attempts: s.Attempts})
+		res, err := inv.Invoke(ctx, actRecordRollbk, raw, actions.Options{})
+		if err != nil {
+			m.log.Error("update: the rollback audit row could not be written; it is tried again at the next start", "err", err.Error())
+			return
+		}
+		s.AuditID = res.AuditIntentID
+		if err := m.setMeta(ctx, key, fmt.Sprint(res.AuditIntentID)); err != nil {
+			m.log.Warn("update: could not note that the rollback was recorded", "err", err.Error())
+		}
+	}
+	if s.JobID > 0 {
+		_, msg, _ := update.Outcome(s)
+		if _, err := m.jobs.SettleRunning(ctx, s.JobID, jobs.StateFailed, msg); err != nil {
+			m.log.Error("update: could not settle the update job; update.json is kept until it is", "err", err.Error())
+			return
+		}
+	}
+	removeManifestPair(filepath.Join(m.data, update.BinDir), s.To)
+	if err := update.Archive(m.data, s); err != nil {
+		m.log.Warn("update: could not archive update.json", "err", err.Error())
+	}
+	m.log.Warn("update: the update was rolled back; this version is serving again and writes made during the trial were discarded", "from", s.From, "to", s.To)
+}
+
+// settleOrphanUpdates settles update jobs left running by an older boot. A job whose
+// update is still in its trial is left alone (this process is that trial).
+func (m *maintenance) settleOrphanUpdates(ctx context.Context) {
+	rows, err := m.st.R.QueryContext(ctx, `SELECT id FROM jobs WHERE kind = ? AND state = 'running' AND (boot_id IS NULL OR boot_id <> ?)`, jobs.KindUpdate, m.sched.BootID())
+	if err != nil {
+		m.log.Warn("update: could not list interrupted update jobs", "err", err.Error())
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if s := m.boot.State; s != nil && s.JobID == id && !s.Terminal() {
+			continue
+		}
+		state, msg := jobs.StateFailed, "interrupted by restart"
+		if s, err := update.FindArchived(m.data, id); err == nil && s != nil {
+			if st, mm, ok := update.Outcome(s); ok {
+				state, msg = st, mm
+			}
+		}
+		if _, err := m.jobs.SettleRunning(ctx, id, state, msg); err != nil {
+			m.log.Warn("update: could not settle an interrupted update job", "job", id, "err", err.Error())
+		}
+	}
+}
+
+// rollbackIn is the input of system.record_update_rollback.
+type rollbackIn struct {
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at"`
+	TrialHead string    `json:"trial_head"`
+	TrialRows int64     `json:"trial_rows"`
+	Attempts  int       `json:"attempts"`
+}
+
+func (rollbackIn) Validate() error { return nil }
+
+type recordedOut struct {
+	Recorded bool `json:"recorded"`
+}
+
+// ---- actions ----
+
+func resultOut(r housekeeping.Result, ok bool, err error) *housekeeping.TaskResultOut {
+	if !ok || err != nil {
+		return nil
+	}
+	return &housekeeping.TaskResultOut{At: r.At, Outcome: r.Outcome, Message: r.Message}
+}
+
+// status builds system.maintenance.
+func (m *maintenance) status(ctx context.Context) (housekeeping.MaintenanceOut, error) {
+	var out housekeeping.MaintenanceOut
+	now := m.now()
+	// Backups.
+	_, keySet, err := m.backupKey(ctx)
+	if err != nil {
+		return out, actions.Unavailable("the backup settings could not be read")
+	}
+	b := &out.Backup
+	b.PassphraseSet, b.LocalOnly, b.Directory = keySet, true, filepath.Join(m.data, statebackup.StateDir)
+	b.DailyOn, _ = housekeeping.Enabled(ctx, m.st.R, housekeeping.TaskStateBackup)
+	list, err := statebackup.List(m.data)
+	if err != nil {
+		return out, actions.Unavailable("the state archives could not be listed")
+	}
+	b.Archives = []housekeeping.ArchiveOut{}
+	for _, a := range list {
+		b.Archives = append(b.Archives, housekeeping.ArchiveOut(a))
+	}
+	if len(list) > 0 {
+		t := list[0].Created
+		b.Newest = &t
+		b.Stale = now.Sub(t) > staleArchiveAge
+	}
+	b.Last = resultOut(housekeeping.Last(ctx, m.st.R, housekeeping.TaskStateBackup))
+	if at, ok, err := m.jobs.QueuedSystem(ctx, jobs.KindHousekeeping); err == nil && ok {
+		b.NextRun = &at
+	}
+	// Updates.
+	u := &out.Update
+	u.Current, u.ReleasesURL = m.version, releasesPage
+	u.CheckOn, _ = housekeeping.Enabled(ctx, m.st.R, housekeeping.TaskUpdateCheck)
+	u.LastCheck = resultOut(housekeeping.Last(ctx, m.st.R, housekeeping.TaskUpdateCheck))
+	if v, ok, _ := m.getMeta(ctx, metaUpdateAvail); ok {
+		var a availableUpdate
+		if json.Unmarshal([]byte(v), &a) == nil {
+			u.Latest = a.Version
+			if c, err := release.CompareVersions(a.Version, m.version); err == nil && c > 0 {
+				u.Newer = true
+			}
+			t := a.CheckedAt
+			u.CheckedAt = &t
+		}
+	}
+	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok {
+		jo := &housekeeping.UpdateJobOut{ID: j.ID, State: j.State}
+		var e sql.NullString
+		var fin sql.NullString
+		_ = m.st.R.QueryRowContext(ctx, `SELECT error, finished_at FROM jobs WHERE id = ?`, j.ID).Scan(&e, &fin)
+		jo.Error = e.String
+		if t, err := jobs.ParseTime(fin.String); err == nil && fin.Valid {
+			jo.Finished = &t
+		}
+		u.Job = jo
+	}
+	if v, ok, _ := m.getMeta(ctx, metaUpdateDeferred); ok {
+		var d deferredNote
+		if json.Unmarshal([]byte(v), &d) == nil {
+			t := d.Since
+			u.DeferredSince, u.BlockedBy = &t, d.Blocking
+		}
+	}
+	if s, err := update.LatestArchived(m.data); err == nil && s != nil {
+		l := &housekeeping.UpdateLastOut{From: s.From, To: s.To, At: s.StartedAt, AuditID: s.AuditID, Outcome: "succeeded"}
+		if s.Phase == update.PhaseRolledBack {
+			l.Outcome, l.At = "rolled_back", s.EndedAt
+		}
+		u.Last = l
+	}
+	u.StaleFile = m.boot.Stale
+	_, statErr := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary))
+	u.Writable = statErr == nil
+	out.Attention = attention(out, now)
+	return out, nil
+}
+
+// deferredNote is meta update_deferred.
+type deferredNote struct {
+	Since    time.Time `json:"since"`
+	Blocking string    `json:"blocking"`
+}
+
+// attention turns the status into the Overview's "needs attention" items. It never
+// calls a local archive "backed up off-site".
+func attention(o housekeeping.MaintenanceOut, now time.Time) []housekeeping.AttentionOut {
+	items := []housekeeping.AttentionOut{}
+	b := o.Backup
+	switch {
+	case !b.PassphraseSet:
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_none", Severity: "warning", Link: "/settings/maintenance#backups",
+			Text: "No state backup exists. Set a backup passphrase so ServerDock can back up its own data every day."})
+	case len(b.Archives) == 0:
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_none", Severity: "warning", Link: "/settings/maintenance#backups",
+			Text: "No state backup exists yet. The first one is made by the daily task, or with Back up now."})
+	case b.Stale:
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_stale", Severity: "warning", Link: "/settings/maintenance#backups",
+			Text: "The newest state backup is from " + b.Newest.UTC().Format("2006-01-02 15:04 UTC") + ", more than 48 hours ago. The daily task failed or is turned off."})
+	}
+	if len(b.Archives) > 0 {
+		items = append(items, housekeeping.AttentionOut{Code: "state_backup_local_only", Severity: "info", Link: "/settings/maintenance#backups",
+			Text: "State backups are stored only on this server. Copy them off it by hand."})
+	}
+	u := o.Update
+	if u.DeferredSince != nil {
+		items = append(items, housekeeping.AttentionOut{Code: "update_deferred", Severity: "warning", Link: "/settings/maintenance#updates",
+			Text: "Update deferred since " + u.DeferredSince.UTC().Format("2006-01-02 15:04 UTC") + ", blocked by " + u.BlockedBy + "."})
+	}
+	if u.Last != nil && u.Last.Outcome == "rolled_back" {
+		items = append(items, housekeeping.AttentionOut{Code: "update_rolled_back", Severity: "warning", Link: "/settings/maintenance#updates",
+			Text: "The update to " + u.Last.To + " was rolled back. " + u.Last.From + " is serving again; changes made during the trial were discarded."})
+	}
+	if u.StaleFile {
+		items = append(items, housekeeping.AttentionOut{Code: "update_stale_file", Severity: "warning", Link: "/settings/maintenance#updates",
+			Text: "An update file for another version was found and ignored. Run sudo serverdock status on the server."})
+	}
+	return items
+}
+
+// register adds the M7b actions to the server's registry.
+func (m *maintenance) register(reg *actions.Registry) {
+	housekeeping.RegisterActions(reg, housekeeping.ActionDeps{
+		Status:        m.status,
+		SetPassphrase: m.setPassphrase,
+		SetTask: func(ctx context.Context, task string, on bool) error {
+			return housekeeping.SetEnabled(ctx, m.st.W, task, on)
+		},
+		RunNow: func(ctx context.Context) (int64, error) {
+			id, _, err := m.sched.EnqueueSystem(ctx, jobs.KindHousekeeping, m.now())
+			return id, err
+		},
+		CheckUpdate: func(ctx context.Context) (housekeeping.UpdateCheckOut, error) {
+			a, err := m.checkUpdate(ctx)
+			if err != nil {
+				return housekeeping.UpdateCheckOut{}, actions.Unavailable("%s", err.Error())
+			}
+			return housekeeping.UpdateCheckOut{Current: m.version, Latest: a.Version, Newer: a.Newer, CheckedAt: a.CheckedAt}, nil
+		},
+		StartUpdate: m.startUpdate,
+	})
+	actions.Register(reg, actions.Def[rollbackIn, recordedOut]{
+		Name: actRecordRollbk, Summary: "Record an update that was rolled back: the versions, the trial's window and its last audit head (the writes discarded with it).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
+		System: "the old binary records, once, the update window a rollback discarded (plan 0002 M7b step 7)",
+		Target: func(in rollbackIn) string { return "update " + in.From + " -> " + in.To },
+		Execute: func(context.Context, actions.Call, rollbackIn) (recordedOut, error) {
+			return recordedOut{Recorded: true}, nil
+		},
+	})
+}
+
+func (m *maintenance) setPassphrase(ctx context.Context, in housekeeping.SetPassphraseIn) (housekeeping.SetPassphraseOut, error) {
+	warn, err := statebackup.CheckPassphrase(in.Passphrase)
+	if err != nil {
+		return housekeeping.SetPassphraseOut{}, actions.InvalidInput("%s", err.Error())
+	}
+	if warn == nil {
+		warn = []string{}
+	}
+	if len(warn) > 0 && !in.AcceptWeak {
+		return housekeeping.SetPassphraseOut{Set: false, Warnings: warn}, nil
+	}
+	k, mac, err := statebackup.NewKey(in.Passphrase, nil)
+	if err != nil {
+		return housekeeping.SetPassphraseOut{}, err
+	}
+	defer clear(mac)
+	if m.box == nil {
+		return housekeeping.SetPassphraseOut{}, errors.New("the master key is not loaded")
+	}
+	sealed, err := m.box.Seal(backupMACAAD, mac)
+	if err != nil {
+		return housekeeping.SetPassphraseOut{}, err
+	}
+	b, _ := json.Marshal(k)
+	// The public key and the sealed MAC key are written together.
+	err = m.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		for key, val := range map[string]string{metaBackupKey: string(b), metaBackupMAC: base64.StdEncoding.EncodeToString(sealed)} {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, val); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return housekeeping.SetPassphraseOut{}, err
+	}
+	return housekeeping.SetPassphraseOut{Set: true, Warnings: warn}, nil
+}
+
+func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error) {
+	if s, _ := update.Read(m.data); s != nil && !s.Terminal() {
+		return 0, actions.Conflict("an update is already under way (update.json says %s)", s.Phase)
+	}
+	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning) {
+		return 0, actions.Conflict("an update job is already %s (job %d)", j.State, j.ID)
+	}
+	if _, err := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary)); err != nil {
+		return 0, actions.Conflict("this install cannot update itself: its program is not in %s/%s (an install made with install.sh is)", m.data, update.BinDir)
+	}
+	payload, _ := json.Marshal(updatePayload{Version: ver})
+	id, _, err := m.sched.EnqueueUpdate(ctx, payload)
+	return id, err
+}
+
+// noteDeferred records the deferral for the Overview (until an update succeeds).
+func (m *maintenance) noteDeferred(since time.Time, blocking string) {
+	b, _ := json.Marshal(deferredNote{Since: since.UTC(), Blocking: blocking})
+	// Keep the first time it was deferred.
+	if v, ok, _ := m.getMeta(context.Background(), metaUpdateDeferred); ok {
+		var d deferredNote
+		if json.Unmarshal([]byte(v), &d) == nil && !d.Since.IsZero() {
+			d.Blocking = blocking
+			b, _ = json.Marshal(d)
+		}
+	}
+	_ = m.setMeta(context.Background(), metaUpdateDeferred, string(b))
+}

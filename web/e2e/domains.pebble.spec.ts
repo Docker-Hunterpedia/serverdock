@@ -83,7 +83,7 @@ async function signInUI(page: Page, origin: string, admin: Admin, n: number) {
 	await page.goto(`${origin}/login`);
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill(PASSWORD);
-	await page.getByRole('button', { name: 'Sign in' }).click();
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	await page.getByRole('button', { name: /recovery code/i }).click();
 	await page.locator('#recovery').fill(admin.recoveryCodes[n]);
 	await page.getByRole('button', { name: /verify|sign in|confirm/i }).first().click();

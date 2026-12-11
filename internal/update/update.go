@@ -1,0 +1,392 @@
+// Package update holds the self-update's state machine (plan 0002 M7b; plan 0010):
+// DATA/update.json, who may act on it, and the steps a starting binary takes before
+// it opens the database (count the attempt, roll back, swap the old binary back).
+//
+// Phases: trial -> done, or trial -> rolling_back -> rolled_back. Every write is
+// atomic (temp file, fsync, rename, directory fsync) and each phase is written
+// before the step it guards. A binary acts on the file only when it is addressed
+// to it; in every other case it ignores the file.
+//
+// Nothing here runs at package load or starts a goroutine.
+package update
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// Phases.
+const (
+	PhaseTrial       = "trial"
+	PhaseDone        = "done"
+	PhaseRollingBack = "rolling_back"
+	PhaseRolledBack  = "rolled_back"
+)
+
+// File names.
+const (
+	FileName = "update.json"
+	// BinDir is where the binary lives, relative to DATA (ADR 0016).
+	BinDir = "bin"
+	// Binary, New and Prev are the binary and its two reserved neighbours (plan 0009).
+	Binary = "serverdock"
+	New    = "serverdock.new"
+	Prev   = "serverdock.prev"
+	// MaxAttempts is the attempt at which the candidate rolls back instead of starting.
+	// The unit's StartLimitBurst (5) is at least MaxAttempts + 2 (plan 0009 hand-off).
+	MaxAttempts = 3
+	maxFile     = 16 << 10
+	archTime    = "20060102T150405.000Z"
+)
+
+// State is DATA/update.json.
+type State struct {
+	Format    int       `json:"format"` // 1
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	Phase     string    `json:"phase"`
+	Attempts  int       `json:"attempts"`
+	Snapshot  string    `json:"snapshot"` // file name in DATA/backups/
+	StartedAt time.Time `json:"started_at"`
+	JobID     int64     `json:"job_id,omitempty"`
+	// Set by the rollback: when the trial ended and the trial's last audit head (the
+	// writes that were discarded end there; "" when it could not be read).
+	EndedAt   time.Time `json:"ended_at,omitzero"`
+	TrialHead string    `json:"trial_head,omitempty"`
+	TrialRows int64     `json:"trial_rows,omitempty"`
+	// AuditID is the rollback audit row, once the old binary wrote it.
+	AuditID int64 `json:"audit_id,omitempty"`
+}
+
+// Terminal reports whether no binary has work left on the file except archiving it.
+func (s *State) Terminal() bool { return s.Phase == PhaseDone || s.Phase == PhaseRolledBack }
+
+func (s *State) check() error {
+	if s.Format != 1 {
+		return fmt.Errorf("update.json: unknown format %d", s.Format)
+	}
+	switch s.Phase {
+	case PhaseTrial, PhaseDone, PhaseRollingBack, PhaseRolledBack:
+	default:
+		return fmt.Errorf("update.json: unknown phase %q", s.Phase)
+	}
+	if s.From == "" || s.To == "" || s.StartedAt.IsZero() {
+		return errors.New("update.json: from, to and started_at are required")
+	}
+	if s.Snapshot != "" && (filepath.Base(s.Snapshot) != s.Snapshot || strings.HasPrefix(s.Snapshot, ".")) {
+		return errors.New("update.json: the snapshot must be a plain file name")
+	}
+	if s.Attempts < 0 {
+		return errors.New("update.json: attempts below zero")
+	}
+	return nil
+}
+
+// Path is DATA/update.json.
+func Path(dir string) string { return filepath.Join(dir, FileName) }
+
+// Read reads DATA/update.json: (nil, nil) when there is none. It is capped and
+// strict; a file that cannot be read is an error, never "no update".
+func Read(dir string) (*State, error) {
+	f, err := os.Open(Path(dir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxFile {
+		return nil, errors.New("update.json is too large")
+	}
+	return parse(b)
+}
+
+func parse(b []byte) (*State, error) {
+	var s State
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
+		return nil, fmt.Errorf("update.json: %w", err)
+	}
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// Write writes DATA/update.json atomically (mode 0600).
+func Write(dir string, s *State) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return datadir.WriteAtomic(Path(dir), append(b, '\n'), 0o600)
+}
+
+// SkipPreMigrateBackup says whether the migration runner may skip its own backup:
+// only when the update is in its trial and addressed to this binary (plan 0002 M7b
+// step 8). A stale or terminal file never suppresses it.
+func SkipPreMigrateBackup(s *State, self string) bool {
+	return s != nil && s.Phase == PhaseTrial && s.To == self
+}
+
+// Mode is what a starting binary does about update.json.
+type Mode int
+
+const (
+	// Normal: no file, or one not addressed to this binary (shown as stale).
+	Normal Mode = iota
+	// Trial: start as the candidate (no Docker actions until done).
+	Trial
+	// Exit: a rollback step was done and the process must exit so systemd starts
+	// the old binary.
+	Exit
+	// RecordRollback: the old binary after a rollback: write the audit row, settle
+	// the job, archive the file.
+	RecordRollback
+	// Finish: the file is "done": settle the job, clean up and archive it.
+	Finish
+)
+
+// Decision is the result of Boot.
+type Decision struct {
+	Mode  Mode
+	State *State
+	// Stale is set for a non-terminal file that is not addressed to this binary:
+	// never acted on, shown by `status`.
+	Stale bool
+}
+
+// Boot is the first thing a starting server does, before it opens the database
+// (plan 0002 M7b step 3). It reads update.json and, when the file is addressed to
+// this binary: counts the attempt (an atomic write before anything else), rolls
+// back at attempt MaxAttempts, continues an interrupted rollback, or swaps the old
+// binary back. Errors reading or writing the file stop the start: an update in an
+// unknown state must not be guessed at.
+func Boot(dir, self string) (Decision, error) {
+	s, err := Read(dir)
+	if err != nil {
+		return Decision{}, err
+	}
+	if s == nil {
+		return Decision{Mode: Normal}, nil
+	}
+	switch {
+	case s.Phase == PhaseTrial && s.To == self:
+		s.Attempts++
+		if s.Attempts >= MaxAttempts {
+			return Decision{Mode: Exit, State: s}, Rollback(dir, s)
+		}
+		if err := Write(dir, s); err != nil {
+			return Decision{}, err
+		}
+		return Decision{Mode: Trial, State: s}, nil
+	case s.Phase == PhaseRollingBack && s.To == self:
+		return Decision{Mode: Exit, State: s}, continueRollback(dir, s)
+	case s.Phase == PhaseRolledBack && s.To == self:
+		// Only the swap is left (step 5.4); then exit so systemd starts the old binary.
+		return Decision{Mode: Exit, State: s}, swapBack(dir)
+	case s.Phase == PhaseRolledBack && s.From == self:
+		return Decision{Mode: RecordRollback, State: s}, nil
+	case s.Phase == PhaseDone:
+		return Decision{Mode: Finish, State: s}, nil
+	}
+	return Decision{Mode: Normal, State: s, Stale: !s.Terminal()}, nil
+}
+
+// Rollback runs plan 0002 M7b step 5 from the start: write rolling_back, then the
+// rest. The caller has not opened the database.
+func Rollback(dir string, s *State) error {
+	unlock, err := store.Lock(dir)
+	if err != nil {
+		return err
+	}
+	// The trial's last audit head, before its writes are discarded (best effort: a
+	// crashed trial can leave a log that cannot be read without the server).
+	if ro, err := store.OpenReadOnly(dir, store.ReadOnlyOptions{}); err == nil {
+		if h, err := audit.ReadHead(context.Background(), ro.DB); err == nil {
+			s.TrialHead, s.TrialRows = h.HashHex(), h.Count
+		}
+		ro.Close()
+	}
+	s.Phase, s.EndedAt = PhaseRollingBack, time.Now().UTC()
+	if err := Write(dir, s); err != nil {
+		unlock()
+		return err
+	}
+	unlock()
+	return continueRollback(dir, s)
+}
+
+// continueRollback is step 5 from 5.2: restore the snapshot (safe to repeat), write
+// rolled_back, swap .prev back.
+func continueRollback(dir string, s *State) error {
+	unlock, err := store.Lock(dir)
+	if err != nil {
+		return err
+	}
+	err = store.RestoreSnapshot(dir, filepath.Join(dir, "backups", s.Snapshot))
+	unlock()
+	switch {
+	case err == nil:
+	case errors.Is(err, os.ErrNotExist) && s.Phase == PhaseRollingBack:
+		// "snapshot gone + rolling_back": the rename already happened.
+	default:
+		return fmt.Errorf("update: restoring the rollback snapshot: %w", err)
+	}
+	s.Phase = PhaseRolledBack
+	if err := Write(dir, s); err != nil {
+		return err
+	}
+	return swapBack(dir)
+}
+
+// swapBack puts bin/serverdock.prev back as bin/serverdock (a rename and a directory
+// fsync). When .prev is already gone the swap happened.
+func swapBack(dir string) error {
+	bin := filepath.Join(dir, BinDir)
+	err := os.Rename(filepath.Join(bin, Prev), filepath.Join(bin, Binary))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("update: swapping the previous binary back: %w", err)
+	}
+	return store.SyncDir(bin)
+}
+
+// Swap is the old process's last step (plan 0002 M7b step 2): bin/serverdock becomes
+// bin/serverdock.prev and bin/serverdock.new becomes bin/serverdock, then the
+// directory is fsynced.
+func Swap(dir string) error {
+	bin := filepath.Join(dir, BinDir)
+	if err := os.Rename(filepath.Join(bin, Binary), filepath.Join(bin, Prev)); err != nil {
+		return fmt.Errorf("update: moving the current binary aside: %w", err)
+	}
+	if err := os.Rename(filepath.Join(bin, New), filepath.Join(bin, Binary)); err != nil {
+		// Put the current one back so the service can start.
+		_ = os.Rename(filepath.Join(bin, Prev), filepath.Join(bin, Binary))
+		return fmt.Errorf("update: putting the new binary in place: %w", err)
+	}
+	return store.SyncDir(bin)
+}
+
+// MarkDone writes phase done (the candidate, after READY) and deletes the rollback
+// snapshot: only the newest snapshot is ever kept.
+func MarkDone(dir string, s *State) error {
+	s.Phase = PhaseDone
+	if err := Write(dir, s); err != nil {
+		return err
+	}
+	if s.Snapshot != "" {
+		if err := os.Remove(filepath.Join(dir, "backups", s.Snapshot)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// Outcome is the update job's result for a terminal file: done -> succeeded;
+// rolled_back -> failed ("rolled back").
+func Outcome(s *State) (state, msg string, ok bool) {
+	switch s.Phase {
+	case PhaseDone:
+		return "succeeded", "", true
+	case PhaseRolledBack:
+		m := fmt.Sprintf("rolled back: %s did not pass its trial; %s is serving again and writes made during the trial were discarded", s.To, s.From)
+		if s.AuditID > 0 {
+			m += fmt.Sprintf(" (audit row %d)", s.AuditID)
+		}
+		return "failed", m, true
+	}
+	return "", "", false
+}
+
+// ArchiveName is the archived file's name: update-<started_at>.json.
+func ArchiveName(s *State) string {
+	return "update-" + s.StartedAt.UTC().Format(archTime) + ".json"
+}
+
+// Archive moves a terminal update.json to DATA/backups/update-<utc>.json, once. The
+// caller settles the job first (settle before archiving).
+func Archive(dir string, s *State) error {
+	if !s.Terminal() {
+		return errors.New("update: only a terminal update.json is archived")
+	}
+	bdir := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(bdir, 0o700); err != nil {
+		return err
+	}
+	// The file is rewritten there (with the audit id the old binary may have added),
+	// then the live one is removed.
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := datadir.WriteAtomic(filepath.Join(bdir, ArchiveName(s)), append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	if err := os.Remove(Path(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return store.SyncDir(dir)
+}
+
+// FindArchived returns the archived state of the update job id, newest first, if any
+// (the boot pass reads it when update.json was archived before the job settled).
+func FindArchived(dir string, jobID int64) (*State, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "backups", "update-*.json"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(files)))
+	for _, p := range files {
+		b, err := os.ReadFile(p)
+		if err != nil || len(b) > maxFile {
+			continue
+		}
+		s, err := parse(b)
+		if err != nil {
+			continue
+		}
+		if s.JobID == jobID {
+			return s, nil
+		}
+	}
+	return nil, nil
+}
+
+// LatestArchived returns the newest archived update (for the Updates page).
+func LatestArchived(dir string) (*State, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "backups", "update-*.json"))
+	if err != nil || len(files) == 0 {
+		return nil, err
+	}
+	sort.Strings(files)
+	b, err := os.ReadFile(files[len(files)-1])
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxFile {
+		return nil, errors.New("archived update file too large")
+	}
+	return parse(b)
+}

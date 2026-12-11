@@ -97,8 +97,7 @@
 		--code-text: CanvasText;
 	}
 	button,
-	.button,
-	.btn {
+	.button {
 		border: 2px solid ButtonText;
 		background: ButtonFace;
 		color: ButtonText;
@@ -157,6 +156,7 @@ h1 {
 	letter-spacing: -0.02em;
 	line-height: 1.25;
 	margin: 0 0 1rem;
+	overflow-wrap: break-word; /* a long name that has no space wraps only when it would overflow */
 }
 
 h1:focus {
@@ -175,7 +175,6 @@ h2 {
 
 /* ---- buttons: secondary (outlined) by default, .primary black, .danger-confirm heavy-bordered ---- */
 button,
-.btn,
 a.button {
 	font: inherit;
 	font-weight: 600;
@@ -190,19 +189,16 @@ a.button {
 	text-decoration: none;
 	cursor: pointer;
 }
-.btn,
 a.button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 }
 button:hover,
-.btn:hover,
 a.button:hover {
 	background: var(--surface-2);
 }
 button.link:hover,
-.btn.link:hover,
 button[aria-disabled='true']:hover,
 button:disabled:hover {
 	background: transparent;
@@ -242,24 +238,71 @@ button:disabled:hover {
 	}
 }
 .brand-line {
-	margin: 0 0 0.5rem;
-	color: var(--muted);
-	font-weight: 600;
-}
-.stepper {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 0.5rem 1rem;
+	align-items: center;
+	gap: 0.5rem;
+	margin: 0 0 1rem;
+	font-weight: 700;
+}
+/* Setup progress: a numbered circle per step; the current one has a 2 px border and bold text (and says "Step 1 of 2"). */
+.stepper {
+	display: grid;
+	gap: 0.5rem;
 	list-style: none;
+	counter-reset: step;
 	margin: 0 0 1rem;
 	padding: 0;
 	color: var(--muted);
 	font-size: 0.875rem;
 }
+.stepper li {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+}
+.stepper li::before {
+	counter-increment: step;
+	content: counter(step);
+	content: counter(step) / ''; /* decoration: the words say "Step 1 of 2" */
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 1.875rem;
+	height: 1.875rem;
+	border: 1px solid var(--line-2);
+	border-radius: 50%;
+	background: var(--surface);
+	font-weight: 600;
+}
 .stepper [aria-current='step'] {
 	color: var(--text);
 	font-weight: 700;
-	border-bottom: 2px solid var(--text);
+}
+.stepper [aria-current='step']::before {
+	border: 2px solid var(--text);
+}
+/* The rate-limit countdown keeps its text; a 2 px border makes it stand out. */
+.banner.countdown {
+	border: 2px solid var(--text);
+	font-weight: 600;
+}
+.card > form .actions {
+	justify-content: space-between;
+	border-top: 1px solid var(--line);
+	padding-top: 1rem;
+}
+.card > form .actions .primary {
+	margin-left: auto;
+}
+/* D6: on a phone the form's buttons stack at full width, the main one on top. */
+@media (max-width: 56.24rem) {
+	.card > form .actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+	}
+	.card > form .actions .primary {
+		margin-left: 0;
+	}
 }
 .field {
 	margin: 0 0 1rem;
@@ -326,8 +369,7 @@ button:disabled:hover {
 	margin-top: 1rem;
 }
 button.primary,
-a.primary,
-.btn.primary {
+a.primary {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -343,37 +385,32 @@ a.primary,
 	cursor: pointer;
 }
 button.primary:hover,
-a.primary:hover,
-.btn.primary:hover {
+a.primary:hover {
 	background: var(--accent);
 	opacity: 0.88;
 }
 /* Disabled: dashed, as in the mockups. The button stays focusable (aria-disabled) and says why. */
 button[aria-disabled='true'],
-button:disabled,
-.btn[aria-disabled='true'] {
+button:disabled {
 	border-style: dashed;
 	color: var(--muted);
 	cursor: not-allowed;
 }
 button.primary[aria-disabled='true'],
-button.primary:disabled,
-.btn.primary[aria-disabled='true'] {
+button.primary:disabled {
 	background: var(--surface);
 	color: var(--muted);
 	border: 2px dashed var(--muted);
 	opacity: 1;
 }
 /* The destructive confirm (delete, discard): a heavy border and the text colour, never filled. */
-button.danger-confirm,
-.btn.danger {
+button.danger-confirm {
 	background: var(--surface);
 	color: var(--text);
 	border: 2px solid var(--text);
 	font-weight: 700;
 }
-button.link,
-.btn.link {
+button.link {
 	background: none;
 	border: 0;
 	color: var(--text);
@@ -541,7 +578,8 @@ h2[tabindex='-1']:focus {
 }
 /* Cards side by side while they fit, one column when they do not: no breakpoint of its own. */
 .panel,
-.settings > section {
+.settings > section,
+.setmain > section {
 	background: var(--surface);
 	border: 1px solid var(--line);
 	border-radius: 0.875rem;
@@ -555,7 +593,8 @@ h2[tabindex='-1']:focus {
 .settings {
 	max-width: 48rem;
 }
-.settings > section {
+.settings > section,
+.setmain > section {
 	padding: 1rem 1.125rem 1.125rem;
 	margin: 0 0 1.125rem;
 }
@@ -576,12 +615,23 @@ h2[tabindex='-1']:focus {
 	content: '/';
 	margin-right: 0.375rem;
 }
+.crumbs li {
+	display: flex;
+	align-items: center;
+	overflow-wrap: anywhere;
+}
 .crumbs a {
 	/* a 44 px target that takes little room: the negative margin gives the height back */
 	display: inline-flex;
 	align-items: center;
 	min-height: var(--target);
 	margin-block: -0.75rem;
+}
+/* D6: on a phone the trail can wrap to several rows, and links on two rows must not overlap (axe target-size). */
+@media (max-width: 56.24rem) {
+	.crumbs a {
+		margin-block: 0;
+	}
 }
 .crumbs [aria-current] {
 	color: var(--text);
@@ -602,6 +652,7 @@ h2[tabindex='-1']:focus {
 .sec6 {
 	border-left: 4px solid var(--field);
 	padding-left: 0.75rem;
+	margin-bottom: 1rem;
 }
 .nw {
 	white-space: nowrap;
@@ -731,4 +782,242 @@ meter {
 	background: var(--surface);
 	border: 1px solid var(--field);
 	border-radius: 0.5625rem;
+}
+
+/* ---- forms: field grid, fieldsets, choices, kind cards, disclosures (plan 0016 step 8) ---- */
+.narrow {
+	max-width: 48rem;
+}
+.formgrid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0 1.125rem;
+	align-items: start;
+	margin: 0 0 1.125rem;
+}
+/* One column on phones; two from the desktop layout up (D6: written without a custom property). */
+@media (min-width: 56.25rem) {
+	.formgrid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+fieldset {
+	border: 1px solid var(--line);
+	border-radius: 0.75rem;
+	margin: 0 0 1rem;
+	padding: 0.625rem 1rem 0.75rem;
+	min-width: 0;
+	background: var(--surface);
+}
+legend {
+	font-weight: 600;
+	padding: 0 0.375rem;
+}
+.choices {
+	display: grid;
+	gap: 0.25rem;
+}
+.choice {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0 0.5rem;
+	align-items: center;
+	padding: 0.5rem 0;
+	min-height: var(--target);
+}
+.choice input {
+	width: 1.25rem;
+	height: 1.25rem;
+	margin: 0;
+	accent-color: var(--text);
+}
+.choice label {
+	display: flex;
+	align-items: center;
+	min-height: var(--target);
+}
+.choice .hint {
+	grid-column: 2;
+	margin: 0;
+}
+.chk {
+	display: inline-flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: 0.5rem;
+	min-height: var(--target);
+}
+.chk input {
+	flex: none;
+	width: 1.25rem;
+	height: 1.25rem;
+	margin: 0;
+	accent-color: var(--text);
+}
+/* "1 · What are you deploying?": the kinds are radios; a later kind is disabled, dashed and says its phase. */
+.kinds {
+	border: 0;
+	padding: 0;
+	background: none;
+	margin: 0 0 1.125rem;
+}
+.kinds legend {
+	padding: 0;
+	margin: 0 0 0.5rem;
+}
+.kindlist {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+	gap: 0.75rem;
+}
+.kind {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0 0.625rem;
+	align-items: start;
+	padding: 0.8125rem;
+	border: 1px solid var(--line);
+	border-radius: 0.75rem;
+	background: var(--surface);
+	min-height: var(--target);
+}
+.kind:has(input:checked) {
+	border: 2px solid var(--text);
+	padding: 0.75rem;
+}
+.kind.later {
+	border-style: dashed;
+	background: var(--surface-soft);
+	color: var(--muted);
+}
+.kind input {
+	width: 1.25rem;
+	height: 1.25rem;
+	margin: 0.125rem 0 0;
+	accent-color: var(--text);
+}
+.kind b,
+.kind small {
+	display: block;
+	grid-column: 2;
+}
+.kind small {
+	color: var(--faint);
+	font-size: 0.8125rem;
+}
+details.more {
+	border: 1px solid var(--line);
+	border-radius: 0.75rem;
+	padding: 0 1rem;
+	margin: 0 0 1rem;
+	background: var(--surface);
+}
+details.more[open] {
+	padding-bottom: 0.75rem;
+}
+.more summary {
+	display: list-item;
+	min-height: var(--target);
+	padding: 0.625rem 0;
+	cursor: pointer;
+	font-weight: 600;
+}
+.cardtext h3 {
+	margin: 0 0 0.5rem;
+	font-size: 1rem;
+}
+/* Actions under a table cell's text. */
+.acts.top {
+	margin-top: 0.375rem;
+}
+
+/* ---- Settings: the section list beside the page, and cards (plan 0016 step 10) ---- */
+.setgrid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.5rem 1.5rem;
+	align-items: start;
+}
+@media (min-width: 56.25rem) {
+	.setgrid {
+		grid-template-columns: 12.5rem minmax(0, 1fr);
+	}
+}
+.setmain {
+	min-width: 0;
+	max-width: 56rem;
+}
+.setmain > section h2 {
+	margin-top: 0;
+}
+/* Phones: one row of links that scrolls sideways inside its own box; the padding keeps the focus ring whole. */
+.snav {
+	display: flex;
+	gap: 0.25rem;
+	list-style: none;
+	margin: 0;
+	padding: 6px;
+	overflow-x: auto;
+	scroll-padding-inline: 6px;
+}
+.snav-cue {
+	margin: 0;
+}
+.snav-cue[hidden] {
+	display: none;
+}
+@media (min-width: 56.25rem) {
+	.snav-cue {
+		display: none;
+	}
+	.snav {
+		display: grid;
+		overflow: visible;
+		padding: 0;
+	}
+}
+.snav a {
+	display: flex;
+	align-items: center;
+	min-height: var(--target);
+	padding: 0 0.75rem;
+	border: 1px solid transparent;
+	border-radius: 0.5625rem;
+	color: var(--muted);
+	text-decoration: none;
+	white-space: nowrap;
+}
+.snav a:hover {
+	background: var(--surface-2);
+	color: var(--text);
+}
+.snav a[aria-current='page'] {
+	background: var(--surface);
+	border: 2px solid var(--text);
+	color: var(--text);
+	font-weight: 700;
+}
+/* Label and value rows. */
+.srows > div {
+	display: grid;
+	grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
+	gap: 0.25rem 1.5rem;
+	padding: 0.625rem 0;
+	border-top: 1px solid var(--line);
+	font-size: 0.875rem;
+}
+.srows > div:first-child {
+	border-top: 0;
+}
+.srows dt {
+	font-weight: 600;
+}
+.srows dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+@media (max-width: 56.24rem) {
+	.srows > div {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }

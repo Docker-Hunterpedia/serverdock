@@ -40,7 +40,7 @@ test.describe('Settings > HTTPS', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/https`);
 		await expect(page.getByRole('heading', { name: 'HTTPS', level: 1 })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link')).toHaveText(['Security', 'Registries', 'HTTPS', 'Panel address']);
+		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Notifications', 'Housekeeping', 'Backups', 'Backups and updates']);
 		await expect(page.getByText("Let's Encrypt (production)")).toBeVisible();
 		await expect(page.getByText('Read only.')).toBeVisible();
 		await expectNoAxeViolations(page, 'Settings HTTPS');
@@ -259,7 +259,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await page.goto(`${server.baseURL}/login`);
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('whatever password 1');
-		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		const box = page.getByTestId('sign-in-elsewhere');
 		await expect(box).toContainText("We did not sign you in. Sign in at the panel's secure address.");
 		await expect(box.getByRole('heading')).toBeFocused();
@@ -277,7 +277,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(f).toHaveAccessibleDescription(/Serve this service on its own name.*automatic Let's Encrypt certificate/);
 		await f.fill('shop.example.com');
 		await page.getByLabel('Name', { exact: true }).fill('web');
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.getByLabel('Port your app listens on (optional)')).toHaveAttribute('aria-invalid', 'true');
 		await page.getByLabel('Port your app listens on (optional)').fill('80');

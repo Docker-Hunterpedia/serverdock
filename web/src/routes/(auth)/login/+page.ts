@@ -4,8 +4,11 @@ import { getSession, setupStatus } from '../../../lib/api';
 // A fresh install has nobody to sign in: go to setup. Already signed in: go home.
 export async function load() {
 	let setupRequired = false;
+	let passkey = false;
 	try {
-		setupRequired = (await setupStatus()).setup_required;
+		const st = await setupStatus();
+		setupRequired = st.setup_required;
+		passkey = st.passkey_sign_in === true;
 	} catch {
 		/* the page still works; the sign-in call reports the problem */
 	}
@@ -18,5 +21,5 @@ export async function load() {
 		/* not signed in: show the form */
 	}
 	if (signedIn) redirect(307, '/');
-	return {};
+	return { passkey };
 }

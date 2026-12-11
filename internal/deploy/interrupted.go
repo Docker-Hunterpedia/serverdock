@@ -65,6 +65,11 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 		rows.Close()
 		ts := jobs.FormatTime(now)
 		for _, j := range list {
+			if j.kind == jobs.KindUpdate {
+				// The update job takes its outcome from update.json (plan 0002 M7b): the
+				// server settles it after this pass, before archiving the file.
+				continue
+			}
 			jobState, jobErr := jobs.StateFailed, "interrupted by restart"
 			if j.kind == jobs.KindDeploy {
 				var dep int64
@@ -120,6 +125,14 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 					}
 				}
 			}
+			if j.kind == jobs.KindBuild {
+				// A build cut off by a restart left no image to deploy (or one that nothing
+				// deploys): it ends failed; the user starts it again.
+				if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'failed', reason_code = 'interrupted', reason = 'interrupted by restart',
+					finished_at = ? WHERE job_id = ? AND status IN ('queued', 'running')`, ts, j.id); err != nil {
+					return err
+				}
+			}
 			if j.kind == jobs.KindServiceDelete {
 				// Every step of a delete is idempotent: the service is flagged and the
 				// user deletes it again.
@@ -127,6 +140,9 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 					AttentionDeleteInterrupted, j.id); err != nil {
 					return err
 				}
+			}
+			if err := settleBackupJob(ctx, tx, j.id, j.kind, ts); err != nil {
+				return err
 			}
 			var e any
 			if jobErr != "" {

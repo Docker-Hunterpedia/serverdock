@@ -226,8 +226,11 @@ func (s *Server) hostAllowed(host string) bool {
 }
 
 // outer is the first middleware of the control plane: headers, then the Host
-// allowlist (421 for a mismatch).
+// allowlist (421 for a mismatch), then the panel IP allowlist when one is set (403).
 func (s *Server) outer(next http.Handler) http.Handler {
+	if s.cfg.Access != nil {
+		next = s.cfg.Access.Wrap(next)
+	}
 	return headers(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hostAllowed(r.Host) {
 			WriteError(w, http.StatusMisdirectedRequest, "misdirected", "this name is not one this server answers to; use its IP address, localhost or a configured --panel-host name")
@@ -252,6 +255,11 @@ func (s *Server) wrap(rt Route) http.Handler {
 			return
 		}
 		unsafe := unsafeMethod(r.Method)
+		if unsafe && s.cfg.WritesClosed != nil && rt.Pattern != "/api/v1/actions/{name}" && s.cfg.WritesClosed() {
+			w.Header().Set("Retry-After", "60")
+			WriteError(w, http.StatusServiceUnavailable, "updating", "ServerDock is updating itself; try again in a minute")
+			return
+		}
 		// Origin, when present, must be this very host over https, on every unsafe
 		// request: pre-session ones (setup, login, 2FA) included.
 		if vals := r.Header.Values("Origin"); unsafe && len(vals) > 0 {
@@ -304,7 +312,7 @@ func isJSON(ct string) bool {
 func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rt Route) (*Principal, bool) {
 	p := &Principal{}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket:
+	case Public, SetupOpen, DebugSocket, Signature:
 		// No credential. A presented session cookie is only remembered so a handler
 		// that mints a new session can revoke it; it authenticates nothing.
 		p.OldSessionSecret = cookieValue(r, SessionCookie)

@@ -42,6 +42,11 @@ var refusedRoutes = map[string]bool{
 	"POST /api/v1/auth/login":     true,
 	"POST /api/v1/auth/2fa":       true,
 	"POST /api/v1/auth/reauth":    true,
+	// Passkeys (plan 0013) are refused off the panel domain anyway; listing them
+	// here gives the same "sign in at" answer as the other sign-in routes.
+	"POST /api/v1/auth/2fa/passkey/begin": true,
+	"POST /api/v1/auth/passkey/begin":     true,
+	"POST /api/v1/auth/passkey/login":     true,
 }
 
 // isSignInRoute: the matched route is one of the refused routes, or the action route

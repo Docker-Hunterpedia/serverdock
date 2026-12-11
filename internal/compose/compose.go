@@ -1,0 +1,475 @@
+// Package compose reads a Compose file into the stack ServerDock deploys (plan 0008,
+// ADR 0014). It is an allowlist reader on yaml v3 nodes, not compose-go: it reads only
+// the keys ServerDock can honour, refuses every other key with a reason, interpolates
+// only the variables sent with the request (never the process environment), and runs
+// the policy on the resolved model. Nothing here runs at package load.
+package compose
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// Stack is a resolved, policy-checked stack.
+type Stack struct {
+	Name     string
+	Services []Service // in deploy order: every service after the ones it depends on
+}
+
+// Service is one Compose service as ServerDock will run it.
+type Service struct {
+	Name          string
+	Image         string
+	Command       []string // nil: the image's own
+	Env           []EnvVar
+	ContainerPort int // 0: none
+	PublicPort    int // 0: none
+	Volumes       []Volume
+	DependsOn     []string
+	MemoryMB      int // 0: no limit
+	CPUsMilli     int // 0: no limit
+	StopGraceS    int // -1: the default
+	// NoNewPrivileges is security_opt ["no-new-privileges:true"], the one option allowed.
+	NoNewPrivileges bool
+}
+
+// EnvVar is one environment entry. Secret is true when its value used a secret
+// variable of the request.
+type EnvVar struct {
+	Name, Value string
+	Secret      bool
+}
+
+// Volume is a named volume of the stack mounted into one service.
+type Volume struct {
+	Name, Target string
+	ReadOnly     bool
+}
+
+// Problem is one refused key or value. Path is the place in the file
+// ("services.web.privileged"); Reason says why, never echoing a secret.
+type Problem struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// Error is a refused file: every problem found, sorted by path.
+type Error struct{ Problems []Problem }
+
+func (e *Error) Error() string {
+	parts := make([]string, 0, len(e.Problems))
+	for i, p := range e.Problems {
+		if i == 8 {
+			parts = append(parts, fmt.Sprintf("and %d more", len(e.Problems)-i))
+			break
+		}
+		parts = append(parts, p.Path+": "+p.Reason)
+	}
+	return "the Compose file was refused: " + strings.Join(parts, "; ")
+}
+
+// Limits.
+const (
+	MaxServices = 20
+	maxNodes    = 20000 // nodes visited, aliases included (an alias bomb stops here)
+)
+
+// Load reads, interpolates, resolves and checks a stack. project is the stack's
+// name when the file has none (it must be a valid ServerDock name either way; a file
+// name that differs from project is refused, so the file cannot redirect a deploy).
+func Load(src Source, project string, vars []Var) (*Stack, error) {
+	data, err := src.File()
+	if err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("the Compose file is not valid YAML: %s", clip(yamlErr(err), 160))
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 {
+		return nil, errors.New("the Compose file is empty")
+	}
+	l := &loader{src: src, ip: newInterpolator(vars)}
+	st := l.top(doc.Content[0], project)
+	if len(l.problems) > 0 {
+		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
+		return nil, &Error{Problems: l.problems}
+	}
+	return st, nil
+}
+
+func yamlErr(err error) string {
+	s := err.Error()
+	return strings.TrimPrefix(s, "yaml: ")
+}
+
+type loader struct {
+	src      Source
+	ip       *interpolator
+	problems []Problem
+	nodes    int
+	volumes  map[string]bool   // top-level volumes
+	volUser  map[string]string // volume -> the service that mounts it
+}
+
+func (l *loader) bad(path, format string, a ...any) {
+	if len(l.problems) < 200 {
+		l.problems = append(l.problems, Problem{Path: path, Reason: fmt.Sprintf(format, a...)})
+	}
+}
+
+// deref follows aliases and counts every node visited.
+func (l *loader) deref(n *yaml.Node) *yaml.Node {
+	for n != nil && n.Kind == yaml.AliasNode {
+		l.nodes++
+		n = n.Alias
+	}
+	l.nodes++
+	return n
+}
+
+// pairs returns the key/value pairs of a mapping, with "<<" merge keys applied (a
+// merged key never overrides one written in the mapping itself). ok is false when n
+// is not a mapping or the file is too large.
+func (l *loader) pairs(path string, n *yaml.Node) ([][2]*yaml.Node, bool) {
+	n = l.deref(n)
+	if n == nil || n.Kind != yaml.MappingNode {
+		l.bad(path, "must be a mapping")
+		return nil, false
+	}
+	if l.nodes > maxNodes {
+		l.bad(path, "the file is too large or nests aliases too deeply")
+		return nil, false
+	}
+	var own, merged [][2]*yaml.Node
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := l.deref(n.Content[i]), n.Content[i+1]
+		if k.Kind != yaml.ScalarNode {
+			l.bad(path, "a key must be a plain string")
+			continue
+		}
+		if k.Value == "<<" && k.Tag == "!!merge" {
+			for _, m := range l.mergeSources(path, v) {
+				sub, ok := l.pairs(path, m)
+				if !ok {
+					continue
+				}
+				merged = append(merged, sub...)
+			}
+			continue
+		}
+		if seen[k.Value] {
+			l.bad(path+"."+k.Value, "the key is written twice")
+			continue
+		}
+		seen[k.Value] = true
+		own = append(own, [2]*yaml.Node{k, v})
+	}
+	for _, p := range merged {
+		if !seen[p[0].Value] {
+			seen[p[0].Value] = true
+			own = append(own, p)
+		}
+	}
+	return own, true
+}
+
+func (l *loader) mergeSources(path string, v *yaml.Node) []*yaml.Node {
+	v = l.deref(v)
+	if v.Kind == yaml.SequenceNode {
+		return v.Content
+	}
+	if v.Kind == yaml.MappingNode {
+		return []*yaml.Node{v}
+	}
+	l.bad(path, "<< must merge a mapping")
+	return nil
+}
+
+// scalar returns a scalar's interpolated text. Null is "", ok true.
+func (l *loader) scalar(path string, n *yaml.Node) (s string, secret bool, ok bool) {
+	n = l.deref(n)
+	if n.Kind != yaml.ScalarNode {
+		l.bad(path, "must be a single value")
+		return "", false, false
+	}
+	if n.Tag == "!!null" {
+		return "", false, true
+	}
+	v, sec, err := l.ip.expand(n.Value)
+	if err != nil {
+		l.bad(path, "%v", err)
+		return "", false, false
+	}
+	return v, sec, true
+}
+
+// plain is scalar for a value that may not depend on a secret variable (a secret must
+// never end up in an image name, a port or a path, where it would be shown).
+func (l *loader) plain(path string, n *yaml.Node) (string, bool) {
+	s, sec, ok := l.scalar(path, n)
+	if ok && sec {
+		l.bad(path, "a secret variable can only be used in environment values and the command")
+		return "", false
+	}
+	return s, ok
+}
+
+// strList reads a list of scalars, or one scalar when single is allowed.
+func (l *loader) strList(path string, n *yaml.Node) ([]string, bool) {
+	n = l.deref(n)
+	if n.Kind == yaml.ScalarNode {
+		s, ok := l.plain(path, n)
+		return []string{s}, ok
+	}
+	if n.Kind != yaml.SequenceNode {
+		l.bad(path, "must be a list")
+		return nil, false
+	}
+	out := make([]string, 0, len(n.Content))
+	for i, c := range n.Content {
+		s, ok := l.plain(fmt.Sprintf("%s[%d]", path, i), c)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+
+func (l *loader) top(root *yaml.Node, project string) *Stack {
+	st := &Stack{Name: project}
+	ps, ok := l.pairs("(top level)", root)
+	if !ok {
+		return st
+	}
+	var servicesNode *yaml.Node
+	var volumesNode, networksNode *yaml.Node
+	for _, p := range ps {
+		key, path := p[0].Value, p[0].Value
+		switch {
+		case key == "services":
+			servicesNode = p[1]
+		case key == "volumes":
+			volumesNode = p[1]
+		case key == "networks":
+			networksNode = p[1]
+		case key == "name":
+			if s, ok := l.plain(path, p[1]); ok && s != project {
+				l.bad(path, "the file names the stack %q, but it is being deployed as %q: remove name or deploy it under that name", clip(s, 40), project)
+			}
+		case key == "version":
+			// Obsolete and informational in the Compose specification; Compose itself ignores it.
+		case strings.HasPrefix(key, "x-"):
+			// Extension fields only hold values for anchors; they do nothing themselves.
+		case key == "include":
+			l.fileRefs(path, p[1], "include")
+		case key == "configs" || key == "secrets":
+			l.bad(path, "%s are not supported: pass values as variables, and secret values as secret variables", key)
+		default:
+			l.bad(path, "not supported by ServerDock")
+		}
+	}
+	if err := policy.ValidateName(project); err != nil {
+		l.bad("name", "the stack name: %v", err)
+	}
+	l.topVolumes(volumesNode)
+	l.topNetworks(networksNode)
+	if servicesNode == nil {
+		l.bad("services", "the file has no services")
+		return st
+	}
+	sps, ok := l.pairs("services", servicesNode)
+	if !ok {
+		return st
+	}
+	if len(sps) == 0 {
+		l.bad("services", "the file has no services")
+	}
+	if len(sps) > MaxServices {
+		l.bad("services", "at most %d services in one stack", MaxServices)
+		return st
+	}
+	l.volUser = map[string]string{}
+	for _, p := range sps {
+		if svc, ok := l.service(p[0].Value, p[1]); ok {
+			st.Services = append(st.Services, svc)
+		}
+	}
+	if len(l.problems) == 0 {
+		order, err := deployOrder(st.Services)
+		if err != nil {
+			l.bad("services", "%v", err)
+		}
+		st.Services = order
+	}
+	return st
+}
+
+func (l *loader) topVolumes(n *yaml.Node) {
+	l.volumes = map[string]bool{}
+	if n == nil {
+		return
+	}
+	ps, ok := l.pairs("volumes", n)
+	if !ok {
+		return
+	}
+	for _, p := range ps {
+		name, path := p[0].Value, "volumes."+p[0].Value
+		if err := policy.ValidateVolumeName(name); err != nil {
+			l.bad(path, "the volume name: %v", err)
+			continue
+		}
+		l.volumes[name] = true
+		v := l.deref(p[1])
+		if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
+			continue
+		}
+		vps, ok := l.pairs(path, v)
+		if !ok {
+			continue
+		}
+		for _, q := range vps {
+			switch q[0].Value {
+			case "external":
+				l.bad(path+".external", "external volumes are not allowed: a stack may only use volumes ServerDock creates for it")
+			case "driver", "driver_opts":
+				l.bad(path+"."+q[0].Value, "volume drivers and their options are not allowed (they can mount host paths)")
+			default:
+				l.bad(path+"."+q[0].Value, "not supported by ServerDock")
+			}
+		}
+	}
+}
+
+func (l *loader) topNetworks(n *yaml.Node) {
+	if n == nil {
+		return
+	}
+	ps, ok := l.pairs("networks", n)
+	if !ok {
+		return
+	}
+	for _, p := range ps {
+		path := "networks." + p[0].Value
+		v := l.deref(p[1])
+		if v.Kind == yaml.MappingNode {
+			vps, _ := l.pairs(path, v)
+			for _, q := range vps {
+				if q[0].Value == "external" {
+					l.bad(path+".external", "external networks are not allowed: the stack's services share their own private network")
+				} else {
+					l.bad(path+"."+q[0].Value, "network settings are not supported: the stack's services share one private network")
+				}
+			}
+			continue
+		}
+		if p[0].Value != "default" {
+			l.bad(path, "only the default network is supported: the stack's services share one private network")
+		}
+	}
+}
+
+// fileRefs judges keys that name files (include, extends, env_file). A remote
+// reference is always refused; a local one needs a directory source and, for now, is
+// refused as not supported even with one (only env_file is read).
+func (l *loader) fileRefs(path string, n *yaml.Node, what string) {
+	refs := l.refsIn(path, n)
+	for _, r := range refs {
+		switch {
+		case IsRemote(r):
+			l.bad(path, "%s %s is a remote reference: ServerDock never fetches Compose files from the network", what, clip(r, 80))
+		case !l.src.HasDir():
+			l.bad(path, "%s: %v", what, ErrNoDirectory)
+		default:
+			if dir, ok := l.src.(DirSource); ok {
+				if _, err := InsideDir(dir.Root, r); err != nil {
+					l.bad(path, "%v", err)
+					continue
+				}
+			}
+			l.bad(path, "%s is not supported yet", what)
+		}
+	}
+}
+
+// refsIn collects the file names in an include/extends/env_file value (a string, a
+// list, or mappings with path/file keys).
+func (l *loader) refsIn(path string, n *yaml.Node) []string {
+	n = l.deref(n)
+	var out []string
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if s, ok := l.plain(path, n); ok {
+			out = append(out, s)
+		}
+	case yaml.SequenceNode:
+		for i, c := range n.Content {
+			out = append(out, l.refsIn(fmt.Sprintf("%s[%d]", path, i), c)...)
+		}
+	case yaml.MappingNode:
+		ps, _ := l.pairs(path, n)
+		for _, p := range ps {
+			switch p[0].Value {
+			case "path", "file", "project_directory", "env_file":
+				out = append(out, l.refsIn(path+"."+p[0].Value, p[1])...)
+			}
+		}
+		if len(out) == 0 {
+			out = append(out, "(a mapping)")
+		}
+	}
+	return out
+}
+
+// deployOrder sorts services so each comes after its dependencies (stable by name).
+func deployOrder(svcs []Service) ([]Service, error) {
+	byName := map[string]Service{}
+	for _, s := range svcs {
+		byName[s.Name] = s
+	}
+	names := make([]string, 0, len(svcs))
+	for _, s := range svcs {
+		names = append(names, s.Name)
+	}
+	sort.Strings(names)
+	state := map[string]int{} // 1 visiting, 2 done
+	var out []Service
+	var visit func(n string, chain []string) error
+	visit = func(n string, chain []string) error {
+		switch state[n] {
+		case 1:
+			return fmt.Errorf("depends_on has a cycle: %s", strings.Join(append(chain, n), " → "))
+		case 2:
+			return nil
+		}
+		state[n] = 1
+		deps := append([]string(nil), byName[n].DependsOn...)
+		sort.Strings(deps)
+		for _, d := range deps {
+			if _, ok := byName[d]; !ok {
+				return fmt.Errorf("%s depends on %s, which is not a service of the stack", n, clip(d, 40))
+			}
+			if err := visit(d, append(chain, n)); err != nil {
+				return err
+			}
+		}
+		state[n] = 2
+		out = append(out, byName[n])
+		return nil
+	}
+	for _, n := range names {
+		if err := visit(n, nil); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

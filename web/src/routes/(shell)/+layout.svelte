@@ -6,8 +6,10 @@
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
 	import Icon from '../../lib/Icon.svelte';
+	import { bar } from '../../lib/bar.svelte';
 	import Logo from '../../lib/Logo.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
+	import StateBadge from '../../lib/StateBadge.svelte';
 
 	let { children } = $props();
 
@@ -20,8 +22,10 @@
 
 	const path = $derived(page.url.pathname);
 	const onOverview = $derived(path === '/');
-	const onServices = $derived(path.startsWith('/services'));
+	const onServices = $derived(path.startsWith('/services') || path.startsWith('/compose'));
+	const onDatabases = $derived(path.startsWith('/databases'));
 	const onSettings = $derived(path.startsWith('/settings'));
+	const onShield = $derived(path.startsWith('/shield'));
 
 	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
 	// as before); Escape closes it and returns focus to Menu; a click or tap outside the panel closes it and
@@ -126,7 +130,11 @@
 
 <div class="shell">
 	<header class="bar" bind:this={barEl}>
-		<span class="brand"><Logo /> ServerDock</span>
+		{#if bar.title}
+			<div class="brand"><Logo /><p class="bar-title">{bar.title}</p>{#if bar.state}<span aria-hidden="true"><StateBadge state={bar.state} /></span>{/if}</div>
+		{:else}
+			<span class="brand"><Logo /> ServerDock</span>
+		{/if}
 		<button
 			bind:this={menuButton}
 			type="button"
@@ -145,6 +153,8 @@
 		<ul>
 			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
 			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="services" />Services</a></li>
+			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" />Databases</a></li>
+			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" />ShieldDock</a></li>
 			<li>
 				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
 			</li>
@@ -307,6 +317,20 @@
 			padding: 0.25rem 0.75rem 0.25rem 1rem;
 			background: var(--surface);
 			border-bottom: 1px solid var(--line);
+		}
+		.bar .brand {
+			flex: 1 1 0;
+			min-width: 0;
+		}
+		.bar-title {
+			margin: 0;
+			min-width: 0;
+			overflow: hidden;
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			overflow-wrap: anywhere;
 		}
 		.menu-button {
 			gap: 0.5rem;

@@ -1,0 +1,199 @@
+package build
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+)
+
+// Stage names a build reports (builds.stage).
+const (
+	StagePrecheck = "precheck"
+	StageBuilder  = "builder"
+	StageBuild    = "build"
+	StageLoad     = "load"
+	StageDeploy   = "deploy"
+)
+
+// Result is a successful build.
+type Result struct {
+	Tag     string
+	ImageID string
+}
+
+// LoadMargin is how long the image load may go on after buildctl ends: the load has
+// its own deadline (plan 0002 M5), past the build's.
+const LoadMargin = 10 * time.Minute
+
+// Run builds req on the BuildKit container. Output goes to log (redacted there);
+// onStage is told each stage as it starts. The build's own deadline is the
+// settings' timeout; ctx can end it sooner (cancel, supersede, shutdown).
+func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage func(string)) (Result, error) {
+	if onStage == nil {
+		onStage = func(string) {}
+	}
+	argv, err := req.Argv()
+	if err != nil {
+		return Result{}, &Failure{Code: CodeBuild, Msg: "the build settings are not valid: " + agent.CleanText(err.Error(), 200)}
+	}
+	set := Defaults()
+	if b.cfg.Settings != nil {
+		if s, err := b.cfg.Settings(ctx); err == nil {
+			set = s
+		}
+	}
+	bctx, cancel := context.WithTimeoutCause(ctx, time.Duration(set.TimeoutS)*time.Second, errBuildTimeout)
+	defer cancel()
+
+	onStage(StageBuilder)
+	id, release, err := b.acquire(bctx, set, log)
+	if err != nil {
+		return Result{}, b.ctxFailure(bctx, err)
+	}
+	defer release()
+
+	onStage(StagePrecheck)
+	log.Line("== checking the repository host's addresses")
+	if err := b.precheck(bctx, id, req.Repo); err != nil {
+		return Result{}, b.ctxFailure(bctx, err)
+	}
+
+	onStage(StageBuild)
+	log.Line("== building " + req.Repo.URL + " (" + refText(req) + ")")
+	eid, err := b.cfg.Docker.ExecCreate(bctx, id, argv, req.Env())
+	if err != nil {
+		return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: "the build could not be started: " + log.Redact(agent.CleanText(err.Error(), 200))})
+	}
+	// buildctl writes the image tar to stdout: it is piped straight into Docker's image
+	// load (no file, no buffering beyond the pipe). The load has its own deadline.
+	pr, pw := io.Pipe()
+	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(set.TimeoutS)*time.Second+LoadMargin)
+	defer lcancel()
+	stop := context.AfterFunc(ctx, lcancel) // a cancel of the job still ends the load
+	defer stop()
+	type loadRes struct {
+		names []string
+		err   error
+	}
+	loaded := make(chan loadRes, 1)
+	go func() {
+		li, err := b.cfg.Docker.ImageLoad(lctx, pr)
+		pr.CloseWithError(errors.New("load ended"))
+		loaded <- loadRes{li.Names, err}
+	}()
+	// buildctl's stdout goes through relayImage, which refuses any image name but this
+	// build's tag before the archive ends (and so before Docker tags anything).
+	rawR, rawW := io.Pipe()
+	relayed := make(chan error, 1)
+	go func() {
+		err := relayImage(pw, rawR, req.Tag)
+		if err != nil {
+			pw.CloseWithError(err)
+			rawR.CloseWithError(err)
+		} else {
+			pw.Close()
+			_, _ = io.Copy(io.Discard, rawR) // trailing bytes after the archive
+		}
+		relayed <- err
+	}()
+	code, err := b.cfg.Docker.ExecStart(bctx, eid, rawW, log)
+	log.Flush()
+	if err != nil || code != 0 {
+		rawW.CloseWithError(errors.New("build failed"))
+		pw.CloseWithError(errors.New("build failed"))
+		lcancel()
+		rerr := <-relayed
+		<-loaded
+		if rerr != nil && (errors.Is(rerr, errForeignName) || strings.Contains(rerr.Error(), "image archive")) {
+			return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
+		}
+		if bctx.Err() != nil {
+			return Result{}, b.ctxFailure(bctx, bctx.Err())
+		}
+		if err != nil {
+			return Result{}, &Failure{Code: CodeBuild, Msg: "the build stream broke: " + log.Redact(agent.CleanText(err.Error(), 200))}
+		}
+		return Result{}, b.classify(log, code, set)
+	}
+	rawW.Close()
+	onStage(StageLoad)
+	log.Line("== loading the image into Docker")
+	rerr := <-relayed
+	lr := <-loaded
+	if rerr != nil {
+		return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
+	}
+	if lr.err == nil && !loadedNamesOK(lr.names, req.Tag) {
+		return Result{}, &Failure{Code: CodeLoad, Msg: "Docker loaded an image name other than this build's"}
+	}
+	if lr.err != nil {
+		if ctx.Err() != nil {
+			return Result{}, b.ctxFailure(ctx, ctx.Err())
+		}
+		return Result{}, &Failure{Code: CodeLoad, Msg: "the image could not be loaded into Docker: " + log.Redact(agent.CleanText(lr.err.Error(), 200))}
+	}
+	info, err := b.cfg.Docker.ImageInspect(lctx, req.Tag)
+	if err != nil {
+		return Result{}, &Failure{Code: CodeLoad, Msg: "the built image is not in Docker after the load"}
+	}
+	if info.HasReservedLabel {
+		return Result{}, &Failure{Code: CodeBuild, Msg: "the built image carries a serverdock.* label, which ServerDock reserves; remove it from the Dockerfile"}
+	}
+	b.prune(context.WithoutCancel(ctx), id, set, log)
+	log.Line("== built " + req.Tag)
+	return Result{Tag: req.Tag, ImageID: info.ID}, nil
+}
+
+var errBuildTimeout = errors.New("build: the build ran past its time budget")
+
+func refText(r Request) string {
+	if r.Commit != "" {
+		return r.Ref + " at " + r.Commit[:12]
+	}
+	return r.Ref
+}
+
+// ctxFailure turns an error after the context ended into the right failure.
+func (b *Builder) ctxFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		if errors.Is(context.Cause(ctx), errBuildTimeout) {
+			return &Failure{Code: CodeTimeout, Msg: "the build ran past its time budget (Settings › Builds)"}
+		}
+		return &Failure{Code: CodeCancelled, Msg: "the build was stopped"}
+	}
+	var f *Failure
+	if errors.As(err, &f) {
+		return f
+	}
+	return &Failure{Code: CodeBuild, Msg: agent.CleanText(err.Error(), 200)}
+}
+
+// classify explains a failed buildctl from its output: out of memory (a RUN step
+// killed by the cgroup, exit 137) or an ordinary failure with the last lines.
+func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
+	if code == 137 || log.Contains("exit code: 137") || log.Contains("signal: killed") || log.Contains("cannot allocate memory") || log.Contains("OOM") {
+		return &Failure{Code: CodeOOM, Msg: fmt.Sprintf("the build ran out of memory (the build limit is %d MB; Settings › Builds). The server itself was not affected.", set.MemoryMB)}
+	}
+	tail := log.Tail(3)
+	msg := "the build failed"
+	if len(tail) > 0 {
+		msg += ": " + strings.Join(tail, " / ")
+	}
+	return &Failure{Code: CodeBuild, Msg: agent.CleanText(msg, 480)}
+}
+
+// prune keeps the cache under its cap after each build (BuildKit's GC also runs on
+// its own; this makes the cap hold right after a large build). Best effort.
+func (b *Builder) prune(ctx context.Context, id string, set Settings, log *LogBuffer) {
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	code, err := b.exec(pctx, id, pruneArgv(set.CacheMB), nil, io.Discard, io.Discard)
+	if err != nil || code != 0 {
+		log.Line("== note: the build cache could not be trimmed now; BuildKit's own clean-up keeps it near its cap")
+	}
+}

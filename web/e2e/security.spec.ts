@@ -63,7 +63,7 @@ test.describe('Settings > Security: the page', () => {
 		await expect(page).toHaveTitle('Security · ServerDock');
 		await expect(h1(page, 'Security')).toHaveCount(1);
 		const sub = page.getByRole('navigation', { name: 'Settings' });
-		await expect(sub.getByRole('link')).toHaveText(['Security', 'Registries', 'HTTPS', 'Panel address']); // Registries joined in plan 0005 step 14; HTTPS and Panel address in plan 0006 step 13
+		await expect(sub.getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Notifications', 'Housekeeping', 'Backups', 'Backups and updates']); // Registries joined in plan 0005 step 14; HTTPS and Panel address in plan 0006 step 13; Builds in plan 0007; Backups in plan 0008; Backups and updates in plan 0010; Notifications and Housekeeping in plan 0011
 		await expect(sub.getByRole('link', { name: 'Security' })).toHaveAttribute('aria-current', 'page');
 		// The panel certificate and where/when the admin was created.
 		await expect(page.locator('#fingerprint')).toHaveText(/^[0-9A-Fa-f:]{20,}$|^[0-9a-f]{64}$/i);
@@ -597,7 +597,7 @@ test.describe('step 13 review fixes', () => {
 		await expect(btn.first()).toHaveAccessibleName('Sign out this device');
 		await expect(page.locator('input[name="username"][autocomplete="username"]')).toHaveValue('admin');
 		await expect(page.locator('ul.cards').first()).toHaveAttribute('role', 'list');
-		await expect(page.locator('ul.cards li').first()).toHaveAttribute('role', 'listitem');
+		await expect(page.locator('ul.cards li').first()).not.toHaveAttribute('role', /.+/); // a li in a list is already a list item
 		await expect(page.locator('.cert-status')).toHaveAttribute('role', 'status'); // present before the certificate is known
 		await expect(page.getByLabel('Keep API tokens').first()).not.toBeChecked();
 		await expect(page.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.').first()).toBeVisible();

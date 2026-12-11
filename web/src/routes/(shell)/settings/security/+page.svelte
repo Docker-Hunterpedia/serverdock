@@ -26,10 +26,11 @@
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import Qr from '../../../../lib/Qr.svelte';
 	import RecoveryCodes from '../../../../lib/RecoveryCodes.svelte';
-	import SettingsNav from '../../../../lib/SettingsNav.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import PasskeysSection from '../../../../lib/PasskeysSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { panelStatus, type PanelStatus } from '../../../../lib/domains';
+	import { MCP_DOCS_URL } from '../../../../lib/services';
 
 	let info: SessionInfo | undefined = $state();
 	let sessions: SessionRow[] = $state([]);
@@ -383,8 +384,6 @@
 	<title>Security · ServerDock</title>
 </svelte:head>
 
-<SettingsNav current="security" />
-
 <PageHeading>Security</PageHeading>
 
 <Alerts bind:this={alerts} {error} {links} {status} />
@@ -426,7 +425,7 @@
 {#if loaded && info && cert}
 	<section aria-labelledby="panel-heading">
 		<h2 id="panel-heading" tabindex="-1">This server</h2>
-		<dl class="facts">
+		<dl class="srows">
 			<div><dt>Panel certificate fingerprint (SHA-256)</dt><dd><code id="fingerprint">{cert.fingerprint}</code></dd></div>
 			<div><dt>Certificate created</dt><dd>{absolute(cert.created)}</dd></div>
 			<div><dt>Certificate expires</dt><dd>{absolute(cert.not_after)}</dd></div>
@@ -441,6 +440,7 @@
 		<h2 id="sessions-heading" tabindex="-1">Sessions</h2>
 		<ResponsiveTable
 			caption="Signed-in sessions"
+			hideCaption
 			columns={[
 				{ key: 'device', label: 'Device' },
 				{ key: 'ip', label: 'Address' },
@@ -477,8 +477,10 @@
 	<section aria-labelledby="tokens-heading" data-table="tokens">
 		<h2 id="tokens-heading" tabindex="-1">API tokens</h2>
 		<p class="hint">A token lets a script or an AI client call ServerDock without your password. It can never change credentials or run destructive actions.</p>
+		<p class="hint">For an AI client, create a Read token and use the read-only MCP endpoint at <code>/mcp</code>. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How to connect an AI client (opens GitHub)</a></p>
 		<ResponsiveTable
 			caption="API tokens"
+			hideCaption
 			columns={[
 				{ key: 'name', label: 'Name' },
 				{ key: 'prefix', label: 'Prefix' },
@@ -533,6 +535,8 @@
 			<div class="actions"><button type="submit" class="primary" aria-disabled={busyToken}>Create token</button></div>
 		</form>
 	</section>
+
+	<PasskeysSection onstatus={(m) => (status = m)} onerror={(e) => (begin(), handle(e))} />
 
 	<section aria-labelledby="password-heading">
 		<h2 id="password-heading" tabindex="-1">Password</h2>
@@ -602,11 +606,6 @@
 <StepUpDialog bind:this={stepUp} />
 
 <style>
-	section {
-		max-width: 56rem;
-		margin: 0 0 2rem;
-	}
-	h2,
 	h3 {
 		margin: 1rem 0 0.5rem;
 	}
@@ -622,25 +621,12 @@
 		align-items: center;
 		min-height: var(--target);
 	}
-	.facts div {
-		display: grid;
-		grid-template-columns: minmax(10rem, 16rem) 1fr;
-		gap: 0.5rem;
-		padding: 0.375rem 0;
-		border-bottom: 1px solid var(--field);
-	}
-	.facts dt {
-		color: var(--muted);
-	}
-	.facts dd {
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
 	.warn {
-		border: 2px solid var(--danger);
-		border-radius: 0.5rem;
+		border: 2px solid var(--text);
+		border-radius: 0.75rem;
 		padding: 0.75rem 1rem;
-		font-weight: 600;
+		margin: 0 0 1.125rem;
+		background: var(--surface);
 	}
 	.muted {
 		color: var(--muted);
@@ -652,8 +638,8 @@
 		font: inherit;
 		color: var(--text);
 		background: var(--surface);
-		border: 2px solid var(--field);
-		border-radius: 0.5rem;
+		border: 1px solid var(--field);
+		border-radius: 0.5625rem;
 	}
 	.check {
 		display: inline-flex;
@@ -668,11 +654,5 @@
 	}
 	.check-row {
 		margin: 0.5rem 0 0;
-	}
-	/* D6: the one phone breakpoint, just under 900 px. */
-	@media (max-width: 56.24rem) {
-		.facts div {
-			grid-template-columns: 1fr;
-		}
 	}
 </style>

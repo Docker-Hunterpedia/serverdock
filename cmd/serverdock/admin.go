@@ -133,6 +133,12 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		for _, d := range rep.Certificates {
 			fmt.Fprintf(stdout, "  uploaded certificate and private key for %s\n", d)
 		}
+		if rep.BackupTarget {
+			fmt.Fprintln(stdout, "  the S3 backup target and its secret key (set it again in Settings > Backups)")
+		}
+		for _, c := range rep.Channels {
+			fmt.Fprintf(stdout, "  notification channel %s (its URL, token or password; the channel is disabled)\n", c)
+		}
 		if len(rep.Services) > 0 {
 			fmt.Fprintln(stdout, "Each of those services will be flagged \"environment lost\" and cannot be deployed until its variables are saved again. Running containers keep running.")
 		}
@@ -186,6 +192,12 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	}
 	if out.CertificatesDeleted > 0 {
 		fmt.Fprintf(stdout, ", %d uploaded certificate(s) deleted on %d domain(s)", out.CertificatesDeleted, out.DomainsFlagged)
+	}
+	if out.BackupTargetDeleted > 0 {
+		fmt.Fprint(stdout, ", the S3 backup target deleted")
+	}
+	if out.ChannelsCleared > 0 {
+		fmt.Fprintf(stdout, ", %d notification channel secret(s) cleared", out.ChannelsCleared)
 	}
 	if out.KeyCreated {
 		fmt.Fprint(stdout, ", a new master key created")

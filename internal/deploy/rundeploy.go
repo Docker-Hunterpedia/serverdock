@@ -253,7 +253,19 @@ func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (ou
 	}()
 
 	f := rn.execute(ctx)
-	return RunDeployOut{Deploy: rn.svc.deployNumber, Status: rn.statusOf(f)}, rn.finish(f)
+	status := rn.statusOf(f)
+	ferr := rn.finish(f)
+	if r.cfg.OnFinished != nil && (f == nil || !f.noRecord) {
+		// Plan 0011 (M8): the alert hook. Only fixed words go out: the stage and the
+		// reason code, never the reason text (it can quote app output).
+		final := f == nil || !f.retry || rn.job.Attempt >= rn.job.MaxAttempts
+		code := ""
+		if f != nil {
+			code = f.code
+		}
+		r.cfg.OnFinished(rn.svc.id, rn.svc.deployNumber, status, rn.stage, code, final)
+	}
+	return RunDeployOut{Deploy: rn.svc.deployNumber, Status: status}, ferr
 }
 
 // load reads the job's deploy, its service and snapshot.
@@ -850,8 +862,9 @@ func (rn *run) check(ctx context.Context) *failure {
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
 		DeployID: rn.deploy, Attempt: rn.attempt, ImageID: rn.imageID, IP: rn.ip, ContainerPort: rn.snap.ContainerPort,
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
-		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
+		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
+		Command: rn.snap.Command,
 	})
 	if err != nil {
 		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}

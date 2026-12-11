@@ -281,7 +281,7 @@ test.describe('New service screen states', () => {
 		await signIn(page, server, admin);
 		await openNew(page, server);
 		await page.getByLabel('Project').fill('Bad Project');
-		await page.getByLabel('Name').fill('Bad Name');
+		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 		await page.getByLabel('Public port (optional)').fill('80');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		const alert = page.getByRole('alert').filter({ hasText: 'need fixing' });
@@ -325,7 +325,7 @@ test.describe('New service screen states', () => {
 	test('suggested port: linked to its field, "Use N" fills it', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await openNew(page, server);
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		const sug = page.locator('#port-suggestion');
 		await expect(sug).toContainText('Suggested for nginx: port 80');
 		await expect(page.locator('#f-container-port')).toHaveAttribute('aria-describedby', /\bport-suggestion\b/);
@@ -337,7 +337,7 @@ test.describe('New service screen states', () => {
 		await expect(page.locator('#f-container-port')).toBeFocused();
 		await expect(page.getByRole('status')).toContainText('Port set to 80.');
 		await expect(sug.getByRole('button')).toHaveCount(0);
-		await page.getByLabel('Image').fill('unknown-thing:1');
+		await page.getByLabel('Image', { exact: true }).fill('unknown-thing:1');
 		await expect(sug).toHaveCount(0);
 		await expect(page.locator('#f-container-port')).not.toHaveAttribute('aria-describedby', /port-suggestion/);
 	});
@@ -351,8 +351,8 @@ test.describe('New service screen states', () => {
 		await expect(details).toHaveAttribute('open', '');
 		for (const id of ['f-timeout', 'f-passes', 'f-drain', 'f-grace']) await expect(page.locator(`#${id}`)).toBeVisible();
 		await expectNoAxeViolations(page, 'New service, Advanced open');
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByLabel('Health timeout (seconds)').fill('2');
 		// closed again: the summary must still reach the bad field, so the error opens it
 		await page.getByText('Advanced', { exact: true }).click();
@@ -368,8 +368,8 @@ test.describe('New service screen states', () => {
 		await signIn(page, server, admin);
 		await openNew(page, server);
 		await page.getByLabel('Project').fill('shop');
-		await page.getByLabel('Name').fill('Bad Name');
-		await page.getByLabel('Image').fill('registry.example.com/shop/api:2.4.1');
+		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
+		await page.getByLabel('Image', { exact: true }).fill('registry.example.com/shop/api:2.4.1');
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');
 		await page.getByLabel('Public port (optional)').fill('8081');
 		await page.getByRole('radio', { name: /^HTTP/ }).check();
@@ -380,8 +380,8 @@ test.describe('New service screen states', () => {
 		await page.getByLabel('Drain time (seconds)').fill('30');
 		const kept = async (name: string) => {
 			await expect(page.getByLabel('Project')).toHaveValue('shop');
-			await expect(page.getByLabel('Name')).toHaveValue(name);
-			await expect(page.getByLabel('Image')).toHaveValue('registry.example.com/shop/api:2.4.1');
+			await expect(page.getByLabel('Name', { exact: true })).toHaveValue(name);
+			await expect(page.getByLabel('Image', { exact: true })).toHaveValue('registry.example.com/shop/api:2.4.1');
 			await expect(page.getByLabel('Port your app listens on (optional)')).toHaveValue('8080');
 			await expect(page.getByLabel('Public port (optional)')).toHaveValue('8081');
 			await expect(page.getByRole('radio', { name: /^HTTP/ })).toBeChecked();
@@ -394,7 +394,7 @@ test.describe('New service screen states', () => {
 		await expect(page.locator('#f-name-error')).toBeVisible();
 		await kept('Bad Name');
 		// the server's own answer: a name that already exists
-		await page.getByLabel('Name').fill('api');
+		await page.getByLabel('Name', { exact: true }).fill('api');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		// with a public port the create waits up to 10 s for the routes to be ready (no Docker here), so say so and wait
 		await expect(page.getByRole('status')).toContainText('Creating the service');
@@ -410,12 +410,12 @@ test.describe('New service screen states', () => {
 		await signIn(page, server, admin);
 		await page.route('**/api/v1/actions/services.create', (route) => route.abort('connectionreset'));
 		await openNew(page, server);
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: /./ })).toBeVisible();
-		await expect(page.getByLabel('Name')).toHaveValue('web');
-		await expect(page.getByLabel('Image')).toHaveValue('nginx:1.27');
+		await expect(page.getByLabel('Name', { exact: true })).toHaveValue('web');
+		await expect(page.getByLabel('Image', { exact: true })).toHaveValue('nginx:1.27');
 		await expect(page).toHaveURL(/\/services\/new$/);
 		// never claims success
 		await expect(page.getByRole('status')).not.toContainText(/created|queued/i);
@@ -587,7 +587,9 @@ test.describe('keyboard and targets', () => {
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/services\/new$/);
 		await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeFocused();
-		// Tab order follows the visual order of the fields
+		// The kind radio (Docker image, the only one that exists yet) is the first stop; then the order follows the visual order of the fields
+		await tab(page);
+		await expect(page.getByRole('radio', { name: /^Docker image/ })).toBeFocused();
 		const order = ['f-project', 'f-name', 'f-image', 'f-container-port', 'f-public-port'];
 		for (const id of order) {
 			await tab(page);
@@ -649,7 +651,7 @@ test.describe('keyboard and targets', () => {
 		await big(page.getByRole('button', { name: 'Refresh' }), 'Overview Refresh');
 		await big(page.getByRole('searchbox', { name: 'Filter services' }), 'Overview filter');
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		for (const id of ['f-project', 'f-name', 'f-image', 'f-container-port', 'f-public-port']) await big(page.locator(`#${id}`), id);
 		await big(page.getByRole('button', { name: 'Use port 80' }), 'Use port 80');
 		await big(page.getByRole('button', { name: 'Create and deploy' }), 'Create and deploy');
@@ -693,8 +695,8 @@ test.describe('review fixes', () => {
 		// A server with no Docker: the route cannot be applied yet, and the first deploy fails later.
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByLabel('Port your app listens on (optional)').fill('80');
 		await page.getByLabel('Public port (optional)').fill('18090');
 		const draft = (await page.locator('#public-sec6').innerText()).replace(/\s+/g, ' ');
@@ -726,12 +728,12 @@ test.describe('review fixes', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/new`);
 		await page.route('**/actions/services.create', (r) => r.abort('failed'));
-		await page.getByLabel('Name').fill('web');
-		await page.getByLabel('Image').fill('nginx:1.27');
+		await page.getByLabel('Name', { exact: true }).fill('web');
+		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.getByRole('alert')).toContainText('may have been created');
 		await expect(page.getByRole('alert')).not.toContainText('Nothing was changed');
-		await page.getByLabel('Name').fill('Bad Name');
+		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page.locator('#f-name')).toHaveAttribute('aria-invalid', 'true');
 		await page.locator('#f-name').pressSequentially('x');

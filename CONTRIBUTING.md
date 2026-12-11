@@ -64,7 +64,7 @@ The release itself is run from [RELEASING.md](RELEASING.md). These gates are rea
 - [ ] **An update recorded** (`rc.1` to `rc.2` with `serverdock upgrade`) with an administrator, an app and a domain.
 - [ ] **The M4a manual real-domain check** (plan 0006's checklist, including idle VmRSS with 0 and 3 domains).
 - [ ] **The VPS bench:** the full `bench/run.sh`, `serverdock bench` on the systemd install, the cut-down loaded run with its issuer named, the host facts.
-- [ ] **Release numbers:** S2, S4 (median of at least 3), VmHWM as a watch figure, binary (21.5 MB gzip at most), SPA.
+- [ ] **Release numbers:** S2, S4 (median of at least 3), VmHWM as a watch figure, binary (22 MB gzip at most; raised from 21.5 MB by the maintainer on 2026-12-11, see architecture.md, Footprint budget), SPA.
 - [ ] **Y3, the Docker RC item** (above), **screen-reader passes** for M3b's, M4a's and M7a's screens, the **paused-identifier decision**, and the **first pre-dogfood run** in `docs/research/08-dogfood.md`.
 - [ ] **`install-e2e.yml` is green** on the RC commit, and the `reproducible` workflow is green (weekly run, or by hand on the release commit).
 - [ ] **The fixture database** from the recorded update is kept for M7b (`internal/store/testdata/`).

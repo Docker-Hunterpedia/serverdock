@@ -67,7 +67,8 @@ func newAEnvJobs(t *testing.T, mkJobs func(*env) JobCanceller) *aenv {
 	a := &aenv{env: e, sink: &downSink{Logger: al}, gate: limits.NewBackoff(10, time.Second, 15*time.Minute, e.clk.Now),
 		others: map[string]string{}, uid: res.UserID, seed: seed, secret: res.SessionSecret, public: res.Session.PublicID, codes: res.RecoveryCodes}
 	a.reg = actions.New(a.sink, slog.New(slog.NewTextHandler(e.logs, nil)), actions.WithClock(e.clk.Now))
-	deps := ActionDeps{Hasher: e.s.hasher, PasswordGate: a.gate, OnReenrolled: func(_ context.Context, host string) { a.reenrolled = append(a.reenrolled, host) }}
+	deps := ActionDeps{Hasher: e.s.hasher, PasswordGate: a.gate, OnReenrolled: func(_ context.Context, host string) { a.reenrolled = append(a.reenrolled, host) },
+		PanelDomain: func() string { return pkRP }}
 	if mkJobs != nil {
 		deps.Jobs = mkJobs(e)
 	}
@@ -701,6 +702,8 @@ func policyInputs() map[string]string {
 		"auth.session_info": `{}`, "auth.password_change": `{"current_password":"x","new_password":"yyyyyyyyyyyyy"}`, "auth.totp_reenroll_begin": `{}`,
 		"auth.totp_reenroll_confirm": `{"enrollment_id":"e","code":"123456"}`, "auth.recovery_regenerate": `{}`, "auth.sessions_list": `{}`,
 		"auth.sessions_revoke": `{"all_others":true}`, "tokens.create": `{"name":"n","scope":"read"}`, "tokens.list": `{}`, "tokens.revoke": `{"id":1}`,
+		"auth.passkeys_list": `{}`, "auth.passkey_register_begin": `{}`, "auth.passkey_remove": `{"id":1}`,
+		"auth.passkey_register": `{"name":"n","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`,
 	}
 }
 
