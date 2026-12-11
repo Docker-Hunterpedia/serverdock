@@ -117,6 +117,9 @@
 		font-size: 0.8125rem;
 		font-weight: 600;
 	}
+	:global(.dk-fld label) {
+		font-weight: 600;
+	}
 	:global(.dk-fld input),
 	:global(.dk-fld select) {
 		font: inherit;
