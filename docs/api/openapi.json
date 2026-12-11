@@ -13053,7 +13053,7 @@
             ]
           },
           "keep_versions": {
-            "description": "1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A write token may raise it; lowering it needs an admin token or a signed-in session, because the next cleanup removes the older images",
+            "description": "1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images",
             "type": [
               "integer",
               "null"
@@ -13721,6 +13721,10 @@
                   },
                   "type": "array"
                 },
+                "if_deleted": {
+                  "description": "what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted)",
+                  "type": "string"
+                },
                 "image_id": {
                   "type": "string"
                 },
@@ -13735,7 +13739,7 @@
                   "type": "array"
                 },
                 "rollback": {
-                  "description": "ready: the live version (not a rollback target); pull_again: deleting it still leaves a registry digest to pull it by; unavailable: built here or no digest, so once deleted it cannot be rolled back to",
+                  "description": "the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target",
                   "type": "string"
                 },
                 "shared_with": {
@@ -13766,7 +13770,7 @@
                 "deploys",
                 "state",
                 "deletable",
-                "rollback"
+                "if_deleted"
               ],
               "type": "object"
             },

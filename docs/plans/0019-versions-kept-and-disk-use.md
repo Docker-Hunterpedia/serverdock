@@ -61,7 +61,7 @@ A **version** of a service is **one image** (`deploys.image_id`) that at least o
 - **API:**
   - `services.create` and `services.update` accept optional `keep_versions` (1–10).
   - `services.get` and `services.list` items return it.
-  - **A write token may raise it, but lowering needs admin scope** (a session, or an admin token). Lowering it makes the next cleanup remove rollback images, and for git-built versions that loss is final. The refusal text: "lowering versions kept removes rollback images at the next cleanup: it needs an admin token or a signed-in session".
+  - **A token may raise it, but lowering needs a signed-in admin session with fresh two-factor confirmation** (revised after the security review, round 3: no token may lower it, an admin token included; a session without fresh 2FA gets `mfa_required`). Lowering it makes the next cleanup remove rollback images, and for git-built versions that loss is final. The refusal text: "lowering versions kept removes rollback images at the next cleanup: it needs an admin token or a signed-in session".
 - **When a change takes effect:** at the next cleanup, either the daily run or Clean up now. Changing the setting removes nothing by itself. The hint says so, and the Versions card marks the versions over the new limit "Removed at the next cleanup" (D5).
 - **Why there is no global default in Housekeeping:** it would need an "inherit" state (NULL plus a meta key), a second place to explain, and a precedence rule. These are small servers with few services, so setting each service is enough. The Disk use card (Part B) shows the images ServerDock pulled, so a user can see where to lower it. **Recommendation: per service only.**
 
@@ -332,7 +332,7 @@ The UI shows a `ConfirmDialog`: "Empty ServerDock's build cache (about 1.4 GiB)?
 
 | Action | Change | Risk / scope |
 |---|---|---|
-| `services.create`, `services.update` | + `keep_versions` (1–10). Lowering it needs admin | mutate / write (admin to lower) |
+| `services.create`, `services.update` | + `keep_versions` (1–10). Lowering it needs admin | mutate / write (a fresh admin session to lower) |
 | `services.get`, `services.list` | + `keep_versions` | read |
 | `services.versions` | new | read / read |
 | `services.remove_versions` | new. Target is the service reference, and `Confirm` must equal it | **destructive / admin**: fresh 2FA, tokens and MCP denied |
@@ -474,7 +474,7 @@ There are three batches. Each is one PR with one combined review (the lighter re
 **Go unit and integration** (`go test ./...`, `make lint`, the OpenAPI golden):
 
 1. **Migration:** an existing service gets 10. A CHECK refuses 0 and 11. The `deploys_image_back` trigger clears `image_removed_at` on all rows of an image when a new deploy records it, and does not loop. A compat fixture from 0013 migrates. **Backfill (R2):** in a 0013 fixture, a deploy whose image has no `managed_images` row (cleanup removed it earlier) has `image_removed_at` set after the migration. One that still has a row, and one with a NULL or non-`sha256:` `image_id`, stay NULL. Its rollback state then reads `pull_again` or `unavailable`, not `ready`.
-2. **Setting scope:** a write token raises 5 → 8; a write token lowering 8 → 5 is denied with the text; an admin token and a session can lower; the value is validated 1–10.
+2. **Setting scope:** a write token raises 5 → 8; a write token and an admin token lowering 8 → 5 are denied with the text; a session without fresh 2FA is `mfa_required`; only a fresh admin session can lower; the value is validated 1–10.
 3. **Keep window** (`TestCleanupKeepsPerServiceVersions`):
    - With keep 2 and six distinct images, cleanup keeps the live image plus the newest two others.
    - Redeploys of one image take one slot.
@@ -670,3 +670,11 @@ The re-review confirmed all 10 round-1 fixes and asked for two changes to the ne
 | 2 | The repair must not run in `cleanup.preview` | The repair is a separate step that runs only in `cleanup.run` (and `remove_versions`), under `removing`, after the busy check. `plan()` stays read-only. Go item 5 asserts that a preview writes nothing | D3 (repair), step 1, Go 5 |
 
 Also added in round 1: **plan 0022** (the Docker resources page, being written) will reuse the `disk_usage` op and the `DiskUse` breakdown type. Its explicit prune-with-preview is the only path that may touch foreign resources (Out of scope, D8a).
+
+## Review round 3 (security and systems, batches 1-2): what changed
+
+- `services.versions`: `rollback` is as on `deploys.list` (`ready` for every listed non-live version, left out for the live one); the new `if_deleted` (`pull_again` or `unavailable`) is the delete warning, decided per deploy (`pull_again` only when every deploy of the image has a pullable digest). Batch 3 UI: read `if_deleted` for the warning, not `rollback`.
+- Repair pass: skipped when a live image is missing from Docker's list ("repair skipped: Docker's image list looks incomplete"); runs right after the plan in `cleanup.run`; each write is guarded (no deploy of the image created since the list was read, no queued or running job, checked inside the transaction); it sets only the mark, never deletes `managed_images` rows.
+- The busy rule runs before every image removal in `cleanup.run` and `services.remove_versions` ("a deploy started: N removed, the rest is left for the next run").
+- Disk use: a flight from before an Invalidate is not reused or cached; a panic gives an incomplete answer; a flight older than 90 s + 30 s is given up on; incomplete answers are kept 15 s.
+- Lowering Versions kept needs a signed-in admin session with fresh 2FA (see D2 above); `remove_versions` refuses an id ServerDock never recorded; `builds.clear_cache` shows fixed text in its 503s and bounds the volume removal at 5 minutes.

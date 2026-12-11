@@ -49,7 +49,8 @@ type VersionOut struct {
 	SharedWith []string `json:"shared_with,omitempty" doc:"other services with a deploy of this image that was live"`
 	Deletable  bool     `json:"deletable"`
 	WhyNot     string   `json:"why_not,omitempty"`
-	Rollback   string   `json:"rollback" doc:"ready: the live version (not a rollback target); pull_again: deleting it still leaves a registry digest to pull it by; unavailable: built here or no digest, so once deleted it cannot be rolled back to"`
+	Rollback   string   `json:"rollback,omitempty" doc:"the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target"`
+	IfDeleted  string   `json:"if_deleted" doc:"what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted)"`
 }
 
 // VersionsOut is the output of services.versions.
@@ -138,8 +139,8 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	if err != nil {
 		return sv, err
 	}
-	var busyN int
-	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`).Scan(&busyN); err != nil {
+	busyN, err := busyJobs(ctx, h.DB.R)
+	if err != nil {
 		return sv, err
 	}
 	sv.busy = busyN > 0
@@ -153,7 +154,7 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	type group struct {
 		image, lastLive, ref string
 		numbers              []int
-		pullable             bool
+		pullable             bool // every deploy of the image passes digestPullable (decided per deploy, as rollback does)
 	}
 	var groups []*group
 	byImage := map[string]*group{}
@@ -173,13 +174,13 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 		}
 		g := byImage[img]
 		if g == nil {
-			g = &group{image: img, lastLive: committed, ref: iref.String}
+			g = &group{image: img, lastLive: committed, ref: iref.String, pullable: true}
 			byImage[img] = g
 			groups = append(groups, g)
 		}
 		g.numbers = append(g.numbers, n)
-		if digestPullable(snap, sql.NullString{String: img, Valid: true}, digest) {
-			g.pullable = true
+		if !digestPullable(snap, sql.NullString{String: img, Valid: true}, digest) {
+			g.pullable = false
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -207,30 +208,15 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 		return sv, err
 	}
 
-	// managed_images BEFORE the list, as plan does: the repair compares against this set.
-	sv.ps.managed = map[string]string{}
-	mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
+	// managed_images BEFORE the list (readImages): the repair compares against this set.
+	ps, list, err := h.readImages(ctx)
 	if err != nil {
 		return sv, err
 	}
-	for mr.Next() {
-		var id, r string
-		if mr.Scan(&id, &r) == nil {
-			sv.ps.managed[id] = r
-		}
-	}
-	if err := mr.Close(); err != nil {
-		return sv, err
-	}
-	list, err := h.Ops.ImageList(ctx)
-	if err != nil {
-		return sv, actions.Unavailable("the image list could not be read from Docker")
-	}
-	sv.ps.listed = make(map[string]bool, len(list.Images))
-	sv.ps.listOK = !list.Truncated
+	ps.keep = ks
+	sv.ps = ps
 	imgs := make(map[string]agentops.ImageEntry, len(list.Images))
 	for _, e := range list.Images {
-		sv.ps.listed[e.ID] = true
 		imgs[e.ID] = e
 	}
 
@@ -278,17 +264,22 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 		default:
 			v.State = VersionOverLimit
 		}
-		switch {
-		case isLive:
+		// Same contract as deploys.list (D6): a listed version that is not live is Ready (its
+		// image is on this server; the ones marked removed are not here), the live version
+		// carries none. IfDeleted is the warning for deleting it.
+		if !isLive {
 			v.Rollback = RollbackReady
-		case g.pullable:
-			v.Rollback = RollbackPullAgain
-		default:
-			v.Rollback = RollbackUnavailable
 		}
+		v.IfDeleted = RollbackUnavailable
+		if g.pullable {
+			v.IfDeleted = RollbackPullAgain
+		}
+		_, recorded := sv.ps.managed[g.image]
 		switch {
-		case isLive:
+		case isLive || (w != nil && w.Live):
 			v.WhyNot = "Live versions and versions a deploy is using are never deleted"
+		case !recorded:
+			v.WhyNot = "ServerDock has no record of pulling this image, so it never deletes it"
 		case sv.busy:
 			v.WhyNot = BusyVersionsMessage
 		case v.State == VersionInUse:
@@ -343,6 +334,9 @@ func (sv svcVersions) chosen(in RemoveVersionsIn) ([]VersionOut, error) {
 		v, ok := have[id]
 		if !ok {
 			return nil, actions.NotFound("%s is not a version of %s", shortImageID(id), in.Service)
+		}
+		if _, recorded := sv.ps.managed[id]; !recorded {
+			return nil, actions.Conflict("%s is not an image ServerDock recorded from a deploy", shortImageID(id))
 		}
 		if !v.Deletable {
 			return nil, actions.Conflict("version #%d (%s) cannot be deleted: %s", v.Deploys[0], shortImageID(id), v.WhyNot)
@@ -406,10 +400,13 @@ func (h *Housekeeping) removeVersionsPlan(ctx context.Context, in RemoveVersions
 }
 
 func (h *Housekeeping) removeVersions(ctx context.Context, in RemoveVersionsIn) (RemoveVersionsOut, error) {
-	h.removing.Lock()
-	defer h.removing.Unlock()
-	defer h.Disk.Invalidate()
 	out := RemoveVersionsOut{Service: in.Service, Versions: []RemovedVersionOut{}}
+	unlock, err := h.lockRemovals(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer unlock()
+	defer h.Disk.Invalidate()
 	sv, err := h.versions(ctx, in.Service)
 	if err != nil {
 		return out, err
@@ -420,10 +417,26 @@ func (h *Housekeeping) removeVersions(ctx context.Context, in RemoveVersionsIn) 
 		return out, err
 	}
 	// Repair what Docker no longer lists, after the busy check passed (R3).
-	h.repairRemoved(ctx, sv.ps)
+	rep := h.repairRemoved(ctx, sv.ps)
 
-	removed, gone, refused, unrecorded := 0, 0, 0, 0
+	removed, gone, refused, unrecorded := 0, 0, 0, rep.failed
+	goneUnrecorded := 0
+	stopped := rep.stopped
+	if stopped {
+		chosen = nil
+	}
+	left := ""
 	for _, v := range chosen {
+		// The busy rule before EACH removal: a deploy may have started since the check.
+		n, berr := busyJobs(ctx, h.DB.R)
+		if berr != nil {
+			return out, berr
+		}
+		if n > 0 {
+			stopped = true
+			left = fmt.Sprintf("a deploy started: %d removed, the rest is left for the next run", removed)
+			break
+		}
 		r := RemovedVersionOut{ImageID: v.ImageID, Deploys: v.Deploys, Size: v.Size}
 		err := h.Ops.ImageRemove(ctx, v.ImageID) // never forced
 		switch {
@@ -448,6 +461,9 @@ func (h *Housekeeping) removeVersions(ctx context.Context, in RemoveVersionsIn) 
 			h.log().Warn("housekeeping: a removed version could not be recorded", "image", shortImageID(v.ImageID), "err", agent.CleanText(err.Error(), 200))
 			r.Outcome = "removed_unrecorded"
 			unrecorded++
+			if wasGone {
+				goneUnrecorded++
+			}
 		}
 		if !wasGone {
 			removed++
@@ -457,15 +473,27 @@ func (h *Housekeeping) removeVersions(ctx context.Context, in RemoveVersionsIn) 
 		}
 		out.Versions = append(out.Versions, r)
 	}
+	if stopped && left == "" {
+		left = "a deploy started: 0 removed, the rest is left for the next run"
+	}
 	s := fmt.Sprintf("%s removed (up to %s)", plural(removed, "version", "versions"), sizeText(out.FreedBytes))
-	if gone > 0 {
-		s += fmt.Sprintf("; %d already gone from the server", gone)
+	if goneOK := gone - goneUnrecorded; goneOK > 0 {
+		s += fmt.Sprintf("; %d already gone from the server", goneOK)
+	}
+	if goneUnrecorded > 0 {
+		s += fmt.Sprintf("; %d already gone, but not recorded", goneUnrecorded)
 	}
 	if refused > 0 {
 		s += fmt.Sprintf("; %d kept: Docker refused it", refused)
 	}
-	if unrecorded > 0 {
-		s += fmt.Sprintf("; %s removed, but not recorded: their rollback may show Ready until the next cleanup records them", plural(unrecorded, "version", "versions"))
+	if rep.incomplete {
+		s += "; " + repairIncompleteNote
+	}
+	if left != "" {
+		s += "; " + left
+	}
+	if unrecorded-goneUnrecorded > 0 {
+		s += fmt.Sprintf("; %s removed, but not recorded: their rollback may show Ready until the next cleanup records them", plural(unrecorded-goneUnrecorded, "version", "versions"))
 	}
 	out.Summary = s + "."
 	return out, nil

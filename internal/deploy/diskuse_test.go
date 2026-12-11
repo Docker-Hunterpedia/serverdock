@@ -505,12 +505,12 @@ func TestDiskUseIsKeptSixtySecondsAndCountsCalls(t *testing.T) {
 		t.Fatalf("%d df calls within the TTL", r.calls.Load())
 	}
 	walks := len(r.probe.walkAt)
-	r.clock.t = r.clock.t.Add(59 * time.Second)
+	r.clock.Add(59 * time.Second)
 	r.du.Read(ctx)
 	if r.calls.Load() != 1 {
 		t.Fatal("read again at 59 s")
 	}
-	r.clock.t = r.clock.t.Add(2 * time.Second)
+	r.clock.Add(2 * time.Second)
 	r.du.Read(ctx)
 	if r.calls.Load() != 2 || len(r.probe.walkAt) != walks*2 {
 		t.Fatalf("%d df calls, %d walks after 61 s", r.calls.Load(), len(r.probe.walkAt))
@@ -533,21 +533,35 @@ func TestDiskUseInvalidateAndIncompleteResultsAreNotKept(t *testing.T) {
 	if err != nil || o.Complete || rowOf(t, o, RowBuildCache).Bytes != nil {
 		t.Fatalf("%+v %v", o, err)
 	}
+	// An incomplete answer is kept for 15 s only (a source that keeps failing cannot be
+	// made to recompute on every call), never the full 60 s.
+	r.du.Read(ctx)
+	if r.calls.Load() != 3 {
+		t.Fatalf("an incomplete answer was not kept briefly: %d calls", r.calls.Load())
+	}
+	if _, ok := r.du.CachedRow(RowBuildCache); ok {
+		t.Fatal("a row of an incomplete answer is offered as a cached figure")
+	}
+	r.clock.Add(16 * time.Second)
 	r.du.Read(ctx)
 	if r.calls.Load() != 4 {
-		t.Fatalf("an incomplete answer was cached: %d calls", r.calls.Load())
+		t.Fatalf("an incomplete answer outlived 15 s: %d calls", r.calls.Load())
 	}
-	// A walk that ran out of time: not kept either.
+	// A walk that ran out of time: incomplete, so also only briefly.
 	r.uErr = nil
 	w := r.probe.walks[tData]
 	w.Capped, w.TimedOut = true, true
 	r.probe.walks[tData] = w
 	r.du.Invalidate()
 	before := r.calls.Load()
-	r.du.Read(ctx)
+	o, _ = r.du.Read(ctx)
+	if o.Complete {
+		t.Fatal("a timed-out walk is complete")
+	}
+	r.clock.Add(16 * time.Second)
 	r.du.Read(ctx)
 	if r.calls.Load() != before+2 {
-		t.Fatal("a result with a timed-out walk was cached")
+		t.Fatal("a result with a timed-out walk was kept past 15 s")
 	}
 	// But a definitive "not readable" is kept.
 	w.Capped, w.TimedOut = false, false
@@ -699,5 +713,77 @@ func TestBuildsClearCacheScopeOutcomesAndTheDiskCache(t *testing.T) {
 	_ = g.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'builds.clear_cache' AND phase = 'outcome'`).Scan(&n)
 	if n == 0 {
 		t.Fatal("no audit row")
+	}
+}
+
+// An Invalidate while a flight runs: the next caller starts a fresh flight, and the stale
+// one is neither cached nor allowed to clear the new one.
+func TestDiskUseInvalidateDuringAFlightStartsAFreshOne(t *testing.T) {
+	r := newDURig(t)
+	r.block = make(chan struct{})
+	first := make(chan DiskUseOut, 1)
+	go func() { o, _ := r.du.Read(context.Background()); first <- o }()
+	for r.calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	r.du.Invalidate()
+	second := make(chan DiskUseOut, 1)
+	go func() { o, _ := r.du.Read(context.Background()); second <- o }()
+	for r.calls.Load() < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	close(r.block)
+	<-first
+	<-second
+	// Neither the stale flight nor (since both ended after the Invalidate) a stale write
+	// left a current flight behind.
+	r.du.mu.Lock()
+	cur := r.du.cur
+	r.du.mu.Unlock()
+	if cur != nil {
+		t.Fatal("a flight is left registered")
+	}
+	n := r.calls.Load()
+	r.du.Read(context.Background())
+	if r.calls.Load() != n {
+		t.Fatal("the fresh flight's answer was not kept")
+	}
+}
+
+// A panic in a computation gives an incomplete answer, releases every waiter and clears
+// the flight; a flight stuck past its deadline is given up on.
+func TestDiskUsePanicAndHungFlight(t *testing.T) {
+	r := newDURig(t)
+	r.du.Usage = func(context.Context) (agentops.DiskUsageResult, error) { panic("boom") }
+	o, err := r.du.Read(context.Background())
+	if err != nil || o.Complete {
+		t.Fatalf("%+v %v", o, err)
+	}
+	r.du.mu.Lock()
+	cur := r.du.cur
+	r.du.mu.Unlock()
+	if cur != nil {
+		t.Fatal("the flight survived a panic")
+	}
+	// A hung flight: it never ends; once older than the bound plus the grace, a new one starts.
+	r = newDURig(t)
+	hang := make(chan struct{})
+	defer close(hang)
+	var started atomic.Int32
+	r.du.Usage = func(ctx context.Context) (agentops.DiskUsageResult, error) {
+		if started.Add(1) == 1 {
+			<-hang // ignores its context, as a walk on a hung mount does
+		}
+		return dockerUsage(), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := r.du.Read(ctx); err == nil {
+		t.Fatal("a hung read returned")
+	}
+	r.clock.Add(diskComputeBound + diskHungGrace + time.Second)
+	o, err = r.du.Read(context.Background())
+	if err != nil || !o.Complete || started.Load() != 2 {
+		t.Fatalf("%+v %v starts %d", o, err, started.Load())
 	}
 }

@@ -48,6 +48,9 @@ func TestClearCacheRetiresTheContainerAndRemovesTheVolume(t *testing.T) {
 	if err != nil || !removed {
 		t.Fatalf("removed %v err %v", removed, err)
 	}
+	if !f.volDeadline {
+		t.Fatal("VolumeRemove has no explicit bound")
+	}
 	if f.exists || f.volExists || f.volRemoved != 1 || b.id != "" || b.IdleArmed() {
 		t.Fatalf("container %v volume %v removed %d id %q idle %v", f.exists, f.volExists, f.volRemoved, b.id, b.IdleArmed())
 	}
@@ -83,6 +86,9 @@ func TestClearCacheRetireFailureTouchesNoVolume(t *testing.T) {
 		if !errors.As(err, &ce) || ce.Conflict || !strings.Contains(ce.Msg, "the cache was not touched") {
 			t.Fatalf("%s: %v", name, err)
 		}
+		if strings.Contains(ce.Msg, "daemon says no") || strings.Contains(ce.Msg, "/var/run") {
+			t.Fatalf("%s: the Docker error reached the message: %q", name, ce.Msg)
+		}
 		if f.volCalls != 0 || !f.volExists {
 			t.Fatalf("%s: the volume was touched (%d calls)", name, f.volCalls)
 		}
@@ -107,8 +113,8 @@ func TestClearCacheVolumeInUseIsAConflictNeverSuccess(t *testing.T) {
 		t.Fatal("the id of the removed container was kept after a failure past the retire step")
 	}
 	// Another Docker error is not a conflict.
-	f.volInUse, f.volErr = false, errors.New("boom")
-	if _, err := b.ClearCache(context.Background()); !errors.As(err, &ce) || ce.Conflict {
+	f.volInUse, f.volErr = false, errors.New("boom /secret/path")
+	if _, err := b.ClearCache(context.Background()); !errors.As(err, &ce) || ce.Conflict || strings.Contains(ce.Msg, "boom") {
 		t.Fatalf("%v", err)
 	}
 }

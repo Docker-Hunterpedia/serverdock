@@ -196,14 +196,15 @@ type fakeDocker struct {
 	exitCode    int  // State.ExitCode
 
 	// Plan 0019 (ClearCache): the cache volume.
-	volExists  bool
-	volLabeled bool  // carries the builder label
-	volInUse   bool  // VolumeRemove answers conflict
-	volRemoved int   // VolumeRemove calls that removed it
-	volCalls   int   // VolumeRemove calls
-	volErr     error // VolumeRemove fails with it
-	stopErr    error // Stop fails with it
-	removeErr  error // BuilderRemove fails with it
+	volExists   bool
+	volLabeled  bool  // carries the builder label
+	volInUse    bool  // VolumeRemove answers conflict
+	volRemoved  int   // VolumeRemove calls that removed it
+	volDeadline bool  // the last VolumeRemove had a deadline
+	volCalls    int   // VolumeRemove calls
+	volErr      error // VolumeRemove fails with it
+	stopErr     error // Stop fails with it
+	removeErr   error // BuilderRemove fails with it
 }
 
 const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -286,6 +287,7 @@ func (f *fakeDocker) VolumeRemove(ctx context.Context, n string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.volCalls++
+	_, f.volDeadline = ctx.Deadline()
 	switch {
 	case f.volErr != nil:
 		return f.volErr

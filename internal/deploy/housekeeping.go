@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -283,6 +284,68 @@ type planState struct {
 	// listOK: the list was read and was not cut (a cut list proves nothing about an
 	// image that is missing from it).
 	listOK bool
+	// keep is the keep set read with it: a live image missing from the list means the list
+	// is not to be trusted (a containerd image store, a daemon that answered half).
+	keep KeepSet
+	// listedAt is when the list was asked for (the store's time format): a deploy created
+	// after it may have put an image back.
+	listedAt string
+}
+
+// busySQL counts the service jobs that make image removal unsafe.
+const busySQL = `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`
+
+// busyQuerier is *sql.DB or *sql.Tx.
+type busyQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// busyJobs is the one busy rule (plan 0019 R4): queued or running work of any service.
+func busyJobs(ctx context.Context, q busyQuerier) (int, error) {
+	var n int
+	err := q.QueryRowContext(ctx, busySQL).Scan(&n)
+	return n, err
+}
+
+// lockRemovals serializes the image removals (cleanup.run, services.remove_versions). It
+// is the one place that knows how.
+func (h *Housekeeping) lockRemovals(ctx context.Context) (unlock func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h.removing.Lock()
+	return h.removing.Unlock, nil
+}
+
+// readImages reads managed_images and THEN the image list, in that order, in one place:
+// an image recorded after the list was read is never in the managed set.
+func (h *Housekeeping) readImages(ctx context.Context) (planState, agentops.ImageListResult, error) {
+	var ps planState
+	ps.managed = map[string]string{}
+	mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
+	if err != nil {
+		return ps, agentops.ImageListResult{}, err
+	}
+	for mr.Next() {
+		var id, ref string
+		if mr.Scan(&id, &ref) == nil {
+			ps.managed[id] = ref
+		}
+	}
+	if err := mr.Close(); err != nil {
+		return ps, agentops.ImageListResult{}, err
+	}
+	ps.listedAt = jobs.FormatTime(h.now())
+	list, err := h.Ops.ImageList(ctx)
+	if err != nil {
+		return ps, list, actions.Unavailable("the image list could not be read from Docker")
+	}
+	ps.listed = make(map[string]bool, len(list.Images))
+	ps.listOK = !list.Truncated
+	for _, img := range list.Images {
+		ps.listed[img.ID] = true
+	}
+	return ps, list, nil
 }
 
 // plan works out what cleanup would remove. It reads only (cleanup.preview shares it).
@@ -292,8 +355,8 @@ func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) 
 	if h.Ops == nil {
 		return out, ps, actions.Unavailable("disk cleanup needs the local agent")
 	}
-	var busy int
-	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`).Scan(&busy); err != nil {
+	busy, err := busyJobs(ctx, h.DB.R)
+	if err != nil {
 		return out, ps, err
 	}
 	if busy > 0 {
@@ -304,28 +367,12 @@ func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) 
 	if err != nil {
 		return out, ps, err
 	}
-	ps.managed = map[string]string{}
-	mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
+	ps, list, err := h.readImages(ctx)
 	if err != nil {
 		return out, ps, err
 	}
-	for mr.Next() {
-		var id, ref string
-		if mr.Scan(&id, &ref) == nil {
-			ps.managed[id] = ref
-		}
-	}
-	if err := mr.Close(); err != nil {
-		return out, ps, err
-	}
-	list, err := h.Ops.ImageList(ctx)
-	if err != nil {
-		return out, ps, actions.Unavailable("the image list could not be read from Docker")
-	}
-	ps.listed = make(map[string]bool, len(list.Images))
-	ps.listOK = !list.Truncated
+	ps.keep = keep
 	for _, img := range list.Images {
-		ps.listed[img.ID] = true
 		ref, ours := ps.managed[img.ID]
 		if !ours {
 			continue // never an image ServerDock did not pull
@@ -368,15 +415,74 @@ func (h *Housekeeping) markRemoved(ctx context.Context, imageID string) error {
 	})
 }
 
-// repairRemoved marks every managed image that Docker no longer lists: it is truly not on
-// this server, whoever removed it. It also repairs an earlier removed_unrecorded. It
-// returns how many it marked and how many it could not. Only cleanup.run (and
-// services.remove_versions) call it, under h.removing and after the busy check passed;
-// plan and cleanup.preview never do. A cut image list proves nothing, so then it does
-// nothing.
-func (h *Housekeeping) repairRemoved(ctx context.Context, ps planState) (marked, failed int) {
+// repairResult is what one repair pass did.
+type repairResult struct {
+	marked, failed int
+	// incomplete: the pass did not run because Docker's image list looks incomplete.
+	incomplete bool
+	// stopped: a deploy started during the pass, so it ended early.
+	stopped bool
+}
+
+// repairIncompleteNote is said in the summary when the repair was skipped.
+const repairIncompleteNote = "repair skipped: Docker's image list looks incomplete"
+
+// errRepairBusy ends a repair when a job appeared.
+var errRepairBusy = errors.New("a job started")
+
+// listIncomplete: a cut list, or a live image that the list does not show. A live image is
+// running (or was just), so a list without it is wrong, not the image: with a containerd
+// image store, or a daemon that answered half, every image would look removed.
+func (ps planState) listIncomplete() bool {
 	if !ps.listOK {
-		return 0, 0
+		return true
+	}
+	for id, w := range ps.keep {
+		if w.Live && !ps.listed[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// markRepair records an image that Docker no longer lists. It writes ONLY the mark (never
+// the managed_images row), only when no job is queued or running (checked inside the
+// transaction) and only when no deploy of the image was created since the list was read.
+// It reports whether any row changed.
+func (h *Housekeeping) markRepair(ctx context.Context, ps planState, imageID string) (bool, error) {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	changed := false
+	err := h.DB.WriteTx(wctx, func(tx *sql.Tx) error {
+		n, err := busyJobs(wctx, tx)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return errRepairBusy
+		}
+		res, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM deploys d2 WHERE d2.image_id = ? AND d2.created_at >= ?)`, h.now().Unix(), imageID, imageID, ps.listedAt)
+		if err != nil {
+			return err
+		}
+		c, _ := res.RowsAffected()
+		changed = c > 0
+		return nil
+	})
+	return changed, err
+}
+
+// repairRemoved marks every managed image that Docker no longer lists: it is not on this
+// server, whoever removed it. It also repairs an earlier removed_unrecorded. Only
+// cleanup.run and services.remove_versions call it, under the removals lock and after the
+// busy check passed; plan and cleanup.preview never do. It does nothing when the list is
+// cut or looks incomplete (see listIncomplete).
+func (h *Housekeeping) repairRemoved(ctx context.Context, ps planState) repairResult {
+	var r repairResult
+	if ps.listIncomplete() {
+		r.incomplete = true
+		return r
 	}
 	ids := make([]string, 0)
 	for id := range ps.managed {
@@ -386,14 +492,21 @@ func (h *Housekeeping) repairRemoved(ctx context.Context, ps planState) (marked,
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if err := h.markRemoved(ctx, id); err != nil {
+		changed, err := h.markRepair(ctx, ps, id)
+		if errors.Is(err, errRepairBusy) {
+			r.stopped = true
+			return r
+		}
+		if err != nil {
 			h.log().Warn("housekeeping: an image missing from Docker could not be recorded as removed", "image", shortImageID(id), "err", agent.CleanText(err.Error(), 200))
-			failed++
+			r.failed++
 			continue
 		}
-		marked++
+		if changed {
+			r.marked++
+		}
 	}
-	return marked, failed
+	return r
 }
 
 func sizeText(b int64) string {
@@ -422,16 +535,39 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 }
 
 func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
-	h.removing.Lock()
-	defer h.removing.Unlock()
+	unlock, err := h.lockRemovals(ctx)
+	if err != nil {
+		return CleanupOut{Images: []CleanupImage{}}, err
+	}
+	defer unlock()
 	defer h.Disk.Invalidate()
 	out, ps, err := h.plan(ctx)
 	if err != nil {
 		return out, err
 	}
-	removed, inUse, unrecorded := 0, 0, 0
+	planSkipped := out.Skipped != ""
+	// The repair comes first, right after the plan: what it records is already true, and a
+	// later failure of a removal must not lose it.
+	var rep repairResult
+	if !planSkipped {
+		rep = h.repairRemoved(ctx, ps)
+	}
+	removed, inUse, unrecorded := 0, 0, rep.failed
 	var freed int64
+	stopped := ""
 	for i := range out.Images {
+		if planSkipped || rep.stopped {
+			break
+		}
+		// The busy rule before EACH removal: a deploy may have started since the plan.
+		n, berr := busyJobs(ctx, h.DB.R)
+		if berr != nil {
+			return out, berr
+		}
+		if n > 0 {
+			stopped = fmt.Sprintf("a deploy started: %d removed, the rest is left for the next run", removed)
+			break
+		}
 		img := &out.Images[i]
 		err := h.Ops.ImageRemove(ctx, img.ID)
 		switch {
@@ -456,27 +592,34 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 			unrecorded++
 		}
 	}
-	repaired := 0
-	if out.Skipped == "" {
-		var failed int
-		repaired, failed = h.repairRemoved(ctx, ps)
-		unrecorded += failed
+	if rep.stopped && stopped == "" {
+		stopped = "a deploy started: 0 removed, the rest is left for the next run"
 	}
 	out.ImagesBytes = freed
 	out.Unrecorded = unrecorded
-	if removed == 0 && inUse == 0 && repaired == 0 && unrecorded == 0 && out.Skipped == "" {
+	if stopped != "" {
+		out.Skipped = stopped
+	}
+	if removed == 0 && inUse == 0 && rep.marked == 0 && unrecorded == 0 && out.Skipped == "" && !rep.incomplete {
 		out.Summary = "Nothing to remove."
+		return out, nil
+	}
+	if planSkipped {
+		out.Summary = "images left alone (a job is running)."
 		return out, nil
 	}
 	s := fmt.Sprintf("%s removed (up to %s)", plural(removed, "image", "images"), sizeText(freed))
 	if inUse > 0 {
 		s += fmt.Sprintf(", %d kept because a container uses them", inUse)
 	}
-	if repaired > 0 {
-		s += fmt.Sprintf("; %s no longer on this server recorded", plural(repaired, "image", "images"))
+	if rep.marked > 0 {
+		s += fmt.Sprintf("; %s no longer on this server recorded", plural(rep.marked, "image", "images"))
 	}
-	if out.Skipped != "" {
-		s = "images left alone (a job is running)"
+	if rep.incomplete {
+		s += "; " + repairIncompleteNote
+	}
+	if stopped != "" {
+		s += "; " + stopped
 	}
 	if unrecorded > 0 {
 		s += fmt.Sprintf("; %s removed, but not recorded: their rollback may show Ready until the next cleanup records them", plural(unrecorded, "image", "images"))

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // Plan 0019 step 2: services.versions and services.remove_versions.
@@ -85,7 +86,7 @@ func TestVersionsStatesAndDeletable(t *testing.T) {
 	if len(sh.SharedWith) != 1 || sh.SharedWith[0] != "shop/web" || sh.Deletable || !strings.Contains(sh.WhyNot, "shop/web") {
 		t.Fatalf("shared: %+v", sh)
 	}
-	if live := stateOf(t, v, himg(5)); live.Deletable || live.Rollback != RollbackReady || !strings.Contains(live.WhyNot, "never deleted") {
+	if live := stateOf(t, v, himg(5)); live.Deletable || live.Rollback != "" || !strings.Contains(live.WhyNot, "never deleted") {
 		t.Fatalf("live: %+v", live)
 	}
 	if o := stateOf(t, v, himg(3)); !o.Deletable || o.Size == nil || *o.Size != 1<<20 {
@@ -401,5 +402,232 @@ func TestKeepSetAgreesEverywhere(t *testing.T) {
 	vw, _ := g.versions("shop/web")
 	if stateOf(t, va, himg(1)).State != VersionKeptElsewhere || stateOf(t, vw, himg(1)).State != VersionKept || preview[himg(1)] {
 		t.Fatal("the shared image is not kept_elsewhere/kept")
+	}
+}
+
+// ---- review round 3 ----
+
+const busyJobSQL = `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		VALUES ('deploy', 'service:9', 'queued', 'user', '1', 'x', 'now', '{}', 'now', 60, 'now')`
+
+// S1: rollback means what it means on deploys.list; if_deleted is decided per deploy.
+func TestVersionsRollbackContractAndIfDeletedPerDeploy(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 10)
+	digest := "shop/api@sha256:" + strings.Repeat("d", 64)
+	add := func(id, number int, image, repoDigest string) {
+		raw, err := Snapshot{ImageRef: "shop/api:v1", Health: SnapHealth{Kind: "running", TimeoutS: 60, Passes: 3}, Strategy: "blue_green", DrainS: 10, StopGraceS: 10}.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rd any
+		if repoDigest != "" {
+			rd = repoDigest
+		}
+		mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at, repo_digest) VALUES (?, 1, ?, 'deploy', ?, 'succeeded', '2026-12-10T12:00:00.000Z', 'user', '1', '2026-12-10T12:00:00.000Z', ?)`,
+			id, number, string(raw), rd)
+		mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = ?`, image, id)
+	}
+	add(1, 1, himg(1), digest) // image 1: its only deploy has a digest
+	add(2, 2, himg(2), digest) // image 2: two deploys, one without a digest
+	add(3, 3, himg(2), "")
+	add(4, 4, himg(3), "") // image 3: no digest
+	add(5, 5, himg(4), digest)
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 5 WHERE id = 1`)
+	g.listImages(himg(1), himg(2), himg(3), himg(4))
+	v, err := g.versions("shop/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{himg(1): RollbackPullAgain, himg(2): RollbackUnavailable, himg(3): RollbackUnavailable, himg(4): RollbackPullAgain}
+	for id, w := range want {
+		x := stateOf(t, v, id)
+		if x.IfDeleted != w {
+			t.Errorf("%s: if_deleted %q, want %q", id[:14], x.IfDeleted, w)
+		}
+		wantRollback := RollbackReady
+		if id == himg(4) {
+			wantRollback = "" // live: not a rollback target
+		}
+		if x.Rollback != wantRollback {
+			t.Errorf("%s: rollback %q, want %q", id[:14], x.Rollback, wantRollback)
+		}
+	}
+	// The JSON leaves rollback out for the live version and always has if_deleted.
+	raw, _ := json.Marshal(stateOf(t, v, himg(4)))
+	if strings.Contains(string(raw), `"rollback"`) || !strings.Contains(string(raw), `"if_deleted":"pull_again"`) {
+		t.Fatalf("%s", raw)
+	}
+}
+
+// Security 2: an id that ServerDock never recorded is refused, whatever the service says.
+func TestRemoveVersionsRefusesAnImageNotRecordedFromADeploy(t *testing.T) {
+	g := versionsFixture(t)
+	mustExec(t, g.st, `DELETE FROM managed_images WHERE image_id = ?`, himg(3))
+	_, err := g.removeVersions(adminActor(), m{"service": "shop/api", "image_ids": []string{himg(3)}}, "shop/api")
+	if !errors.Is(err, actions.ErrConflict) || g.ops.removeCalls != 0 {
+		t.Fatalf("%v, remove calls %d", err, g.ops.removeCalls)
+	}
+	v, _ := g.versions("shop/api")
+	if x := stateOf(t, v, himg(3)); x.Deletable || !strings.Contains(x.WhyNot, "no record") {
+		t.Fatalf("%+v", x)
+	}
+}
+
+// S3: the busy rule runs before EACH removal, in both paths.
+func TestAJobAppearingMidwayStopsRemoveVersions(t *testing.T) {
+	g := versionsFixture(t)
+	g.ops.afterRemove = func(string) { mustExec(t, g.st, busyJobSQL) }
+	out, err := g.removeVersions(adminActor(), m{"service": "shop/api", "all_but_live": true}, "shop/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.ops.removeCalls != 1 || !strings.Contains(out.Summary, "a deploy started: 1 removed, the rest is left for the next run") {
+		t.Fatalf("remove calls %d: %s", g.ops.removeCalls, out.Summary)
+	}
+}
+
+func TestAJobAppearingMidwayStopsCleanupRun(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 1)
+	for i := 1; i <= 4; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 4 WHERE id = 1`)
+	g.listImages(img(1), img(2), img(3), img(4))
+	g.ops.afterRemove = func(string) { mustExec(t, g.st, busyJobSQL) }
+	out, err := g.hk.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.ops.removeCalls != 1 || !strings.Contains(out.Summary, "a deploy started: 1 removed, the rest is left for the next run") {
+		t.Fatalf("remove calls %d: %s", g.ops.removeCalls, out.Summary)
+	}
+}
+
+// S2(a): a live image missing from the list means the list is not to be trusted.
+func TestRepairSkippedWhenALiveImageIsMissingFromTheList(t *testing.T) {
+	for name, imgs := range map[string][]string{"empty list": {}, "list without the live image": {img(1)}} {
+		g := newHKRig(t)
+		g.addService(1, "api", 5)
+		g.deployFor(1, 1, 1, img(1), true, "succeeded")
+		g.deployFor(1, 2, 2, img(2), true, "succeeded")
+		mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+		g.listImages(imgs...)
+		out, err := g.hk.run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, m := imageMarkRows(t, g); r != 0 || m != 2 || !strings.Contains(out.Summary, "repair skipped: Docker's image list looks incomplete") {
+			t.Fatalf("%s: marked %d, managed %d, %q", name, r, m, out.Summary)
+		}
+		// The same through remove_versions.
+		g.hk.Ops = g.ops
+		rv, err := g.removeVersions(adminActor(), m{"service": "shop/api", "all_but_live": true}, "shop/api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(rv.Summary, "repair skipped") {
+			t.Fatalf("%s: remove_versions %q", name, rv.Summary)
+		}
+		if _, listed := map[string]bool{img(1): true}[img(2)]; listed {
+			t.Fatal("fixture")
+		}
+		var n int
+		_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, img(2)).Scan(&n)
+		if n != 0 {
+			t.Fatalf("%s: the live image was marked removed", name)
+		}
+	}
+}
+
+// S2(b)+(d): the repair runs before the removals and sets only the mark.
+func TestRepairRunsBeforeRemovalsAndKeepsTheManagedRow(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 1)
+	for i := 1; i <= 3; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 3 WHERE id = 1`)
+	g.listImages(img(2), img(3)) // image 1 is gone; image 2 is kept; nothing to remove
+	g.ops.failOn = img(2)
+	out, err := g.hk.run(context.Background())
+	if err != nil || !strings.Contains(out.Summary, "no longer on this server recorded") {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if r, m := imageMarkRows(t, g); r != 1 || m != 3 {
+		t.Fatalf("marked %d, managed rows %d (the repair must not delete them)", r, m)
+	}
+	// A second run does not claim to have repaired it again.
+	out, _ = g.hk.run(context.Background())
+	if strings.Contains(out.Summary, "recorded") {
+		t.Fatalf("second run: %q", out.Summary)
+	}
+}
+
+// S2(c): a deploy created after the list was read puts the image back: no mark.
+func TestRepairRaceWithADeployCreatedAfterTheList(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 5)
+	g.deployFor(1, 1, 1, img(1), true, "succeeded")
+	g.deployFor(1, 2, 2, img(2), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	g.listImages(img(2)) // image 1 looks gone
+	g.ops.duringList = func() {
+		// A redeploy of image 1 is created (and finishes its job) while the list is read.
+		g.clk.Add(time.Second)
+		mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (3, 1, 3, 'rollback', '{"image_ref":"shop/api:v1"}', 'succeeded', 'user', '1', ?)`, jobs.FormatTime(g.clk.Now()))
+		mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = 3`, img(1))
+	}
+	if _, err := g.hk.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := imageMarkRows(t, g); r != 0 {
+		t.Fatalf("the repair marked %d rows although a deploy of the image appeared", r)
+	}
+}
+
+// S2(c): a job that started between the plan and the repair write stops the repair.
+func TestRepairStopsWhenAJobStartsBeforeItsWrite(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 5)
+	g.deployFor(1, 1, 1, img(1), true, "succeeded")
+	g.deployFor(1, 2, 2, img(2), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	g.listImages(img(2))
+	g.ops.duringList = func() { mustExec(t, g.st, busyJobSQL) }
+	out, err := g.hk.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := imageMarkRows(t, g); r != 0 || !strings.Contains(out.Summary, "a deploy started") {
+		t.Fatalf("marked %d: %q", r, out.Summary)
+	}
+}
+
+// Item 6: repair failures and a gone version whose mark failed are counted and said.
+func TestRemoveVersionsCountsRepairAndGoneWriteFailures(t *testing.T) {
+	g := versionsFixture(t)
+	mustExec(t, g.st, `CREATE TRIGGER refuse_mark BEFORE UPDATE OF image_removed_at ON deploys BEGIN SELECT RAISE(ABORT, 'no'); END`)
+	g.ops.failGone = himg(3)
+	out, err := g.removeVersions(adminActor(), m{"service": "shop/api", "image_ids": []string{himg(3)}}, "shop/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Summary, "1 already gone, but not recorded") || out.Versions[0].Outcome != "removed_unrecorded" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+// Item 9: a version that is live for ANOTHER service is never deletable here.
+func TestAVersionLiveForAnotherServiceIsNeverDeletable(t *testing.T) {
+	g := versionsFixture(t)
+	// web's live image is himg(8); make api have a (non-live) deploy of it too.
+	g.deployFor(1, 40, 6, himg(8), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 5 WHERE id = 1`)
+	v, _ := g.versions("shop/api")
+	x := stateOf(t, v, himg(8))
+	if x.Deletable || !strings.Contains(x.WhyNot, "never deleted") {
+		t.Fatalf("%+v", x)
 	}
 }

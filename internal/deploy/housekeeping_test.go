@@ -37,6 +37,7 @@ type fakeHK struct {
 	duringList  func()
 	failOn      string
 	afterRemove func(id string)
+	failGone    string // ImageRemove answers not found for it
 	listCalls   int
 	removeCalls int
 }
@@ -59,6 +60,10 @@ func (f *fakeHK) ImageRemove(_ context.Context, id string) error {
 	if f.inUse[id] {
 		f.mu.Unlock()
 		return &agent.OpError{Code: agent.CodeConflict, Msg: "in use"}
+	}
+	if id == f.failGone {
+		f.mu.Unlock()
+		return &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
 	if id == f.failOn {
 		f.mu.Unlock()
@@ -91,6 +96,9 @@ func newHKRig(t *testing.T, mods ...func(*Housekeeping)) *hkRig {
 	t.Helper()
 	g := newSvcRig(t)
 	f := &fakeHK{inUse: map[string]bool{}}
+	// After the fixture deploys (2026-12-10): the repair's "no deploy since the list" guard
+	// compares created_at with the clock.
+	g.clk.t = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	h := &Housekeeping{DB: g.st, Ops: f, Now: g.clk.Now}
 	for _, m := range mods {
 		m(h)
@@ -768,12 +776,25 @@ func TestKeepVersionsSettingScopeAndRange(t *testing.T) {
 		_, err := callAs[ServiceChangeOut](g, a, "services.update", m{"service": "p/web", "keep_versions": v})
 		return err
 	}
-	// 10 -> 5 needs admin; a write token may not lower, but may raise.
-	if err := set(writeTok, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "lowering versions kept removes rollback images at the next cleanup") {
-		t.Fatalf("write token lowering: %v", err)
+	// 10 -> 5 needs a signed-in admin session with fresh 2FA: no token, an admin token
+	// included, may lower; every token may raise.
+	for name, a := range map[string]actions.Actor{"write token": writeTok, "admin token": adminTok} {
+		if err := set(a, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "lowering versions kept removes rollback images at the next cleanup") {
+			t.Fatalf("%s lowering: %v", name, err)
+		}
 	}
-	if err := set(adminTok, 5); err != nil {
-		t.Fatalf("admin token lowering: %v", err)
+	stale := actions.UserActor("1", actions.ScopeAdmin, time.Time{})
+	if err := set(stale, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "fresh two-factor") {
+		t.Fatalf("a session without fresh 2FA lowering: %v", err)
+	}
+	if err := set(actions.UserActor("1", actions.ScopeWrite, time.Now().Add(time.Hour)), 5); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("a write-scope session lowering: %v", err)
+	}
+	if err := set(adminActor(), 5); err != nil {
+		t.Fatalf("fresh admin session lowering: %v", err)
+	}
+	if err := set(adminTok, 7); err != nil {
+		t.Fatalf("admin token raising: %v", err)
 	}
 	if err := set(writeTok, 8); err != nil {
 		t.Fatalf("write token raising: %v", err)

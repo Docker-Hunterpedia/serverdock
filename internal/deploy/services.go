@@ -460,6 +460,9 @@ func (in ServiceCreateIn) settings() (svcSettings, error) {
 	return s, policy.ValidateStopGraceS(s.stopGraceS)
 }
 
+// LowerKeepMessage is why a token cannot lower versions kept.
+const LowerKeepMessage = "lowering versions kept removes rollback images at the next cleanup: it needs a signed-in admin session with fresh two-factor confirmation"
+
 // checkKeepVersions validates the versions-kept setting (plan 0019 D2).
 func checkKeepVersions(n int) error {
 	if n < 1 || n > KeepRollbacks {
@@ -533,7 +536,7 @@ type ServiceUpdateIn struct {
 	Strategy      *string   `json:"strategy,omitempty"`
 	DrainS        *int      `json:"drain_s,omitempty"`
 	StopGraceS    *int      `json:"stop_grace_s,omitempty"`
-	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A write token may raise it; lowering it needs an admin token or a signed-in session, because the next cleanup removes the older images"`
+	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images"`
 }
 
 // Validate implements actions.Validator.
@@ -1372,9 +1375,16 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		if in.KeepVersions != nil {
 			keep = *in.KeepVersions
 			// Lowering makes the next cleanup remove rollback images (for a git-built
-			// version, for good): it needs admin scope (plan 0019 D2). Raising is a write.
-			if keep < cur.keepVersions && c.Actor.Scope() < actions.ScopeAdmin {
-				return &actions.DeniedError{Reason: "lowering versions kept removes rollback images at the next cleanup: it needs an admin token or a signed-in session"}
+			// version, for good): it needs a signed-in admin session with fresh two-factor
+			// confirmation; no token may do it, an admin token included (plan 0019, security
+			// review 3). Raising is a write.
+			if keep < cur.keepVersions {
+				switch {
+				case c.Actor.Kind() != actions.KindUser || c.Actor.Scope() < actions.ScopeAdmin:
+					return &actions.DeniedError{Reason: LowerKeepMessage}
+				case !c.Actor.MFAFreshUntil().After(d.Now()):
+					return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + LowerKeepMessage, Code: "mfa_required"}
+				}
 			}
 		}
 		var path any

@@ -81,7 +81,7 @@ type DiskOtherOut struct {
 // DiskUseOut is the output of housekeeping.disk.
 type DiskUseOut struct {
 	SampledAt time.Time    `json:"sampled_at"`
-	Complete  bool         `json:"complete" doc:"every source ended in a definite answer; an incomplete answer is not kept"`
+	Complete  bool         `json:"complete" doc:"every source ended in a definite answer; an incomplete answer is kept for 15 seconds only"`
 	Disk      *DiskFsOut   `json:"disk,omitempty"`
 	Rows      []DiskRowOut `json:"rows"`
 	Other     DiskOtherOut `json:"other"`
@@ -107,9 +107,20 @@ type DiskUseDeps struct {
 }
 
 type diskFlight struct {
-	done chan struct{}
-	out  DiskUseOut
+	done    chan struct{}
+	out     DiskUseOut
+	gen     uint64    // the generation it started in: an Invalidate makes it stale
+	started time.Time // a flight older than diskComputeBound + diskHungGrace is given up on
 }
+
+const (
+	// diskHungGrace is how long past its own deadline a flight may run (a walk stuck on a
+	// hung mount ignores the deadline) before a new caller starts another.
+	diskHungGrace = 30 * time.Second
+	// diskIncompleteTTL is how long an incomplete answer is kept, so that a caller cannot
+	// trigger one recomputation after another while a source keeps failing.
+	diskIncompleteTTL = 15 * time.Second
+)
 
 // DiskUse is the disk-use breakdown with its cache and single flight.
 type DiskUse struct {
@@ -119,7 +130,8 @@ type DiskUse struct {
 	at   time.Time
 	val  DiskUseOut
 	have bool
-	gen  uint64 // bumped by Invalidate: a computation that started before it is not cached
+	ttl  time.Duration // how long val is fresh: DiskUseTTL, or diskIncompleteTTL when incomplete
+	gen  uint64        // bumped by Invalidate: a computation that started before it is not cached
 	cur  *diskFlight
 }
 
@@ -158,7 +170,7 @@ func (d *DiskUse) CachedRow(key string) (DiskRowOut, bool) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.have {
+	if !d.have || !d.val.Complete {
 		return DiskRowOut{}, false
 	}
 	for _, r := range d.val.Rows {
@@ -172,7 +184,7 @@ func (d *DiskUse) CachedRow(key string) (DiskRowOut, bool) {
 func (d *DiskUse) fresh() (DiskUseOut, bool) {
 	now := d.Now()
 	// A clock that went backwards (at is in the future) reads again.
-	if d.have && now.Sub(d.at) < DiskUseTTL && !d.at.After(now) {
+	if d.have && now.Sub(d.at) < d.ttl && !d.at.After(now) {
 		return d.val, true
 	}
 	return DiskUseOut{}, false
@@ -189,23 +201,16 @@ func (d *DiskUse) Read(ctx context.Context) (DiskUseOut, error) {
 		return v, nil
 	}
 	f := d.cur
+	// A flight from before an Invalidate would show what the cleanup changed as not yet
+	// changed; a flight stuck past its deadline (a hung mount) is given up on.
+	if f != nil && (f.gen != d.gen || d.Now().Sub(f.started) > diskComputeBound+diskHungGrace) {
+		f = nil
+	}
 	if f == nil {
-		f = &diskFlight{done: make(chan struct{})}
+		f = &diskFlight{done: make(chan struct{}), gen: d.gen, started: d.Now()}
 		d.cur = f
-		gen := d.gen
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), diskComputeBound)
-		go func() {
-			defer cancel()
-			out := d.compute(cctx)
-			d.mu.Lock()
-			if out.Complete && gen == d.gen {
-				d.at, d.val, d.have = out.SampledAt, out, true
-			}
-			d.cur = nil
-			f.out = out
-			d.mu.Unlock()
-			close(f.done)
-		}()
+		go d.fly(cctx, cancel, f)
 	}
 	d.mu.Unlock()
 	select {
@@ -214,6 +219,35 @@ func (d *DiskUse) Read(ctx context.Context) (DiskUseOut, error) {
 	case <-ctx.Done():
 		return DiskUseOut{}, actions.Unavailable("the disk use is still being read: try again in a moment")
 	}
+}
+
+// fly runs one computation. A panic gives an incomplete answer: the waiters are always
+// released and the flight is always cleared.
+func (d *DiskUse) fly(ctx context.Context, cancel context.CancelFunc, f *diskFlight) {
+	defer cancel()
+	var out DiskUseOut
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				out = DiskUseOut{SampledAt: d.Now(), Rows: []DiskRowOut{}, Complete: false}
+			}
+		}()
+		out = d.compute(ctx)
+	}()
+	d.mu.Lock()
+	if f.gen == d.gen {
+		ttl := DiskUseTTL
+		if !out.Complete {
+			ttl = diskIncompleteTTL
+		}
+		d.at, d.val, d.have, d.ttl = out.SampledAt, out, true, ttl
+	}
+	if d.cur == f {
+		d.cur = nil
+	}
+	f.out = out
+	d.mu.Unlock()
+	close(f.done)
 }
 
 // definitive: the source answered, even if the answer is "not readable" (a permission or a

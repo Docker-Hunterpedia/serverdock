@@ -6564,7 +6564,7 @@ export interface components {
             } | null;
             /** @description another tag or digest of the same repository (changing the repository needs services.set_source) */
             image_ref?: string | null;
-            /** @description 1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A write token may raise it; lowering it needs an admin token or a signed-in session, because the next cleanup removes the older images */
+            /** @description 1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images */
             keep_versions?: number | null;
             /** @description <project>/<service> */
             service: string;
@@ -6780,12 +6780,14 @@ export interface components {
                 deletable: boolean;
                 /** @description the numbers of the deploys that ran this image while live, newest first; the first names the version */
                 deploys: number[];
+                /** @description what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted) */
+                if_deleted: string;
                 image_id: string;
                 last_live_at?: string;
                 /** @description the image's tags, else the reference it was deployed as */
                 refs: string[];
-                /** @description ready: the live version (not a rollback target); pull_again: deleting it still leaves a registry digest to pull it by; unavailable: built here or no digest, so once deleted it cannot be rolled back to */
-                rollback: string;
+                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target */
+                rollback?: string;
                 /** @description other services with a deploy of this image that was live */
                 shared_with?: string[];
                 /** @description bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0 */
