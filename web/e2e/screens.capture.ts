@@ -93,7 +93,7 @@ const SERVICES = {
 
 const GIB = 1024 ** 3;
 /** The demo host for "This server" (plan 0016 step 3): a name that is not this machine's, and round figures. */
-const HOST = { hostname: 'demo-server', mem_total_bytes: 4 * GIB, mem_available_bytes: Math.round(2.1 * GIB), disk_total_bytes: 80 * GIB, disk_free_bytes: 47 * GIB } satisfies Schemas['SystemHostOutput'];
+const HOST = { hostname: 'demo-server', sampled_at: DEMO.at, mem_total_bytes: 4 * GIB, mem_available_bytes: Math.round(2.1 * GIB), disk_total_bytes: 80 * GIB, disk_free_bytes: 47 * GIB } satisfies Schemas['SystemHostOutput'];
 const DOCKER = { available: true, engine: '29.7.2', api: '1.50', ncpu: 4, mem_total_mb: 4096, binds_enabled: false } satisfies Schemas['SystemDockerOutput'];
 const CHECKS = {
 	checks: [
