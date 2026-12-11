@@ -164,6 +164,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpImageRemove:       h.imageRemove,
 		agent.OpImageDistribution: h.imageDistribution,
 		agent.OpDiskUsage:         h.diskUsage,
+		agent.OpDockerInventory:   h.dockerInventory,
 	}, nil
 }
 
