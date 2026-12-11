@@ -30,7 +30,10 @@ export const JS_TRACKS = {
 	// Phase 1 integration: the src/lib modules three or more routes share now ship as one chunk
 	// (vite.config.ts) instead of about 40 small ones, measured -9.2 KB. Kept as a credit so the
 	// allowance follows the build and stays below the hard budget.
-	sharedLibChunk: -9_200
+	sharedLibChunk: -9_200,
+	// Real-host fixes (B5/U14 alert delivery, B8 commit links, U1-U16 screen fixes): total went
+	// 247.6 -> 249.1 KB, measured +1.5 KB; the allowance had 1.0 KB headroom, so this adds 0.6 KB.
+	realHostFixes: 600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -417,7 +417,7 @@
 					{:else if key === 'count'}{a.count}
 					{:else if key === 'sent'}
 						{@const d = delivery(a)}
-						<span class="wrap">{#if d.failed}<span aria-hidden="true">▲ </span>{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
+						<span class="wrap">{#if d.failed}<span aria-hidden="true">▲</span>{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
 					{:else if key === 'state'}
 						{#if a.resolved_at}<Badge symbol="●" word="Cleared" />{:else}<Badge symbol="▲" word="Open" tone="strong" />{/if}
 					{/if}
