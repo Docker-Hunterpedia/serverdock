@@ -50,6 +50,7 @@
 		type SystemChecks,
 		type Service
 	} from '../../lib/services';
+	import { GUIDE_TEXT, withCommands } from '../../lib/shield';
 	import { collapseRuns } from '../../lib/labels';
 	import { absolute } from '../../lib/time';
 	import { getShield, type ShieldStatus } from '../../lib/shield';
@@ -440,10 +441,11 @@
 										{#if isPausedName(d) && retryAvailable(d)}<button type="button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
 									</div>
 								{:else}
-									<span>{e.text}</span>
+									{#if e.warning}<span class="sr">Warning: </span>{/if}<span>{#each withCommands(e.text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>
 									{#if e.href || e.dismissKey}
 										<div class="acts">
 											{#if e.href}<a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{/if}
+											{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: Restart needed</span></a>{/if}
 											{#if e.dismissKey}<button type="button" data-dismiss aria-label="Dismiss: {e.text}" onclick={() => dismissNotice(e)} aria-disabled={dismissBusy ? 'true' : undefined}>Dismiss</button>{/if}
 										</div>
 									{/if}

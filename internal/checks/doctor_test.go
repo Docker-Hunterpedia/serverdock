@@ -54,6 +54,16 @@ func TestEffectiveUnitOverrideWarns(t *testing.T) {
 		rn.out = map[string]string{"systemctl show": showOutput(nil)}
 		expectState(t, runOK(t, env), IDUnit, Ok)
 	})
+	t.Run("ProcSubset=pid warns: it hides what the restart checks read", func(t *testing.T) {
+		env, _, rn := doctorEnv()
+		rn.out = map[string]string{"systemctl show": showOutput(nil) + "ProcSubset=pid\n"}
+		x := expectState(t, runOK(t, env), IDUnit, Warn)
+		if !strings.Contains(x.Detail, "ProcSubset") {
+			t.Errorf("%s", x.Detail)
+		}
+		rn.out = map[string]string{"systemctl show": showOutput(nil) + "ProcSubset=all\n"}
+		expectState(t, runOK(t, env), IDUnit, Ok)
+	})
 	t.Run("a drop-in that weakens the hardening warns, naming each setting", func(t *testing.T) {
 		env, m, rn := doctorEnv()
 		rn.out = map[string]string{"systemctl show": showOutput(map[string]string{

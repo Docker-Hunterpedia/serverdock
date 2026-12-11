@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +38,11 @@ type FileInfo struct {
 	GID  uint32
 	Dev  uint64 // st_dev
 	Size int64
+	Ino  uint64 // st_ino
+	// ModTimeNS is the modification time in nanoseconds since the epoch.
+	ModTimeNS int64
+	// CtimeNS is the inode change time in nanoseconds (st_ctim): a package that replaces a file moves it.
+	CtimeNS int64
 }
 
 // IsDir reports whether the entry is a directory (not a link to one).
@@ -214,9 +220,11 @@ func (o OSFS) Lstat(name string) (FileInfo, error) {
 	if err != nil {
 		return FileInfo{}, unwrapPathError(err)
 	}
-	fi := FileInfo{Mode: st.Mode(), Size: st.Size()}
+	fi := FileInfo{Mode: st.Mode(), Size: st.Size(), ModTimeNS: st.ModTime().UnixNano()}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		fi.UID, fi.GID, fi.Dev = sys.Uid, sys.Gid, uint64(sys.Dev) //nolint:unconvert // field types differ per OS
+		fi.CtimeNS = ctimeNS(sys)
+		fi.Ino = uint64(sys.Ino) //nolint:unconvert // field types differ per OS
 	}
 	return fi, nil
 }
@@ -234,6 +242,34 @@ func (o OSFS) ReadDir(name string) ([]string, error) {
 	for i, e := range ents {
 		out[i] = e.Name()
 	}
+	return out, nil
+}
+
+// ReadDirPrefix reads a directory in chunks of 64 entries and keeps only the names that
+// start with prefix, so a big directory is never held whole (at most maxDirEntries are looked at).
+func (o OSFS) ReadDirPrefix(name, prefix string) ([]string, error) {
+	f, err := os.Open(o.path(name))
+	if err != nil {
+		return nil, unwrapPathError(err)
+	}
+	defer f.Close()
+	var out []string
+	for seen := 0; seen < maxDirEntries; {
+		ents, err := f.ReadDir(64)
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), prefix) {
+				out = append(out, e.Name())
+			}
+		}
+		seen += len(ents)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, unwrapPathError(err)
+		}
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

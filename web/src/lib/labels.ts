@@ -47,7 +47,10 @@ const KINDS: Record<string, string> = {
 	registry_saved: 'registry saved',
 	registry_deleted: 'registry deleted',
 	docker_acknowledged: 'Docker version acknowledged',
-	lifecycle: 'ServerDock installed or upgraded'
+	lifecycle: 'ServerDock installed or upgraded',
+	docker_restarted: 'Docker restarted',
+	docker_reconnected: 'Docker connection lost and restored (ServerDock could not tell whether Docker restarted)',
+	server_restarted: 'Server restarted'
 };
 
 /** One fixed short label per deploy failure code; a code this panel does not know gets no extra line. */

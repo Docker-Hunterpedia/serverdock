@@ -684,8 +684,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	jobStore := jobs.NewStore(st, nil)
 	var runner *deploy.Runner
 	var rec *deploy.Reconciler
-	var sysInv *actions.SystemInvoker // set below, before the scheduler runs
-	var maint *maintenance            // set below, before the scheduler runs
+	var sysInv *actions.SystemInvoker     // set below, before the scheduler runs
+	var maint *maintenance                // set below, before the scheduler runs
+	var restartWatch *deploy.RestartWatch // set below, before the scheduler runs (plan 0023)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -698,6 +699,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return maint.runHousekeeping(ctx)
 		case jobs.KindUpdate:
 			return maint.upd.run(ctx, j)
+		case jobs.KindRestartCheck:
+			return restartWatch.RunJob(ctx, j)
 		}
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
@@ -885,11 +888,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	projectLocks := &deploy.ProjectLocks{}
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
 	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
+	restartWatch = deploy.NewRestartWatch(deploy.RestartWatchDeps{FS: checks.OSFS{}, DB: st, Act: inv, Log: log,
+		Routes: routes, Ops: opsClient, Up: func() bool { return rec != nil && rec.Up() },
+		Queue: func(ctx context.Context, ev deploy.RestartEvent) error {
+			_, _, err := sched.EnqueueRestartCheck(ctx, jobs.RestartPoint{What: ev.What, At: ev.At.UTC().Format(time.RFC3339), Unknown: ev.Unknown}, jobs.RestartCheckDelay)
+			return err
+		},
+		Report: func(r deploy.RestartCheckReport) { alertEngine.RestartChecked(restartAlert(r)) }})
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, Log: log})
+		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
+	deploy.RegisterRestartActions(reg, restartWatch)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
 		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
 		DeleteSignal: sched.DeleteSignal, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
@@ -910,7 +921,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}})
 	builds.engine.Disk = diskUse
 	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
-		Daily: dailyHook(alertEngine, routes, st, domStore, log), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
 	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Gate: dfGate, HK: dailyHK, Audit: auditLog, Life: ctx, Log: log, Install: installID,

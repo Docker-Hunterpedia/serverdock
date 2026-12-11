@@ -432,7 +432,7 @@ func TestStatusJSONFormat1(t *testing.T) {
 	if doc["format"] != float64(1) || doc["exit"] != float64(3) {
 		t.Errorf("format %v exit %v", doc["format"], doc["exit"])
 	}
-	for _, k := range []string{"service", "program", "database", "jobs", "pending_events", "notes"} {
+	for _, k := range []string{"service", "program", "database", "jobs", "pending_events", "notes", "host"} {
 		if _, ok := doc[k]; !ok {
 			t.Errorf("no %q", k)
 		}
@@ -453,5 +453,49 @@ func TestStatusOutputIsPlainText(t *testing.T) {
 	txt := statusText(Status(context.Background(), env))
 	if strings.ContainsRune(txt, 0x1b) {
 		t.Errorf("escape codes got through:\n%q", txt)
+	}
+}
+
+func TestStatusHostLine(t *testing.T) {
+	ubuntu := "ID=ubuntu\nID_LIKE=debian\n"
+	run := func(files map[string]string) (*StatusReport, string) {
+		env, _, m := statusEnv(svcShow("active", "running", "success", "MainPID", "7"))
+		m.file(osReleasePath, ubuntu, 0o644, 0, 0)
+		for k, v := range files {
+			m.file(k, v, 0o644, 0, 0)
+		}
+		rep := Status(context.Background(), env) // no database: the read needs none
+		return rep, statusText(rep)
+	}
+	rep, txt := run(nil)
+	if rep.Host.Restart != "not_needed" || !strings.Contains(txt, "Host:      no restart needed") {
+		t.Errorf("%+v\n%s", rep.Host, txt)
+	}
+	rep, txt = run(map[string]string{RebootFlagPath: "x", RebootPkgsPath: "linux-image-6.8.0-51-generic\nlibc6\n\x1b[31mevil\nb\nc\nd\ne\nf\n"})
+	if rep.Host.Restart != "needed" || len(rep.Host.Packages) != 5 || rep.Host.More != 2 {
+		t.Errorf("%+v", rep.Host)
+	}
+	if !strings.Contains(txt, "Host:      restart needed (requested by linux-image-6.8.0-51-generic, libc6, b, c, d and 2 more). See docs/guides/safe-server-updates.md") || strings.ContainsRune(txt, 0x1b) {
+		t.Errorf("%s", txt)
+	}
+	var sb strings.Builder
+	_ = rep.WriteJSON(&sb)
+	if !strings.Contains(sb.String(), `"restart": "needed"`) && !strings.Contains(sb.String(), `"restart":"needed"`) {
+		t.Errorf("%s", sb.String())
+	}
+	env, _, m := statusEnv(svcShow("active", "running", "success"))
+	m.file(osReleasePath, "ID=debian\n", 0o644, 0, 0)
+	m.file(KernelOSRelease, "6.1.0-28-amd64\n", 0o444, 0, 0)
+	m.dir(BootDir, 0o755, 0, 0)
+	m.file("/boot/vmlinuz-6.1.0-28-amd64", "x", 0o644, 0, 0)
+	rep = Status(context.Background(), env)
+	if rep.Host.Restart != "kernel_current" || !strings.Contains(statusText(rep), "Host:      no kernel restart needed (Debian does not flag other updates)") {
+		t.Errorf("%+v\n%s", rep.Host, statusText(rep))
+	}
+	env, _, m = statusEnv(svcShow("active", "running", "success"))
+	m.file(osReleasePath, "ID=fedora\n", 0o644, 0, 0)
+	rep = Status(context.Background(), env)
+	if rep.Host.Restart != "not_checked" || !strings.Contains(statusText(rep), "Host:      restart not checked on this system (ServerDock reads the restart signals of Ubuntu and Debian.)") {
+		t.Errorf("%+v\n%s", rep.Host, statusText(rep))
 	}
 }

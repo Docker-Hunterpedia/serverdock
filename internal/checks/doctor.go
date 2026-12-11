@@ -64,7 +64,7 @@ func (r *runner) loadShow() (map[string]string, error) {
 		r.showErr = errors.New("no program runner")
 		return nil, r.showErr
 	}
-	props := append([]string{"LoadState", "ActiveState", "SubState", "Result", "MainPID"}, unitExtraProps()...)
+	props := append([]string{"LoadState", "ActiveState", "SubState", "Result", "MainPID", "ProcSubset"}, unitExtraProps()...)
 	for _, kv := range unitWanted() {
 		props = append(props, kv[0])
 	}
@@ -161,6 +161,11 @@ func (r *runner) checkUnitOverrides() []Result {
 		default:
 			diffs = append(diffs, fmt.Sprintf("%s is %q, ServerDock's unit sets %q", kv[0], clean(got, 80), kv[1]))
 		}
+	}
+	// ProcSubset=pid hides /proc/sys and /proc/uptime, which the restart-needed check and the
+	// restart watch read (plan 0023). Our unit does not set it; a missing value is not a finding.
+	if strings.TrimSpace(show["ProcSubset"]) == "pid" {
+		diffs = append(diffs, `ProcSubset is "pid", which hides /proc/sys and /proc/uptime, so Restart needed and the Docker restart watch cannot read what they need`)
 	}
 	// Drop-ins: names only, never their contents.
 	var drop []string

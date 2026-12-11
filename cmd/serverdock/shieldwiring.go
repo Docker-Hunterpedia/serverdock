@@ -29,7 +29,7 @@ func newShield(ctx context.Context, cfg *serverConfig, st *store.Store, auditLog
 	// Hooks: the server always serves the signed webhook routes (buildwiring.go).
 	acc := shield.NewAccess(ctx, shield.AccessDeps{Store: st, Audit: auditLog, Log: log, Episodes: eps, RunDir: filepath.Join(cfg.Data, "run"), Hooks: true})
 	hc := shield.NewHostChecks(shield.HostChecksDeps{
-		FS: checks.OSFS{}, StatusPath: checks.HostStatusPath,
+		FS: checks.OSFS{}, StatusPath: checks.HostStatusPath, InContainer: checks.RunningInContainer(checks.OSFS{}),
 		ExpectedPorts: func(ctx context.Context) []int { return expectedPorts(ctx, cfg, st) },
 	})
 	return shield.Deps{Checks: hc, Access: acc, Episodes: eps, Surge: &shield.Surge{}, Now: time.Now,
@@ -197,5 +197,17 @@ func shieldDigestTask(d shield.Deps, eng *alerts.Engine) func(ctx context.Contex
 			d.Episodes.Sweep(ctx)
 		}
 		return eng.RunDigest(ctx)
+	}
+}
+
+// dailyWithRestartCheck adds the restart-needed observation to every daily run (plan 0023
+// D3). The step runs first and is not a task with a switch, so turning the digest off
+// does not silence it, and a failure of the certificate listing cannot skip it.
+func dailyWithRestartCheck(next func(ctx context.Context), sd shield.Deps) func(ctx context.Context) {
+	return func(ctx context.Context) {
+		if sd.Checks != nil {
+			sd.Checks.ObserveRestartNeeded(ctx, sd.Episodes)
+		}
+		next(ctx)
 	}
 }

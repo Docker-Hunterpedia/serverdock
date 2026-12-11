@@ -46,10 +46,21 @@ export type Entry = {
 	replace?: boolean;
 	/** The link leaves the panel (opens in a new tab). */
 	external?: boolean;
+	/** A how-to guide (https) shown after the link. */
+	guide?: string;
+	/** The symbol is hidden from a screen reader, so a "Warning" is said for it. */
+	warning?: boolean;
 	/** A notice (the server sent severity info): the only kind that can be dismissed, with this key (plan 0020 D7). */
 	notice?: boolean;
 	dismissKey?: string;
 };
+
+/** At most n characters, cut at a word, with an ellipsis when something was left out. */
+function shorten(s: string, n: number): string {
+	if (s.length <= n) return s;
+	const cut = s.slice(0, n);
+	return cut.slice(0, Math.max(cut.lastIndexOf(' '), n / 2)).trimEnd() + '…';
+}
 
 const rank = (d: Domain) => (d.state === 'expired' ? 0 : d.code === 'byo_expiring' && d.state === 'needs_action' ? 1 : d.state === 'needs_action' ? 2 : d.state === 'paused' ? 3 : 4);
 
@@ -112,7 +123,8 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	for (const c of i.shield?.checks ?? []) {
 		if (c.state !== 'warning' && c.state !== 'problem') continue;
 		const w = checkState(c.state);
-		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, text: `${w.word}: ${c.title}.`, href: '/shield', hrefText: 'Open ShieldDock' });
+		const restart = c.id === 'restart-needed';
+		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, text: restart ? `${c.title}: ${shorten(c.detail, 160)}` : `${w.word}: ${c.title}.`, warning: restart, href: '/shield', hrefText: 'Open ShieldDock', guide: restart && c.guide?.startsWith('https://') ? c.guide : undefined });
 	}
 	const open = i.shield?.alerts.filter((a) => a.needs_action).length ?? 0;
 	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', symbol: '▲', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
@@ -340,7 +352,15 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 		const d = it.kind === 'domain_removed' ? undefined : domains?.find((x) => x.name === it.subject);
 		if (d) subjectHref = domainPath(d.service, d.name);
 	}
-	if (it.result === 'failed' && it.kind !== 'deploy') label += ' (failed)';
+	if (it.kind === 'restart_checked') {
+		const n = it.count ?? 0;
+		if (it.result === 'ok') label = 'every service came back healthy after the restart';
+		else if (it.result === 'failed') label = n > 0 ? `${n} ${n === 1 ? 'service' : 'services'} did not come back healthy after the restart` : 'some services did not come back healthy after the restart';
+		else label = 'restart check: result not known';
+	} else if (it.kind === 'restart_docker_down') {
+		label = 'Docker did not answer after the restart, so the services were not checked';
+	} else if (it.result === 'failed' && it.kind !== 'deploy') label += ' (failed)';
+	if (it.time_unknown && (it.kind === 'docker_restarted' || it.kind === 'server_restarted')) parts.push('restart time not known; this is when ServerDock noticed it');
 	if (by) parts.push(by);
 	return { key: `${i}:${it.kind}:${it.at}`, subject, subjectHref, label: subject ? label : sentence(label), deployHref, detail: parts.join(' · '), at: it.at };
 }
