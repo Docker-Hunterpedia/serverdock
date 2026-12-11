@@ -165,6 +165,9 @@ type fakeDocker struct {
 	logsSince   time.Time
 	startedAt   time.Time // State.StartedAt
 	blockBuild  chan struct{}
+	dieOnBuild  bool // the build stops the container (buildkitd killed)
+	oomKilled   bool // State.OOMKilled
+	exitCode    int  // State.ExitCode
 }
 
 const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -177,7 +180,7 @@ func (f *fakeDocker) ContainerInspect(ctx context.Context, n string) (dockerapi.
 		return dockerapi.ContainerInfo{}, dockerapi.ErrNotFound
 	}
 	return dockerapi.ContainerInfo{ID: fakeBuilderID, ImageID: f.imageID, Labels: map[string]string{LabelBuilder: "inst", LabelBuilderConfig: f.config},
-		State: dockerapi.ContainerState{Running: f.running, StartedAt: f.startedAt}}, nil
+		State: dockerapi.ContainerState{Running: f.running, StartedAt: f.startedAt, OOMKilled: f.oomKilled, ExitCode: f.exitCode}}, nil
 }
 func (f *fakeDocker) BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec) (string, error) {
 	f.mu.Lock()
@@ -267,6 +270,11 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		}
 	}
 	_, _ = io.WriteString(stderr, f.buildOut)
+	if f.dieOnBuild {
+		f.mu.Lock()
+		f.running = false
+		f.mu.Unlock()
+	}
 	if f.buildCode == 0 {
 		if _, err := io.WriteString(stdout, f.tar); err != nil {
 			return -1, err
@@ -427,6 +435,30 @@ func TestOverCapBuildIsReportedAsOutOfMemory(t *testing.T) {
 	}
 	f2 := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile: open Dockerfile: no such file\n"}
 	_, err = newTestBuilder(f2, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if !errors.As(err, &bf) || bf.Code != CodeBuild || !strings.Contains(bf.Msg, "no such file") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// B2: the kernel OOM-killed buildkitd itself; buildctl only reports the dropped
+// connection. The container's state turns that into the out-of-memory reason.
+func TestBuilderKilledByOOMIsReportedAsOutOfMemory(t *testing.T) {
+	rpc := "error: failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF\n"
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: rpc, dieOnBuild: true, oomKilled: true, exitCode: 137}
+	_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeOOM || !strings.Contains(bf.Msg, "1024 MB") || !strings.Contains(bf.Msg, "Settings › Builds") {
+		t.Fatalf("%v", err)
+	}
+	// Stopped without an OOM kill: an honest "stopped unexpectedly", not out of memory.
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: rpc, dieOnBuild: true, exitCode: 255}
+	_, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if !errors.As(err, &bf) || bf.Code != CodeBuild || !strings.Contains(bf.Msg, "stopped unexpectedly") || !strings.Contains(bf.Msg, "255") {
+		t.Fatalf("%v", err)
+	}
+	// Still running with OOMKilled left over: the log decides, as before.
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile: open Dockerfile: no such file\n", oomKilled: true}
+	_, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
 	if !errors.As(err, &bf) || bf.Code != CodeBuild || !strings.Contains(bf.Msg, "no such file") {
 		t.Fatalf("%v", err)
 	}
