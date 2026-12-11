@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { countApiRequests, expect, expectNoAxeViolations, isPhone, signIn, test } from './fixtures';
 import { dom, mockAction, mockDomains, msg } from './domains-helpers';
+import { ACTIVITY_LINES } from '../src/lib/labels';
 import { attentionKind, mockActivity, mockChecks, mockExposure, mockHost, mockServices, serviceFixture, type ActivityFixture } from './seed';
 
 // Plan 0016 step 5 (D9 to D13, D16 to D18, R9, R11, R13, R14): the restructured Overview. Answers are mocked for the states;
@@ -306,13 +307,32 @@ const KINDS: ActivityFixture[] = [
 test.describe('Recent activity (D15 to D17, R14)', () => {
 	test('each kind has its fixed label, no address is ever shown, and the rollback pair reads sensibly', async ({ page, server, admin }) => {
 		await healthy(page);
-		await mockActivity(page, KINDS);
+		// The card shows at most ACTIVITY_LINES lines, so the kinds are shown a page load at a time.
+		let shown = KINDS;
+		await page.route('**/api/v1/actions/activity.recent', (r) =>
+			r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { items: shown.map((i) => ({ result: 'ok', by: 'you', ...i })) } }) })
+		);
 		await mockDomains(page, [dom({ name: 'api.example.com', state: 'secure', service: 'shop/api' })]);
 		await signIn(page, server, admin);
-		await open(page, server);
 		const act = page.getByTestId('activity-card');
-		await expect(act.locator('li')).toHaveCount(KINDS.length);
-		const text = await act.innerText();
+		let text = '';
+		for (let i = 0; i < KINDS.length; i += ACTIVITY_LINES) {
+			shown = KINDS.slice(i, i + ACTIVITY_LINES);
+			await open(page, server);
+			await expect(act.locator('li')).toHaveCount(shown.length);
+			text += await act.innerText();
+			if (i === 0) {
+				// Times are absolute and carry their zone; a time not from today also carries its day.
+				await expect(act.locator('time').first()).toHaveText(/^(\d{1,2} [A-Z][a-z]{2}, )?\d{2}:\d{2} UTC$/);
+				await expect(act.locator('time').first()).toHaveAttribute('datetime', '2026-11-22T10:04:00Z');
+			}
+			// Links: the deploy, the service, a domain that exists; none for what is gone.
+			if (shown.some((k) => k.number === 4)) await expect(act.getByRole('link', { name: 'rollback #4 succeeded' })).toHaveAttribute('href', '/services/shop/api/deploys/4');
+			if (shown.some((k) => k.subject === 'shop/api')) await expect(act.getByRole('link', { name: 'shop/api' }).first()).toHaveAttribute('href', '/services/shop/api');
+			if (shown.some((k) => k.subject === 'api.example.com')) await expect(act.getByRole('link', { name: 'api.example.com' }).first()).toHaveAttribute('href', '/services/shop/api/domains/api.example.com');
+			await expect(act.getByRole('link', { name: 'shop/old' })).toHaveCount(0);
+			await expect(act.getByRole('link', { name: 'gone.example.com' })).toHaveCount(0);
+		}
 		for (const want of [
 			'Signed in',
 			'Sign-in step (older record)',
@@ -356,16 +376,32 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 		expect(text).not.toContain('a_code_from_the_future'); // an unknown reason code adds no line
 		expect(text).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/); // never an IPv4 address
 		expect(text).not.toMatch(/[0-9a-f]{0,4}:[0-9a-f]{0,4}:[0-9a-f]{1,4}/i); // nor an IPv6 one
-		// Times are absolute and carry their zone; a time not from today also carries its day.
-		await expect(act.locator('time').first()).toHaveText(/^(\d{1,2} [A-Z][a-z]{2}, )?\d{2}:\d{2} UTC$/);
-		await expect(act.locator('time').first()).toHaveAttribute('datetime', '2026-11-22T10:04:00Z');
-		// Links: the deploy, the service, a domain that exists; none for what is gone.
-		await expect(act.getByRole('link', { name: 'rollback #4 succeeded' })).toHaveAttribute('href', '/services/shop/api/deploys/4');
-		await expect(act.getByRole('link', { name: 'shop/api' }).first()).toHaveAttribute('href', '/services/shop/api');
-		await expect(act.getByRole('link', { name: 'api.example.com' }).first()).toHaveAttribute('href', '/services/shop/api/domains/api.example.com');
-		await expect(act.getByRole('link', { name: 'shop/old' })).toHaveCount(0);
-		await expect(act.getByRole('link', { name: 'gone.example.com' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Overview, Recent activity');
+	});
+
+	test('a run of the same event is one line with its count and time span; the Services card keeps its own height', async ({ page, server, admin }) => {
+		await healthy(page);
+		const at = (min: number) => new Date(Date.UTC(2026, 10, 22, 12, 15) - min * 60_000).toISOString().replace('.000', '');
+		await mockActivity(page, [
+			...Array.from({ length: 12 }, (_, i) => ({ kind: 'signed_in', at: at(i * 11) })),
+			{ kind: 'deploy', at: at(130), subject: 'shop/api', number: 2, deploy_kind: 'deploy', status: 'succeeded' },
+			{ kind: 'signed_in', at: at(140) }
+		]);
+		await signIn(page, server, admin);
+		await open(page, server);
+		const act = page.getByTestId('activity-card');
+		await expect(act.locator('li')).toHaveCount(3);
+		const first = act.locator('li').first();
+		await expect(first).toContainText('Signed in × 12');
+		await expect(first.locator('.sr')).toHaveText(', 12 times');
+		await expect(first.locator('time')).toHaveText(/^(22 Nov, )?10:14–(22 Nov, )?12:15 UTC$/);
+		await expect(first.locator('time')).toHaveAttribute('datetime', at(0));
+		// The short Services card is not stretched to the activity card's height (D9; a real host showed a large empty box).
+		if (!isPhone(page)) {
+			const [svc, a] = [await page.getByTestId('services-card').boundingBox(), await act.boundingBox()];
+			if (Math.abs(svc!.y - a!.y) < 2) expect(svc!.height).toBeLessThan(a!.height);
+		}
+		await expectNoAxeViolations(page, 'Overview, collapsed activity');
 	});
 
 	test('with activity.recent failing the card says unknown and the page still loads', async ({ page, server, admin, allow5xx }) => {
