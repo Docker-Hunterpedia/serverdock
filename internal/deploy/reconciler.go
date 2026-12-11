@@ -103,6 +103,13 @@ type ReconcilerConfig struct {
 	// map: its service, deploy and Docker state (plan 0011, M8: the "service stopped
 	// outside a deploy" alert). It runs on the reconciler's goroutine and must not block.
 	OnContainer func(service, deploy int64, state string)
+	// OnConnected, if set, is called once per successful events connection, right after
+	// Engine.Observe, on the reconciler's goroutine under a 5 s context (plan 0023 D6). first
+	// is true on the first connection of this process. dockerEnded is true when, since the
+	// last connection, a session ended because the events call returned (Docker went away),
+	// not because of ServerDock's own routes, queue or drain errors. It never fails the
+	// connection and adds no goroutine or timer.
+	OnConnected func(ctx context.Context, first, dockerEnded bool)
 	Log         *slog.Logger
 
 	// Tunables (zero means the default; tests shorten them).
@@ -124,6 +131,10 @@ type ReconcilerConfig struct {
 // Reconciler is the watcher, the state map's keeper and the resync.
 type Reconciler struct {
 	cfg ReconcilerConfig
+
+	// Read and written only by the session, which runs on Run's goroutine (plan 0023 D6).
+	connected   bool // a connection has reached the end of its resync before (OnConnected's first)
+	dockerEnded bool // sticky: a session ended on the events call returning, until the next OnConnected
 
 	up      atomic.Bool // the events stream is open and the resync after it has finished
 	synced  atomic.Bool // the first resync has finished (never goes back)
@@ -431,6 +442,7 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 	select {
 	case <-opened:
 	case err := <-done:
+		rc.dockerEnded = true
 		if err == nil {
 			err = errors.New("the event stream closed before it opened")
 		}
@@ -472,6 +484,13 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 	// resync: the start gate and the routes never wait for it. A failure is logged by
 	// Observe and never fails this connection (Facts and Status read again on demand).
 	rc.cfg.Engine.Observe(cctx)
+	first, ended := !rc.connected, rc.dockerEnded
+	rc.connected, rc.dockerEnded = true, false
+	if rc.cfg.OnConnected != nil {
+		hctx, stop := context.WithTimeout(cctx, 5*time.Second)
+		rc.cfg.OnConnected(hctx, first, ended)
+		stop()
+	}
 	for {
 		select {
 		case <-rc.q.wake:
@@ -487,6 +506,7 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 				}
 			}
 		case err := <-done:
+			rc.dockerEnded = true
 			if err == nil {
 				err = errors.New("the event stream ended")
 			}

@@ -2635,11 +2635,11 @@ export interface components {
                 at: string;
                 /** @description you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record) */
                 by: string;
-                /** @description sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted) */
+                /** @description sign_in_refused: at least this many refused sign-ins (rows past the denied limiter's cap are not counted); restart_checked: services that did not come back healthy */
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged or lifecycle */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted or restart_checked */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -2662,7 +2662,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available or host_restart (the check after a Docker or server restart) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */

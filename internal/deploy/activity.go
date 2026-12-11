@@ -3,9 +3,11 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -48,6 +50,8 @@ import (
 //	                                      a fixed word: not shown
 //	registries.set, registries.delete     the registry host (validated)
 //	system.lifecycle_recorded             "<kind> <version>" (validated by the installer's own patterns)
+//	system.restart_recorded               "<docker|server|docker_connection> <RFC 3339>": parsed strictly, shown as a kind and a time
+//	system.restart_check                  "<docker|server|docker_connection> <number of services that did not come back>"
 //
 // Deploy-job audit rows are not read (the deploys table is the source for deploys).
 // activityActionList is the allowlist as an SQL list (a cheap cut in the window query).
@@ -56,7 +60,7 @@ import (
 const activityActionList = `'auth.login','auth.login_password','auth.logout','auth.password_change','auth.totp_reenroll_confirm','auth.recovery_regenerate','auth.sessions_revoke',` +
 	`'tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.set_resources','services.set_volumes','services.set_source',` +
 	`'services.set_public_port','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','domains.record_cert_event',` +
-	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded'`
+	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded','system.restart_recorded','system.restart_check'`
 
 const (
 	activityMax     = 20
@@ -95,12 +99,12 @@ func plainName(s string) bool {
 
 // ActivityItem is one entry of Recent activity.
 type ActivityItem struct {
-	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged or lifecycle"`
+	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted or restart_checked"`
 	At           string `json:"at" doc:"when, RFC 3339 UTC"`
 	Subject      string `json:"subject,omitempty" doc:"the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)"`
 	Result       string `json:"result" doc:"ok, failed, refused or incomplete"`
 	By           string `json:"by" doc:"you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record)"`
-	Count        int    `json:"count,omitempty" doc:"sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted)"`
+	Count        int    `json:"count,omitempty" doc:"sign_in_refused: at least this many refused sign-ins (rows past the denied limiter's cap are not counted); restart_checked: services that did not come back healthy"`
 	Number       int    `json:"number,omitempty" doc:"deploy only: the deploy's number"`
 	DeployKind   string `json:"deploy_kind,omitempty" doc:"deploy only: deploy, redeploy or rollback"`
 	Status       string `json:"status,omitempty" doc:"deploy only: queued, running, succeeded, failed, cancelled or superseded"`
@@ -155,6 +159,9 @@ var activityAudit = map[string]auditKind{
 	"registries.delete":          {"registry_deleted", true},
 	"system.docker_ack":          {"docker_acknowledged", false},
 	"system.lifecycle_recorded":  {"lifecycle", true},
+	// The restart watch (plan 0023 D7). The kind comes from the target, parsed strictly.
+	"system.restart_recorded": {"docker_restarted", false},
+	"system.restart_check":    {"restart_checked", false},
 }
 
 const (
@@ -334,6 +341,15 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 				continue
 			}
 			it := ActivityItem{Kind: k.kind, At: at(r.t), Result: resultOf(r), By: by(r.actorKind)}
+			t := r.t
+			if r.action == "system.restart_recorded" || r.action == "system.restart_check" {
+				var ok bool
+				if it, t, ok = restartItem(r, it); !ok {
+					continue // a target that does not parse drops the item
+				}
+				items = append(items, timedItem{it, t, r.id})
+				continue
+			}
 			if k.showSubject {
 				it.Subject = subject(r.target)
 			}
@@ -382,6 +398,47 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 		items = append(items, timedItem{ActivityItem{Kind: "sign_in_refused", At: at(refusedAt.t), Result: "refused", By: "anonymous", Count: refused}, refusedAt.t, refusedAt.id})
 	}
 	return items
+}
+
+var restartTarget = sync.OnceValue(func() [2]*regexp.Regexp {
+	return [2]*regexp.Regexp{
+		regexp.MustCompile(`^(docker|server|docker_connection) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))$`),
+		regexp.MustCompile(`^(docker|server|docker_connection) (\d{1,4})$`),
+	}
+})
+
+// restartItem turns a restart row into its item. The time of system.restart_recorded is the
+// event's, from the target, not the row's. It reports false when the target does not match.
+func restartItem(r auditRow, it ActivityItem) (ActivityItem, time.Time, bool) {
+	pats := restartTarget()
+	if r.action == "system.restart_check" {
+		m := pats[1].FindStringSubmatch(r.target)
+		if m == nil {
+			return it, r.t, false
+		}
+		n, _ := strconv.Atoi(m[2])
+		it.Kind, it.Count = "restart_checked", n
+		return it, r.t, true
+	}
+	m := pats[0].FindStringSubmatch(r.target)
+	if m == nil {
+		return it, r.t, false
+	}
+	t, err := time.Parse(time.RFC3339, m[2])
+	if err != nil {
+		return it, r.t, false
+	}
+	switch m[1] {
+	case "docker":
+		it.Kind = "docker_restarted"
+	case "docker_connection":
+		it.Kind = "docker_reconnected"
+	default:
+		it.Kind = "server_restarted"
+	}
+	t = t.UTC()
+	it.At = at(t)
+	return it, t, true
 }
 
 func (a *activity) deployItems(ctx context.Context) ([]timedItem, error) {
