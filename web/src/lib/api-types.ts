@@ -1177,6 +1177,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/metrics.top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out. */
+        post: operations["metrics.top"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/notify.delete": {
         parameters: {
             query?: never;
@@ -1815,7 +1832,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The host's name, memory and the disk holding ServerDock's data, for the Overview. Any field that cannot be read is left out. Kept for 30 seconds. */
+        /** The host's name, system, uptime, CPU use, load, memory, swap and the disk holding ServerDock's data, for the Overview. Any field that cannot be read is left out, never shown as 0. Kept for 5 seconds. */
         post: operations["system.host"];
         delete?: never;
         options?: never;
@@ -3044,6 +3061,8 @@ export interface components {
                 image: string;
                 /** @description how many scheduled and manual backups are kept */
                 keep: number;
+                /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
+                last_backup_at?: string;
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
@@ -3071,6 +3090,8 @@ export interface components {
                 image: string;
                 /** @description how many scheduled and manual backups are kept */
                 keep: number;
+                /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
+                last_backup_at?: string;
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
@@ -3988,6 +4009,23 @@ export interface components {
             /** @description 15 for 1h, 60 for 24h, 600 for 30d */
             step_s: number;
         };
+        MetricsTopInput: Record<string, never>;
+        MetricsTopOutput: {
+            /** @description false when the collector is off */
+            collected: boolean;
+            /** @description at most 5 services, by CPU (highest first, unknown last), then memory */
+            items: {
+                /** @description CPU as a percentage of one core, one decimal; left out when not read */
+                cpu_pct?: number | null;
+                /** @description memory without the page cache, in bytes; left out when not read */
+                mem_bytes?: number | null;
+                /** @description the service's memory limit, in bytes, when it has one */
+                mem_limit_bytes?: number | null;
+                /** @description <project>/<service> */
+                service: string;
+            }[];
+            note?: string;
+        };
         NotifyDeleteInput: {
             name: string;
         };
@@ -4158,6 +4196,8 @@ export interface components {
             } | null;
             /** @description this server has no system CA certificates, so trust cannot be confirmed */
             no_roots?: boolean;
+            /** @description when the panel domain's certificate ends (RFC 3339); left out when the proxy does not know the date or no panel domain is set */
+            not_after?: string;
             /** @description the certificate state of the panel domain */
             state?: string;
             /** @description the certificate is trusted by this server's system roots */
@@ -6645,6 +6685,10 @@ export interface components {
             binds_enabled?: boolean | null;
             /** @description the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack */
             changed?: boolean;
+            /** @description containers running now (all containers on the engine, not only ServerDock's); present together with containers_total or not at all */
+            containers_running?: number | null;
+            /** @description containers that exist on the engine, running or not */
+            containers_total?: number | null;
             engine?: string;
             error?: string;
             /** @description the host's memory as Docker reports it, in MB */
@@ -6674,16 +6718,37 @@ export interface components {
         };
         SystemHostInput: Record<string, never>;
         SystemHostOutput: {
+            /** @description online CPUs (/sys/devices/system/cpu/online) */
+            cpu_count?: number | null;
+            /** @description share of all CPUs in use, 0 to 100 with one decimal, averaged over cpu_window_ms; present together with cpu_window_ms or not at all; absent for the first 15 seconds after start */
+            cpu_used_pct?: number | null;
+            /** @description how long the cpu_used_pct average covers, in milliseconds (about 15000) */
+            cpu_window_ms?: number | null;
             /** @description bytes an unprivileged writer may use on that file system */
             disk_free_bytes?: number | null;
             /** @description size of the file system holding ServerDock's data, in bytes; present together with disk_free_bytes or not at all */
             disk_total_bytes?: number | null;
             /** @description the host's name, cleaned and at most 64 characters; left out when ServerDock runs in a container (the name there is the container's id) */
             hostname?: string;
+            /** @description the 1, 5 and 15 minute load averages */
+            load_avg?: number[] | null;
             /** @description memory that can be used without swapping (MemAvailable), in bytes */
             mem_available_bytes?: number | null;
             /** @description memory in the host, in bytes; present together with mem_available_bytes or not at all */
             mem_total_bytes?: number | null;
+            /** @description the distribution's PRETTY_NAME (else NAME), cleaned and at most 64 characters; left out when ServerDock runs in a container */
+            os_name?: string;
+            /**
+             * Format: date-time
+             * @description when this answer was read (it is kept for 5 seconds); the UI's updated and since times use it
+             */
+            sampled_at: string;
+            /** @description swap not in use, in bytes (never more than the total) */
+            swap_free_bytes?: number | null;
+            /** @description swap in the host, in bytes; 0 means no swap is set up; present together with swap_free_bytes or not at all */
+            swap_total_bytes?: number | null;
+            /** @description seconds since the host started (/proc/uptime) */
+            uptime_seconds?: number | null;
         };
         SystemInfoInput: Record<string, never>;
         SystemInfoOutput: {
@@ -14896,6 +14961,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["MetricsServiceOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "metrics.top": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricsTopInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MetricsTopOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

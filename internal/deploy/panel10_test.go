@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -712,5 +713,32 @@ func TestPauseJobNeverPausesThePanelRow(t *testing.T) {
 	}
 	if !g.domain("other.example.com").AcmePaused {
 		t.Error("the pause job did not pause the failing app name (the test is not exercising the job)")
+	}
+}
+
+func TestPanelStatusNotAfter(t *testing.T) {
+	g := newDomRig(t)
+	if st := g.panelStatus(); st.NotAfter != "" {
+		t.Errorf("no panel domain: not_after %q", st.NotAfter)
+	}
+	g.setPanel(panelDom)
+	if st := g.panelStatus(); st.NotAfter != "" {
+		t.Errorf("the proxy does not know the date: not_after %q", st.NotAfter)
+	}
+	nb := g.clock().Add(-time.Hour)
+	g.trustPanel(panelDom, nb)
+	st := g.panelStatus()
+	want := nb.Add(90 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	if st.NotAfter != want {
+		t.Fatalf("not_after %q, want %q", st.NotAfter, want)
+	}
+	raw, _ := json.Marshal(st)
+	if !strings.Contains(string(raw), `"not_after":"`+want+`"`) {
+		t.Errorf("%s", raw)
+	}
+	// Without a date the key is absent, not empty.
+	g.setStatus(panelDom, agentops.HostCertStatus{Source: "managed", Present: true, Trusted: true})
+	if raw, _ := json.Marshal(g.panelStatus()); strings.Contains(string(raw), "not_after") {
+		t.Errorf("%s", raw)
 	}
 }

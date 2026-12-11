@@ -21,6 +21,7 @@ type OSRelease struct {
 	ID        string // lower case: "ubuntu"
 	VersionID string // "24.04"
 	Pretty    string // PRETTY_NAME, for display only
+	Name      string // NAME, the fallback for display when there is no PRETTY_NAME
 }
 
 // ParseOSRelease reads os-release(5): KEY=VALUE lines, values bare or in single or
@@ -51,6 +52,8 @@ func ParseOSRelease(b []byte) OSRelease {
 			r.VersionID = v
 		case "PRETTY_NAME":
 			r.Pretty = v
+		case "NAME":
+			r.Name = v
 		}
 	}
 	return r
@@ -129,8 +132,8 @@ func cutLast(s string, sep byte) (before, after string, ok bool) {
 // Meminfo is the part of /proc/meminfo the memory check uses, in bytes. A field that
 // was not found is 0 with its Has flag false.
 type Meminfo struct {
-	MemTotal, MemAvailable, SwapTotal          uint64
-	HasMemTotal, HasMemAvailable, HasSwapTotal bool
+	MemTotal, MemAvailable, SwapTotal, SwapFree             uint64
+	HasMemTotal, HasMemAvailable, HasSwapTotal, HasSwapFree bool
 }
 
 // ParseMeminfo reads /proc/meminfo ("MemTotal:  1016852 kB").
@@ -159,6 +162,8 @@ func ParseMeminfo(b []byte) Meminfo {
 			m.MemAvailable, m.HasMemAvailable = kb<<10, true
 		case "SwapTotal":
 			m.SwapTotal, m.HasSwapTotal = kb<<10, true
+		case "SwapFree":
+			m.SwapFree, m.HasSwapFree = kb<<10, true
 		}
 	}
 	return m
