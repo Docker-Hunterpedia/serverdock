@@ -48,7 +48,7 @@ func (in DeploysListIn) Validate() error {
 // DeployItem is one deploy of a service.
 type DeployItem struct {
 	Number     int    `json:"number"`
-	Kind       string `json:"kind" doc:"deploy, redeploy or rollback"`
+	Kind       string `json:"kind" doc:"deploy, redeploy, rollback or auto_update (an automatic update the system queued)"`
 	Status     string `json:"status" doc:"queued, running, succeeded, failed, cancelled or superseded"`
 	Stage      string `json:"stage,omitempty"`
 	ReasonCode string `json:"reason_code,omitempty"`

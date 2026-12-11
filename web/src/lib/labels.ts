@@ -82,7 +82,7 @@ const REASONS: Record<string, string> = {
 };
 const BY: Record<string, string> = { you: 'by you', api_token: 'by an API token', serverdock: 'by ServerDock', password_only: 'by someone with your password' };
 const STATUS: Record<string, string> = { succeeded: 'succeeded', failed: 'failed', running: 'is running', queued: 'is queued', cancelled: 'was cancelled', superseded: 'was superseded' };
-const DEPLOY: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy', rollback: 'rollback' };
+const DEPLOY: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy', rollback: 'rollback', auto_update: 'auto-update' };
 
 export const kindLabel = (k: string | undefined) => own(KINDS, k);
 export const reasonLabel = (code: string | undefined) => own(REASONS, code);

@@ -202,7 +202,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | `serverdock doctor --bundle` (redacted support archive); docs site; empty-state hints; in-UI docs links | P1 | onboarding complaints |
 | Docker API version negotiation, published supported Docker range, warning when the host Docker version changes; Docker RC in CI | P1 | Docker 29 broke Portainer (#12925, 327) |
 | Telemetry: none by default (ADR 0007) | P1 | trust |
-| **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first | P2 | Komodo #314, #979; Cloudron |
+| **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first. **Built for registry-image services in [plan 0021](plans/0021-auto-update-policies.md) ([ADR 0024](decisions/0024-unattended-app-updates.md)):** an admin turns it on per service with a fresh code; patch or minor only, never a major version; a 24-hour settle period, pull by digest, backup first, the health gate and rollback; a failure pauses it. Templates and floating tags (`follow`) are later | P2 | Komodo #314, #979; Cloudron |
 | Minimal multi-user (admin + member) before full RBAC | P2 | Dokploy #707 (58) |
 | Per-repo config as code (`serverdock.toml`) | P2 | Dokploy #4008 |
 | **Adopt existing Compose stacks/containers**; import `.env` files | P2 | Portainer #1857, Komodo #377 |

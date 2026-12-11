@@ -3433,7 +3433,7 @@ export interface components {
                 image_ref?: string;
                 /** @description ServerDock removed this deploy's image from the server (disk cleanup or a version delete) */
                 image_removed: boolean;
-                /** @description deploy, redeploy or rollback */
+                /** @description deploy, redeploy, rollback or auto_update (an automatic update the system queued) */
                 kind: string;
                 /** @description a deploy log file exists (read it with deploys.log) */
                 log_kept: boolean;
@@ -3492,7 +3492,7 @@ export interface components {
                 image_ref?: string;
                 /** @description ServerDock removed this deploy's image from the server (disk cleanup or a version delete) */
                 image_removed: boolean;
-                /** @description deploy, redeploy or rollback */
+                /** @description deploy, redeploy, rollback or auto_update (an automatic update the system queued) */
                 kind: string;
                 /** @description a deploy log file exists (read it with deploys.log) */
                 log_kept: boolean;
@@ -5251,7 +5251,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -5579,7 +5579,7 @@ export interface components {
                 created_at: string;
                 finished_at?: string;
                 image_ref?: string;
-                /** @description deploy, redeploy or rollback */
+                /** @description deploy, redeploy, rollback or auto_update */
                 kind: string;
                 number: number;
                 reason_code?: string;
@@ -5803,7 +5803,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6099,7 +6099,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6399,7 +6399,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6665,7 +6665,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6919,7 +6919,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -7175,7 +7175,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -7427,7 +7427,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -7689,7 +7689,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -7957,7 +7957,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;

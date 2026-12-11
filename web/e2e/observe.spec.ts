@@ -124,7 +124,7 @@ const PREVIEW = {
 	summary: '1 old image, up to 50 MiB would be removed.'
 };
 const DISK_UNREAD = { sampled_at: '2026-12-11T10:53:00Z', complete: true, rows: [], other: { unknown_reason: 'Not worked out: the disk could not be read' } };
-const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
+const HK = { auto_cleanup: true, update_check: true, auto_update: { policies: 0, paused: 0, due: 0 }, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
 
 test('housekeeping: preview, clean up with a typed confirmation, settings; axe', async ({ page, server, admin }) => {
 	let confirm: string | null = null;

@@ -206,7 +206,7 @@
 </svelte:head>
 
 <PageHeading>Housekeeping</PageHeading>
-<p class="note">Keeps the disk from filling up and tells you when a newer image of an app is published. ServerDock never updates an app by itself.</p>
+<p class="note">Keeps the disk from filling up and tells you when a newer image of an app is published. ServerDock updates an app by itself only when you turn on auto-update for it.</p>
 
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />
 <FormDialog bind:this={formDialog} />
@@ -257,6 +257,14 @@
 					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || preview.images.length === 0 ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
 				</p>
 				<p id="cleanup-why" class="hint">You'll confirm with a fresh two-factor code and by typing the word images. Every cleanup is recorded in the audit log.</p>
+			{/if}
+		</Card>
+
+		<Card id="automatic" title="Automatic updates" testid="automatic-updates">
+			{#if hk.auto_update.policies === 0}
+				<p class="note">No service has auto-update on.</p>
+			{:else}
+				<p class="note">Auto-update is on for {hk.auto_update.policies}{hk.auto_update.paused ? `, ${hk.auto_update.paused} paused` : ''}.{hk.auto_update.next_run_at ? ` Next may start ${absolute(hk.auto_update.next_run_at)}.` : ''}</p>
 			{/if}
 		</Card>
 

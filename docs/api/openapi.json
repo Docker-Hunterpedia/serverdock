@@ -2822,7 +2822,7 @@
                 "type": "boolean"
               },
               "kind": {
-                "description": "deploy, redeploy or rollback",
+                "description": "deploy, redeploy, rollback or auto_update (an automatic update the system queued)",
                 "type": "string"
               },
               "log_kept": {
@@ -3005,7 +3005,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy, redeploy or rollback",
+                  "description": "deploy, redeploy, rollback or auto_update (an automatic update the system queued)",
                   "type": "string"
                 },
                 "log_kept": {
@@ -8572,7 +8572,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -9583,7 +9583,7 @@
                 "type": "string"
               },
               "kind": {
-                "description": "deploy, redeploy or rollback",
+                "description": "deploy, redeploy, rollback or auto_update",
                 "type": "string"
               },
               "number": {
@@ -10261,7 +10261,7 @@
                       "type": "string"
                     },
                     "kind": {
-                      "description": "deploy, redeploy or rollback",
+                      "description": "deploy, redeploy, rollback or auto_update",
                       "type": "string"
                     },
                     "number": {
@@ -11182,7 +11182,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -12094,7 +12094,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -12899,7 +12899,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -13673,7 +13673,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -14457,7 +14457,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -15225,7 +15225,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -16022,7 +16022,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {
@@ -16857,7 +16857,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "deploy, redeploy or rollback",
+                    "description": "deploy, redeploy, rollback or auto_update",
                     "type": "string"
                   },
                   "number": {

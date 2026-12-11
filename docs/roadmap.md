@@ -89,7 +89,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Deploy from a local folder (`serverdock up`)
 - [ ] Cloudflare Tunnel for servers with no public IP
 - [ ] MongoDB and ClickHouse
-- [ ] App/template auto-update policies (through health gate + rollback, backup first)
+- [x] App auto-update policies for registry images (patch or minor, a window, backup first, through the health gate + rollback; [plan 0021](plans/0021-auto-update-policies.md), [ADR 0024](decisions/0024-unattended-app-updates.md)); templates and floating tags (`follow`) are not built
 - [ ] Minimal multi-user (admin + member)
 - [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers; import `.env`; mounted config files
 - [ ] One-off run commands; release phase semantics for migrations

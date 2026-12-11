@@ -147,3 +147,7 @@ Static HTML previews in `docker-page/`, **pending the accessibility review and t
 - `docker-page/containers.html`: the Containers tab (five columns with two-line cells, no sideways scroll at 1456 px, cards below 900 px), the large-host and Docker-unreachable states.
 - `docker-page/images.html`: the Images tab with the shared-size note and the optional "Disk use by Docker" disclosure (drawn open).
 - `docker-page/prune-preview.html`: the five clean-up previews (stopped containers ticked, only untagged images ticked, volumes never ticked with the stronger confirmation), the step-up dialog and the result states.
+
+## Auto-update policy mockup (plan 0021, step 0)
+
+`auto-update/service-settings.html`: the Auto-update card of Service › Settings (off, on, paused with the Resume dialog) and the Settings › Housekeeping "Automatic updates" list, light and dark. **Approved by the maintainer; built in plan 0021 batch 3** with these differences, all to stay inside the +2,500 B JS cap: the Resume dialog is a "Don't try X again" checkbox beside a Resume button (the fresh-code dialog is the step-up dialog); the window's time zone is the browser's (shown in the hint, not chosen from a list); and Housekeeping shows the summary line, not the per-service table (+430 B more). New UI draws no triangle glyph: a failed update is "✕", a quiet state "◌".

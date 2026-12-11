@@ -3,6 +3,7 @@
 	import { onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
+	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
@@ -526,6 +527,8 @@
 	<ResourcesForm {ctx} {docker} />
 
 	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
+
+	<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
 
 	<section aria-labelledby="h-network">
 		<h2 id="h-network" tabindex="-1">Network</h2>

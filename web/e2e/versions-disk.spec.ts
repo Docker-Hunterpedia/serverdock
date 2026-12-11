@@ -330,7 +330,7 @@ const DISK_88 = {
 	],
 	other: { bytes: 4.7 * GiB }
 };
-const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
+const HK = { auto_cleanup: true, update_check: true, auto_update: { policies: 0, paused: 0, due: 0 }, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
 const PREVIEW = { images: [{ id: id('a'), refs: ['shop/api:v1'], size: 610 * MiB, created: '2026-11-01T10:00:00Z' }], images_bytes: 610 * MiB, kept: 4, summary: '1 old image, up to 610 MiB would be removed.' };
 const EMPTY_PREVIEW = { images: [], images_bytes: 0, kept: 4, summary: 'No old images to remove.' };
 

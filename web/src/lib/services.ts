@@ -262,9 +262,9 @@ export function stagesSummary(d: DeployItem): string {
 
 // "by you" in the deploys table, as the Overview says it (the deploy detail capitalises it).
 const TRIGGERS: Record<string, string> = { user: 'you', token: 'API token', mcp: 'MCP client', webhook: 'Webhook', system: 'ServerDock itself' };
-export const triggeredBy = (d: DeployItem) => TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown';
+export const triggeredBy = (d: DeployItem) => (d.kind === 'auto_update' ? 'Auto-update' : (TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown'));
 
-export const KIND_WORDS: Record<string, string> = { deploy: 'Deploy', redeploy: 'Redeploy', rollback: 'Rollback' };
+export const KIND_WORDS: Record<string, string> = { deploy: 'Deploy', redeploy: 'Redeploy', rollback: 'Rollback', auto_update: 'Auto-update' };
 
 export function strategyWord(s: string): string {
 	return s === 'stop_first' ? 'Stop-first' : 'Blue-green';

@@ -4,6 +4,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Auto-update for apps (plan 0021, ADR 0024)
+- **Auto-update policies.** Service › Settings has an Auto-update section: an admin turns it on for a registry-image service, picks patch or minor updates and an optional window. ServerDock then installs a newer version tag of the same repository by itself, never a new major version, after a 24-hour settle period, with a backup first, a pull by the checked digest, the health gate and the usual rollback. A failed or rolled-back update pauses the policy and sends a loud alert; Resume needs a fresh code. Turning on, changing and resuming need a fresh two-factor code and are denied to API tokens, MCP clients and webhooks; turning off needs only write scope.
+- New actions `services.auto_update_set`, `services.auto_update_off`, `services.auto_update_resume`; `services.get`, `services.list`, `updates.list`, `updates.check` and `housekeeping.status` gain auto-update fields; `deploys` have a new kind `auto_update`. Two system-only actions (`autoupdate.run`, `jobs.run_auto_update`) are listed in `docs/security.md`. `serverdock status` lists the policies.
+- Migration 0015 adds `auto_update_policies` and rebuilds `backups` to allow the kind `pre_update` (ids and restores are kept).
+- The Housekeeping text no longer says ServerDock never updates an app by itself: it does so only where you turned auto-update on.
+- **JS budget** raised by 2,500 B (measured +2,480 B). One system job kind (`autoupdate`), queued at the next due time; no new goroutine or timer at idle.
+
 ### The Docker page (plan 0022, ADR 0025)
 - **A new Docker page** lists every container, image, volume and network on the server, ServerDock's or not, read-only, with "Managed by", "Used by" and a clean-up bar. A list Docker could not give is "Status unknown", never an empty table. Sizes of volumes are read only on request.
 - **Clean-up of what ServerDock did not create** (`docker.prune`, destructive): a preview shows exactly what would go; you tick it, type a confirmation (`prune 3 containers`, a volume's name, `prune build cache`) and give a fresh two-factor code. Volumes start unticked (20 at a time at most). The agent checks each item again and removes nothing that is running, used, or ServerDock's; nothing is forced. API tokens, MCP and webhooks can never run it, and it is never unattended.

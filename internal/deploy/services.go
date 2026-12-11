@@ -256,7 +256,7 @@ type OOMOut struct {
 // Overview (deploys.get has the rest).
 type LastDeployOut struct {
 	Number     int    `json:"number"`
-	Kind       string `json:"kind" doc:"deploy, redeploy or rollback"`
+	Kind       string `json:"kind" doc:"deploy, redeploy, rollback or auto_update"`
 	Status     string `json:"status" doc:"queued, running, succeeded, failed, cancelled or superseded"`
 	ReasonCode string `json:"reason_code,omitempty"`
 	AppSafe    string `json:"app_safe,omitempty" doc:"yes, no or unknown: did the previous version keep serving?"`
