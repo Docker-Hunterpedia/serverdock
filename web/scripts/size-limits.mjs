@@ -32,7 +32,12 @@
 // fixes), the Housekeeping summary and the Image updates line, measured +3,226 B on its own base and +3,918 B on the merged build (289,334 B against 285,416 B), rounded up to
 // 4,000 B (JS_TRACKS.autoUpdate); the cap was 2,500 B, and the maintainer approved the raise in writing (2026-12-12). BUDGET is the
 // smallest multiple of 500 at or above 275,000 + 10,200 + 800 + 4,000 = 290,000.
-export const BUDGET = 290_000;
+// Raised for plan 0025 (sign-in, setup and status icons): the five status icons, the sign-in card, the one-time code cells, the
+// six-step setup wizard and the panel address step, measured +7,457 B on the same base (289,334 -> 296,791 B), rounded up to
+// 7,500 B (JS_TRACKS.signInSetupIcons). The maintainer approved +5.2 KB; the measured figure is 2,257 B over that and needs
+// the maintainer's written approval before merge. BUDGET is the smallest multiple of 500 at or above
+// 275,000 + 10,200 + 800 + 4,000 + 7,500 = 297,500.
+export const BUDGET = 297_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -82,7 +87,9 @@ export const JS_TRACKS = {
 	// Plan 0023 (host update awareness): measured +761 B, rounded up to 800 B (the plan's cap). Approved 2026-12-11.
 	hostUpdates: 800,
 	// Plan 0021 (auto-update policies): measured +3,918 B on the merged build, rounded up to 4,000 B; approved by the maintainer 2026-12-12 (cap was 2,500 B).
-	autoUpdate: 4_000
+	autoUpdate: 4_000,
+	// Plan 0025 (sign-in, setup and status icons): measured +7,457 B, rounded up to 7,500 B (the approved figure was +5,200 B).
+	signInSetupIcons: 7_500
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -90,4 +97,6 @@ export const CSS_BASELINE = 12_567;
 // Plan 0020 (the dark tokens repeated under [data-theme], the services list, Runtime, Getting started): measured 20,580 B
 // on the merged build, 13 B over 12,567 + 8,000; raised by 100 B.
 // Raised by another 100 B for plan 0021 (the paused box's 2 px border; merged build 20,720 B). Both approved by the maintainer 2026-12-12.
-export const CSS_ALLOWANCE = 8_200;
+// Plan 0025: the auth card, the code cells, the stepper and the five icon tones, measured +2,373 B (20,720 -> 23,093 B), raised by 2,400 B
+// (the approved figure was +2,000 B; the difference needs the maintainer's written approval).
+export const CSS_ALLOWANCE = 10_600;

@@ -42,7 +42,7 @@ const rows = [
 const index = [...rows.map((r) => [r.id, r.title]), ['service-settings', 'Service settings'], ['safety', 'Safety and recovery']];
 const sizes = '(min-width: 64rem) 44rem, 100vw';
 const safety = [
-	['First run over HTTPS', 'A setup token, an admin account with TOTP and recovery codes, sessions, and API tokens that must expire.'],
+	['First run over HTTPS', 'A guided six-step setup: a setup token, an admin account with TOTP, recovery codes and an optional panel address. A clear sign-in with show-password, one-time code cells and a passkey button that can be cancelled. Sessions, and API tokens that must expire.'],
 	['Crash recovery', 'A reconciler settles interrupted deploys and cleans up leftover containers.'],
 	['Public ports', 'Served by the embedded Caddy proxy. A deploy switches traffic without a proxy reload; adding or changing a port does reload it.'],
 	['Deploy logs and live progress', 'Terminal-control characters are removed.'],

@@ -133,6 +133,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Feature | Phase | From / note |
 |---|---|---|
 | Single admin + 2FA (TOTP), passkeys | P1 | TOTP in M2; passkeys in M4b (after M6; plan 0002 Revision 1), once the panel has a domain and a trusted certificate |
+| Clear sign-in and guided first setup: one card, Show/Hide password, a Caps Lock hint, one-time code cells, a cancellable passkey request, a six-step wizard with an optional panel address, and one status icon for each meaning (error, warning, high, info, ok), never colour alone | P1 | plan 0025, maintainer 2026-12-11 |
 | REST API (OpenAPI) + CLI | P1 (API) / P2 (CLI) | all |
 | Organizations, projects, roles (owner/admin/developer/viewer), per-project access — **free** | P4 | paywalled elsewhere |
 | OIDC/SAML SSO | P4 | Dokploy Enterprise |

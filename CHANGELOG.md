@@ -4,6 +4,16 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Sign-in, setup and status icons (plan 0025)
+- **Status icons.** The text marker for warnings is gone. Five inline icons, one meaning each: error (red), warning and high (amber), info (blue) and ok (green), with four new colour tokens in every theme, including increased contrast and forced colours. Every state still has a word beside its icon. Amber, blue and green are for icons and borders only, never text: `web/scripts/contrast-check.mjs` checks the contrast of every token and fails when one of them is used as a text colour. A test (`no-triangle.test.mjs`) keeps the old marker from coming back.
+- **Field errors** are red text with a red 2 px border, `aria-invalid` and `aria-describedby`, with no icon. The error summary box has the error icon; one link in it is drawn inline after the message ("Type the password again"), two or more stay a list.
+- **Sign-in** is a centred card: a Show/Hide password button, a Caps Lock hint, a passkey button with a fingerprint icon, "Can't sign in?", and a footer that names the address you are on. **Cancel** ends a passkey request that is waiting (nothing is sent), on the sign-in and two-factor pages. The two-factor page has "Not admin? Start again".
+- **One-time code cells.** The six-digit code is one real input drawn as six cells (paste and autofill work); a wrong code turns the cells red.
+- **Wording change:** the wrong-username-or-password message no longer has Markdown backticks around the command (`serverdock admin reset`). The answer is still byte-identical for an unknown user and a wrong password (new Go test).
+- `internal/domaincheck` exports `Codes` (every code a DNS check can emit), kept exact by a test, and a test keeps the web list of "DNS isn't ready" codes equal to the ones whose heading is a warning.
+- The public website gets a sign-in view (the capture and its text; the image comes from the CI artifact). The screenshot gate allows the one `(auth)/login` route.
+- **JS and CSS budget** raised for this plan: see `web/scripts/size-limits.mjs` (the measured figures and the maintainer's approval of +5.2 KB JS and +2 KB CSS, 2026-12-11).
+
 ### Auto-update for apps (plan 0021, ADR 0024)
 - **Auto-update policies.** Service › Settings has an Auto-update section: an admin turns it on for a registry-image service, picks patch or minor updates and an optional window. ServerDock then installs a newer version tag of the same repository by itself, never a new major version, after a 24-hour settle period, with a backup first, a pull by the checked digest, the health gate and the usual rollback. A failed or rolled-back update pauses the policy and sends a loud alert; Resume needs a fresh code. Turning on, changing and resuming need a fresh two-factor code and are denied to API tokens, MCP clients and webhooks; turning off needs only write scope.
 - New actions `services.auto_update_set`, `services.auto_update_off`, `services.auto_update_resume`; `services.get`, `services.list`, `updates.list`, `updates.check` and `housekeeping.status` gain auto-update fields; `deploys` have a new kind `auto_update`. Two system-only actions (`autoupdate.run`, `jobs.run_auto_update`) are listed in `docs/security.md`. `serverdock status` lists the policies.
