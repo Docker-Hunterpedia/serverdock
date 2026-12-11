@@ -139,31 +139,105 @@ func TestDisableChannelWeakens(t *testing.T) {
 	}
 }
 
+// The same values saved again, and recipients in another order, are the same target.
 func TestLabelOrSecretOnlyIsSame(t *testing.T) {
 	g, a := deliveryRig(t)
-	// A new bot token with the same chat: same target.
-	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "bot_token": "987654321:AAH-another-token-abcdefghijklmnopqrstuv", "chat_id": "-100123"}); err != nil {
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "bot_token": sentinelToken, "chat_id": "-100123"}); err != nil {
 		t.Fatal(err)
 	}
-	// A new signing key with the same URL.
-	if _, err := g.call(t, "notify.set", map[string]any{"name": "ops", "kind": "webhook", "url": "https://hooks.example.com" + sentinelPath, "signing_key": sentinelKey + "-rotated"}); err != nil {
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "ops", "kind": "webhook", "url": "https://hooks.example.com" + sentinelPath, "signing_key": sentinelKey}); err != nil {
 		t.Fatal(err)
 	}
-	// An e-mail channel: a new password and the recipients in another order.
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "keep_secret": true, "chat_id": "-100123"}); err != nil {
+		t.Fatal(err)
+	}
 	mail := map[string]any{"name": "mail", "kind": "email", "smtp_host": "smtp.example.com", "smtp_port": 587, "username": "u", "password": sentinelPass, "from": "a@example.com", "to": []string{"b@example.com", "c@example.com"}}
 	if _, err := g.call(t, "notify.set", mail); err != nil {
 		t.Fatal(err)
 	}
-	mail["password"], mail["to"] = sentinelPass+"2", []string{"c@example.com", "b@example.com"}
+	mail["to"] = []string{"c@example.com", "b@example.com"}
 	if _, err := g.call(t, "notify.set", mail); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.calls) != 0 {
-		t.Fatalf("a secret or label change announced: %v", a.calls)
+		t.Fatalf("an unchanged save announced: %v", a.calls)
 	}
 	mail["to"] = []string{"b@example.com"}
 	if _, err := g.call(t, "notify.set", mail); err != nil || len(a.calls) != 1 {
 		t.Fatalf("a recipient removed: %v %v", err, a.calls)
+	}
+}
+
+// A new secret or other sign-in detail on an enabled channel can break it, so it is a
+// weakening, announced first; the announcement goes out while the OLD secret is stored.
+func TestSecretOrSMTPChangeIsRetargeting(t *testing.T) {
+	g, a := deliveryRig(t)
+	mail := func() map[string]any {
+		return map[string]any{"name": "mail", "kind": "email", "smtp_host": "smtp.example.com", "smtp_port": 587, "username": "u", "password": sentinelPass, "from": "a@example.com", "to": []string{"b@example.com"}}
+	}
+	for _, in := range []map[string]any{mail(),
+		{"name": "tg", "kind": "telegram", "bot_token": sentinelToken, "chat_id": "-100123"},
+		{"name": "ops", "kind": "webhook", "url": "https://hooks.example.com" + sentinelPath, "signing_key": sentinelKey}} {
+		if _, err := g.call(t, "notify.set", in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.calls = nil
+	changes := map[string]func(m map[string]any){
+		"bot token":   nil,
+		"signing key": nil,
+		"port":        func(m map[string]any) { m["smtp_port"] = 465 },
+		"username":    func(m map[string]any) { m["username"] = "v" },
+		"from":        func(m map[string]any) { m["from"] = "z@example.com" },
+		"password":    func(m map[string]any) { m["password"] = sentinelPass + "x" },
+	}
+	for name, f := range changes {
+		a.calls = nil
+		var err error
+		switch name {
+		case "bot token":
+			_, err = g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "bot_token": "987654321:AAH-another-token-abcdefghijklmnopqrstuv", "chat_id": "-100123"})
+		case "signing key":
+			_, err = g.call(t, "notify.set", map[string]any{"name": "ops", "kind": "webhook", "url": "https://hooks.example.com" + sentinelPath, "signing_key": sentinelKey + "-rotated"})
+		default:
+			m := mail()
+			f(m)
+			_, err = g.call(t, "notify.set", m)
+			_, _ = g.call(t, "notify.set", mail()) // back, for the next case (also announces)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(a.calls) == 0 || !strings.Contains(a.calls[0], "another destination") {
+			t.Errorf("%s change was not announced: %v", name, a.calls)
+		}
+	}
+	// The announcement is sent while the old secret is still stored.
+	a.calls = nil
+	old, _ := g.ns.readChannel(context.Background(), g.st.R, "tg")
+	asked := 0
+	g.ns.Announce = func(ctx context.Context, title, detail string) bool {
+		asked++
+		cur, _ := g.ns.readChannel(ctx, g.st.R, "tg")
+		if cur.secret.BotToken != old.secret.BotToken || old.secret.BotToken == "" {
+			t.Error("the secret changed before the announcement")
+		}
+		return true
+	}
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "bot_token": sentinelToken + "9", "chat_id": "-100123"}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 {
+		t.Errorf("announced %d times, want 1", asked)
+	}
+	g.ns.Announce = a.announce
+	// A disabled channel that is edited: nothing was delivering, nothing to announce.
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "keep_secret": true, "chat_id": "-100123", "disabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	g.ns.Announce = func(context.Context, string, string) bool { t.Error("announced for a disabled channel"); return true }
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "bot_token": sentinelToken, "chat_id": "-100123", "disabled": true}); err != nil {
+		t.Fatal(err)
 	}
 }
 

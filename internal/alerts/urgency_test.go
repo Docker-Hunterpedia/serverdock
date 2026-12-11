@@ -239,9 +239,10 @@ func TestDigestMarksOnlyKeptIdsAfterAccept(t *testing.T) {
 	if _, _, d := sendState(t, st, "late"); d != nil {
 		t.Error("a row that arrived during the send was marked")
 	}
-	var last string
-	if err := st.R.QueryRow(`SELECT value FROM meta WHERE key = ?`, MetaDigestLast).Scan(&last); err != nil {
-		t.Fatalf("alerts_digest_last: %v", err)
+	var n int
+	_ = st.R.QueryRow(`SELECT count(*) FROM meta WHERE key = ?`, MetaDigestLast).Scan(&n)
+	if n != 0 {
+		t.Fatal("the cursor moved although no resolved row was listed")
 	}
 	e.afterSendForTest = nil
 	if _, err := e.RunDigest(context.Background()); err != nil || f.count() != 2 {
@@ -319,6 +320,7 @@ func TestDigestCarriesResolvedShieldAlerts(t *testing.T) {
 	c.add(time.Hour)
 	e.Resolve(KindShield + ":host_check:ssh:1")
 	e.Wait()
+	c.add(time.Second) // a row that cleared in the current second waits for the next
 	if _, err := e.RunDigest(context.Background()); err != nil {
 		t.Fatal(err)
 	}

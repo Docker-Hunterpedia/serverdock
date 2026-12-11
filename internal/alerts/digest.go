@@ -121,6 +121,8 @@ func (e *Engine) sendDigest(ctx context.Context, m notify.Message) (DigestResult
 type digestRow struct {
 	key, title string
 	count      int
+	lastAt     int64 // handled rows: when the alert last happened
+	resolvedAt int64 // resolved rows: when the condition cleared
 }
 
 // RunDigest is the daily `shield_digest` task. It first lets the alert worker finish
@@ -139,12 +141,12 @@ func (e *Engine) RunDigest(ctx context.Context) (string, error) {
 		return "", errors.New("the alert worker is not accepting work")
 	}
 	now := e.now()
-	last := e.digestLast(ctx)
+	cur := e.digestLast(ctx)
 	handled, err := e.selectHandled(ctx)
 	if err != nil {
 		return "", errors.New("the handled alerts could not be read")
 	}
-	resolved, err := e.selectResolved(ctx, last)
+	resolved, err := e.selectResolved(ctx, cur, now.Unix())
 	if err != nil {
 		return "", errors.New("the resolved alerts could not be read")
 	}
@@ -156,7 +158,7 @@ func (e *Engine) RunDigest(ctx context.Context) (string, error) {
 	switch res {
 	case DigestSent:
 	case DigestNoChannels:
-		if err := e.markDigested(ctx, handled, now); err != nil {
+		if err := e.markDigested(ctx, handled, now, resolved); err != nil {
 			return "", errors.New("the digest was not recorded")
 		}
 		return "No notification channel: shown in the panel only.", nil
@@ -171,23 +173,33 @@ func (e *Engine) RunDigest(ctx context.Context) (string, error) {
 	if e.afterSendForTest != nil {
 		e.afterSendForTest()
 	}
-	if err := e.markDigested(ctx, handled, now); err != nil {
+	if err := e.markDigested(ctx, handled, now, resolved); err != nil {
 		return "", errors.New("the digest was sent but not recorded; the next digest may repeat it")
 	}
 	return fmt.Sprintf("Sent: %d handled, %d resolved.", len(handled), len(resolved)), nil
 }
 
-func (e *Engine) digestLast(ctx context.Context) int64 {
+// digestCursor is where the last digest stopped in the resolved alerts: the resolved_at
+// second and the key of the last row it listed. Rows are taken in (resolved_at, key)
+// order after it, so a digest cut short by maxDigestRows continues exactly where it
+// stopped, and no row is listed twice or skipped.
+type digestCursor struct {
+	at  int64
+	key string
+}
+
+func (e *Engine) digestLast(ctx context.Context) digestCursor {
 	var v string
 	if err := e.DB.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaDigestLast).Scan(&v); err != nil {
-		return 0
+		return digestCursor{}
 	}
-	n, _ := strconv.ParseInt(v, 10, 64)
-	return n
+	sec, key, _ := strings.Cut(v, "|") // an older value is the second alone
+	n, _ := strconv.ParseInt(sec, 10, 64)
+	return digestCursor{at: n, key: key}
 }
 
 func (e *Engine) selectHandled(ctx context.Context) ([]digestRow, error) {
-	rows, err := e.DB.R.QueryContext(ctx, `SELECT key, title, count FROM alerts WHERE send_state = ? AND digested_at IS NULL ORDER BY first_at, key LIMIT ?`, SendDigest, maxDigestRows)
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT key, title, count, last_at FROM alerts WHERE send_state = ? AND digested_at IS NULL ORDER BY first_at, key LIMIT ?`, SendDigest, maxDigestRows)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +207,7 @@ func (e *Engine) selectHandled(ctx context.Context) ([]digestRow, error) {
 	var out []digestRow
 	for rows.Next() {
 		var r digestRow
-		if err := rows.Scan(&r.key, &r.title, &r.count); err != nil {
+		if err := rows.Scan(&r.key, &r.title, &r.count, &r.lastAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -203,9 +215,12 @@ func (e *Engine) selectHandled(ctx context.Context) ([]digestRow, error) {
 	return out, rows.Err()
 }
 
-func (e *Engine) selectResolved(ctx context.Context, since int64) ([]digestRow, error) {
-	rows, err := e.DB.R.QueryContext(ctx, `SELECT key, title, count FROM alerts WHERE kind = ? AND resolved_at > ? AND (send_state IS NULL OR send_state <> ?) ORDER BY resolved_at, key LIMIT ?`,
-		KindShield, since, SendDigest, maxDigestRows)
+// selectResolved lists the shield alerts that cleared after the cursor, up to
+// maxDigestRows. A row that cleared in the current second is left for the next digest,
+// so a second is only ever passed once all its rows are final.
+func (e *Engine) selectResolved(ctx context.Context, cur digestCursor, nowSec int64) ([]digestRow, error) {
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT key, title, count, resolved_at FROM alerts WHERE kind = ? AND resolved_at < ? AND (resolved_at > ? OR (resolved_at = ? AND key > ?)) AND (send_state IS NULL OR send_state <> ?) ORDER BY resolved_at, key LIMIT ?`,
+		KindShield, nowSec, cur.at, cur.at, cur.key, SendDigest, maxDigestRows)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +228,7 @@ func (e *Engine) selectResolved(ctx context.Context, since int64) ([]digestRow, 
 	var out []digestRow
 	for rows.Next() {
 		var r digestRow
-		if err := rows.Scan(&r.key, &r.title, &r.count); err != nil {
+		if err := rows.Scan(&r.key, &r.title, &r.count, &r.resolvedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -256,14 +271,20 @@ func digestMessage(handled, resolved []digestRow, now time.Time) notify.Message 
 // markDigested sets digested_at on exactly the kept rows (and only if they did not
 // repeat meanwhile: a repeat has a higher count and waits for the next digest), and
 // writes alerts_digest_last, in one transaction.
-func (e *Engine) markDigested(ctx context.Context, kept []digestRow, now time.Time) error {
+func (e *Engine) markDigested(ctx context.Context, kept []digestRow, now time.Time, resolved []digestRow) error {
 	return e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, r := range kept {
-			if _, err := tx.ExecContext(ctx, `UPDATE alerts SET digested_at = ? WHERE key = ? AND count = ? AND digested_at IS NULL`, now.Unix(), r.key, r.count); err != nil {
+			// Key, count and last_at all match: a row that happened again since it was
+			// listed has changed, and waits for the next digest.
+			if _, err := tx.ExecContext(ctx, `UPDATE alerts SET digested_at = ? WHERE key = ? AND count = ? AND last_at = ? AND digested_at IS NULL`, now.Unix(), r.key, r.count, r.lastAt); err != nil {
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, MetaDigestLast, strconv.FormatInt(now.Unix(), 10))
+		if len(resolved) == 0 {
+			return nil // the cursor moves only past rows that were listed
+		}
+		l := resolved[len(resolved)-1]
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, MetaDigestLast, strconv.FormatInt(l.resolvedAt, 10)+"|"+l.key)
 		return err
 	})
 }
@@ -293,5 +314,26 @@ func (e *Engine) Announce(ctx context.Context, title, detail string) bool {
 			sent = state.String == SendSent
 		}
 	})
+	if !ok && !e.rowExists(key) {
+		// Refused (the queue is full or the engine is closed): the worker never ran, so
+		// write the row here, so the panel shows that the announcement was not sent.
+		e.recordRefused(key, title, detail)
+	}
 	return ok && sent
+}
+
+func (e *Engine) rowExists(key string) bool {
+	var n int
+	_ = e.DB.R.QueryRow(`SELECT count(*) FROM alerts WHERE key = ?`, key).Scan(&n)
+	return n > 0
+}
+
+func (e *Engine) recordRefused(key, title, detail string) {
+	now := e.now().Unix()
+	err := e.DB.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT OR IGNORE INTO alerts(key, kind, title, detail, first_at, last_at, count, quiet, send_state, send_error) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+			key, KindShield, title, detail, now, now, SendFailed, "the alert worker was not accepting work")
+		return err
+	})
+	e.log().Warn("alerts: a delivery announcement could not be queued", "recorded", err == nil)
 }
