@@ -2,8 +2,10 @@ package checks
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Restart needed (plan 0023 D1). Files only, through FS: nothing is run and nothing is
@@ -16,6 +18,7 @@ const (
 	RebootPkgsPath   = "/run/reboot-required.pkgs"
 	KernelOSRelease  = "/proc/sys/kernel/osrelease"
 	BootDir          = "/boot"
+	UptimePath       = "/proc/uptime"
 	maxRebootPkgs    = 16 << 10
 	maxOSReleaseRead = 4 << 10
 	maxKernelRel     = 256
@@ -35,6 +38,9 @@ type Reboot struct {
 	Ubuntu   bool     // the system is Ubuntu or says it is like Ubuntu
 	// KernelRead is true when the kernel comparison could be made (either answer).
 	KernelRead bool
+	// Replaced: the running kernel's own file in /boot was changed after the server booted
+	// (an in-place update, as Debian does for an upgrade of the same version string).
+	Replaced bool
 }
 
 var rebootPatterns = sync.OnceValue(func() [2]*regexp.Regexp {
@@ -63,6 +69,11 @@ func hasWord(s, w string) bool {
 // The restart flag is a "yes" signal only (its absence is a "no" on Ubuntu alone); the
 // second signal compares the running kernel with the newest installed /boot/vmlinuz-*.
 func RebootRequired(fsys FS, inContainer bool) Reboot {
+	return RebootRequiredAt(fsys, inContainer, time.Now())
+}
+
+// RebootRequiredAt is RebootRequired with the caller's clock (the boot time is now minus the uptime).
+func RebootRequiredAt(fsys FS, inContainer bool, now time.Time) Reboot {
 	if inContainer {
 		return Reboot{State: TriUnknown, Reason: reasonContainer}
 	}
@@ -90,10 +101,10 @@ func RebootRequired(fsys FS, inContainer bool) Reboot {
 	}
 
 	// Signal B: the kernel.
-	r.kernel(fsys)
+	r.kernel(fsys, now)
 
 	switch {
-	case r.Flag || r.Newer != "":
+	case r.Flag || r.Newer != "" || r.Replaced:
 		r.State = TriOn
 	case r.KernelRead || flagNo:
 		r.State = TriOff
@@ -125,7 +136,7 @@ func (r *Reboot) readList(fsys FS) {
 	}
 }
 
-func (r *Reboot) kernel(fsys FS) {
+func (r *Reboot) kernel(fsys FS, now time.Time) {
 	re := rebootPatterns()[1]
 	b, err := fsys.ReadFile(KernelOSRelease, maxKernelRel)
 	if err != nil {
@@ -161,7 +172,37 @@ func (r *Reboot) kernel(fsys FS) {
 	if debVersionCompare(newestVer, runVer) > 0 {
 		r.Newer = newest
 	}
+	// An in-place update replaces the running kernel's file under the same name: its change
+	// time is then later than the boot. Only names and times are read, never the contents.
+	if fi, err := fsys.Lstat(BootDir + "/vmlinuz-" + run); err == nil && fi.IsRegular() && fi.CtimeNS > 0 {
+		if up, ok := uptime(fsys); ok && fi.CtimeNS > now.Add(-up).UnixNano()+int64(bootSlack) {
+			r.Replaced = true
+		}
+	}
 }
+
+// bootSlack keeps a file written during the boot itself from counting as replaced.
+const bootSlack = 30 * time.Second
+
+// uptime reads /proc/uptime (the first number, seconds).
+func uptime(fsys FS) (time.Duration, bool) {
+	b, err := fsys.ReadFile(UptimePath, 64)
+	if err != nil {
+		return 0, false
+	}
+	f := strings.Fields(string(b))
+	if len(f) == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(f[0], 64)
+	if err != nil || v < 0 || v > 1e9 {
+		return 0, false
+	}
+	return time.Duration(v * float64(time.Second)), true
+}
+
+// Uptime is uptime for the restart watch.
+func Uptime(fsys FS) (time.Duration, bool) { return uptime(fsys) }
 
 // splitKernel splits "6.8.0-51-generic" into "6.8.0-51" and "generic": the flavour starts
 // at the first dash-separated part (after the first) that contains a letter.

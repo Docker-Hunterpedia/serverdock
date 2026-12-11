@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // rbFS wraps memFS: it fails reads of chosen paths and records the files opened.
@@ -14,6 +15,7 @@ type rbFS struct {
 	failRead  map[string]error // ReadFile
 	failLstat map[string]error
 	failDir   map[string]error
+	ctime     map[string]int64
 	opened    []string
 }
 
@@ -32,7 +34,11 @@ func (r *rbFS) Lstat(name string) (FileInfo, error) {
 	if err := r.failLstat[name]; err != nil {
 		return FileInfo{}, err
 	}
-	return r.memFS.Lstat(name)
+	fi, err := r.memFS.Lstat(name)
+	if c, ok := r.ctime[name]; ok {
+		fi.CtimeNS = c
+	}
+	return fi, err
 }
 
 func (r *rbFS) ReadDir(name string) ([]string, error) {
@@ -296,5 +302,30 @@ func TestSplitKernel(t *testing.T) {
 		if v, f := splitKernel(in); v != want[0] || f != want[1] {
 			t.Errorf("%s: %q %q", in, v, f)
 		}
+	}
+}
+
+func TestRebootReplacedKernelFile(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	boot := now.Add(-10 * 24 * time.Hour) // up ten days
+	mk := func(ctime time.Time, uptime string) *rbFS {
+		f := newRB(debianRel).kernels("6.1.0-28-amd64", "6.1.0-28-amd64")
+		f.file(UptimePath, uptime, 0o444, 0, 0)
+		f.ctime = map[string]int64{"/boot/vmlinuz-6.1.0-28-amd64": ctime.UnixNano()}
+		return f
+	}
+	up := "864000.50 1.0\n"
+	r := RebootRequiredAt(mk(boot.Add(3*24*time.Hour), up), false, now)
+	if r.State != TriOn || !r.Replaced {
+		t.Fatalf("replaced after boot: %+v", r)
+	}
+	if r := RebootRequiredAt(mk(boot.Add(-24*time.Hour), up), false, now); r.State != TriOff || r.Replaced {
+		t.Fatalf("older than boot: %+v", r)
+	}
+	if r := RebootRequiredAt(mk(boot.Add(5*time.Second), up), false, now); r.Replaced {
+		t.Fatalf("written during the boot: %+v", r)
+	}
+	if r := RebootRequiredAt(mk(boot.Add(3*24*time.Hour), "garbage"), false, now); r.Replaced || r.State != TriOff {
+		t.Fatalf("no uptime means no claim: %+v", r)
 	}
 }

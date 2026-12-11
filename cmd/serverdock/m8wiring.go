@@ -113,8 +113,8 @@ func noticeHook(eng *alerts.Engine) func(kind, key, title, detail string) {
 // restartAlert turns a finished restart check into the alert engine's facts (plan 0023 D8).
 func restartAlert(r deploy.RestartCheckReport) alerts.RestartCheck {
 	out := alerts.RestartCheck{
-		First:  alerts.RestartPoint{What: r.First.What, At: r.First.At},
-		Latest: alerts.RestartPoint{What: r.Latest.What, At: r.Latest.At},
+		First:  alerts.RestartPoint{What: r.First.What, At: r.First.At, Unknown: r.First.Unknown},
+		Latest: alerts.RestartPoint{What: r.Latest.What, At: r.Latest.At, Unknown: r.Latest.Unknown},
 		Events: r.Events, StartedAt: r.StartedAt, Checked: r.Checked, Healthy: r.Healthy, DockerDown: r.DockerDown,
 	}
 	for _, b := range r.Bad {

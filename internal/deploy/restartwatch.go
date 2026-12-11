@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -39,7 +39,7 @@ const (
 
 	pathBootID    = "/proc/sys/kernel/random/boot_id"
 	pathDockerPID = "/var/run/docker.pid"
-	pathProcStat  = "/proc/stat"
+	pathUptime    = "/proc/uptime"
 
 	restartPastLimit   = 30 * 24 * time.Hour
 	restartFutureLimit = 5 * time.Minute
@@ -69,7 +69,11 @@ func (s watchState) daemon() watchState {
 // RestartEvent is a detected restart.
 type RestartEvent struct {
 	What string
-	At   time.Time
+	// At is when the restart happened. When Unknown is set the time could not be read from
+	// the files (or was not believable): At is then the time ServerDock noticed the restart,
+	// never a guess made to look exact.
+	At      time.Time
+	Unknown bool
 }
 
 // RestartWatchDeps are what the watch needs.
@@ -139,15 +143,9 @@ func (rw *RestartWatch) readIdentity() reading {
 			r.BootID = id
 		}
 	}
-	if b, err := rw.d.FS.ReadFile(pathProcStat, 64<<10); err == nil {
-		for _, line := range bytes.Split(b, []byte{'\n'}) {
-			if rest, ok := bytes.CutPrefix(line, []byte("btime ")); ok {
-				if n, err := strconv.ParseInt(strings.TrimSpace(string(rest)), 10, 64); err == nil && n > 0 {
-					r.boot = time.Unix(n, 0).UTC()
-				}
-				break
-			}
-		}
+	// The boot time is this clock minus the uptime: one clock for every time of the watch.
+	if up, ok := checks.Uptime(rw.d.FS); ok {
+		r.boot = rw.d.Now().Add(-up).UTC().Truncate(time.Second)
 	}
 	b, err := rw.d.FS.ReadFile(pathDockerPID, 32)
 	if err != nil {
@@ -184,24 +182,20 @@ func decide(stored *watchState, now reading, first, dockerEnded bool, clock time
 	var ev *RestartEvent
 	// 2: a new boot replaces the whole identity, even with an unknown pidfile.
 	if now.BootID != "" && stored.BootID != "" && now.BootID != stored.BootID {
-		at := now.boot
-		if at.IsZero() {
-			at = clock
-		}
-		return decision{event: &RestartEvent{RestartServer, at}, next: now.watchState, write: true}
+		return decision{event: believable(RestartServer, now.boot, clock), next: now.watchState, write: true}
 	}
 	if now.BootID != "" {
 		next.BootID = now.BootID
 	}
 	connection := func() {
 		if !first && dockerEnded {
-			ev = &RestartEvent{RestartConnection, clock}
+			ev = &RestartEvent{What: RestartConnection, At: clock}
 		}
 	}
 	switch {
 	case now.daemonKnown() && stored.daemonKnown():
 		if now.daemon() != stored.daemon() { // 3
-			ev = &RestartEvent{RestartDocker, time.Unix(0, now.DockerMtimeNS).UTC().Truncate(time.Second)}
+			ev = believable(RestartDocker, time.Unix(0, now.DockerMtimeNS).UTC().Truncate(time.Second), clock)
 			next.DockerPID, next.DockerIno, next.DockerMtimeNS = now.DockerPID, now.DockerIno, now.DockerMtimeNS
 		} // 6: the same daemon
 	case now.daemonKnown(): // 4: stored unknown, now known
@@ -213,12 +207,14 @@ func decide(stored *watchState, now reading, first, dockerEnded bool, clock time
 	return decision{event: ev, next: next, write: next != *stored}
 }
 
-// clamp keeps an event time inside what system.restart_recorded accepts.
-func clamp(t, now time.Time) time.Time {
-	if t.Before(now.Add(-restartPastLimit)) || t.After(now.Add(restartFutureLimit)) {
-		return now.UTC()
+// believable makes the event of a time read from files. A time that is missing, older than
+// what system.restart_recorded accepts, or in the future is not used: the event then says
+// the time is not known and carries the time it was noticed.
+func believable(what string, t, clock time.Time) *RestartEvent {
+	if t.IsZero() || t.Before(clock.Add(-restartPastLimit)) || t.After(clock.Add(restartFutureLimit)) {
+		return &RestartEvent{What: what, At: clock, Unknown: true}
 	}
-	return t.UTC()
+	return &RestartEvent{What: what, At: t.UTC()}
 }
 
 // OnConnected is ReconcilerConfig.OnConnected.
@@ -245,16 +241,19 @@ func (rw *RestartWatch) OnConnected(ctx context.Context, first, dockerEnded bool
 		return
 	}
 	ev := *d.event
-	ev.At = clamp(ev.At, clock)
-	raw, _ := json.Marshal(RestartRecordedIn{What: ev.What, At: ev.At.Format(time.RFC3339)})
+	raw, _ := json.Marshal(RestartRecordedIn{What: ev.What, At: ev.At.Format(time.RFC3339), TimeUnknown: ev.Unknown})
 	rw.mu.Lock()
 	rw.pending = &d.next
 	rw.mu.Unlock()
-	_, err = rw.d.Act.Invoke(ctx, ActionRestartRecorded, raw, actions.Options{})
+	res, err := rw.d.Act.Invoke(ctx, ActionRestartRecorded, raw, actions.Options{})
 	rw.mu.Lock()
 	rw.pending = nil
 	rw.mu.Unlock()
-	if err != nil {
+	// The state and the audit row are written in two transactions (the action's own, then the
+	// audit's). When only the audit row failed the restart is still recorded in the state, so
+	// the check is still queued: a restart is never left without its check.
+	out, _ := res.Out.(RestartRecordedOut)
+	if err != nil && !errors.Is(err, audit.ErrAuditOutcome) && !out.Recorded {
 		rw.d.Log.Warn("a restart could not be recorded", "what", ev.What, "err", err.Error())
 		return
 	}
@@ -294,8 +293,9 @@ func (rw *RestartWatch) store(ctx context.Context, s watchState) error {
 
 // RestartRecordedIn is the input of system.restart_recorded.
 type RestartRecordedIn struct {
-	What string `json:"what" doc:"docker, server or docker_connection"`
-	At   string `json:"at" doc:"when the restart happened, RFC 3339"`
+	What        string `json:"what" doc:"docker, server or docker_connection"`
+	At          string `json:"at" doc:"when the restart happened, RFC 3339 (when time_unknown is set: when it was noticed)"`
+	TimeUnknown bool   `json:"time_unknown,omitempty" doc:"the time of the restart could not be read, so at is when ServerDock noticed it"`
 }
 
 // Validate implements actions.Validator.
@@ -334,7 +334,12 @@ func RegisterRestartActions(reg *actions.Registry, rw *RestartWatch) {
 		Name: ActionRestartRecorded, Summary: "Record that Docker or the server restarted (only ServerDock itself can run this, as the system).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
 		System: "record a restart of Docker or of the host that the restart watch detected from files (plan 0023)",
-		Target: func(in RestartRecordedIn) string { return in.What + " " + in.At },
+		Target: func(in RestartRecordedIn) string {
+			if in.TimeUnknown {
+				return in.What + " noticed " + in.At
+			}
+			return in.What + " " + in.At
+		},
 		Execute: func(ctx context.Context, _ actions.Call, in RestartRecordedIn) (RestartRecordedOut, error) {
 			rw.mu.Lock()
 			p := rw.pending

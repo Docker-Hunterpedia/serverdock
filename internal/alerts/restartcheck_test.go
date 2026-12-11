@@ -169,3 +169,38 @@ func TestRestartCheckTextHasNoOddNames(t *testing.T) {
 		t.Fatalf("%q", d)
 	}
 }
+
+// More services not looked at than looked at: the alert is loud and does not say they came back.
+func TestRestartCheckLoudWhenMostWereNotChecked(t *testing.T) {
+	rc := okCheck(1)
+	rc.NotChecked = []ServiceWhy{{"a/b", "its state was not known yet"}, {"c/d", "its state was not known yet"}}
+	title, d, quiet := restartText(rc)
+	if quiet || strings.Contains(title, "came back") || !strings.Contains(title, "2 services not checked") || !strings.Contains(d, "a/b (its state was not known yet)") {
+		t.Fatal(quiet, title, d)
+	}
+	rc.NotChecked = rc.NotChecked[:1] // equal: not more
+	if _, _, quiet = restartText(rc); !quiet {
+		t.Fatal("one of two is not more than half")
+	}
+	none := okCheck(0)
+	none.NotChecked = []ServiceWhy{{"a/b", "time ran out"}}
+	if _, _, quiet = restartText(none); quiet {
+		t.Fatal("nothing was checked: loud")
+	}
+}
+
+// A restart whose time was not known says so, and measures from the time it was noticed.
+func TestRestartCheckUnknownTimeIsSaidSo(t *testing.T) {
+	rc := okCheck(2)
+	rc.First.Unknown, rc.Latest.Unknown = true, true
+	title, d, _ := restartText(rc)
+	if !strings.Contains(d, "The time of the restart is not known; ServerDock noticed it at 10:04 UTC.") ||
+		!strings.Contains(d, "healthy 2 min 10 s after it was noticed") || strings.Contains(d, "Docker restarted at") || !strings.HasPrefix(title, "Docker restarted") {
+		t.Fatal(title, d)
+	}
+	rc.Latest.What, rc.First.What = "docker_connection", "docker_connection"
+	_, d, _ = restartText(rc)
+	if !strings.Contains(d, "the time is not known; ServerDock noticed it at 10:04 UTC") {
+		t.Fatal(d)
+	}
+}

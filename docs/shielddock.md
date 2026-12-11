@@ -44,7 +44,8 @@ Whether installed updates need a restart of the server to finish. ServerDock nev
 - **The kernel:** the running kernel (`/proc/sys/kernel/osrelease`) against the newest `/boot/vmlinuz-*` of the same flavour. A newer one installed means a restart is needed.
 
 - **Warning:** a restart is needed. The row names up to 5 packages, then "and N more". It opens one quiet alert per episode, and the Overview shows it under Needs attention.
-- **OK:** no restart is needed. On Debian this covers the kernel only: libc and systemd updates are not marked there.
+- **OK:** no restart is needed. On Debian this covers the kernel only: libc and systemd updates are not marked there. `serverdock status` then says "no kernel restart needed (Debian does not flag other updates)" and `host.restart` is `kernel_current`, not `not_needed`.
+- **A kernel replaced in place (Debian):** if the running kernel's own file in `/boot` changed after the server booted (compared with `/proc/uptime`), the row says a restart is needed. The doctor warns if the unit sets `ProcSubset=pid`, which hides `/proc/uptime`.
 - **Unknown, "Not checked on this system":** ServerDock runs in a container, the system is not Ubuntu or Debian, or neither signal could be read. Check yourself with `ls /run/reboot-required`.
 - ServerDock reads this once a day too, in the daily housekeeping run, whatever the task switches say, so a server nobody opens still raises the alert.
 - What to do: [Safely update the server](guides/safe-server-updates.md).

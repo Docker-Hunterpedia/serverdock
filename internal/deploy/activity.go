@@ -50,8 +50,10 @@ import (
 //	                                      a fixed word: not shown
 //	registries.set, registries.delete     the registry host (validated)
 //	system.lifecycle_recorded             "<kind> <version>" (validated by the installer's own patterns)
-//	system.restart_recorded               "<docker|server|docker_connection> <RFC 3339>": parsed strictly, shown as a kind and a time
-//	system.restart_check                  "<docker|server|docker_connection> <number of services that did not come back>"
+//	system.restart_recorded               "<docker|server|docker_connection> <RFC 3339>" or, when the time of the restart was not
+//	                                      known, "<kind> noticed <RFC 3339>": parsed strictly, shown as a kind and a time
+//	system.restart_check                  "<docker|server|docker_connection> <number of services that did not come back>" or
+//	                                      "<kind> docker_down"
 //
 // Deploy-job audit rows are not read (the deploys table is the source for deploys).
 // activityActionList is the allowlist as an SQL list (a cheap cut in the window query).
@@ -99,11 +101,12 @@ func plainName(s string) bool {
 
 // ActivityItem is one entry of Recent activity.
 type ActivityItem struct {
-	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted or restart_checked"`
+	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down"`
 	At           string `json:"at" doc:"when, RFC 3339 UTC"`
 	Subject      string `json:"subject,omitempty" doc:"the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)"`
 	Result       string `json:"result" doc:"ok, failed, refused or incomplete"`
 	By           string `json:"by" doc:"you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record)"`
+	TimeUnknown  bool   `json:"time_unknown,omitempty" doc:"docker_restarted, docker_reconnected, server_restarted: the time of the restart was not known, so at is when ServerDock noticed it"`
 	Count        int    `json:"count,omitempty" doc:"sign_in_refused: at least this many refused sign-ins (rows past the denied limiter's cap are not counted); restart_checked: services that did not come back healthy"`
 	Number       int    `json:"number,omitempty" doc:"deploy only: the deploy's number"`
 	DeployKind   string `json:"deploy_kind,omitempty" doc:"deploy only: deploy, redeploy or rollback"`
@@ -400,10 +403,11 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 	return items
 }
 
-var restartTarget = sync.OnceValue(func() [2]*regexp.Regexp {
-	return [2]*regexp.Regexp{
-		regexp.MustCompile(`^(docker|server|docker_connection) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))$`),
+var restartTarget = sync.OnceValue(func() [3]*regexp.Regexp {
+	return [3]*regexp.Regexp{
+		regexp.MustCompile(`^(docker|server|docker_connection) (noticed )?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))$`),
 		regexp.MustCompile(`^(docker|server|docker_connection) (\d{1,4})$`),
+		regexp.MustCompile(`^(docker|server|docker_connection) docker_down$`),
 	}
 })
 
@@ -412,6 +416,10 @@ var restartTarget = sync.OnceValue(func() [2]*regexp.Regexp {
 func restartItem(r auditRow, it ActivityItem) (ActivityItem, time.Time, bool) {
 	pats := restartTarget()
 	if r.action == "system.restart_check" {
+		if pats[2].MatchString(r.target) {
+			it.Kind = "restart_docker_down"
+			return it, r.t, true
+		}
 		m := pats[1].FindStringSubmatch(r.target)
 		if m == nil {
 			return it, r.t, false
@@ -424,7 +432,7 @@ func restartItem(r auditRow, it ActivityItem) (ActivityItem, time.Time, bool) {
 	if m == nil {
 		return it, r.t, false
 	}
-	t, err := time.Parse(time.RFC3339, m[2])
+	t, err := time.Parse(time.RFC3339, m[3])
 	if err != nil {
 		return it, r.t, false
 	}
@@ -436,6 +444,7 @@ func restartItem(r auditRow, it ActivityItem) (ActivityItem, time.Time, bool) {
 	default:
 		it.Kind = "server_restarted"
 	}
+	it.TimeUnknown = m[2] != ""
 	t = t.UTC()
 	it.At = at(t)
 	return it, t, true

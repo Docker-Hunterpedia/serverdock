@@ -343,7 +343,10 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 	if (it.kind === 'restart_checked') {
 		const n = it.count ?? 0;
 		label = it.result === 'failed' ? `${n} ${n === 1 ? 'service' : 'services'} did not come back healthy after the restart` : 'every service came back healthy after the restart';
+	} else if (it.kind === 'restart_docker_down') {
+		label = 'Docker did not answer after the restart, so the services were not checked';
 	} else if (it.result === 'failed' && it.kind !== 'deploy') label += ' (failed)';
+	if (it.time_unknown) parts.push('time of the restart not known, noticed at this time');
 	if (by) parts.push(by);
 	return { key: `${i}:${it.kind}:${it.at}`, subject, subjectHref, label: subject ? label : sentence(label), deployHref, detail: parts.join(' · '), at: it.at };
 }

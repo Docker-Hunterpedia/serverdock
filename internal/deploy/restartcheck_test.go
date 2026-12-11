@@ -194,7 +194,7 @@ func TestRestartCheckDockerNotAnswering(t *testing.T) {
 	if !r.DockerDown || r.Checked != 0 {
 		t.Fatalf("%+v", r)
 	}
-	if tg, res := c.auditCheck(); tg != "docker 1" || res != "error" {
+	if tg, res := c.auditCheck(); tg != "docker docker_down" || res != "error" {
 		t.Fatalf("%q %q", tg, res)
 	}
 }
@@ -296,7 +296,7 @@ func TestRestartCheckActionIsSystemOnlyAndValidated(t *testing.T) {
 		"bad what":  {What: "reboot", At: at},
 		"bad at":    {What: "docker", At: "x"},
 		"negative":  {What: "docker", At: at, Bad: -1},
-		"too large": {What: "docker", At: at, Checked: 10001},
+		"too large": {What: "docker", At: at, Checked: 10000},
 	} {
 		if in.Validate() == nil {
 			t.Errorf("%s was accepted", name)
@@ -304,5 +304,39 @@ func TestRestartCheckActionIsSystemOnlyAndValidated(t *testing.T) {
 	}
 	if (RestartCheckIn{What: "docker_connection", At: at, Checked: 3, Healthy: 3}).Validate() != nil {
 		t.Error("a good input was refused")
+	}
+}
+
+// A service whose state is not known yet was not looked at: it is not Bad.
+func TestRestartCheckUnknownStateIsNotChecked(t *testing.T) {
+	c := newCheckRig(t)
+	id, _ := c.svc("a", "running")
+	c.svc("b", "running")
+	c.routes.State().MarkUnknown(id)
+	r := c.run()
+	if r.Checked != 1 || r.Healthy != 1 || len(r.Bad) != 0 || len(r.NotChecked) != 1 || r.NotChecked[0].Why != whyUnknown {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestRestartCheckDockerDownHasItsOwnFlag(t *testing.T) {
+	c := newCheckRig(t)
+	c.svc("a", "running")
+	c.up = false
+	r := c.run()
+	if !r.DockerDown || len(r.Bad) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	var in string
+	_ = c.st.R.QueryRow(`SELECT target FROM audit_log WHERE action = ? AND phase = 'outcome' ORDER BY id DESC LIMIT 1`, ActionRestartCheck).Scan(&in)
+	if in != "docker docker_down" {
+		t.Fatalf("%q", in)
+	}
+}
+
+func TestRestartCheckCountCap(t *testing.T) {
+	at := time.Now().UTC().Format(time.RFC3339)
+	if (RestartCheckIn{What: "docker", At: at, Bad: 9999}).Validate() != nil || (RestartCheckIn{What: "docker", At: at, Bad: 10000}).Validate() == nil {
+		t.Error("the cap is 9999")
 	}
 }

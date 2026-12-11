@@ -107,7 +107,10 @@ type ReconcilerConfig struct {
 	// Engine.Observe, on the reconciler's goroutine under a 5 s context (plan 0023 D6). first
 	// is true on the first connection of this process. dockerEnded is true when, since the
 	// last connection, a session ended because the events call returned (Docker went away),
-	// not because of ServerDock's own routes, queue or drain errors. It never fails the
+	// not because of ServerDock's own routes, queue or drain errors. The agent's own restart
+	// (the agent is what ServerDock asks Docker through) can end the call too, so an agent
+	// restart alone can set dockerEnded: the watch then records "Docker connection lost and
+	// restored", which does not claim that Docker restarted. It never fails the
 	// connection and adds no goroutine or timer.
 	OnConnected func(ctx context.Context, first, dockerEnded bool)
 	Log         *slog.Logger

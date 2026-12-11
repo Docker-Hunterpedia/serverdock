@@ -13,6 +13,8 @@ import (
 type RestartPoint struct {
 	What string `json:"what"`
 	At   string `json:"at"` // RFC 3339
+	// Unknown is set when the time of the restart was not known: At is then when it was noticed.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // RestartCheckPayload is the payload of a restart_check job (plan 0023 D8).

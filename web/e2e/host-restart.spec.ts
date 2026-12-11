@@ -93,12 +93,14 @@ test.describe('Restart needed', () => {
 			{ kind: 'restart_checked', at: '2026-12-11T10:04:00Z', by: 'serverdock', result: 'failed', count: 1 },
 			{ kind: 'docker_reconnected', at: '2026-12-11T10:03:00Z', by: 'serverdock' },
 			{ kind: 'server_restarted', at: '2026-12-11T10:02:00Z', by: 'serverdock' },
-			{ kind: 'restart_checked', at: '2026-12-11T10:01:00Z', by: 'serverdock' }
+			{ kind: 'restart_checked', at: '2026-12-11T10:01:00Z', by: 'serverdock' },
+			{ kind: 'server_restarted', at: '2026-12-11T10:00:00Z', by: 'serverdock', time_unknown: true },
+			{ kind: 'restart_docker_down', at: '2026-12-11T09:59:00Z', by: 'serverdock', result: 'failed' }
 		]);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		const act = page.getByTestId('activity-card');
-		await expect(act.locator('li')).toHaveCount(6);
+		await expect(act.locator('li')).toHaveCount(8);
 		const text = await act.innerText();
 		for (const want of [
 			'2 services did not come back healthy after the restart',
@@ -106,7 +108,9 @@ test.describe('Restart needed', () => {
 			'Docker restarted',
 			'Docker connection lost and restored (ServerDock could not tell whether Docker restarted)',
 			'Server restarted',
-			'Every service came back healthy after the restart'
+			'Every service came back healthy after the restart',
+			'time of the restart not known, noticed at this time',
+			'Docker did not answer after the restart, so the services were not checked'
 		]) expect(text).toContain(want);
 		expect(text).not.toContain('(failed)');
 		await expect(act.locator('time').nth(1)).toHaveText(/10:05 UTC$/);

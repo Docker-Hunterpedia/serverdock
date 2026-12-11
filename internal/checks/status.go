@@ -331,7 +331,7 @@ type StatusReport struct {
 
 // HostView is the host part of the report: whether a restart is needed (plan 0023 D5).
 type HostView struct {
-	Restart  string   `json:"restart" doc:"needed, not_needed or not_checked"`
+	Restart  string   `json:"restart" doc:"needed, not_needed (Ubuntu), kernel_current (Debian: only the kernel is known) or not_checked"`
 	Packages []string `json:"packages" doc:"the packages that asked for a restart, at most 5"`
 	More     int      `json:"more" doc:"packages beyond the ones listed"`
 	Kernel   string   `json:"newer_kernel,omitempty" doc:"an installed kernel newer than the running one"`
@@ -341,7 +341,7 @@ type HostView struct {
 const maxStatusPackages = 5
 
 func hostView(env Env) HostView {
-	r := RebootRequired(env.fs(), RunningInContainer(env.fs()))
+	r := RebootRequiredAt(env.fs(), RunningInContainer(env.fs()), env.now())
 	v := HostView{Packages: []string{}}
 	switch r.State {
 	case TriOn:
@@ -357,7 +357,11 @@ func hostView(env Env) HostView {
 			v.Kernel = terminalSafe(r.Newer, 100)
 		}
 	case TriOff:
-		v.Restart = "not_needed"
+		// Debian does not flag every update (libc, for example): only the kernel was checked there.
+		v.Restart = "kernel_current"
+		if r.Ubuntu {
+			v.Restart = "not_needed"
+		}
 	default:
 		v.Restart, v.Reason = "not_checked", terminalSafe(r.Reason, 200)
 	}
@@ -687,6 +691,8 @@ func (s *StatusReport) WriteText(w io.Writer) {
 		fmt.Fprintf(w, "Host:      restart needed (requested by %s). See docs/guides/safe-server-updates.md\n", by)
 	case "not_needed":
 		fmt.Fprintln(w, "Host:      no restart needed")
+	case "kernel_current":
+		fmt.Fprintln(w, "Host:      no kernel restart needed (Debian does not flag other updates)")
 	default:
 		fmt.Fprintf(w, "Host:      restart not checked on this system (%s)\n", strings.TrimPrefix(h.Reason, "Not checked on this system: "))
 	}

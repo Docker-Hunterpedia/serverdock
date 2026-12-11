@@ -207,8 +207,10 @@ func restartCheck(r checks.Reboot) HostCheck {
 			c.Detail = "Updates were installed that need a restart of the server to finish: " + packageList(r.Packages, r.More) + "."
 		case r.Flag:
 			c.Detail = "Updates were installed that need a restart of the server to finish (the list of packages could not be read)."
-		default:
+		case kernel != "":
 			c.Detail = fmt.Sprintf("Restart needed: %s, but the server still runs %s.", kernel, r.Running)
+		default:
+			c.Detail = fmt.Sprintf("Restart needed: the running kernel's file (%s) was replaced after the server booted.", r.Running)
 		}
 		if r.Flag && kernel != "" {
 			c.Detail += fmt.Sprintf(" A newer kernel, %s, is installed (running %s).", r.Newer, r.Running)

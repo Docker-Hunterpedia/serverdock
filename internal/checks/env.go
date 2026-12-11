@@ -40,6 +40,8 @@ type FileInfo struct {
 	Ino  uint64 // st_ino
 	// ModTimeNS is the modification time in nanoseconds since the epoch.
 	ModTimeNS int64
+	// CtimeNS is the inode change time in nanoseconds (st_ctim): a package that replaces a file moves it.
+	CtimeNS int64
 }
 
 // IsDir reports whether the entry is a directory (not a link to one).
@@ -220,7 +222,8 @@ func (o OSFS) Lstat(name string) (FileInfo, error) {
 	fi := FileInfo{Mode: st.Mode(), Size: st.Size(), ModTimeNS: st.ModTime().UnixNano()}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		fi.UID, fi.GID, fi.Dev = sys.Uid, sys.Gid, uint64(sys.Dev) //nolint:unconvert // field types differ per OS
-		fi.Ino = uint64(sys.Ino)                                   //nolint:unconvert // field types differ per OS
+		fi.CtimeNS = ctimeNS(sys)
+		fi.Ino = uint64(sys.Ino) //nolint:unconvert // field types differ per OS
 	}
 	return fi, nil
 }

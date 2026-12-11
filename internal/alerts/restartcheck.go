@@ -16,6 +16,8 @@ import (
 type RestartPoint struct {
 	What string // docker, server or docker_connection
 	At   time.Time
+	// Unknown is set when the time of the restart was not known: At is when it was noticed.
+	Unknown bool
 }
 
 // ServiceWhy is a service and the fixed words that say why it is listed.
@@ -40,7 +42,8 @@ const maxListed = 10
 
 // RestartChecked raises the alert of a finished restart check, once per key: the key stays
 // on the first restart, so a retried job sends nothing new. It is loud when a service is
-// not healthy (or Docker did not answer) and quiet otherwise.
+// not healthy, Docker did not answer, or more services were not checked than were checked;
+// it is quiet otherwise.
 func (e *Engine) RestartChecked(rc RestartCheck) {
 	if e == nil || rc.First.What == "" {
 		return
@@ -124,11 +127,11 @@ func restartText(rc RestartCheck) (title, detail string, quiet bool) {
 	subj := restartSubject(rc.Latest.What)
 	var when string
 	switch {
-	case rc.Latest.What == "docker_connection" && rc.Events > 1:
+	case rc.Latest.What == "docker_connection" && rc.Events > 1 && !rc.First.Unknown:
 		when = fmt.Sprintf("The Docker connection was lost and restored %d times between %s and %s.", rc.Events, utcClock(rc.First.At), utcClock(rc.Latest.At))
 	case rc.Latest.What == "docker_connection":
 		when = fmt.Sprintf("The Docker connection was lost and restored at %s, and ServerDock could not tell whether Docker restarted.", utcClock(rc.Latest.At))
-	case rc.Events > 1:
+	case rc.Events > 1 && !rc.First.Unknown:
 		when = fmt.Sprintf("%s %d times between %s and %s UTC.", subj, rc.Events, rc.First.At.UTC().Format("15:04"), rc.Latest.At.UTC().Format("15:04"))
 	default:
 		when = fmt.Sprintf("%s at %s.", subj, utcClock(rc.Latest.At))
@@ -137,6 +140,14 @@ func restartText(rc RestartCheck) (title, detail string, quiet bool) {
 	after := "that restart"
 	if rc.Latest.What == "docker_connection" {
 		after = "the connection came back"
+	}
+	if rc.Latest.Unknown {
+		// The time of the restart was not read; the measured time starts when it was noticed.
+		when = fmt.Sprintf("%s. The time of the restart is not known; ServerDock noticed it at %s.", subj, utcClock(rc.Latest.At))
+		if rc.Latest.What == "docker_connection" {
+			when = fmt.Sprintf("The Docker connection was lost and restored (the time is not known; ServerDock noticed it at %s), and ServerDock could not tell whether Docker restarted.", utcClock(rc.Latest.At))
+		}
+		after = "it was noticed"
 	}
 	notChecked := ""
 	if n := len(rc.NotChecked); n > 0 {
@@ -154,7 +165,12 @@ func restartText(rc RestartCheck) (title, detail string, quiet bool) {
 	case rc.DockerDown:
 		return subj + ": Docker is not answering, so the services could not be checked",
 			when + " Docker did not answer " + elapsed + " after " + after + ", so the services could not be checked. Check Docker on the server.", false
-	case len(rc.Bad) > 0:
+	case len(rc.Bad) > 0 || len(rc.NotChecked) > rc.Checked:
+		if len(rc.Bad) == 0 {
+			// More services were not looked at than were: the alert cannot say they are well.
+			title = fmt.Sprintf("%s: %s not checked", subj, serviceWord(len(rc.NotChecked)))
+			return title, when + " " + serviceWord(len(rc.NotChecked)) + " could not be checked " + elapsed + " after " + after + ": " + listWhy(rc.NotChecked) + ". Look at them in the panel.", false
+		}
 		title = fmt.Sprintf("%s: %s did not come back", subj, serviceWord(len(rc.Bad)))
 		detail = when + " Not healthy " + elapsed + " after " + after + ": " + listWhy(rc.Bad) + "."
 		if len(rc.NotChecked) > 0 {

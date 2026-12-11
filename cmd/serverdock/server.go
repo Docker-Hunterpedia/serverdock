@@ -891,7 +891,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	restartWatch = deploy.NewRestartWatch(deploy.RestartWatchDeps{FS: checks.OSFS{}, DB: st, Act: inv, Log: log,
 		Routes: routes, Ops: opsClient, Up: func() bool { return rec != nil && rec.Up() },
 		Queue: func(ctx context.Context, ev deploy.RestartEvent) error {
-			_, _, err := sched.EnqueueRestartCheck(ctx, jobs.RestartPoint{What: ev.What, At: ev.At.UTC().Format(time.RFC3339)}, jobs.RestartCheckDelay)
+			_, _, err := sched.EnqueueRestartCheck(ctx, jobs.RestartPoint{What: ev.What, At: ev.At.UTC().Format(time.RFC3339), Unknown: ev.Unknown}, jobs.RestartCheckDelay)
 			return err
 		},
 		Report: func(r deploy.RestartCheckReport) { alertEngine.RestartChecked(restartAlert(r)) }})

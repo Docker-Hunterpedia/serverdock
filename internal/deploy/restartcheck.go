@@ -32,6 +32,10 @@ const (
 	whyTime     = "time ran out"
 	whyTooMany  = "more than 200 services"
 	whyNoAnswer = "health check failed (no answer)"
+	whyUnknown  = "its state was not known yet"
+
+	// restartCountMax is the largest count the audit row and the activity list accept.
+	restartCountMax = 9999
 )
 
 // ErrServicesNotHealthy is the error of a recorded check that found a service that did not
@@ -191,7 +195,14 @@ func (rw *RestartWatch) check(ctx context.Context, started time.Time) (RestartCh
 			continue
 		}
 		rep.Checked++
-		if st := rw.stateOf(l); st != ServiceRunning {
+		st := rw.stateOf(l)
+		if st == ServiceUnknown {
+			// Nothing was looked at: not a failure, and never counted as checked.
+			rep.Checked--
+			rep.NotChecked = append(rep.NotChecked, ServiceWhy{l.ref, whyUnknown})
+			continue
+		}
+		if st != ServiceRunning {
 			rep.Bad = append(rep.Bad, ServiceWhy{l.ref, st})
 			continue
 		}
@@ -213,11 +224,12 @@ func (rw *RestartWatch) check(ctx context.Context, started time.Time) (RestartCh
 // check found, as counts. The text of what was found never enters the audit row.
 type RestartCheckIn struct {
 	What       string `json:"what" doc:"docker, server or docker_connection"`
-	At         string `json:"at" doc:"when the latest restart happened, RFC 3339"`
+	At         string `json:"at" doc:"when the latest restart happened, RFC 3339 (when it was noticed, if its time was not known)"`
 	Checked    int    `json:"checked" doc:"services that were looked at"`
 	Healthy    int    `json:"healthy" doc:"services that were healthy"`
-	Bad        int    `json:"bad" doc:"services that did not come back healthy (1 when Docker did not answer)"`
+	Bad        int    `json:"bad" doc:"services that did not come back healthy"`
 	NotChecked int    `json:"not_checked" doc:"services that were not looked at"`
+	DockerDown bool   `json:"docker_down,omitempty" doc:"Docker did not answer, so no service could be checked"`
 }
 
 // Validate implements actions.Validator.
@@ -226,8 +238,8 @@ func (in RestartCheckIn) Validate() error {
 		return err
 	}
 	for _, n := range []int{in.Checked, in.Healthy, in.Bad, in.NotChecked} {
-		if n < 0 || n > 10000 {
-			return errors.New("the counts must be 0..10000")
+		if n < 0 || n > restartCountMax {
+			return errors.New("the counts must be 0..9999")
 		}
 	}
 	return nil
@@ -243,9 +255,14 @@ func registerRestartCheckAction(reg *actions.Registry) {
 		Name: ActionRestartCheck, Summary: "Record the result of the check that ran after Docker or the server restarted (only ServerDock itself can run this, as the system).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
 		System: "record what the restart check found: how many services did not come back healthy (plan 0023)",
-		Target: func(in RestartCheckIn) string { return in.What + " " + strconv.Itoa(in.Bad) },
+		Target: func(in RestartCheckIn) string {
+			if in.DockerDown {
+				return in.What + " docker_down"
+			}
+			return in.What + " " + strconv.Itoa(in.Bad)
+		},
 		Execute: func(_ context.Context, _ actions.Call, in RestartCheckIn) (RestartCheckOut, error) {
-			if in.Bad > 0 {
+			if in.Bad > 0 || in.DockerDown {
 				return RestartCheckOut{}, ErrServicesNotHealthy
 			}
 			return RestartCheckOut{Recorded: true}, nil
@@ -263,7 +280,7 @@ func parsePoint(p jobs.RestartPoint) (RestartEvent, error) {
 	default:
 		return RestartEvent{}, errors.New("not a restart kind")
 	}
-	return RestartEvent{What: p.What, At: t.UTC()}, nil
+	return RestartEvent{What: p.What, At: t.UTC(), Unknown: p.Unknown}, nil
 }
 
 // RunJob is the restart_check job: look at every service, record the result as the system,
@@ -287,11 +304,8 @@ func (rw *RestartWatch) RunJob(ctx context.Context, j jobs.Job) error {
 		return fmt.Errorf("the services could not be listed: %w", err)
 	}
 	rep.First, rep.Latest, rep.Events = first, latest, max(p.Events, 1)
-	bad := len(rep.Bad)
-	if rep.DockerDown {
-		bad = 1
-	}
-	raw, _ := json.Marshal(RestartCheckIn{What: latest.What, At: latest.At.Format(time.RFC3339), Checked: rep.Checked, Healthy: rep.Healthy, Bad: bad, NotChecked: len(rep.NotChecked)})
+	raw, _ := json.Marshal(RestartCheckIn{What: latest.What, At: latest.At.Format(time.RFC3339), Checked: min(rep.Checked, restartCountMax), Healthy: min(rep.Healthy, restartCountMax),
+		Bad: min(len(rep.Bad), restartCountMax), NotChecked: min(len(rep.NotChecked), restartCountMax), DockerDown: rep.DockerDown})
 	if _, err := rw.d.Act.Invoke(ctx, ActionRestartCheck, raw, actions.Options{RequestID: jobs.RequestID(j.ID, j.Attempt)}); err != nil && !errors.Is(err, ErrServicesNotHealthy) {
 		rw.d.Log.Warn("the restart check could not be recorded", "err", err.Error())
 	}

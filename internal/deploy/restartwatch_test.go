@@ -25,7 +25,7 @@ type watchFS struct {
 	checks.FS // nil: any other call panics
 	t         *testing.T
 	boot      string // "" = unreadable
-	btime     string
+	uptime    string // seconds, as /proc/uptime prints them; "" = unreadable
 	pid       string // "" = unreadable
 	pidMode   fs.FileMode
 	ino       uint64
@@ -48,9 +48,9 @@ func (w *watchFS) ReadFile(name string, limit int) ([]byte, error) {
 	switch name {
 	case pathBootID:
 		s = w.boot
-	case pathProcStat:
-		if w.btime != "" {
-			s = "cpu  1 2 3\nbtime " + w.btime + "\nprocesses 5\n"
+	case pathUptime:
+		if w.uptime != "" {
+			s = w.uptime + " 123.45\n"
 		}
 	case pathDockerPID:
 		s = w.pid
@@ -84,7 +84,7 @@ const (
 )
 
 func newWatchFS(t *testing.T) *watchFS {
-	return &watchFS{t: t, boot: bootA, btime: "1700000000", pid: "812\n", ino: 4242, mtimeNS: time.Now().Add(-time.Hour).UnixNano()}
+	return &watchFS{t: t, boot: bootA, uptime: "100000.50", pid: "812\n", ino: 4242, mtimeNS: time.Now().Add(-time.Hour).UnixNano()}
 }
 
 type watchRig struct {
@@ -162,7 +162,7 @@ func TestIdentityReading(t *testing.T) {
 			if r.DockerPID != c.pid || (c.pid == 0) == r.daemonKnown() {
 				t.Fatalf("%+v", r)
 			}
-			if c.pid != 0 && (r.DockerIno != 4242 || r.DockerMtimeNS != w.mtimeNS || r.BootID != bootA || r.boot.Unix() != 1700000000) {
+			if c.pid != 0 && (r.DockerIno != 4242 || r.DockerMtimeNS != w.mtimeNS || r.BootID != bootA || r.boot.IsZero() || r.boot.Before(time.Now().Add(-100005*time.Second)) || r.boot.After(time.Now().Add(-99995*time.Second))) {
 				t.Fatalf("%+v", r)
 			}
 		})
@@ -223,7 +223,7 @@ func TestRestartWatchDecisions(t *testing.T) {
 		t.Fatalf("not stored: %s", g.stored())
 	}
 	// Row 2: a new boot gives only a server event, at the boot time, also with the pidfile unreadable.
-	g.fs.boot, g.fs.btime, g.fs.pid = bootB, fmt.Sprint(time.Now().Add(-2*time.Minute).Unix()), ""
+	g.fs.boot, g.fs.uptime, g.fs.pid = bootB, "120.00", ""
 	g.connect(true, false)
 	rec = g.recorded()
 	if len(rec) != 2 || !strings.HasPrefix(rec[1], "server ") || len(g.queued) != 2 || g.queued[1].What != RestartServer {
@@ -400,6 +400,8 @@ func TestActivityRestartKinds(t *testing.T) {
 	g.row("system.restart_recorded", "system", "system", "docker "+ev, "ok", `{"what":"docker"}`, "")
 	g.row("system.restart_recorded", "system", "system", "server "+t0.Add(-3*time.Hour).UTC().Format(time.RFC3339), "ok", `{}`, "")
 	g.row("system.restart_recorded", "system", "system", "docker_connection "+t0.Add(-4*time.Hour).UTC().Format(time.RFC3339), "ok", `{}`, "")
+	g.row("system.restart_recorded", "system", "system", "server noticed "+t0.Add(-5*time.Hour).UTC().Format(time.RFC3339), "ok", `{}`, "")
+	g.row("system.restart_check", "system", "system", "docker docker_down", audit.ResultError, `{}`, "")
 	g.row("system.restart_check", "system", "system", "docker 2", audit.ResultError, `{}`, "SECRET-ERROR")
 	g.row("system.restart_check", "system", "system", "server 0", "ok", `{}`, "")
 	// Malformed targets drop the item.
@@ -411,9 +413,11 @@ func TestActivityRestartKinds(t *testing.T) {
 	out, raw := g.items()
 	got := map[string]ActivityItem{}
 	for _, it := range out.Items {
-		got[it.Kind+fmt.Sprint(it.Count)] = it
+		if !it.TimeUnknown {
+			got[it.Kind+fmt.Sprint(it.Count)] = it
+		}
 	}
-	if len(out.Items) != 5 {
+	if len(out.Items) != 7 {
 		t.Fatalf("%v", kinds(out))
 	}
 	if it := got["docker_restarted0"]; it.At != ev || it.By != "serverdock" || it.Subject != "" || it.Result != "ok" {
@@ -421,6 +425,18 @@ func TestActivityRestartKinds(t *testing.T) {
 	}
 	if it := got["server_restarted0"]; it.At != t0.Add(-3*time.Hour).UTC().Format(time.RFC3339) {
 		t.Errorf("server: %+v", it)
+	}
+	var unknown, down int
+	for _, it := range out.Items {
+		if it.Kind == "server_restarted" && it.TimeUnknown && it.At == t0.Add(-5*time.Hour).UTC().Format(time.RFC3339) {
+			unknown++
+		}
+		if it.Kind == "restart_docker_down" && it.Result == "failed" && it.Count == 0 {
+			down++
+		}
+	}
+	if unknown != 1 || down != 1 {
+		t.Errorf("unknown time %d, docker down %d: %v", unknown, down, kinds(out))
 	}
 	if !has(out, "docker_reconnected") {
 		t.Error("no docker_reconnected")
@@ -440,5 +456,73 @@ func TestActivityRestartKinds(t *testing.T) {
 		if times[i] > times[i-1] {
 			t.Errorf("not newest first: %v", times)
 		}
+	}
+}
+
+// A time that cannot be read or believed is not invented: the event says so and carries the
+// time it was noticed (plan 0023, review).
+func TestRestartWatchUnknownTimes(t *testing.T) {
+	g := newWatchRig(t)
+	g.connect(true, false) // baseline
+	// A new boot with no uptime: the server event has no known time.
+	g.fs.boot, g.fs.uptime = bootB, ""
+	g.connect(true, false)
+	rec := g.recorded()
+	want := "server noticed " + g.now.UTC().Format(time.RFC3339) + " ok"
+	if len(rec) != 1 || rec[0] != want || len(g.queued) != 1 || !g.queued[0].Unknown || !g.queued[0].At.Equal(g.now.UTC()) {
+		t.Fatalf("%v %+v", rec, g.queued)
+	}
+	// A pidfile time from the future (a wrong clock) is not used either.
+	g.fs.mtimeNS = g.now.Add(time.Hour).UnixNano()
+	g.connect(true, false)
+	rec = g.recorded()
+	if len(rec) != 2 || rec[1] != "docker noticed "+g.now.UTC().Format(time.RFC3339)+" ok" || !g.queued[1].Unknown {
+		t.Fatalf("%v %+v", rec, g.queued)
+	}
+	// A known time is not marked.
+	g.fs.mtimeNS = g.now.Add(-time.Minute).UnixNano()
+	g.fs.ino++
+	g.connect(true, false)
+	if n := len(g.queued); n != 3 || g.queued[2].Unknown {
+		t.Fatalf("%+v", g.queued)
+	}
+}
+
+// stubRunner lets a test choose what the action runner answers.
+type stubRunner struct {
+	res actions.Result
+	err error
+}
+
+func (s stubRunner) Invoke(context.Context, string, json.RawMessage, actions.Options) (actions.Result, error) {
+	return s.res, s.err
+}
+
+// The check is queued when the restart is recorded even if the audit outcome could not be
+// written; it is not queued when nothing was recorded.
+func TestRestartWatchQueuesAfterRecordedRestart(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		res  actions.Result
+		err  error
+		want int
+	}{
+		{"ok", actions.Result{Out: RestartRecordedOut{Recorded: true}}, nil, 1},
+		{"audit outcome failed", actions.Result{Out: RestartRecordedOut{Recorded: true}}, audit.ErrAuditOutcome, 1},
+		{"recorded but another error", actions.Result{Out: RestartRecordedOut{Recorded: true}}, errors.New("x"), 1},
+		{"not recorded", actions.Result{}, errors.New("denied"), 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newWatchRig(t)
+			g.connect(true, false) // baseline, so the next boot is an event
+			g.fs.boot = bootB
+			var queued int
+			g.rw.d.Act = stubRunner{c.res, c.err}
+			g.rw.d.Queue = func(context.Context, RestartEvent) error { queued++; return nil }
+			g.connect(true, false)
+			if queued != c.want {
+				t.Fatalf("queued %d, want %d", queued, c.want)
+			}
+		})
 	}
 }

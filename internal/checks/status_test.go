@@ -484,6 +484,15 @@ func TestStatusHostLine(t *testing.T) {
 		t.Errorf("%s", sb.String())
 	}
 	env, _, m := statusEnv(svcShow("active", "running", "success"))
+	m.file(osReleasePath, "ID=debian\n", 0o644, 0, 0)
+	m.file(KernelOSRelease, "6.1.0-28-amd64\n", 0o444, 0, 0)
+	m.dir(BootDir, 0o755, 0, 0)
+	m.file("/boot/vmlinuz-6.1.0-28-amd64", "x", 0o644, 0, 0)
+	rep = Status(context.Background(), env)
+	if rep.Host.Restart != "kernel_current" || !strings.Contains(statusText(rep), "Host:      no kernel restart needed (Debian does not flag other updates)") {
+		t.Errorf("%+v\n%s", rep.Host, statusText(rep))
+	}
+	env, _, m = statusEnv(svcShow("active", "running", "success"))
 	m.file(osReleasePath, "ID=fedora\n", 0o644, 0, 0)
 	rep = Status(context.Background(), env)
 	if rep.Host.Restart != "not_checked" || !strings.Contains(statusText(rep), "Host:      restart not checked on this system (ServerDock reads the restart signals of Ubuntu and Debian.)") {
