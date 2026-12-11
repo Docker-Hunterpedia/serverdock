@@ -42,7 +42,7 @@
 		},
 		{
 			"id": "idle-ram-realhost",
-			"label": "Idle RAM, S2 live watcher, real host",
+			"label": "Real host: S2 live watcher, idle RAM",
 			"value": "60.1 MB",
 			"match_label": "S2 live watcher, real amd64 host",
 			"match_value": "60.1",
@@ -55,7 +55,7 @@
 		},
 		{
 			"id": "idle-ram-s4-realhost",
-			"label": "Idle RAM, S4 remote node, real host",
+			"label": "Real host: S4 remote node, idle RAM",
 			"value": "48.8 MB",
 			"match_label": "S4 remote node, real amd64 host",
 			"match_value": "48.8",
@@ -68,7 +68,7 @@
 		},
 		{
 			"id": "idle-cpu-realhost",
-			"label": "Idle CPU, S2 live watcher, real host",
+			"label": "Real host: S2 live watcher, idle CPU",
 			"value": "0.01%",
 			"match_label": "S2 live watcher, real amd64 host",
 			"match_value": "0.01%",
