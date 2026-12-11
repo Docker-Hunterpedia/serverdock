@@ -9,7 +9,7 @@ import { DOCS_NAV } from '../../nav';
 const gh = (path: string) => `${REPO}/${path.endsWith('/') ? 'tree' : 'blob'}/main/${path}`;
 const group = async (ids: string[]) => Promise.all(ids.map((id) => loadDoc(id)));
 const start = await group(['docs/vision', 'docs/features', 'docs/architecture', 'docs/roadmap']);
-const security = await group(['docs/security', 'docs/security-evidence']);
+const security = await group(['docs/security', 'docs/security-evidence', 'docs/security-risks']);
 const design = await group(['docs/ui']);
 const adrs = (await getCollection('docs')).filter((d) => d.id.startsWith('docs/decisions/')).map((d) => d.id).sort();
 const decisions = (await group(adrs)).map((d) => {
@@ -22,8 +22,9 @@ const about: Record<string, string> = {
 	'/docs/features/': 'Every feature, grouped by area, and what we will not build.',
 	'/docs/architecture/': 'How the parts fit together, how deploys work, and the footprint budget.',
 	'/docs/roadmap/': 'The phases and milestones, and the exit check that ends each phase.',
-	'/docs/security/': 'The threat model: what we protect, the trust boundaries, the rules and the accepted risks.',
+	'/docs/security/': 'The threat model: what we protect, the trust boundaries, the rules.',
 	'/docs/security-evidence/': 'The evidence: the tests and review notes that pin each control, milestone by milestone.',
+	'/docs/security-risks/': 'The known gaps, the risks we know about and carry, and the open items from the Phase 0 review.',
 	'/docs/ui/': 'The screens and the principles behind them.',
 };
 const line = (d: { route: string; description: string }) => about[d.route] ?? d.description;
