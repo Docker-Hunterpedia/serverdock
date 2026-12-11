@@ -78,10 +78,9 @@
 		setStepUpHandler(undefined);
 	});
 	// A change that weakens alerts is announced first to every channel, which can take about 10 seconds.
-	const WAIT = ' ServerDock first tells every channel, which can take about 10 seconds.';
+	const WAIT = ' If this weakens alerts, ServerDock first tells every channel, which can take about 10 seconds.';
 	/** What a refused channel write says (Cancelled and 409 "changed meanwhile" included); undefined when the page went to Signed-out. */
 	async function refused(err: unknown): Promise<string | undefined> {
-		if (err instanceof Cancelled) return 'Cancelled. Nothing was changed.';
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(err.code)}`));
 		if (err.code === 'network') return `Could not reach the server. The channel may or may not have been changed: use Refresh to check.`;
@@ -267,6 +266,10 @@
 			alerts?.focusStatus();
 		} catch (err) {
 			status = '';
+			if (err instanceof Cancelled) {
+				status = `Cancelled. ${c.name} was not deleted.`;
+				return;
+			}
 			const m = await refused(err);
 			if (m === undefined) return;
 			alert = m;

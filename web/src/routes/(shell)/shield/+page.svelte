@@ -167,7 +167,7 @@
 
 	async function save() {
 		if (busy) return;
-		if (warnings.length && !ack) return stop('Tick "I understand" first.', [{ id: 'warn-ack', text: 'I understand' }]);
+		if (warnings.length && !ack) return stop('Tick "I understand" first.');
 		const parsed = parseEntries(text);
 		if (parsed.error) {
 			fieldError = parsed.error;
@@ -182,7 +182,7 @@
 				const c = await checkAccess(parsed.entries);
 				if (c.warnings.length) return await warn(c.warnings);
 			}
-			const out = await withStepUp(() => setAccess(parsed.entries, ack));
+			const out = await withStepUp(() => setAccess(parsed.entries, warnings.length > 0 && ack));
 			editing = false;
 			warnings = [];
 			await load(false);
@@ -193,7 +193,8 @@
 			// The warnings changed since the check: nothing was saved; the next Save checks again.
 			if (e instanceof ApiError && e.code === 'needs_ack') {
 				warnings = [];
-				return stop('The warnings changed. Nothing was saved: save again to see them.');
+				ack = false;
+				return stop('The warnings changed. Nothing was saved: save again.');
 			}
 			await fail(e);
 		} finally {
@@ -420,7 +421,7 @@
 						id="allow-list"
 						rows="5"
 						bind:value={text}
-						oninput={() => (warnings = [])}
+						oninput={() => ((warnings = []), (ack = false))}
 						autocomplete="off"
 						autocapitalize="none"
 						spellcheck="false"
@@ -429,7 +430,7 @@
 					></textarea>
 					{#if fieldError}<p id="allow-list-error" class="error"><span aria-hidden="true">▲</span> {fieldError}</p>{/if}
 				</div>
-				<div aria-live="polite" data-testid="warnings">
+				<div data-testid="warnings">
 					{#if warnings.length}
 						<div class="trial">
 							<h3 id="warn-h" tabindex="-1">This list could lock people out. Nothing is saved yet.</h3>
@@ -439,7 +440,7 @@
 					{/if}
 				</div>
 				<p class="acts">
-					<button type="button" class="primary" onclick={save} aria-disabled={busy || (warnings.length && !ack) ? 'true' : undefined}>{warnings.length ? 'Save anyway' : `Put on trial for ${Math.round(access.window_seconds / 60)} minutes`}</button>
+					<button type="button" class="primary" onclick={save} aria-disabled={busy || (warnings.length && !ack) ? 'true' : undefined} aria-describedby={warnings.length ? 'warn-h' : undefined}>{warnings.length ? 'Save anyway' : `Put on trial for ${Math.round(access.window_seconds / 60)} minutes`}</button>
 					{#if access.your_address && !access.loopback && !access.behind_cdn}<button type="button" onclick={addMine}>Add my address</button>{/if}
 					<button type="button" onclick={() => ((editing = false), (warnings = []))}>Cancel</button>
 				</p>
@@ -490,6 +491,12 @@
 		list-style: none;
 		margin: 0 0 0.5rem;
 		padding: 0;
+	}
+	.trial h3 {
+		margin-top: 0;
+	}
+	.plain li {
+		margin: 0.25rem 0;
 	}
 	h3:focus {
 		outline: none;

@@ -167,7 +167,7 @@ test.describe('ShieldDock', () => {
 		]);
 		await expect(lines.first().locator('[aria-hidden="true"]')).toHaveText('○');
 		for (const [access, want] of [
-			[{ enabled: true, entries: 1, pending: true, unreadable: false, deadline: '2026-12-10T14:05:00Z' }, 'On trial until 14:05 UTC: reverts unless kept.'],
+			[{ enabled: true, entries: 1, pending: true, unreadable: false, deadline: '2026-12-10T14:05:00Z' }, 'On trial until 2026-12-10 14:05 UTC: reverts unless kept.'],
 			[{ enabled: false, entries: 0, pending: false, unreadable: true }, 'Unreadable: only an SSH tunnel reaches the panel.']
 		] as const) {
 			await mockAction(page, 'shield.status', { ...STATUS, access, alerts: [] });
@@ -177,7 +177,7 @@ test.describe('ShieldDock', () => {
 		await expectNoAxeViolations(page, 'ShieldDock, state lines');
 	});
 
-	test('allowlist warnings: shown before saving in a polite region, focus on them, Save anyway needs "I understand" and sends ack_warnings', async ({ page, server, admin }) => {
+	test('allowlist warnings: shown before saving, focus on them, Save anyway needs "I understand" and sends ack_warnings', async ({ page, server, admin }) => {
 		const warnings = [
 			{ code: 'other_sessions_blocked', text: '2 other signed-in sessions come from addresses this list blocks.' },
 			{ code: 'single_family', text: 'You came over IPv6 and the list has no IPv6 entry.' }
@@ -197,7 +197,6 @@ test.describe('ShieldDock', () => {
 		await page.getByLabel('Allowed addresses').fill('198.51.100.0/24 office');
 		await access.getByRole('button', { name: /Put on trial/ }).click();
 		const region = page.getByTestId('warnings');
-		await expect(region).toHaveAttribute('aria-live', 'polite');
 		await expect(region.getByRole('heading', { name: /Nothing is saved yet/ })).toBeFocused();
 		await expect(region.locator('li')).toHaveCount(2);
 		expect(sent).toEqual([]); // the check came first; nothing was saved
