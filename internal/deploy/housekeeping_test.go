@@ -923,3 +923,42 @@ func TestDailyTasksResolveTheirAlerts(t *testing.T) {
 		t.Fatalf("resolved %v", resolved)
 	}
 }
+
+// A failed cleanup, a failed update check and a skipped cleanup resolve nothing.
+func TestDailyTasksThatFailDoNotResolve(t *testing.T) {
+	g := newHKRig(t)
+	inv := &failInvoker{}
+	g.hk.Run = inv
+	var resolved []string
+	g.hk.Resolve = func(key string) { resolved = append(resolved, key) }
+	ctx := context.Background()
+	inv.err = errors.New("boom")
+	if _, err := g.hk.CleanupTask(ctx); err == nil {
+		t.Fatal("cleanup should fail")
+	}
+	if _, err := g.hk.UpdatesTask(ctx); err == nil {
+		t.Fatal("updates should fail")
+	}
+	inv.err, inv.skipped = nil, true
+	if _, err := g.hk.CleanupTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 0 {
+		t.Fatalf("resolved %v", resolved)
+	}
+}
+
+type failInvoker struct {
+	err     error
+	skipped bool
+}
+
+func (f *failInvoker) Invoke(_ context.Context, name string, _ json.RawMessage, _ actions.Options) (actions.Result, error) {
+	if f.err != nil {
+		return actions.Result{}, f.err
+	}
+	if f.skipped && name == "cleanup.run" {
+		return actions.Result{Out: CleanupOut{Skipped: "a deploy is running"}}, nil
+	}
+	return actions.Result{Out: UpdatesOut{}}, nil
+}

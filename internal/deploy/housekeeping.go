@@ -225,7 +225,12 @@ func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
 		ok = o.Unrecorded == 0
 	}
 	h.note(ctx, summary, ok)
-	if h.Resolve != nil {
+	// A run that was skipped (a deploy was busy) did not prove the cleanup works.
+	skipped := false
+	if o, isOut := res.Out.(CleanupOut); isOut {
+		skipped = o.Skipped != ""
+	}
+	if h.Resolve != nil && !skipped {
 		h.Resolve("cleanup_failed")
 	}
 	return summary, nil
@@ -515,8 +520,9 @@ func (ps planState) listIncomplete() bool {
 	return false
 }
 
-// markRepair records an image that Docker no longer lists. It writes ONLY the mark (never
-// the managed_images row), only when no job is queued or running (checked inside the
+// markRepair records an image that Docker no longer lists. It writes the mark, and drops
+// the managed_images row when no deploy references the image (a built image whose deploy
+// never ran has no deploy to carry the mark; plan 0026 D). It runs only when no job is queued or running (checked inside the
 // transaction) and only when no deploy of the image was created since the list was read.
 // It reports whether any row changed.
 func (h *Housekeeping) markRepair(ctx context.Context, ps planState, imageID string) (bool, error) {
@@ -538,7 +544,8 @@ func (h *Housekeeping) markRepair(ctx context.Context, ps planState, imageID str
 		}
 		c, _ := res.RowsAffected()
 		changed = c > 0
-		return nil
+		_, err = tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ? AND NOT EXISTS (SELECT 1 FROM deploys WHERE image_id = ?)`, imageID, imageID)
+		return err
 	})
 	return changed, err
 }

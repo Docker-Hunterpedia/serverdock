@@ -225,7 +225,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// cleaned up. Until that deploy runs, the busy rule (the build and deploy jobs
 		// hold service:<id>) keeps cleanup away from it (plan 0026 D).
 		if strings.HasPrefix(res.ImageID, "sha256:") {
-			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO managed_images(image_id, ref, first_seen) VALUES (?, ?, ?)`, res.ImageID, res.Tag, time.Now().Unix())
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO managed_images(image_id, ref, first_seen) VALUES (?, ?, ?)`, res.ImageID, res.Tag, e.now().Unix())
 			return err
 		}
 		return nil

@@ -791,7 +791,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
 	notifyStore := newNotifyStore(st, box, docker, version, log)
 	notifych.Register(reg, notifyStore)
-	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine)}
+	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine), Install: installID}
 	// A change that weakens alert delivery is announced loudly first (plan 0018 E18).
 	notifyStore.Announce = alertEngine.Announce
 	maint.announce = alertEngine.Announce

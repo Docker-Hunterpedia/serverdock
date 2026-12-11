@@ -602,6 +602,8 @@ func (s *Sender) email(ctx context.Context, pub Public, sec Secret, m Message) e
 				dom = d
 			}
 		}
+		// In-Reply-To names a root Message-ID that is never sent: the clients thread by
+		// References, so every message of one problem shares the same root reference.
 		root := "<sd-" + m.Thread + "@" + dom + ">"
 		fmt.Fprintf(&b, "Message-ID: <sd-%s-%d@%s>\r\n", m.Thread, at.Unix(), dom)
 		fmt.Fprintf(&b, "In-Reply-To: %s\r\nReferences: %s\r\n", root, root)

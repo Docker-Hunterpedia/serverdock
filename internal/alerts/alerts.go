@@ -53,6 +53,7 @@ const (
 	DedupeWindow = time.Hour
 	// RemindAfter: a loud alert that stays open is sent once more after this long, as
 	// "Still happening" (plan 0026 B). A quiet one is re-sent only when its detail changes.
+	// A daily check that raises a little early still reminds (RemindAfter - DedupeWindow).
 	RemindAfter = 24 * time.Hour
 	HourlyCap   = 30
 	// LoudReserve is how many of the HourlyCap slots only a loud alert may use: quiet
@@ -92,6 +93,10 @@ type Alert struct {
 	// silences an alert (plan 0018 E5).
 	Quiet   bool
 	Handled bool
+	// Event marks an alert that is a new event each time it happens (a failed deploy, a
+	// failed backup), not one ongoing condition: every occurrence with a new detail is
+	// sent, behind the flap guard only.
+	Event bool
 }
 
 // Sender is what delivers: *notify.Store.
@@ -111,6 +116,9 @@ type Engine struct {
 	Now    func() time.Time
 	// Host, if set, is the fallback limit for a service with no memory or CPU limit.
 	Host HostTotals
+	// Install is this install's id: the thread id of a notification hashes it with the
+	// alert key, so two servers never share a thread or a Message-ID.
+	Install string
 
 	mu      sync.Mutex
 	queue   []func(context.Context)
@@ -328,6 +336,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	e.loadOpen(ctx)
 	var lastSent sql.NullInt64
 	var wasOpen bool // the row existed and was not resolved
+	var sendState sql.NullString
 	var oldDetail string
 	var svc any
 	if a.Service > 0 {
@@ -339,7 +348,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	}
 	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var resolvedAt sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail)
+		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail, send_state FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail, &sendState)
 		wasOpen = err == nil && !resolvedAt.Valid
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -368,15 +377,18 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.suppress(ctx, a.Key)
 		return
 	}
-	// One notification per ongoing problem: an open alert already sent is not sent again,
-	// except a loud one as a reminder after RemindAfter, or a quiet one whose detail changed.
+	// One notification per ongoing problem: an open alert that was delivered is not sent
+	// again, except an event with a new detail, a loud one as a reminder (a little under
+	// RemindAfter, so a daily check still reminds), or a quiet one whose detail changed.
+	// An alert whose last send failed, was capped or had no channel is tried again.
 	repeat := false
-	if wasOpen && lastSent.Valid {
+	if wasOpen && lastSent.Valid && sendState.String == SendSent {
 		age := now.Sub(time.Unix(lastSent.Int64, 0))
 		switch {
-		case !a.Quiet && age >= RemindAfter:
+		case a.Event && a.Detail != oldDetail:
+		case !a.Quiet && age >= RemindAfter-DedupeWindow:
 			repeat = true
-		case a.Quiet && a.Detail != oldDetail:
+		case a.Quiet && !a.Event && a.Detail != oldDetail:
 		default:
 			e.suppress(ctx, a.Key)
 			return
@@ -401,7 +413,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if repeat {
 		title = "Still happening: " + title
 	}
-	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: notify.ThreadID(a.Key), Repeat: repeat}
+	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: notify.ThreadID(e.Install + "\x00" + a.Key), Repeat: repeat}
 	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
@@ -519,7 +531,7 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 				d += " (" + code + ")"
 			}
 			d += ". The previous version, if any, was kept. Open the deploy in the panel for its log."
-			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d})
+			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d, Event: true})
 		})
 	}
 }
@@ -546,7 +558,7 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 			what = "The scheduled backup"
 		}
 		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref,
-			Detail: what + " of " + ref + " failed. The earlier backups are kept. Open the database in the panel for the reason."})
+			Detail: what + " of " + ref + " failed at " + e.now().UTC().Format("2006-01-02 15:04 UTC") + ". The earlier backups are kept. Open the database in the panel for the reason.", Event: true})
 	})
 }
 

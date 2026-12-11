@@ -148,7 +148,9 @@ func TestAlertRecordsItsDeliveryOutcome(t *testing.T) {
 		t.Fatalf("failed: %q %q %q %d", s, to, et, at)
 	}
 	f.chans = nil
-	c.add(25 * time.Hour)
+	e.Resolve(a.Key) // it healed and came back: a new occurrence, past the 1 h guard
+	e.Wait()
+	c.add(61 * time.Minute)
 	e.Raise(a)
 	e.Wait()
 	if s, to, _, at := state(a.Key); s != SendNoChannels || to != "" || at == 0 {
