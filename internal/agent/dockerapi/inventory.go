@@ -30,9 +30,11 @@ const (
 	// about 4.3 KB, so 1,000 of them are 4.2 MiB alone (measured, SD_MEASURE), over the 4 MiB
 	// result cap. Plan 0022 D4 says to lower the caps then; the page shows the real total.
 	InvMaxContainers = 500
-	InvMaxImages     = 1000
-	InvMaxVolumes    = 1000
-	InvMaxNetworks   = 250
+	// Images and volumes are 500 as well: the cached classified answer at the caps was
+	// 2.44 MiB with 1,000 of each, over the 2 MiB target (plan 0022 D4 lowers them first).
+	InvMaxImages   = 500
+	InvMaxVolumes  = 500
+	InvMaxNetworks = 250
 
 	// Display caps per object.
 	InvMaxTags    = 4
@@ -44,6 +46,9 @@ const (
 	invStatusText = 64
 	invComposeVal = 128
 )
+
+// InvalidHostPrefix is the registry host of images ServerDock builds (build.ImageHost).
+const InvalidHostPrefix = "serverdock.invalid/"
 
 // SDFacts is what the control plane needs to classify an object. The labels are used
 // inside the control plane and never sent to the browser.
@@ -437,6 +442,10 @@ func decodeImages(dec *json.Decoder, out *InvList[InvImage]) error {
 		if r.SharedSize != nil && *r.SharedSize >= 0 {
 			im.SharedSize = *r.SharedSize
 		}
+		// ServerDock's own build tags come first, so a cut tag list never hides one.
+		sort.SliceStable(tags, func(i, j int) bool {
+			return strings.HasPrefix(tags[i], InvalidHostPrefix) && !strings.HasPrefix(tags[j], InvalidHostPrefix)
+		})
 		for _, t := range tags {
 			if len(im.Tags) >= InvMaxTags {
 				im.TagsMore++

@@ -317,24 +317,35 @@ func (h *Housekeeping) lockRemovals(ctx context.Context) (unlock func(), err err
 	return h.removing.Unlock, nil
 }
 
-// readImages reads managed_images and THEN the image list, in that order, in one place:
-// an image recorded after the list was read is never in the managed set.
-func (h *Housekeeping) readImages(ctx context.Context) (planState, agentops.ImageListResult, error) {
-	var ps planState
-	ps.managed = map[string]string{}
-	mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
+// ManagedImages reads managed_images: image id to the reference ServerDock pulled it by.
+// It is the one query of that table (readImages, the Docker page's classifier).
+func ManagedImages(ctx context.Context, q keepQuerier) (map[string]string, error) {
+	out := map[string]string{}
+	mr, err := q.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
 	if err != nil {
-		return ps, agentops.ImageListResult{}, err
+		return nil, err
 	}
 	for mr.Next() {
 		var id, ref string
 		if mr.Scan(&id, &ref) == nil {
-			ps.managed[id] = ref
+			out[id] = ref
 		}
 	}
 	if err := mr.Close(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// readImages reads managed_images and THEN the image list, in that order, in one place:
+// an image recorded after the list was read is never in the managed set.
+func (h *Housekeeping) readImages(ctx context.Context) (planState, agentops.ImageListResult, error) {
+	var ps planState
+	managed, err := ManagedImages(ctx, h.DB.R)
+	if err != nil {
 		return ps, agentops.ImageListResult{}, err
 	}
+	ps.managed = managed
 	ps.listedAt = jobs.FormatTime(h.now())
 	list, err := h.Ops.ImageList(ctx)
 	if err != nil {
