@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -379,13 +380,18 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		return SetOut{}, actions.Conflict("channel %s is a %s channel: delete it to make it a %s one", in.Name, before.kind, in.Kind)
 	}
 	next := storedChannel{exists: true, kind: in.Kind, enabled: !in.Disabled, public: pub}
-	switch {
-	case in.KeepSecret && before.exists && in.Kind == KindWebhook:
-		next.target = before.target // the URL is kept; the public part of a webhook is its host
-	case in.Kind == KindWebhook:
-		next.target = targetHash(in.Kind, pub, in.URL)
-	default:
-		next.target = targetHash(in.Kind, pub, "")
+	sec := in.secret()
+	if in.KeepSecret {
+		sec = before.secret // kept: the same secret
+		if before.target == unreadableTarget {
+			next.target = unreadableTarget
+		}
+	}
+	if next.target == "" {
+		if in.Kind == KindWebhook && in.KeepSecret {
+			next.public.Host = before.public.Host
+		}
+		next.target = targetHash(in.Kind, pub, sec)
 	}
 	verdict := shield.Classify(delivery(in.Name, before), delivery(in.Name, next))
 	announced := s.announceBefore(ctx, in.Name, verdict)
@@ -555,28 +561,35 @@ func (s *Store) test(ctx context.Context, in NameIn) (TestOut, error) {
 
 // ---- delivery is a protected setting (plan 0018 E18) ----
 
-// targetHash is a hash of where a channel sends: the webhook URL, the Telegram chat id,
-// the SMTP host and recipients. A label or a secret that leaves the target as it was
-// gives the same hash. It is never shown; it only lets two states be compared.
-func targetHash(kind string, pub Public, webhookURL string) string {
+// targetHash is a hash of where a channel sends and how it signs in: the webhook URL and
+// signing key, the Telegram chat id and bot token, the SMTP host, port, user name,
+// sender, password and recipients. A change to any of them can break or redirect the
+// channel, so it counts as retargeting; a label, or the same values saved again, gives
+// the same hash. It is never shown; it only lets two states be compared.
+func targetHash(kind string, pub Public, sec Secret) string {
 	var b strings.Builder
-	b.WriteString(kind)
-	b.WriteByte(0)
+	w := func(v string) { b.WriteString(v); b.WriteByte(0) }
+	w(kind)
 	switch kind {
 	case KindWebhook:
-		b.WriteString(webhookURL)
+		w(sec.URL)
+		w(sec.SigningKey)
 	case KindTelegram:
-		b.WriteString(pub.ChatID)
+		w(pub.ChatID)
+		w(sec.BotToken)
 	case KindEmail:
-		b.WriteString(strings.ToLower(pub.SMTPHost))
+		w(strings.ToLower(pub.SMTPHost))
+		w(strconv.Itoa(pub.SMTPPort))
+		w(pub.Username)
+		w(pub.From)
+		w(sec.Password)
 		to := make([]string, len(pub.To))
 		for i, a := range pub.To {
 			to[i] = strings.ToLower(a)
 		}
 		slices.Sort(to)
 		for _, a := range to {
-			b.WriteByte(0)
-			b.WriteString(a)
+			w(a)
 		}
 	}
 	sum := sha256.Sum256([]byte(b.String()))
@@ -594,6 +607,7 @@ type storedChannel struct {
 	enabled   bool
 	public    Public
 	target    string
+	secret    Secret // opened; empty when none is stored or it cannot be opened
 	updatedAt int64
 }
 
@@ -616,19 +630,21 @@ func (s *Store) readChannel(ctx context.Context, q queryer, name string) (stored
 	}
 	c.exists, c.enabled = true, enabled == 1
 	_ = json.Unmarshal([]byte(cfg), &c.public)
-	url := ""
-	if c.kind == KindWebhook {
-		url = unreadableTarget
-		if ct != nil && s.Box != nil {
-			if pt, err := s.Box.Open(aad(name), ct); err == nil {
-				var sec Secret
-				if json.Unmarshal(pt, &sec) == nil && sec.URL != "" {
-					url = sec.URL
-				}
+	var sec Secret
+	readable := true
+	if ct != nil {
+		readable = false
+		if s.Box != nil {
+			if pt, err := s.Box.Open(aad(name), ct); err == nil && json.Unmarshal(pt, &sec) == nil {
+				readable = true
 			}
 		}
 	}
-	c.target = targetHash(c.kind, c.public, url)
+	c.secret = sec
+	c.target = targetHash(c.kind, c.public, sec)
+	if !readable {
+		c.target = unreadableTarget // equals no real target: saving a secret counts as retargeting
+	}
 	return c, nil
 }
 
