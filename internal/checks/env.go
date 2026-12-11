@@ -37,6 +37,9 @@ type FileInfo struct {
 	GID  uint32
 	Dev  uint64 // st_dev
 	Size int64
+	Ino  uint64 // st_ino
+	// ModTimeNS is the modification time in nanoseconds since the epoch.
+	ModTimeNS int64
 }
 
 // IsDir reports whether the entry is a directory (not a link to one).
@@ -214,9 +217,10 @@ func (o OSFS) Lstat(name string) (FileInfo, error) {
 	if err != nil {
 		return FileInfo{}, unwrapPathError(err)
 	}
-	fi := FileInfo{Mode: st.Mode(), Size: st.Size()}
+	fi := FileInfo{Mode: st.Mode(), Size: st.Size(), ModTimeNS: st.ModTime().UnixNano()}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		fi.UID, fi.GID, fi.Dev = sys.Uid, sys.Gid, uint64(sys.Dev) //nolint:unconvert // field types differ per OS
+		fi.Ino = uint64(sys.Ino)                                   //nolint:unconvert // field types differ per OS
 	}
 	return fi, nil
 }

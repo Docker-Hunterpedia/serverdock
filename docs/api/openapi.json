@@ -14891,8 +14891,12 @@
                 "docs": {
                   "type": "string"
                 },
+                "guide": {
+                  "description": "a how-to guide (https), on the updates and restart-needed checks",
+                  "type": "string"
+                },
                 "id": {
-                  "description": "ssh-password, updates, open-ports or firewall",
+                  "description": "ssh-password, updates, restart-needed, open-ports or firewall",
                   "type": "string"
                 },
                 "source": {

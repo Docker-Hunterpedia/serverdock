@@ -81,7 +81,7 @@ func byID(list []HostCheck) map[string]HostCheck {
 
 func TestHostChecksUnknownWithoutFile(t *testing.T) {
 	got := byID(NewHostChecks(HostChecksDeps{FS: emptyFS{}}).Get(context.Background()))
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Fatalf("got %v", got)
 	}
 	for id, c := range got {

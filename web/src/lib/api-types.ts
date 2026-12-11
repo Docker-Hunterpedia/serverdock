@@ -7234,7 +7234,9 @@ export interface components {
                 checked_at?: string;
                 detail: string;
                 docs: string;
-                /** @description ssh-password, updates, open-ports or firewall */
+                /** @description a how-to guide (https), on the updates and restart-needed checks */
+                guide?: string;
+                /** @description ssh-password, updates, restart-needed, open-ports or firewall */
                 id: string;
                 /** @description service: read by the running server from files; doctor: from the last 'sudo serverdock doctor' (see checked_at) */
                 source: string;

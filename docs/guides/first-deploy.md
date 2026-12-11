@@ -68,6 +68,7 @@ Your app is live at `https://app.example.com`.
 
 - **Roll back:** every deploy is a snapshot; **Roll back to #N** runs an earlier one again.
 - **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the read-only [MCP endpoint](mcp.md).
+- **Updating the server:** [Safely update the server](safe-server-updates.md) (apt, Docker and restarts).
 - **Updating ServerDock:** `sudo serverdock upgrade`.
 - **Lost access:** `sudo serverdock admin reset` on the server, with the service stopped.
 

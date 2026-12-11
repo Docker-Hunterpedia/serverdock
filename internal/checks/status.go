@@ -325,7 +325,43 @@ type StatusReport struct {
 	Jobs    JobsView       `json:"jobs"`
 	Events  []PendingEvent `json:"pending_events"`
 	Shield  ShieldView     `json:"shield"`
+	Host    HostView       `json:"host"`
 	Notes   []string       `json:"notes"`
+}
+
+// HostView is the host part of the report: whether a restart is needed (plan 0023 D5).
+type HostView struct {
+	Restart  string   `json:"restart" doc:"needed, not_needed or not_checked"`
+	Packages []string `json:"packages" doc:"the packages that asked for a restart, at most 5"`
+	More     int      `json:"more" doc:"packages beyond the ones listed"`
+	Kernel   string   `json:"newer_kernel,omitempty" doc:"an installed kernel newer than the running one"`
+	Reason   string   `json:"reason,omitempty" doc:"why the restart was not checked"`
+}
+
+const maxStatusPackages = 5
+
+func hostView(env Env) HostView {
+	r := RebootRequired(env.fs(), RunningInContainer(env.fs()))
+	v := HostView{Packages: []string{}}
+	switch r.State {
+	case TriOn:
+		v.Restart = "needed"
+		for i, p := range r.Packages {
+			if i == maxStatusPackages {
+				break
+			}
+			v.Packages = append(v.Packages, terminalSafe(p, 100))
+		}
+		v.More = len(r.Packages) - len(v.Packages) + r.More
+		if r.Newer != "" {
+			v.Kernel = terminalSafe(r.Newer, 100)
+		}
+	case TriOff:
+		v.Restart = "not_needed"
+	default:
+		v.Restart, v.Reason = "not_checked", terminalSafe(r.Reason, 200)
+	}
+	return v
 }
 
 // maxStatusEpisodes caps the open alerts `status` lists.
@@ -444,6 +480,7 @@ func Status(ctx context.Context, env Env) *StatusReport {
 	}
 
 	rep.Shield = shieldView(db, dbOK, db.Unclean)
+	rep.Host = hostView(env)
 	rep.Jobs = JobsView{List: []JobInfo{}}
 	if db.Unclean {
 		rep.Jobs.Meaning = "Not known: " + uncleanText
@@ -633,6 +670,25 @@ func (s *StatusReport) WriteText(w io.Writer) {
 		if sh.ResetCommand != "" {
 			fmt.Fprintf(w, "           To clear the list from this server: %s\n", sh.ResetCommand)
 		}
+	}
+
+	h := s.Host
+	switch h.Restart {
+	case "needed":
+		by := "updates that need it"
+		if len(h.Packages) > 0 {
+			by = strings.Join(h.Packages, ", ")
+			if h.More > 0 {
+				by += fmt.Sprintf(" and %d more", h.More)
+			}
+		} else if h.Kernel != "" {
+			by = "the newer kernel " + h.Kernel
+		}
+		fmt.Fprintf(w, "Host:      restart needed (requested by %s). See docs/guides/safe-server-updates.md\n", by)
+	case "not_needed":
+		fmt.Fprintln(w, "Host:      no restart needed")
+	default:
+		fmt.Fprintf(w, "Host:      restart not checked on this system (%s)\n", strings.TrimPrefix(h.Reason, "Not checked on this system: "))
 	}
 
 	if len(s.Events) == 0 {

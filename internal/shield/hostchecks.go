@@ -21,17 +21,22 @@ const HostChecksTTL = 60 * time.Second
 // is a constant, never built from input.
 const DocsURL = "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md"
 
+// GuideURL is the "Safely update the server" guide (plan 0023 D9). A constant, never
+// built from input.
+const GuideURL = "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/safe-server-updates.md"
+
 // Host check ids.
 const (
 	CheckSSHPassword = "ssh-password"
 	CheckUpdates     = "updates"
+	CheckRestart     = "restart-needed"
 	CheckOpenPorts   = "open-ports"
 	CheckFirewall    = "firewall"
 )
 
 // HostCheck is one ShieldDock host check as the panel shows it.
 type HostCheck struct {
-	ID     string `json:"id" doc:"ssh-password, updates, open-ports or firewall"`
+	ID     string `json:"id" doc:"ssh-password, updates, restart-needed, open-ports or firewall"`
 	State  string `json:"state" doc:"ok, warning or unknown; unknown is never shown as ok"`
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
@@ -39,6 +44,7 @@ type HostCheck struct {
 	// CheckedAt is when the doctor wrote the answer; empty for a service read.
 	CheckedAt string `json:"checked_at,omitempty" doc:"RFC 3339, only when source is doctor"`
 	Docs      string `json:"docs"`
+	Guide     string `json:"guide,omitempty" doc:"a how-to guide (https), on the updates and restart-needed checks"`
 }
 
 // HostChecksDeps are what the host checks read. None of it runs a program.
@@ -51,6 +57,8 @@ type HostChecksDeps struct {
 	// 80 and 443.
 	ExpectedPorts func(ctx context.Context) []int
 	Now           func() time.Time
+	// InContainer: ServerDock runs in a container, so the host's restart flag is out of sight.
+	InContainer bool
 }
 
 // HostChecks answers the host checks with a 60-second lazy cache.
@@ -96,11 +104,15 @@ func (h *HostChecks) read(ctx context.Context) []HostCheck {
 	out := []HostCheck{
 		h.sshCheck(doc),
 		h.updatesCheck(),
+		restartCheck(checks.RebootRequired(h.d.FS, h.d.InContainer)),
 		portsCheck(portsOK, unexpected),
 		firewallCheck(doc, statusErr, portsOK, unexpected),
 	}
 	for i := range out {
 		out[i].Docs = DocsURL + "#" + out[i].ID
+		if out[i].ID == CheckUpdates || out[i].ID == CheckRestart {
+			out[i].Guide = GuideURL
+		}
 	}
 	return out
 }
@@ -175,6 +187,91 @@ func (h *HostChecks) updatesCheck() HostCheck {
 		c.Detail = "No pending updates." + auto
 	}
 	return c
+}
+
+// restartEnding closes every warning text of the restart-needed row.
+const restartEnding = " Restart when it suits you: your apps stop for a minute or two, then Docker and ServerDock start them again and ServerDock checks them."
+
+// restartCheck words the restart-needed row (plan 0023 D2). Unknown is never "ok".
+func restartCheck(r checks.Reboot) HostCheck {
+	c := HostCheck{ID: CheckRestart, Title: "Restart needed", Source: "service"}
+	switch r.State {
+	case checks.TriOn:
+		c.State = "warning"
+		kernel := ""
+		if r.Newer != "" {
+			kernel = fmt.Sprintf("a newer kernel, %s, is installed", r.Newer)
+		}
+		switch {
+		case r.Flag && r.ListRead && len(r.Packages) > 0:
+			c.Detail = "Updates were installed that need a restart of the server to finish: " + packageList(r.Packages, r.More) + "."
+		case r.Flag:
+			c.Detail = "Updates were installed that need a restart of the server to finish (the list of packages could not be read)."
+		default:
+			c.Detail = fmt.Sprintf("Restart needed: %s, but the server still runs %s.", kernel, r.Running)
+		}
+		if r.Flag && kernel != "" {
+			c.Detail += fmt.Sprintf(" A newer kernel, %s, is installed (running %s).", r.Newer, r.Running)
+		}
+		c.Detail += restartEnding
+	case checks.TriOff:
+		c.State = "ok"
+		switch {
+		case r.Ubuntu && r.KernelRead:
+			c.Detail = "No restart is needed: no installed package asked for one, and the running kernel is the newest installed."
+		case r.Ubuntu:
+			c.Detail = "No restart is needed: no installed package asked for one."
+		default:
+			c.Detail = "No restart is needed for the kernel: the running kernel is the newest installed. Debian does not mark every other update (libc, for example) as needing a restart."
+		}
+	default:
+		c.State = "unknown"
+		c.Detail = r.Reason
+	}
+	return c
+}
+
+// packageList shows at most 5 names, then "and N more" (N counts the rest plus more).
+func packageList(names []string, more int) string {
+	const show = 5
+	shown := names
+	if len(shown) > show {
+		shown = shown[:show]
+	}
+	rest := len(names) - len(shown) + more
+	out := strings.Join(shown, ", ")
+	if rest > 0 {
+		out += fmt.Sprintf(" and %d more", rest)
+	}
+	return out
+}
+
+// ObserveRestartNeeded feeds the restart-needed row, and only that row, into the
+// episodes (quiet). The daily housekeeping run calls it, so a server nobody opens still
+// hears about it (plan 0023 D3). It reads through the same 60 s cache as Get.
+func (h *HostChecks) ObserveRestartNeeded(ctx context.Context, eps *Episodes) {
+	if eps == nil {
+		return
+	}
+	for _, c := range h.Get(ctx) {
+		if c.ID == CheckRestart {
+			observeHostCheck(ctx, eps, c)
+		}
+	}
+}
+
+// observeHostCheck opens or closes the check's episode. Unknown neither opens nor closes.
+// The restart-needed episode is quiet (a restart is needed, but not at once).
+func observeHostCheck(ctx context.Context, eps *Episodes, c HostCheck) {
+	if c.State == "unknown" {
+		return
+	}
+	title := c.Title + ": " + c.State
+	if c.ID == CheckRestart {
+		eps.ObserveQuiet(ctx, SourceHostCheck, c.ID, title, c.State != "ok")
+		return
+	}
+	eps.Observe(ctx, SourceHostCheck, c.ID, title, c.State != "ok")
 }
 
 func portsCheck(ok bool, unexpected []int) HostCheck {
