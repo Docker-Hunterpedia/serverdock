@@ -25,7 +25,7 @@ export async function expectNoAxeViolations(page: Page, what: string) {
 }
 
 // Every test also fails on a CSP violation, a page error or a console error.
-type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void; quietVersions: void };
+type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void; quietSetup: void; quietVersions: void };
 
 /** The M7b answer with nothing to say (passphrase set, an archive, no update): the default of every test. */
 export const QUIET_MAINTENANCE = {
