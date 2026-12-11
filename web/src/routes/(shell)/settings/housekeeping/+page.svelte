@@ -150,7 +150,6 @@
 		status = 'Emptying the build cache…';
 		try {
 			const out = await clearBuildCache();
-			status = `Done: ${out.summary}`;
 			const again = await disk?.reload();
 			status = `Done: ${out.summary} ${again ? 'Disk use was read again.' : 'Disk use could not be read again: use Refresh.'}`;
 			await tick();

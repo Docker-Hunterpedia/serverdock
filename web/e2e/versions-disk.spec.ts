@@ -246,7 +246,7 @@ test.describe('Kept versions card', () => {
 		const field = d.getByLabel('Type shop/api to confirm');
 		await field.fill('shop/ap');
 		await d.getByRole('button', { name: 'Delete 4 versions' }).click({ force: true });
-		await expect(d).toContainText('Type shop/api exactly as shown');
+		await expect(d).toContainText('Type shop/api exactly as shown, then choose Delete 4 versions.');
 		await expect(d).toBeVisible();
 		expect(calls).toHaveLength(0);
 		await expectNoAxeViolations(page, 'delete all but live, wrong reference');
@@ -353,7 +353,7 @@ test.describe('Disk use', () => {
 		await expect(du(page).getByTestId('disk-top')).not.toContainText('High');
 		await expect(du(page).getByRole('img', { name: /2\.0 GiB ServerDock can free.*not ServerDock's.*2\.7 GiB free/ })).toBeVisible();
 		await expect(du(page)).toContainText('Also 1.1 GiB is reserved for the system and not counted as free.');
-		const groups = du(page).getByRole('group');
+		const groups = du(page).locator('section.group');
 		await expect(groups.nth(0)).toContainText('ServerDock can free');
 		await expect(groups.nth(0)).toContainText('2.0 GiB');
 		await expect(groups.nth(1)).toContainText("ServerDock's own data, kept");
@@ -396,7 +396,7 @@ test.describe('Disk use', () => {
 		await expect(drow(page, 'journal')).toContainText('◌ Not readable by ServerDock');
 		await expect(drow(page, 'other')).toContainText('at most 16.3 GiB');
 		await expect(drow(page, 'other')).toContainText("ServerDock's data was not fully counted");
-		await expect(du(page).getByRole('group').nth(1)).toContainText('at least');
+		await expect(du(page).locator('section.group').nth(1)).toContainText('at least');
 		expect(await du(page).innerText()).not.toMatch(/\b0 bytes\b/);
 		await expectNoAxeViolations(page, 'housekeeping, disk use at 92 %');
 	});
@@ -427,7 +427,7 @@ test.describe('Disk use', () => {
 		await expect(other).toContainText("On another disk (Docker's data root)");
 		await expect(other.locator('[data-row="build_cache"]').getByRole('button', { name: 'Empty build cache' })).toBeVisible();
 		await expect(other.locator('[data-row="other_images"]')).toBeVisible();
-		await expect(du(page).getByRole('group').nth(0).locator('[data-row]')).toHaveCount(0);
+		await expect(du(page).locator('section.group').nth(0).locator('[data-row]')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'housekeeping, Docker on another disk');
 	});
 

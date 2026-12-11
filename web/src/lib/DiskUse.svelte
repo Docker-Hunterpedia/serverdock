@@ -40,6 +40,8 @@
 	let data: DiskUse | undefined = $state();
 	let error: string | null = $state(null);
 	let loading = $state(true);
+	/** What the status region says: the loading words only once a read takes about a second, then the result. */
+	let said = $state('');
 	let ctrl: AbortController | undefined;
 	const uid = $props.id();
 
@@ -48,19 +50,26 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		loading = true;
+		const first = !data;
+		const slow = setTimeout(() => (said = 'Reading disk use…'), 1000);
 		try {
 			data = await getDiskUse(c.signal);
 			if (c !== ctrl) return false;
 			error = null;
+			said = first ? 'Disk use read.' : 'Disk use read again.';
 			usedPct = data.disk ? usedPercent(data.disk) : undefined;
 			return true;
 		} catch (e) {
 			if (c !== ctrl) return false;
 			const msg = e instanceof ApiError && e.status === 404 ? 'Docker is not available to ServerDock here.' : await loadErrorMessage(e);
-			if (msg !== undefined) error = msg;
+			if (msg !== undefined) {
+				error = msg;
+				said = `Disk use could not be read. ${msg}`;
+			}
 			usedPct = undefined;
 			return false;
 		} finally {
+			clearTimeout(slow);
 			if (c === ctrl) loading = false;
 		}
 	}
@@ -125,7 +134,7 @@
 		{#if data}<span class="read">Read {absolute(data.sampled_at)}</span>{/if}
 		<button type="button" onclick={() => !loading && reload()} aria-disabled={loading ? 'true' : undefined}>Refresh<span class="sr">{' '}disk use</span></button>
 	{/snippet}
-	<div role="status" class="sr">{loading ? 'Reading disk use…' : ''}</div>
+	<div role="status" class="sr">{said}</div>
 	{#if error && !data}
 		<p class="note"><span aria-hidden="true">◌</span> Unknown: disk use could not be read. {error}</p>
 	{:else if !data}
@@ -144,10 +153,15 @@
 						<rect width="6" height="6" class="hb" />
 						<rect width="2" height="6" class="hl" />
 					</pattern>
+					<pattern id="dots-{uid}" patternUnits="userSpaceOnUse" width="6" height="6">
+						<rect width="6" height="6" class="s-other" />
+						<circle cx="3" cy="3" r="1.3" class="db" />
+					</pattern>
 				</defs>
 				<rect class="s-free" x="0%" y="0" width="{bar.free}%" height="18" />
 				<rect class="s-kept" fill="url(#hatch-{uid})" x="{bar.free}%" y="0" width="{bar.kept}%" height="18" />
-				<rect class="s-other" x="{bar.free + bar.kept}%" y="0" width="{bar.foreign}%" height="18" />
+				<rect class="s-other" fill="url(#dots-{uid})" x="{bar.free + bar.kept}%" y="0" width="{bar.foreign}%" height="18" />
+				<rect class="s-empty" x="{100 - bar.empty}%" y="0" width="{bar.empty}%" height="18" />
 			</svg>
 			<ul class="legend">
 				<li><span class="k s-free" aria-hidden="true"></span>ServerDock can free <b>{subtotal(freeItems)}</b></li>
@@ -180,17 +194,17 @@
 			</li>
 		{/snippet}
 
-		<div class="group" role="group" aria-labelledby="g-free-{uid}">
+		<section class="group" aria-labelledby="g-free-{uid}">
 			<div class="gh"><h3 id="g-free-{uid}"><span class="k s-free" aria-hidden="true"></span>ServerDock can free</h3><span class="sub">{subtotal(freeItems)}</span></div>
 			<ul class="rows">{#each free as l (l.spec.key)}{@render row(l)}{/each}</ul>
-		</div>
+		</section>
 
-		<div class="group" role="group" aria-labelledby="g-kept-{uid}">
+		<section class="group" aria-labelledby="g-kept-{uid}">
 			<div class="gh"><h3 id="g-kept-{uid}"><span class="k s-kept" aria-hidden="true"></span>ServerDock's own data, kept</h3><span class="sub">{subtotal(keptItems)}</span></div>
 			<ul class="rows">{#each kept as l (l.spec.key)}{@render row(l)}{/each}</ul>
-		</div>
+		</section>
 
-		<div class="group" role="group" aria-labelledby="g-foreign-{uid}">
+		<section class="group" aria-labelledby="g-foreign-{uid}">
 			<div class="gh"><h3 id="g-foreign-{uid}"><span class="k s-other" aria-hidden="true"></span>Not ServerDock's: shown only</h3><span class="sub">{subtotal(foreignItems)}</span></div>
 			<p class="gnote"><b>ServerDock never removes these.</b> To check one yourself, run the command on its line.</p>
 			<ul class="rows">
@@ -204,14 +218,14 @@
 					</li>
 				{/if}
 			</ul>
-		</div>
+		</section>
 
 		{#if elsewhere.length}
-			<div class="group" role="group" aria-labelledby="g-else-{uid}" data-testid="disk-elsewhere">
+			<section class="group" aria-labelledby="g-else-{uid}" data-testid="disk-elsewhere">
 				<div class="gh"><h3 id="g-else-{uid}">On another disk (Docker's data root)</h3><span class="sub">{subtotal(elsewhereItems)}</span></div>
 				<p class="gnote">Docker keeps its data on a different disk than ServerDock's data, so these are not part of the bar above.</p>
 				<ul class="rows">{#each elsewhere as l (l.spec.key)}{@render row(l)}{/each}</ul>
-			</div>
+			</section>
 		{/if}
 	{/if}
 </Card>
@@ -255,7 +269,7 @@
 	.bar {
 		display: block;
 		max-width: 100%;
-		border: 1px solid var(--line-2);
+		border: 1px solid var(--field);
 		border-radius: 0.375rem;
 		background: var(--surface);
 	}
@@ -267,14 +281,19 @@
 		fill: var(--text);
 	}
 	.bar .s-other {
-		fill: var(--line-2);
+		fill: var(--faint);
 	}
-	.bar .hb {
-		fill: var(--field);
+	.bar .s-empty {
+		fill: var(--surface);
+		stroke: var(--field);
+	}
+	.bar .hb,
+	.bar .db {
+		fill: var(--surface);
 		stroke: none;
 	}
 	.bar .hl {
-		fill: var(--surface);
+		fill: var(--text);
 		stroke: none;
 	}
 	.legend {
@@ -300,20 +319,20 @@
 		width: 0.875rem;
 		height: 0.875rem;
 		flex: none;
-		border: 1px solid var(--line-2);
+		border: 1px solid var(--field);
 		border-radius: 0.1875rem;
 	}
 	.k.s-free {
 		background: var(--text);
 	}
 	.k.s-kept {
-		background: var(--field) repeating-linear-gradient(45deg, transparent 0 3px, var(--surface) 3px 4px);
+		background: var(--surface) repeating-linear-gradient(45deg, transparent 0 3px, var(--text) 3px 4px);
 	}
 	.k.s-other {
-		background: var(--line-2);
+		background: var(--faint) radial-gradient(var(--surface) 1px, transparent 1.5px) 0 0 / 5px 5px;
 	}
 	.k.s-empty {
-		background: transparent;
+		background: var(--surface);
 	}
 	.gnote {
 		margin: 0.125rem 0 0.25rem;
@@ -404,13 +423,13 @@
 			border: 1px solid CanvasText;
 		}
 		.bar .s-free,
-		.bar .hb {
+		.bar .hl {
 			fill: CanvasText;
 		}
-		.bar .s-other {
-			fill: Canvas;
-		}
-		.bar .hl {
+		.bar .s-other,
+		.bar .s-empty,
+		.bar .hb,
+		.bar .db {
 			fill: Canvas;
 		}
 	}

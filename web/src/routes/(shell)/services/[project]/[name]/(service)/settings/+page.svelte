@@ -518,7 +518,7 @@
 			</fieldset>
 			<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300." />
 			<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300." />
-			<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again." />
+			<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again. Lowering it asks for a fresh two-factor code." />
 			<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
 		</form>
 	</section>

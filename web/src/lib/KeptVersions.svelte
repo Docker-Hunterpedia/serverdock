@@ -145,9 +145,9 @@
 			label: `Type ${ref} to confirm`,
 			value: '',
 			match: ref,
-			invalid: `Type ${ref} exactly as shown, then choose the Delete button.`,
+			invalid: `Type ${ref} exactly as shown, then choose Delete ${n} ${n === 1 ? 'version' : 'versions'}.`,
 			confirm: `Delete ${n} ${n === 1 ? 'version' : 'versions'}`,
-			confirmHint: 'The Delete button works once the name above matches exactly.',
+			confirmHint: `Delete ${n} ${n === 1 ? 'version' : 'versions'} works once the name above matches exactly.`,
 			danger: true
 		});
 		if (!r?.ok || ctx.ref !== ref) {
@@ -184,7 +184,7 @@
 		>
 			{#snippet cell(v: Version, key: string, view: 'table' | 'cards')}
 				{#if key === 'version'}
-					<b>#{versionNumber(v)}</b>{#if v.deploys.length > 1}<span class="small">also {others(v)}</span>{/if}
+					<b>#{versionNumber(v)}</b>{#if v.deploys.length > 1}{' '}<span class="small">also {others(v)}</span>{/if}
 				{:else if key === 'image'}
 					<code class="ref">{#each imageParts(versionRef(v)) as part, i (i)}{part}<wbr />{/each}</code>
 					{#if builtHere(versionRef(v))}<span class="small">built here from git</span>{/if}
@@ -198,16 +198,16 @@
 					{#if !v.rollback}<span aria-hidden="true">—</span><span class="sr">Not applicable: the live version</span>
 					{:else}{ifDeletedText(v)}{/if}
 				{:else if key === 'actions'}
-					{#if !v.deletable}<span class="sr" id={whyId(v, view)}>{whyOff(v)}</span>{/if}
+					{#if !v.deletable && !isBusyReason(v.why_not)}<span class="sr" id={whyId(v, view)}>{whyOff(v)}</span>{/if}
 					<button type="button" onclick={() => deleteOne(v)} aria-disabled={!v.deletable || ctx.busy ? 'true' : undefined} aria-describedby={!v.deletable ? whyId(v, view) : undefined}>Delete<span class="sr"> version #{versionNumber(v)}</span></button>
 				{/if}
 			{/snippet}
 		</ResponsiveTable>
 		<div class="foot">
 			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref} and with a fresh two-factor code.</p>
-			<button type="button" class="danger-confirm" onclick={deleteAll} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 && busyWhy ? 'kv-busy kv-all-d' : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
+			<button type="button" class="danger-confirm" onclick={deleteAll} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
 		</div>
-		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}
+		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p id="kv-none" class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}
 		<p class="hint">{data.note}</p>
 	{/if}
 </Card>

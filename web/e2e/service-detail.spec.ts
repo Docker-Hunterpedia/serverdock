@@ -947,7 +947,7 @@ test.describe('Service detail: review fixes', () => {
 		await dialog(page, 'Redeploy shop/api?').getByRole('button', { name: 'Redeploy', exact: true }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Redeploying…' })).toBeVisible();
 		await page.getByRole('button', { name: 'Restart', exact: true }).click({ force: true });
-		await expect(page.getByRole('status').filter({ hasText: 'still running' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'Another action is running. Try again when it finishes.' })).toBeVisible();
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 	});
 });
