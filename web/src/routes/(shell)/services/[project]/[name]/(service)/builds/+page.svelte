@@ -337,7 +337,7 @@
 					{@const s = buildState(b.status)}
 					<dl class="kv wide">
 						<dt>State</dt>
-						<dd><Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)} <span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
+						<dd><Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)}{' '}<span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
 						<dt>Branch</dt>
 						<dd><code>{b.ref}</code></dd>
 						<dt>Commit</dt>
