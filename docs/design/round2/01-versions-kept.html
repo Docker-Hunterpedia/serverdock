@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Versions kept and Kept versions (plan 0019 D5, D6) mockup, round 2</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1400px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:95ch}
+.tag{font-weight:600;font-size:13px;color:#3A3A3A;margin:0 0 6px}
+.sbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(560px,1fr));gap:20px;max-width:1400px;margin:0 auto 28px;align-items:start}
+.frame{background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden;padding:22px 24px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:16px}
+.card h2{font-size:16px;margin-bottom:2px}
+.card .sub{color:var(--faint);font-size:13px;margin-bottom:10px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+label{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+.field{display:flex;gap:10px;align-items:center}
+input[type=number]{width:96px;min-height:44px;border:1px solid var(--field);border-radius:9px;background:var(--surface);color:var(--text);font:15px var(--sans);padding:0 10px}
+.hint{color:var(--muted);font-size:13px;margin-top:6px;max-width:62ch}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;font:600 13px var(--sans);padding:0 12px;border-radius:9px;border:1px solid var(--field);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.danger{border-width:2px}
+.btn[aria-disabled=true]{opacity:.55;cursor:not-allowed;border-style:dashed}
+table{width:100%;border-collapse:collapse;font-size:14px}
+caption{text-align:left;font-size:13px;color:var(--faint);padding-bottom:6px}
+th{text-align:left;font-size:12.5px;font-weight:600;color:var(--faint);padding:6px 8px;border-bottom:1px solid var(--line2)}
+td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+td .q{display:block;color:var(--faint);font-size:12.5px}
+code{font:12.5px var(--mono)}
+.badge{display:inline-block;font-size:12.5px;font-weight:600;border:1px solid var(--text);border-radius:999px;padding:0 8px;white-space:nowrap}
+.badge.soft{border-style:dashed}
+.badge.warn{border-width:2px}
+.foot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding-top:12px}
+.foot p{color:var(--muted);font-size:13px;max-width:58ch}
+.status{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:14px}
+.dialog{background:var(--surface);border:2px solid var(--text);border-radius:14px;padding:18px 20px;max-width:520px;margin:6px auto}
+.dialog h3{font-size:17px;margin-bottom:8px}
+.dialog p{font-size:14px;color:var(--muted);margin-bottom:8px}
+.dialog p b{color:var(--text)}
+.dialog .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.dialog input[type=text]{width:100%;min-height:44px;border:1px solid var(--field);border-radius:9px;background:var(--surface);color:var(--text);font:14px var(--mono);padding:0 10px;margin-top:4px}
+.dialog ul{margin:4px 0 8px 18px;font-size:14px;color:var(--muted)}
+.deploys td:last-child{white-space:nowrap}
+.narrow{max-width:420px}
+.cards{list-style:none}
+.cards li{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--surface)}
+.cards dl{display:grid;grid-template-columns:96px minmax(0,1fr);gap:4px 10px;font-size:14px}
+.cards dt{color:var(--faint);font-size:12.5px;font-weight:600}
+.cards .row-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.cards .row-h b{font-size:15px}
+.note{max-width:1400px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note code{font-family:var(--mono);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Versions kept for rollback, and the Kept versions card</h1>
+  <p>Plan 0019 D5 and D6 (batch 3, step 0), round 2. Service › Settings gets one numeric field. Service › Overview gets a <b>Kept versions</b> card under Deploys, with Delete per version and Delete all but live. The Deploys table shows what rollback can still do for a version whose image was deleted. Sample data only.</p>
+</div>
+
+<!-- ============ 1. Settings field ============ -->
+<div class="sbs">
+  <div>
+    <p class="tag">Light: Service › Settings, the new field</p>
+    <div class="frame light">
+      <section class="card" aria-labelledby="l-set">
+        <h2 id="l-set">Service settings</h2>
+        <p class="sub">shop/api · saved with the form</p>
+        <label for="l-keep">Versions kept for rollback</label>
+        <div class="field"><input id="l-keep" type="number" min="1" max="10" value="10" aria-describedby="l-keep-h"><span class="hint">of 10</span></div>
+        <p class="hint" id="l-keep-h">1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again.</p>
+        <p class="foot"><span></span><button class="btn primary" type="button">Save settings</button></p>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Dark: a write token tried to lower it (the server's refusal is shown)</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="d-set">
+        <h2 id="d-set">Service settings</h2>
+        <p class="sub">shop/api · saved with the form</p>
+        <label for="d-keep">Versions kept for rollback</label>
+        <div class="field"><input id="d-keep" type="number" min="1" max="10" value="3" aria-describedby="d-keep-h d-keep-e" aria-invalid="true"><span class="hint">of 10</span></div>
+        <p class="hint" id="d-keep-h">1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again.</p>
+        <p class="status" role="alert" id="d-keep-e"><b><span aria-hidden="true">▲</span> Not saved:</b> lowering versions kept removes rollback images at the next cleanup: it needs an admin token or a signed-in session.</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 2. Kept versions card, every state ============ -->
+<div class="sbs">
+  <div>
+    <p class="tag">Light: Kept versions after lowering to 3 (every state)</p>
+    <div class="frame light">
+      <section class="card" aria-labelledby="l-kv">
+        <div class="head">
+          <div>
+            <h2 id="l-kv">Kept versions</h2>
+            <p class="sub">Keeps the live version and up to 3 others · 6 on this server · up to 1.9 GiB</p>
+          </div>
+          <button class="btn" type="button">Refresh</button>
+        </div>
+        <table>
+          <caption>Images of shop/api on this server, newest first. Sizes include layers shared with other images, so deleting frees at most this much.</caption>
+          <thead><tr><th scope="col">Version</th><th scope="col">Image</th><th scope="col">Size</th><th scope="col">State</th><th scope="col">Rollback</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+          <tbody>
+            <tr><td><b>#14</b></td><td><code>ghcr.io/acme/api:2.4.0</code></td><td>318 MiB</td><td><span class="badge">● Live</span></td><td>—</td><td><button class="btn" type="button" aria-disabled="true" aria-describedby="l-why1">Delete<span class="sr"> version #14</span></button><span class="sr" id="l-why1">Live versions and versions a deploy is using are never deleted.</span></td></tr>
+            <tr><td><b>#12</b><span class="q">also #11</span></td><td><code>ghcr.io/acme/api:2.3.1</code></td><td>312 MiB</td><td><span class="badge soft">○ Kept</span></td><td>Ready</td><td><button class="btn" type="button">Delete<span class="sr"> version #12</span></button></td></tr>
+            <tr><td><b>#10</b></td><td><code>serverdock.invalid/s7:b31</code><span class="q">built here from git, main @ 9f2c1e4</span></td><td>296 MiB</td><td><span class="badge soft">○ Kept</span></td><td>Not possible once deleted (built here)</td><td><button class="btn" type="button">Delete<span class="sr"> version #10</span></button></td></tr>
+            <tr><td><b>#9</b></td><td><code>nginx:1.27-alpine</code></td><td>◌ Unknown</td><td><span class="badge soft">○ Kept by shop/web</span><span class="q">Also used by shop/web</span></td><td>Ready</td><td><button class="btn" type="button" aria-disabled="true" aria-describedby="l-why2">Delete<span class="sr"> version #9</span></button><span class="sr" id="l-why2">Also used by shop/web: delete it there, or lower that service's setting.</span></td></tr>
+            <tr><td><b>#7</b></td><td><code>ghcr.io/acme/api:2.2.0</code></td><td>305 MiB</td><td><span class="badge warn">▲ Removed at the next cleanup</span></td><td>Pulls again from ghcr.io</td><td><button class="btn" type="button">Delete<span class="sr"> version #7</span></button></td></tr>
+            <tr><td><b>#5</b></td><td><code>serverdock.invalid/s7:b22</code><span class="q">built here from git</span></td><td>290 MiB</td><td><span class="badge warn">▲ Removed at the next cleanup</span></td><td>Not possible once deleted (built here)</td><td><button class="btn" type="button">Delete<span class="sr"> version #5</span></button></td></tr>
+          </tbody>
+        </table>
+        <div class="foot">
+          <p id="l-all-d">Keeps only the live version. You confirm with a fresh two-factor code.</p>
+          <button class="btn danger" type="button" aria-describedby="l-all-d">Delete all but live (up to 1.5 GiB)</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div>
+    <p class="tag">Dark: a deploy is running on the server, so nothing can be deleted now</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="d-kv">
+        <div class="head">
+          <div>
+            <h2 id="d-kv">Kept versions</h2>
+            <p class="sub">Keeps the live version and up to 10 others · 3 on this server · up to 920 MiB</p>
+          </div>
+          <button class="btn" type="button">Refresh</button>
+        </div>
+        <p class="status" role="status" id="d-busy"><span aria-hidden="true">…</span> A deploy, restart or delete is queued or running on this server: versions can be deleted when it ends.</p>
+        <table>
+          <caption>Images of shop/api on this server, newest first. Sizes include shared layers.</caption>
+          <thead><tr><th scope="col">Version</th><th scope="col">Image</th><th scope="col">Size</th><th scope="col">State</th><th scope="col">Rollback</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+          <tbody>
+            <tr><td><b>#15</b></td><td><code>ghcr.io/acme/api:2.5.0</code></td><td>320 MiB</td><td><span class="badge">… In use</span><span class="q">deploy #15 is running</span></td><td>—</td><td><button class="btn" type="button" aria-disabled="true" aria-describedby="d-busy">Delete<span class="sr"> version #15</span></button></td></tr>
+            <tr><td><b>#14</b></td><td><code>ghcr.io/acme/api:2.4.0</code></td><td>318 MiB</td><td><span class="badge">● Live</span></td><td>—</td><td><button class="btn" type="button" aria-disabled="true" aria-describedby="d-busy">Delete<span class="sr"> version #14</span></button></td></tr>
+            <tr><td><b>#12</b></td><td><code>ghcr.io/acme/api:2.3.1</code></td><td>282 MiB</td><td><span class="badge soft">○ Kept</span></td><td>Ready</td><td><button class="btn" type="button" aria-disabled="true" aria-describedby="d-busy">Delete<span class="sr"> version #12</span></button></td></tr>
+          </tbody>
+        </table>
+        <div class="foot">
+          <p>Keeps only the live version. You confirm with a fresh two-factor code.</p>
+          <button class="btn danger" type="button" aria-disabled="true" aria-describedby="d-busy">Delete all but live</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 3. Dialogs and results ============ -->
+<div class="sbs">
+  <div>
+    <p class="tag">Light: Delete one version that was built here (the warning comes before the delete)</p>
+    <div class="frame light">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="l-dlg1">
+        <h3 id="l-dlg1">Delete version #10 of shop/api?</h3>
+        <p>Image <code>3f2a9c…</code>, up to 296 MiB.</p>
+        <p><b>#10 was built here: it can no longer be rolled back to.</b> To run this code again, build it again from git.</p>
+        <p>Recorded in the audit log. Next, you confirm with a fresh two-factor code.</p>
+        <div class="acts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Delete version #10</button></div>
+      </div>
+      <p class="tag">…and for a registry image the consequence line reads:</p>
+      <div class="dialog" aria-hidden="true">
+        <p>Rolling back to #7 will pull it again from ghcr.io by digest. That fails if the registry no longer has it.</p>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Dark: Delete all but live (type the service name), then the honest result</p>
+    <div class="frame dark">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d-dlg2">
+        <h3 id="d-dlg2">Delete every version of shop/api except the live one?</h3>
+        <ul>
+          <li>4 versions, up to 1.2 GiB</li>
+          <li><b>2 were built here and can no longer be rolled back to</b> (#10, #5)</li>
+          <li>#9 is kept: also used by shop/web</li>
+        </ul>
+        <label for="d-type">Type <code>shop/api</code> to confirm</label>
+        <input id="d-type" type="text" value="shop/ap" autocomplete="off" aria-describedby="d-type-h">
+        <p id="d-type-h">The button works once the name matches exactly. Next, a fresh two-factor code.</p>
+        <div class="acts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button" aria-disabled="true">Delete 4 versions</button></div>
+      </div>
+      <p class="status" role="status"><b>Done:</b> 3 versions removed (up to 903 MiB); 1 kept: Docker refused it (a container uses it, or it has more than one tag).</p>
+      <p class="status" role="alert"><b><span aria-hidden="true">▲</span> Not known:</b> the connection dropped, so the delete may or may not have happened. Use Refresh to check.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 4. Deploys table rollback states ============ -->
+<div class="sbs">
+  <div>
+    <p class="tag">Light: Deploys table, after versions were deleted</p>
+    <div class="frame light">
+      <section class="card deploys" aria-labelledby="l-dep">
+        <h2 id="l-dep">Deploys</h2>
+        <table>
+          <caption>Newest first</caption>
+          <thead><tr><th scope="col">Deploy</th><th scope="col">Image</th><th scope="col">Result</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+          <tbody>
+            <tr><td><b>#14</b></td><td><code>ghcr.io/acme/api:2.4.0</code></td><td><span class="badge">● Live</span></td><td></td></tr>
+            <tr><td><b>#12</b></td><td><code>ghcr.io/acme/api:2.3.1</code></td><td>Replaced</td><td><button class="btn" type="button">Roll back to #12</button></td></tr>
+            <tr><td><b>#7</b></td><td><code>ghcr.io/acme/api:2.2.0</code><span class="q">image deleted</span></td><td>Replaced</td><td><button class="btn" type="button">Roll back to #7</button></td></tr>
+            <tr><td><b>#5</b></td><td><code>serverdock.invalid/s7:b22</code><span class="q">image deleted</span></td><td>Replaced</td><td><span>Image deleted: can't roll back</span></td></tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Dark: Roll back to #7 (removed, pulls again by digest)</p>
+    <div class="frame dark">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d-rb">
+        <h3 id="d-rb">Roll back shop/api to #7?</h3>
+        <p>A new deploy runs deploy #7's image with its blue-green strategy.</p>
+        <p><b>Its image was deleted from this server.</b> It will be pulled again from ghcr.io by digest; this fails if the registry no longer has it, and the live version keeps serving.</p>
+        <div class="acts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Roll back to #7</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 5. Phone ============ -->
+<div class="sbs">
+  <div>
+    <p class="tag">Phone, 390 px, light: one card per version, labels as dt</p>
+    <div class="frame light narrow">
+      <section aria-labelledby="p-kv">
+        <h2 id="p-kv">Kept versions</h2>
+        <p class="hint">Live and up to 3 others · up to 1.9 GiB</p>
+        <ul class="cards">
+          <li><div class="row-h"><b>#7</b><span class="badge warn">▲ Removed at the next cleanup</span></div>
+            <dl><dt>Image</dt><dd><code>ghcr.io/acme/api:2.2.0</code></dd><dt>Size</dt><dd>305 MiB</dd><dt>Rollback</dt><dd>Pulls again from ghcr.io</dd></dl>
+            <p class="foot"><span></span><button class="btn" type="button">Delete<span class="sr"> version #7</span></button></p></li>
+          <li><div class="row-h"><b>#5</b><span class="badge warn">▲ Removed at the next cleanup</span></div>
+            <dl><dt>Image</dt><dd><code>serverdock.invalid/s7:b22</code></dd><dt>Size</dt><dd>290 MiB</dd><dt>Rollback</dt><dd>Not possible once deleted (built here)</dd></dl>
+            <p class="foot"><span></span><button class="btn" type="button">Delete<span class="sr"> version #5</span></button></p></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Phone, 390 px, dark: a shared version cannot be deleted here</p>
+    <div class="frame dark narrow">
+      <ul class="cards">
+        <li><div class="row-h"><b>#9</b><span class="badge soft">○ Kept by shop/web</span></div>
+          <dl><dt>Image</dt><dd><code>nginx:1.27-alpine</code></dd><dt>Size</dt><dd>◌ Unknown</dd><dt>Rollback</dt><dd>Ready</dd></dl>
+          <p class="hint" id="p-why">Also used by shop/web: delete it there, or lower that service's setting.</p>
+          <p class="foot"><span></span><button class="btn" type="button" aria-disabled="true" aria-describedby="p-why">Delete<span class="sr"> version #9</span></button></p></li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only, sample data.</b>
+  <ul>
+    <li>States map to plan 0019 D4: <code>live</code> "● Live", <code>in_use</code> "… In use", <code>kept</code> "○ Kept", <code>kept_elsewhere</code> "○ Kept by shop/web", <code>over_limit</code> "▲ Removed at the next cleanup" (only when no service keeps it), <code>missing</code> "◌ Missing" (not shown here).</li>
+    <li>Rollback column maps to D6: <code>ready</code> "Ready", <code>pull_again</code> "Pulls again from &lt;host&gt;", <code>unavailable</code> for git builds "Not possible once deleted (built here)". In the Deploys table a removed git build replaces Roll back with the text "Image deleted: can't roll back".</li>
+    <li>Each state has a word and a glyph; colour is never the only signal. Disabled Delete buttons use <code>aria-disabled</code> and are described by the reason, so activating one sends nothing and a screen reader hears why.</li>
+    <li>Delete one: confirm dialog, then step-up. Delete all but live: the service reference is typed, then step-up. Results come from the server's summary in a live region.</li>
+  </ul>
+</div>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-in and first-run setup redesign: mockups</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#F4F4F2;color:#141414;font:15px/1.5 var(--sans);padding:40px 24px}
+main{max-width:1100px;margin:0 auto}
+a{color:inherit;text-underline-offset:3px}
+h1{font-size:26px;letter-spacing:-.02em;margin-bottom:4px}
+h2{font-size:18px;margin:30px 0 8px}
+.sub{color:#3A3A3A;font-size:14px;margin-bottom:22px;max-width:85ch}
+.gallery{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.gallery a{display:block;text-decoration:none;color:inherit;padding:16px 18px;height:100%;background:#FFFFFF;border:1px solid #E2E2DE;border-radius:14px}
+.gallery a:hover h3,.gallery a:focus-visible h3{text-decoration:underline}
+.gallery a:focus-visible{outline:3px solid #141414;outline-offset:2px}
+.gallery h3{font-size:16px;margin-bottom:4px}
+.gallery p{color:#3A3A3A;font-size:14px}
+.num{font:500 12.5px var(--mono);color:#666662}
+table{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border:1px solid #E2E2DE;border-radius:12px;overflow:hidden}
+caption{text-align:left;font-size:13px;color:#3A3A3A;padding:0 0 6px}
+th,td{text-align:left;padding:8px 10px;border-top:1px solid #E2E2DE;vertical-align:top}
+thead th{border-top:0;font-size:12.5px;color:#3A3A3A;background:#FAFAF8}
+code{font-family:var(--mono);font-size:12.5px}
+.pill{display:inline-block;font-size:12px;font-weight:700;border:1.5px solid #141414;border-radius:999px;padding:0 8px;white-space:nowrap}
+.pill.prop{border-style:dashed}
+ul.l{margin:6px 0 0 20px;font-size:14px}ul.l li+li{margin-top:4px}
+.note{margin-top:28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13px}
+.note b{color:#141414}
+</style>
+</head>
+<body>
+<main>
+  <h1>Sign-in and first-run setup redesign</h1>
+  <p class="sub">Mockups for the maintainer's approval before v0.1.0. They cover <code>/login</code>, <code>/login/2fa</code>, <code>/setup</code> and <code>/signed-out</code>, in the panel-v2 tokens, light and dark side by side. Static HTML, no scripts, sample data only. No plan file exists yet: that comes after approval.</p>
+
+  <ul class="gallery">
+    <li><a href="01-sign-in.html"><span class="num">01-sign-in.html</span><h3>Sign in and two-factor</h3><p>Centred card with the mark, aligned labels, Show password, Caps Lock hint, "or", and "Sign in with a passkey" with a fingerprint icon. Also the six-cell code, recovery code, waiting for a passkey, errors, the wait, the secure-address card and Signed out.</p></a></li>
+    <li><a href="02-first-setup.html"><span class="num">02-first-setup.html</span><h3>First-run setup wizard</h3><p>Six-step stepper: Setup token, Admin account, Two-factor, Recovery codes, Panel address, Done. Includes the copyable token command, the live password rules, a QR code with the key in groups of 4, and recovery codes gated by "I saved them".</p></a></li>
+    <li><a href="03-states-and-phone.html"><span class="num">03-states-and-phone.html</span><h3>Phone and error states</h3><p>Sign in, two-factor and two setup steps at 390 px, plus 16 error and edge states with the code's real messages.</p></a></li>
+  </ul>
+
+  <h2>What exists, and what is a proposal</h2>
+  <table>
+    <caption>Every item in the mockups, and where it comes from</caption>
+    <thead><tr><th scope="col">Item</th><th scope="col">Status</th><th scope="col">Source or what it needs</th></tr></thead>
+    <tbody>
+      <tr><td>Passkey sign-in, and passkey instead of the code</td><td><span class="pill">Exists</span></td><td>Plan 0013, ADR 0020 (still "proposed" in the ADR header, but implemented: <code>passkeyBegin</code>, <code>passkeyLogin</code>, <code>twoFactorPasskeyBegin</code>). Offered only on the panel domain with WebAuthn. The fingerprint icon and hint are new visuals.</td></tr>
+      <tr><td>Two-factor by code, recovery code, tries left, 5-minute step, expiry</td><td><span class="pill">Exists</span></td><td><code>/login/2fa</code>.</td></tr>
+      <tr><td>Rate-limit countdown, network and busy errors, sign-in elsewhere</td><td><span class="pill">Exists</span></td><td>Login, 2FA and setup pages.</td></tr>
+      <tr><td>Setup token command, expiry, certificate check</td><td><span class="pill">Exists</span></td><td><code>setup/status</code> <code>token_file</code> and <code>token_expires_at</code>.</td></tr>
+      <tr><td>Admin account, Show password (setup), rules on submit</td><td><span class="pill">Exists</span></td><td>Restyled. The live rules list and the length meter are new, client only.</td></tr>
+      <tr><td>QR, key, otpauth link, Create account</td><td><span class="pill">Exists</span></td><td><code>Qr.svelte</code>, <code>setup.enroll</code>, <code>setup.complete</code>.</td></tr>
+      <tr><td>Recovery codes: Download, Copy, checkbox gate, leave guard</td><td><span class="pill">Exists</span></td><td><code>RecoveryCodes.svelte</code>.</td></tr>
+      <tr><td>Show password and Caps Lock hint on sign-in</td><td><span class="pill prop">Proposal</span></td><td>Client only.</td></tr>
+      <tr><td>Six-step stepper (today "Step 1 of 2", "Step 2 of 2")</td><td><span class="pill prop">Proposal</span></td><td>Client only. Same stages, now named honestly.</td></tr>
+      <tr><td>One-time code drawn as six cells</td><td><span class="pill prop">Proposal</span></td><td>Client only. Still one <code>&lt;input&gt;</code>.</td></tr>
+      <tr><td>Cancel while waiting for a passkey</td><td><span class="pill prop">Proposal</span></td><td>Client only: an <code>AbortController</code> signal in <code>getPasskey</code>.</td></tr>
+      <tr><td>"Not admin? Start again" on two-factor</td><td><span class="pill prop">Proposal</span></td><td>Client only: a link to <code>/login</code>.</td></tr>
+      <tr><td>"Can't sign in?" disclosure and address footer</td><td><span class="pill prop">Proposal</span></td><td>Client only. The footer shows <code>location.host</code>, never a fingerprint.</td></tr>
+      <tr><td><b>Step 5, Panel address</b></td><td><span class="pill prop">Proposal</span></td><td>Reuses <code>panel.set</code>, Check DNS and <code>recordsHint()</code> from Settings › Panel. No new endpoint. Relies on the 5-minute fresh two-factor window after setup, with the step-up dialog as the fallback.</td></tr>
+      <tr><td><b>Step 6, Done</b> leading into Getting started</td><td><span class="pill prop">Proposal</span></td><td>Client only. It previews plan 0020 item 8.</td></tr>
+      <tr><td><b>"Also add a passkey" during setup</b></td><td><span class="pill prop">Not possible as a button</span></td><td>A new server has no panel domain or trusted certificate, and passkeys need both (ADR 0020 D1). The mockup shows a pointer to Settings › Security instead.</td></tr>
+      <tr><td>Certificate fingerprint in the footer</td><td><span class="pill prop">Left out on purpose</span></td><td>No signed-out endpoint returns it, and a value printed by the page proves nothing. Users check the browser's certificate against the start-up log.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>What's wrong today, and what the mockups fix</h2>
+  <ul class="l">
+    <li><b>Alignment.</b> The card is pinned to the top of the window, the brand line is small and off to the left, and the title, alerts and buttons each use their own alignment. Now the card is centred both ways, the mark and title are centred, labels sit above fields on one left edge, every control is full width and 44 px tall, and the spacing follows one rhythm.</li>
+    <li><b>Passkey.</b> Today it is a plain button under a rule, with the explanation above it. Now it is an outlined button with a fingerprint icon and an "or" divider, and the hint below names face, PIN, phone and security key as well.</li>
+    <li><b>Errors.</b> A one-item bullet list ("• Password") sat under every error, and the server's <code>`serverdock admin reset`</code> showed its backticks. Now a one-field error links to the field in the text, and the command is drawn as code.</li>
+    <li><b>Show password.</b> It was missing on sign-in, and on setup it was a separate link-button below the field. Now it is an in-field Show/Hide button with <code>aria-pressed</code>.</li>
+    <li><b>Setup stepper.</b> It said "Step 1 of 2" and "Step 2 of 2" while four different screens passed, so progress seemed to stall. Now there are six named steps, honest about when the account is created.</li>
+    <li><b>Setup token step.</b> The command block wrapped awkwardly next to a big button, and a long certificate paragraph sat in the main path. Now the command is copyable with a "$" prompt, and the certificate check is a "recommended" disclosure.</li>
+    <li><b>Password.</b> The rules appeared only after a failed submit. Now they show live as Met or Not yet, with a length meter that matches the real server rule.</li>
+    <li><b>Two-factor setup.</b> It showed the key, the QR code and the link in a long column. Now there are three numbered instructions beside the QR code, and on a phone the "Open in authenticator app" link comes first.</li>
+    <li><b>Recovery codes.</b> The list was numbered with wide padding. Now the codes sit in a two-column ruled grid, Download comes first, and the checkbox is 24 px in a 44 px label.</li>
+  </ul>
+
+  <h2>Changes that need the server (none required for the restyle)</h2>
+  <ul class="l">
+    <li><b>Recommended, tiny:</b> drop the backticks from the <code>invalid_credentials</code> message in <code>internal/api/authhandlers.go</code>, or let the client draw backticked text as code. Either works. Changing the server keeps every client (CLI, API) clean.</li>
+    <li><b>Optional:</b> check the setup token at step 1. Today a wrong token is only found when step 2 is sent. It would need a rate-limited <code>POST /api/v1/setup/check-token</code> or an equivalent, plus a security review, because it is another unauthenticated guess point. Without it, the mockup keeps the username and password in the tab so only the token is retyped.</li>
+    <li><b>Optional:</b> a seventh Getting started item, "Add a passkey", once the panel domain is trusted. It would change <code>overview.setup</code> (plan 0020 D8) and is only needed if the maintainer wants passkeys pushed after setup.</li>
+    <li><b>Not recommended:</b> returning the panel domain from <code>setup/status</code> on the IP address, so sign-in could say "Passkeys work at panel.example.com". <code>sign_in_elsewhere</code> already covers the case where IP sign-in is off, and this would reveal the domain to anyone who scans the IP.</li>
+  </ul>
+
+  <h2>Accessibility checklist applied</h2>
+  <ul class="l">
+    <li>Visible 3 px focus ring on every control (drawn where focus lands after an error). An error box takes focus. Polite statuses never move focus.</li>
+    <li>Every input has a <code>&lt;label for&gt;</code>. Hints, rules and errors are linked by <code>aria-describedby</code>. There are no placeholder-only labels.</li>
+    <li>Autocomplete: <code>username</code>, <code>current-password</code> (sign-in), <code>new-password</code> (setup), <code>one-time-code</code> (both code fields), and <code>off</code> for the setup token, recovery code and domain.</li>
+    <li>All targets are at least 44 px: buttons, the toggle, link buttons, footer links, checkbox labels and radio rows.</li>
+    <li>Contrast uses the existing tokens: body text #141414 on #FFFFFF, and the faintest text #666662 on #FFFFFF (about 5.7:1). In dark, #A3A39E on #1C1C1C (about 7:1). Field borders are 3:1 or more. The new status tokens (<code>--red</code>, <code>--amber</code>, <code>--info</code>, <code>--ok</code>) are 4.7:1 or more in both themes (table in the icons page).</li>
+    <li>Code cells: one real input under six 48 × 56 px drawn cells, 28 px tabular digits, 3 + 3 groups with a 12 px gap, a stronger border when filled, a 2 px accent ring and a caret on the active cell, red borders and a red message below in the error state.</li>
+    <li>Nothing relies on colour alone: status boxes use the icon set from <a href="../icons/index.html">docs/design/icons</a> (one shape per meaning, always with words), field errors are red text plus a red 2 px border and <code>aria-invalid</code> with no icon, steps use ✓ and words, rules say Met or Not yet, and the meter has a text twin.</li>
+  </ul>
+
+  <p class="note"><b>Mockups only, not the real panel.</b> Literal colours mirror the tokens in <code>web/src/app.css</code>. The panel uses the tokens and no inline styles. The next step after approval is a plan in <code>docs/plans/</code>, with reviews from accessibility (every screen), security (setup token step, passkey cancel, panel step during setup) and footprint (CSS size only, no new dependencies).</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in and two-factor sign-in: redesign mockup</title>
+<style>
+/* Tokens copied from web/src/app.css, plus the status tokens and icons from docs/design/icons. Colour never carries meaning alone: icons have a shape and a word. */
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--code-bg:#141414;--code-text:#F4F4F2;--red:#B42318;--amber:#A15C00;--info:#1D4ED8;--ok:#137333;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--code-bg:#0A0A0A;--code-text:#F2F2F0;--red:#FF7B72;--amber:#F5B83D;--info:#8AB4F8;--ok:#4ADE80;color-scheme:dark}
+.i{width:16px;height:16px;flex:none;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.t-error{color:var(--red)}.t-warn{color:var(--amber)}.t-info{color:var(--info)}.t-ok{color:var(--ok)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible,.is-focus{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* page chrome (not part of the panel) */
+.page-h{max-width:1200px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:95ch}
+.sec{max-width:1200px;margin:34px auto 10px;font-size:17px}
+.tag{font-weight:600;font-size:13px;color:#3A3A3A;margin-bottom:6px}
+.tag .prop{display:inline-block;border:1.5px dashed #3A3A3A;border-radius:999px;padding:0 8px;margin-left:6px;font-size:12px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:1200px;margin:0 auto 24px}
+@media (max-width:960px){.pair{grid-template-columns:1fr}}
+.frame{background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;padding:36px 20px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:620px}
+.note{max-width:1200px;margin:8px auto 28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note li+li{margin-top:4px}.note code{font-family:var(--mono);font-size:12.5px}
+/* the auth card */
+.card{width:100%;max-width:400px;background:var(--surface);border:1px solid var(--line2);border-radius:16px;padding:32px 32px 24px}
+.card.wide{max-width:560px}
+.brand{display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:18px}
+.mark{width:40px;height:40px;color:var(--text)}
+.brand .name{font-weight:700;font-size:15px;letter-spacing:-.01em}
+.title{font-size:22px;line-height:1.25;letter-spacing:-.015em;text-align:center}
+.lede{text-align:center;color:var(--faint);font-size:14px;margin-top:4px}
+.lede b{color:var(--text);font-weight:600}
+form{margin-top:4px}
+.field{display:grid;gap:6px;margin-top:16px}
+.field>label,.lbl{font-weight:600;font-size:14px}
+.hint{color:var(--faint);font-size:13px}
+.center{text-align:center}
+.input{display:block;height:44px;width:100%;font:15px var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:10px;padding:0 12px}
+.input.mono{font-family:var(--mono);font-size:14px}
+.input[aria-invalid=true]{border:2px solid var(--red)}
+.err{color:var(--red);font-weight:600;font-size:13.5px}
+.pw{position:relative}
+.pw .input{padding-right:88px}
+.toggle{position:absolute;top:0;right:0;height:44px;min-width:76px;border:0;border-left:1px solid var(--line2);background:transparent;color:var(--text);font:600 13.5px var(--sans);border-radius:0 10px 10px 0;cursor:pointer}
+.caps{display:flex;gap:6px;align-items:center;font-weight:700;font-size:13px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;text-decoration:none;font:600 15px var(--sans);padding:0 18px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.block{display:flex;width:100%}
+.btn[aria-disabled=true]{border-style:dashed;color:var(--muted);background:transparent;border-color:var(--field);cursor:not-allowed}
+.btn .ico{width:22px;height:22px;flex:none}
+.submit{margin-top:22px}
+.linkbtn{display:inline-flex;align-items:center;min-height:44px;border:0;background:none;color:var(--text);font:500 14px var(--sans);text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:0 2px}
+.row{display:flex;justify-content:center;gap:16px;flex-wrap:wrap}
+.divider{display:flex;align-items:center;gap:12px;color:var(--faint);font-size:13px;margin:18px 0}
+.divider::before,.divider::after{content:"";flex:1;border-top:1px solid var(--line2)}
+.passkey-hint{margin-top:8px}
+.alert{border:2px solid var(--red);border-radius:10px;padding:12px 14px;margin-top:16px;font-size:14px;background:var(--surface)}
+.alert.warn,.countdown{border-color:var(--amber)}
+.alert p:first-child,.countdown p{display:flex;gap:8px;align-items:flex-start}
+.alert p:first-child .i,.countdown .i{margin-top:3px}
+.alert p{font-weight:700}.alert p+p{font-weight:400;margin-top:4px;color:var(--muted)}
+.alert code,.help code{font-family:var(--mono);font-size:13px;background:var(--s2);padding:1px 5px;border-radius:5px}
+.status{border:1px solid var(--line2);border-radius:10px;padding:10px 14px;margin-top:16px;font-size:14px;background:var(--soft)}
+.countdown{border:2px solid var(--amber);border-radius:10px;padding:12px 14px;margin-top:16px;font-size:14px}
+.countdown b{font-family:var(--mono);font-size:16px}
+details.help{margin-top:16px;font-size:13.5px;color:var(--muted)}
+details.help summary{display:flex;align-items:center;justify-content:center;min-height:44px;cursor:pointer;font-weight:600;color:var(--text);text-decoration:underline;text-underline-offset:3px}
+details.help p{margin-top:4px;text-align:center}
+.foot{margin-top:18px;border-top:1px solid var(--line);padding-top:12px;font-size:12.5px;color:var(--faint);text-align:center;display:flex;justify-content:center;gap:6px 10px;flex-wrap:wrap;align-items:center}
+.foot a{display:inline-flex;align-items:center;min-height:44px}
+.foot .host{font-family:var(--mono)}
+/* one-time code: ONE real input, drawn as six cells */
+.otp{position:relative;display:flex;justify-content:center;gap:12px}
+.otp .grp{display:flex;gap:6px}
+.otp-real{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px}
+.cell{position:relative;width:48px;height:56px;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--field);border-radius:8px;background:var(--surface);color:var(--text);font:600 28px/1 var(--sans);font-variant-numeric:tabular-nums}
+.cell.filled{border-color:var(--text)}
+.cell.cur{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.cell.cur::after{content:"";width:2px;height:28px;border-radius:1px;background:var(--text)}
+@media (prefers-reduced-motion:no-preference){.cell.cur::after{animation:caret 1.1s steps(1) infinite}}
+@keyframes caret{50%{opacity:0}}
+@media (max-width:360px){.cell{width:42px;height:52px;font-size:24px}}
+.otp.bad .cell{border-color:var(--red)}
+.otp-err{color:var(--red);font-weight:600;font-size:13.5px;text-align:center}
+/* waiting for a passkey */
+.wait-ico{width:72px;height:72px;border:2px solid var(--text);border-radius:50%;display:grid;place-items:center;margin:4px auto 14px}
+.wait-ico .ico{width:38px;height:38px}
+.wait-p{text-align:center;color:var(--muted);font-size:14px;margin-top:8px}
+.spinner-text{font-weight:600}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 4.6v4.1"/><circle cx="8" cy="11.3" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.9 14.9 14H1.1Z"/><path d="M8 6.2v3.6"/><circle cx="8" cy="12" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 7.3v4.2"/><circle cx="8" cy="4.8" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="m5.2 8.3 1.9 1.9 3.7-4"/></symbol>
+</svg>
+<div class="page-h">
+  <h1>Sign in and two-factor sign-in</h1>
+  <p>Routes <code>/login</code>, <code>/login/2fa</code>, and the sign-in-elsewhere and signed-out cards. Light and dark side by side. Static HTML, no scripts. Sample values only: no real secrets. Items marked <b>Proposal</b> are not in the code today; everything else is a restyle of what the code already does.</p>
+</div>
+
+<!-- SVG symbols are written inline in each card (no <use>), so each card stands alone. -->
+
+<h2 class="sec">1. Sign in, on the panel domain (passkey offered)</h2>
+<div class="pair">
+  <div><p class="tag">Light · 1280 px · default</p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-1a">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-1a" tabindex="-1">Sign in</h1>
+      <div role="alert" tabindex="-1" class="sr"></div><div role="status" class="sr"></div>
+      <form novalidate>
+        <div class="field"><label for="u-1a">Username</label><input class="input" id="u-1a" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="admin"></div>
+        <div class="field"><label for="p-1a">Password</label>
+          <div class="pw"><input class="input" id="p-1a" name="password" type="password" autocomplete="current-password" value="sample-password"><button type="button" class="toggle" aria-pressed="false" aria-controls="p-1a">Show<span class="sr"> password</span></button></div>
+        </div>
+        <button class="btn primary block submit" type="submit">Sign in</button>
+      </form>
+      <div class="divider" aria-hidden="true">or</div>
+      <button class="btn block" type="button" aria-describedby="pkh-1a">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.2 5.4A8.9 8.9 0 0 1 12 3.2c2.3 0 4.4.9 6 2.3"/><path d="M3.6 9.6a9 9 0 0 1 1-2.2"/><path d="M20.4 9.2c.4 1 .6 2.1.6 3.3v.8"/><path d="M5.6 15.8c.3-1 .4-2.1.4-3.3a6 6 0 0 1 10.4-4.1"/><path d="M17.8 10.8c.1.6.2 1.1.2 1.7 0 2.6-.4 5-1.3 7.2"/><path d="M8.6 19.8c.9-2.2 1.4-4.6 1.4-7.3a2 2 0 0 1 4 0c0 3.3-.6 6.4-1.8 9.2"/><path d="M14.9 15.5c-.2 1.6-.6 3.1-1.1 4.5"/></svg>
+        Sign in with a passkey</button>
+      <p class="hint center passkey-hint" id="pkh-1a">No password or code needed. Your device may ask for a fingerprint, your face, its PIN or a security key.</p>
+      <details class="help"><summary>Can't sign in?</summary><p>Ask the server's operator to run <code>serverdock admin reset</code> on the server.</p></details>
+      <p class="foot"><span class="host">panel.example.com</span><span aria-hidden="true">·</span><a href="#">How to check this page is your server</a></p>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · 1280 px · default</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-1b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-1b" tabindex="-1">Sign in</h1>
+      <form novalidate>
+        <div class="field"><label for="u-1b">Username</label><input class="input" id="u-1b" autocomplete="username" autocapitalize="none" spellcheck="false" value=""></div>
+        <div class="field"><label for="p-1b">Password</label>
+          <div class="pw"><input class="input" id="p-1b" type="password" autocomplete="current-password" value=""><button type="button" class="toggle" aria-pressed="false" aria-controls="p-1b">Show<span class="sr"> password</span></button></div>
+        </div>
+        <button class="btn primary block submit" type="submit">Sign in</button>
+      </form>
+      <div class="divider" aria-hidden="true">or</div>
+      <button class="btn block" type="button" aria-describedby="pkh-1b">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.2 5.4A8.9 8.9 0 0 1 12 3.2c2.3 0 4.4.9 6 2.3"/><path d="M3.6 9.6a9 9 0 0 1 1-2.2"/><path d="M20.4 9.2c.4 1 .6 2.1.6 3.3v.8"/><path d="M5.6 15.8c.3-1 .4-2.1.4-3.3a6 6 0 0 1 10.4-4.1"/><path d="M17.8 10.8c.1.6.2 1.1.2 1.7 0 2.6-.4 5-1.3 7.2"/><path d="M8.6 19.8c.9-2.2 1.4-4.6 1.4-7.3a2 2 0 0 1 4 0c0 3.3-.6 6.4-1.8 9.2"/><path d="M14.9 15.5c-.2 1.6-.6 3.1-1.1 4.5"/></svg>
+        Sign in with a passkey</button>
+      <p class="hint center passkey-hint" id="pkh-1b">No password or code needed. Your device may ask for a fingerprint, your face, its PIN or a security key.</p>
+      <details class="help"><summary>Can't sign in?</summary><p>Ask the server's operator to run <code>serverdock admin reset</code> on the server.</p></details>
+      <p class="foot"><span class="host">panel.example.com</span><span aria-hidden="true">·</span><a href="#">How to check this page is your server</a></p>
+    </section>
+  </div></div>
+</div>
+
+<h2 class="sec">2. On the IP address (no passkey), and typing with Caps Lock on</h2>
+<div class="pair">
+  <div><p class="tag">Light · IP address or old browser: the passkey button and the "or" are not drawn</p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-2a">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-2a" tabindex="-1">Sign in</h1>
+      <form novalidate>
+        <div class="field"><label for="u-2a">Username</label><input class="input" id="u-2a" autocomplete="username" autocapitalize="none" spellcheck="false" value="admin"></div>
+        <div class="field"><label for="p-2a">Password</label>
+          <div class="pw"><input class="input" id="p-2a" type="password" autocomplete="current-password" value=""><button type="button" class="toggle" aria-pressed="false" aria-controls="p-2a">Show<span class="sr"> password</span></button></div>
+        </div>
+        <button class="btn primary block submit" type="submit">Sign in</button>
+      </form>
+      <details class="help"><summary>Can't sign in?</summary><p>Ask the server's operator to run <code>serverdock admin reset</code> on the server.</p></details>
+      <p class="foot"><span class="host">203.0.113.10:8443</span><span aria-hidden="true">·</span><a href="#">How to check this page is your server</a></p>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · password shown (toggle pressed), Caps Lock hint</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-2b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-2b" tabindex="-1">Sign in</h1>
+      <form novalidate>
+        <div class="field"><label for="u-2b">Username</label><input class="input" id="u-2b" autocomplete="username" autocapitalize="none" spellcheck="false" value="admin"></div>
+        <div class="field"><label for="p-2b">Password</label>
+          <div class="pw"><input class="input is-focus" id="p-2b" type="text" autocomplete="current-password" value="SAMPLE PASS" aria-describedby="caps-2b"><button type="button" class="toggle" aria-pressed="true" aria-controls="p-2b">Hide<span class="sr"> password</span></button></div>
+          <p class="caps" id="caps-2b"><svg class="i t-warn" aria-hidden="true" focusable="false"><use href="#i-warn"/></svg> Caps Lock is on</p>
+        </div>
+        <button class="btn primary block submit" type="submit">Sign in</button>
+      </form>
+      <div class="divider" aria-hidden="true">or</div>
+      <button class="btn block" type="button">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.2 5.4A8.9 8.9 0 0 1 12 3.2c2.3 0 4.4.9 6 2.3"/><path d="M3.6 9.6a9 9 0 0 1 1-2.2"/><path d="M20.4 9.2c.4 1 .6 2.1.6 3.3v.8"/><path d="M5.6 15.8c.3-1 .4-2.1.4-3.3a6 6 0 0 1 10.4-4.1"/><path d="M17.8 10.8c.1.6.2 1.1.2 1.7 0 2.6-.4 5-1.3 7.2"/><path d="M8.6 19.8c.9-2.2 1.4-4.6 1.4-7.3a2 2 0 0 1 4 0c0 3.3-.6 6.4-1.8 9.2"/><path d="M14.9 15.5c-.2 1.6-.6 3.1-1.1 4.5"/></svg>
+        Sign in with a passkey</button>
+      <p class="foot"><span class="host">panel.example.com</span><span aria-hidden="true">·</span><a href="#">How to check this page is your server</a></p>
+    </section>
+  </div></div>
+</div>
+
+<h2 class="sec">3. Wrong password, and the rate-limit wait</h2>
+<div class="pair">
+  <div><p class="tag">Light · 401 invalid_credentials: the alert takes focus; the password is cleared, the username kept</p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-3a">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-3a" tabindex="-1">Sign in</h1>
+      <div class="alert is-focus" role="alert" tabindex="-1">
+        <p><svg class="i t-error" aria-hidden="true" focusable="false"><use href="#i-error"/></svg>Wrong username or password.</p>
+        <p>Check both and try again. Forgot it? Ask the server's operator to run <code>serverdock admin reset</code>. <a href="#p-3a">Type the password again</a></p>
+      </div>
+      <form novalidate>
+        <div class="field"><label for="u-3a">Username</label><input class="input" id="u-3a" autocomplete="username" value="admin"></div>
+        <div class="field"><label for="p-3a">Password</label>
+          <div class="pw"><input class="input" id="p-3a" type="password" autocomplete="current-password" value="" aria-invalid="true"><button type="button" class="toggle" aria-pressed="false" aria-controls="p-3a">Show<span class="sr"> password</span></button></div>
+        </div>
+        <button class="btn primary block submit" type="submit">Sign in</button>
+      </form>
+      <p class="foot"><span class="host">203.0.113.10:8443</span><span aria-hidden="true">·</span><a href="#">How to check this page is your server</a></p>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · 429 rate_limited with Retry-After: both buttons aria-disabled, the wait counts down</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-3b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-3b" tabindex="-1">Sign in</h1>
+      <div class="countdown"><p><svg class="i t-warn" aria-hidden="true" focusable="false"><use href="#i-warn"/></svg> Too many tries. Try again in <b>00:42</b> <span class="hint">(minutes:seconds)</span></p></div>
+      <p class="sr" role="status">Try again in 42 seconds.</p>
+      <form novalidate>
+        <div class="field"><label for="u-3b">Username</label><input class="input" id="u-3b" autocomplete="username" value="admin"></div>
+        <div class="field"><label for="p-3b">Password</label>
+          <div class="pw"><input class="input" id="p-3b" type="password" autocomplete="current-password" value=""><button type="button" class="toggle" aria-pressed="false" aria-controls="p-3b">Show<span class="sr"> password</span></button></div>
+        </div>
+        <button class="btn primary block submit" type="submit" aria-disabled="true">Sign in</button>
+      </form>
+      <div class="divider" aria-hidden="true">or</div>
+      <button class="btn block" type="button" aria-disabled="true">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.2 5.4A8.9 8.9 0 0 1 12 3.2c2.3 0 4.4.9 6 2.3"/><path d="M3.6 9.6a9 9 0 0 1 1-2.2"/><path d="M20.4 9.2c.4 1 .6 2.1.6 3.3v.8"/><path d="M5.6 15.8c.3-1 .4-2.1.4-3.3a6 6 0 0 1 10.4-4.1"/><path d="M17.8 10.8c.1.6.2 1.1.2 1.7 0 2.6-.4 5-1.3 7.2"/><path d="M8.6 19.8c.9-2.2 1.4-4.6 1.4-7.3a2 2 0 0 1 4 0c0 3.3-.6 6.4-1.8 9.2"/><path d="M14.9 15.5c-.2 1.6-.6 3.1-1.1 4.5"/></svg>
+        Sign in with a passkey</button>
+      <p class="foot"><span class="host">panel.example.com</span><span aria-hidden="true">·</span><a href="#">How to check this page is your server</a></p>
+    </section>
+  </div></div>
+</div>
+
+<h2 class="sec">4. Passkey: waiting for the device, and cancelled</h2>
+<div class="pair">
+  <div><p class="tag">Light · waiting (the browser's own passkey sheet is on top of this) <span class="prop">Proposal: Cancel button</span></p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-4a" aria-busy="true">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <div class="wait-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6.2 5.4A8.9 8.9 0 0 1 12 3.2c2.3 0 4.4.9 6 2.3"/><path d="M3.6 9.6a9 9 0 0 1 1-2.2"/><path d="M20.4 9.2c.4 1 .6 2.1.6 3.3v.8"/><path d="M5.6 15.8c.3-1 .4-2.1.4-3.3a6 6 0 0 1 10.4-4.1"/><path d="M17.8 10.8c.1.6.2 1.1.2 1.7 0 2.6-.4 5-1.3 7.2"/><path d="M8.6 19.8c.9-2.2 1.4-4.6 1.4-7.3a2 2 0 0 1 4 0c0 3.3-.6 6.4-1.8 9.2"/><path d="M14.9 15.5c-.2 1.6-.6 3.1-1.1 4.5"/></svg></div>
+      <h1 class="title" id="h-4a" tabindex="-1">Waiting for your passkey</h1>
+      <p class="wait-p" role="status"><span class="spinner-text">Waiting for your passkey…</span></p>
+      <p class="wait-p">Follow your browser's prompt. It may ask for a fingerprint, your face, the device's PIN, your phone or a security key.</p>
+      <div class="submit"><button class="btn block" type="button">Cancel</button></div>
+      <p class="hint center" style="margin-top:10px">Nothing is sent until your device answers. The request ends by itself after 2 minutes.</p>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · cancelled or timed out: a polite status, not an error; the form is back</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-4b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-4b" tabindex="-1">Sign in</h1>
+      <p class="status" role="status"><svg class="i t-info" aria-hidden="true" focusable="false"><use href="#i-info"/></svg> The passkey request was cancelled. Nothing was sent.</p>
+      <form novalidate>
+        <div class="field"><label for="u-4b">Username</label><input class="input" id="u-4b" autocomplete="username" value="admin"></div>
+        <div class="field"><label for="p-4b">Password</label>
+          <div class="pw"><input class="input" id="p-4b" type="password" autocomplete="current-password" value=""><button type="button" class="toggle" aria-pressed="false" aria-controls="p-4b">Show<span class="sr"> password</span></button></div>
+        </div>
+        <button class="btn primary block submit" type="submit">Sign in</button>
+      </form>
+      <div class="divider" aria-hidden="true">or</div>
+      <button class="btn block is-focus" type="button">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.2 5.4A8.9 8.9 0 0 1 12 3.2c2.3 0 4.4.9 6 2.3"/><path d="M3.6 9.6a9 9 0 0 1 1-2.2"/><path d="M20.4 9.2c.4 1 .6 2.1.6 3.3v.8"/><path d="M5.6 15.8c.3-1 .4-2.1.4-3.3a6 6 0 0 1 10.4-4.1"/><path d="M17.8 10.8c.1.6.2 1.1.2 1.7 0 2.6-.4 5-1.3 7.2"/><path d="M8.6 19.8c.9-2.2 1.4-4.6 1.4-7.3a2 2 0 0 1 4 0c0 3.3-.6 6.4-1.8 9.2"/><path d="M14.9 15.5c-.2 1.6-.6 3.1-1.1 4.5"/></svg>
+        Sign in with a passkey</button>
+      <p class="foot"><span class="host">panel.example.com</span><span aria-hidden="true">·</span><a href="#">How to check this page is your server</a></p>
+    </section>
+  </div></div>
+</div>
+
+<h2 class="sec">5. Two-factor sign-in (<code>/login/2fa</code>)</h2>
+<div class="pair">
+  <div><p class="tag">Light · code being typed (the fourth cell has focus)</p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-5a">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-5a" tabindex="-1">Two-factor sign-in</h1>
+      <p class="lede">Signing in as <b>admin</b>. You have 5 minutes to finish this step.</p>
+      <form novalidate>
+        <div class="field"><label for="c-5a" class="center">Code from your authenticator app</label>
+          <div class="otp"><input class="otp-real" id="c-5a" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-describedby="ch-5a" value="482"><span class="grp" aria-hidden="true"><span class="cell filled">4</span><span class="cell filled">8</span><span class="cell filled">2</span></span><span class="grp" aria-hidden="true"><span class="cell cur"></span><span class="cell"></span><span class="cell"></span></span></div>
+          <p class="hint center" id="ch-5a">The 6 digits your app shows now. Nothing is sent until you press Verify.</p>
+        </div>
+        <button class="btn primary block submit" type="submit">Verify</button>
+      </form>
+      <div class="row"><button class="linkbtn" type="button">Use a recovery code instead</button></div>
+      <div class="divider" aria-hidden="true">or</div>
+      <button class="btn block" type="button">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.2 5.4A8.9 8.9 0 0 1 12 3.2c2.3 0 4.4.9 6 2.3"/><path d="M3.6 9.6a9 9 0 0 1 1-2.2"/><path d="M20.4 9.2c.4 1 .6 2.1.6 3.3v.8"/><path d="M5.6 15.8c.3-1 .4-2.1.4-3.3a6 6 0 0 1 10.4-4.1"/><path d="M17.8 10.8c.1.6.2 1.1.2 1.7 0 2.6-.4 5-1.3 7.2"/><path d="M8.6 19.8c.9-2.2 1.4-4.6 1.4-7.3a2 2 0 0 1 4 0c0 3.3-.6 6.4-1.8 9.2"/><path d="M14.9 15.5c-.2 1.6-.6 3.1-1.1 4.5"/></svg>
+        Use a passkey instead</button>
+      <p class="foot">Not admin? <a href="#">Start again</a> <span class="prop-inline hint">(Proposal)</span></p>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · on the IP address: no passkey row</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-5b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-5b" tabindex="-1">Two-factor sign-in</h1>
+      <p class="lede">Signing in as <b>admin</b>. You have 5 minutes to finish this step.</p>
+      <form novalidate>
+        <div class="field"><label for="c-5b" class="center">Code from your authenticator app</label>
+          <div class="otp"><input class="otp-real" id="c-5b" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-describedby="ch-5b" value="482913"><span class="grp" aria-hidden="true"><span class="cell filled">4</span><span class="cell filled">8</span><span class="cell filled">2</span></span><span class="grp" aria-hidden="true"><span class="cell filled">9</span><span class="cell filled">1</span><span class="cell filled">3</span></span></div>
+          <p class="hint center" id="ch-5b">The 6 digits your app shows now. Nothing is sent until you press Verify.</p>
+        </div>
+        <button class="btn primary block submit" type="submit">Verify</button>
+      </form>
+      <div class="row"><button class="linkbtn" type="button">Use a recovery code instead</button></div>
+      <p class="foot">Not admin? <a href="#">Start again</a></p>
+    </section>
+  </div></div>
+</div>
+
+<h2 class="sec">6. Two-factor: wrong code, and a recovery code instead</h2>
+<div class="pair">
+  <div><p class="tag">Light · invalid_code with tries_left: the alert takes focus; the cells are cleared</p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-6a">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-6a" tabindex="-1">Two-factor sign-in</h1>
+      <p class="lede">Signing in as <b>admin</b>.</p>
+      <div class="alert is-focus" role="alert" tabindex="-1">
+        <p><svg class="i t-error" aria-hidden="true" focusable="false"><use href="#i-error"/></svg>That code is wrong. 3 tries left.</p>
+        <p>Check your device's clock and try the next code. <a href="#c-6a">Enter the code</a></p>
+      </div>
+      <form novalidate>
+        <div class="field"><label for="c-6a" class="center">Code from your authenticator app</label>
+          <div class="otp bad"><input class="otp-real" id="c-6a" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-invalid="true" aria-describedby="ce-6a ch-6a" value=""><span class="grp" aria-hidden="true"><span class="cell cur"></span><span class="cell"></span><span class="cell"></span></span><span class="grp" aria-hidden="true"><span class="cell"></span><span class="cell"></span><span class="cell"></span></span></div>
+          <p class="otp-err" id="ce-6a">That code is wrong. Enter the next code your app shows.</p>
+          <p class="hint center" id="ch-6a">The 6 digits your app shows now. Nothing is sent until you press Verify.</p>
+        </div>
+        <button class="btn primary block submit" type="submit">Verify</button>
+      </form>
+      <div class="row"><button class="linkbtn" type="button">Use a recovery code instead</button></div>
+      <p class="foot">Not admin? <a href="#">Start again</a></p>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · recovery-code mode (focus moved to the field; the switch is announced)</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-6b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-6b" tabindex="-1">Two-factor sign-in</h1>
+      <p class="lede">Signing in as <b>admin</b>. You have 5 minutes to finish this step.</p>
+      <p class="sr" role="status">Enter one of your recovery codes instead.</p>
+      <form novalidate>
+        <div class="field"><label for="r-6b">Recovery code</label>
+          <input class="input mono is-focus" id="r-6b" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="rh-6b" value="">
+          <p class="hint" id="rh-6b">One of the ten codes you saved at setup, like xxxx-xxxx-xxxx-xxxx. Each works once. Dashes and capitals don't matter.</p>
+        </div>
+        <button class="btn primary block submit" type="submit">Verify</button>
+      </form>
+      <div class="row"><button class="linkbtn" type="button">Use my authenticator app instead</button></div>
+      <p class="foot">Not admin? <a href="#">Start again</a></p>
+    </section>
+  </div></div>
+</div>
+
+<h2 class="sec">7. Two-factor: a minute left, and the step expired</h2>
+<div class="pair">
+  <div><p class="tag">Light · one minute before the 5-minute step ends: polite status, focus does not move</p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-7a">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-7a" tabindex="-1">Two-factor sign-in</h1>
+      <p class="lede">Signing in as <b>admin</b>.</p>
+      <p class="status" role="status"><svg class="i t-warn" aria-hidden="true" focusable="false"><use href="#i-warn"/></svg> About a minute left to enter your code.</p>
+      <form novalidate>
+        <div class="field"><label for="c-7a" class="center">Code from your authenticator app</label>
+          <div class="otp"><input class="otp-real" id="c-7a" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-describedby="ch-7a" value=""><span class="grp" aria-hidden="true"><span class="cell"></span><span class="cell"></span><span class="cell"></span></span><span class="grp" aria-hidden="true"><span class="cell"></span><span class="cell"></span><span class="cell"></span></span></div>
+          <p class="hint center" id="ch-7a">The 6 digits your app shows now.</p>
+        </div>
+        <button class="btn primary block submit" type="submit">Verify</button>
+      </form>
+      <div class="row"><button class="linkbtn" type="button">Use a recovery code instead</button></div>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · expired or out of tries (401): the form is gone; the alert has focus</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-7b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-7b" tabindex="-1">Two-factor sign-in</h1>
+      <div class="alert is-focus" role="alert" tabindex="-1"><p><svg class="i t-error" aria-hidden="true" focusable="false"><use href="#i-error"/></svg>This step expired or ran out of tries.</p><p>For your safety the password step must be done again.</p></div>
+      <div class="submit"><a class="btn primary block" href="#">Sign in again</a></div>
+    </section>
+  </div></div>
+</div>
+
+<h2 class="sec">8. Sign in at the secure address, and signed out</h2>
+<div class="pair">
+  <div><p class="tag">Light · 403 sign_in_elsewhere (IP sign-in is off while the domain works)</p>
+  <div class="frame light">
+    <section class="card" aria-labelledby="h-8a">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-8a" tabindex="-1">Use the panel's secure address</h1>
+      <p class="wait-p">We did not sign you in. Signing in on the IP address is switched off while the secure address works.</p>
+      <div class="submit"><a class="btn primary block" href="#">Go to https://panel.example.com</a></div>
+      <p class="hint center" style="margin-top:12px">You can still sign in on this server itself, for example through an SSH tunnel to https://localhost.</p>
+      <p class="foot"><span class="host">203.0.113.10:8443</span></p>
+    </section>
+  </div></div>
+  <div><p class="tag">Dark · /signed-out?reason=expired (same card as sign-in)</p>
+  <div class="frame dark">
+    <section class="card" aria-labelledby="h-8b">
+      <div class="brand"><svg class="mark" viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg><span class="name">ServerDock</span></div>
+      <h1 class="title" id="h-8b" tabindex="-1">Signed out</h1>
+      <p class="wait-p">You were signed out because the 7-day session limit was reached.</p>
+      <div class="submit"><a class="btn primary block" href="#">Sign in again</a></div>
+    </section>
+  </div></div>
+</div>
+
+<div class="note">
+  <b>Notes for review</b>
+  <ul>
+    <li><b>Layout.</b> One centred card, 400 px wide, vertically centred in the window. The mark (40 px) and the name are centred above a centred title. Labels sit above their fields, left-aligned to the field edge. Every field, button and divider spans the same width, with 16 px between fields and 22 px before the primary button, so all the left and right edges line up. All controls are 44 px tall.</li>
+    <li><b>Passkey button.</b> It has an inline fingerprint icon (decoration, <code>aria-hidden</code>). The visible text "Sign in with a passkey" is the accessible name. The hint below says some devices use a face, a PIN, a phone or a security key, so the icon never promises a fingerprint. It is drawn only when the server says <code>passkey_sign_in</code> (the panel domain) and the browser supports WebAuthn, as today. The "or" divider is <code>aria-hidden</code>, because the two buttons already say what they do.</li>
+    <li><b>Show password.</b> A real button inside the field's right edge, with <code>aria-pressed</code> and <code>aria-controls</code>, and the visible word Show or Hide. Its accessible name is "Show password". On sign-in it is new. On setup it exists today, but as a link below the field.</li>
+    <li><b>Caps Lock.</b> Read from <code>KeyboardEvent.getModifierState('CapsLock')</code> while the password field has focus. The hint uses the warning icon and words, is linked by <code>aria-describedby</code>, and is not a live region, so it does not interrupt each key press. It is client only.</li>
+    <li><b>Errors.</b> The page keeps its single assertive region (<code>Alerts.svelte</code>), which takes focus on a failed submit. For a one-field mistake there is a single in-text link to the field ("Type the password again"), not a one-item bullet list. The server's message contains Markdown backticks, which today show up literally. Here the command is drawn as code (see "Server changes" in the index).</li>
+    <li><b>One-time code.</b> There is one real <code>&lt;input inputmode="numeric" autocomplete="one-time-code" maxlength="7"&gt;</code>, laid over six drawn cells. Each cell is 48 × 56 px with an 8 px radius and a 1.5 px border, in two groups of three with a 12 px gap between the groups. Digits are 28 px semibold system sans with <code>tabular-nums</code>, vertically centred. A filled cell gets a <code>--text</code> border. The active cell gets a 2 px <code>--accent</code> ring and a caret, which blinks only under <code>prefers-reduced-motion: no-preference</code>. In the error state every cell has a <code>--red</code> border and the red message sits below, linked by <code>aria-describedby</code>, with no icon. Below 360 px the cells shrink to 42 × 52 px. Typing fills the next cell, so focus seems to move ahead while the caret stays in the one input. Pasting "482 913" fills all six cells, and SMS or password-manager autofill works. Backspace empties the last cell. Screen readers hear one field with one label. Six separate inputs were rejected, because they break paste and autofill and are read as six fields. The code is never sent until Verify is pressed, as today, and is never auto-submitted.</li>
+    <li><b>Footer.</b> It shows the address from <code>location.host</code> and a link to the certificate check in <code>docs/security.md</code>. It does <i>not</i> show the certificate fingerprint. No signed-out endpoint returns it, and a fingerprint printed by the page proves nothing: an attacker's page can print any value. The real check is the browser's certificate viewer against the startup log or the installer output.</li>
+    <li><b>Can't sign in?</b> It is a <code>&lt;details&gt;</code> with the reset command that today appears only inside the wrong-password error.</li>
+    <li><b>Proposals on this page:</b> the Cancel button while a passkey is pending (an <code>AbortController</code> passed to <code>navigator.credentials.get</code>, client only), and the "Not admin? Start again" link on the two-factor step (a link to <code>/login</code>, client only).</li>
+  </ul>
+</div>
+</body>
+</html>

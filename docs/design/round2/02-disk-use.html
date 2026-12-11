@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Housekeeping: Disk use card (plan 0019 D8 to D10) mockup, round 2, revision 1</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--seg-free:#141414;--seg-kept:#8A8A85;--seg-other:#CFCFCA;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--seg-free:#F2F2F0;--seg-kept:#8A8A85;--seg-other:#4A4A47;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1400px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:95ch}
+.tag{font-weight:600;font-size:13px;color:#3A3A3A;margin:0 0 6px}
+.sec-h{max-width:1400px;margin:8px auto 10px;font-size:17px}
+.sbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(600px,1fr));gap:20px;max-width:1400px;margin:0 auto 28px;align-items:start}
+.sbs.small{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
+.frame{background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden;padding:22px 24px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px}
+.card h2{font-size:16px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.head .read{color:var(--faint);font-size:12.5px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;font:600 13px var(--sans);padding:0 12px;border-radius:9px;border:1px solid var(--field);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+code{font:12.5px var(--mono)}
+
+/* ---- the summary: big figures, the stacked bar, the legend ---- */
+.big{display:flex;align-items:baseline;gap:6px 18px;flex-wrap:wrap;margin-bottom:10px}
+.big .pct{font-size:34px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.big .rest{font-size:17px;color:var(--muted);font-variant-numeric:tabular-nums}
+.big .rest b{color:var(--text)}
+.word{display:inline-block;font-size:12.5px;font-weight:700;border:2px solid var(--text);border-radius:999px;padding:0 8px}
+.bar{display:flex;height:18px;border-radius:6px;overflow:hidden;border:1px solid var(--line2);background:var(--surface)}
+.seg{height:100%}
+.seg+.seg{border-left:2px solid var(--surface)}
+.s-free{background:var(--seg-free)}
+.s-kept{background:var(--seg-kept);background-image:repeating-linear-gradient(45deg,transparent 0 4px,rgb(255 255 255 / .35) 4px 6px)}
+.s-other{background:var(--seg-other)}
+.s-empty{background:transparent}
+.w9{width:9%}.w23{width:23%}.w56{width:56%}.w12{width:12%}
+.w21{width:21%}.w71b{width:71%}.w8{width:8%}
+.legend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 4px;font-size:13.5px}
+.legend li{display:flex;align-items:center;gap:8px}
+.legend .k{width:14px;height:14px;border-radius:3px;border:1px solid var(--line2);flex:none}
+.legend b{font-variant-numeric:tabular-nums}
+
+/* ---- groups and the one row pattern ---- */
+.group{margin-top:18px;border-top:1px solid var(--line2);padding-top:10px}
+.gh{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.gh h3{font-size:14px;display:flex;align-items:center;gap:8px}
+.gh h3 .k{width:12px;height:12px;border-radius:3px;border:1px solid var(--line2)}
+.gh .sub{font-weight:700;font-variant-numeric:tabular-nums;font-size:15px}
+.gnote{color:var(--faint);font-size:12.5px;margin:2px 0 4px}
+.rows{list-style:none}
+.r{display:grid;grid-template-columns:minmax(0,1fr) 108px 168px;gap:2px 14px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.r:last-child{border-bottom:0}
+.r .n{font-size:14px;font-weight:500}
+.r .z{text-align:right;font-variant-numeric:tabular-nums;font-size:14px;font-weight:600;white-space:nowrap}
+.r .a{text-align:right}
+.r .d{grid-column:1 / -1;color:var(--faint);font-size:12.5px;margin-top:-2px}
+.r .d code{color:var(--muted)}
+.unk{font-weight:600}
+.r.noact{grid-template-columns:minmax(0,1fr) 108px 168px}
+.more{margin-top:10px;font-size:13.5px}
+.more a{font-weight:600}
+.status{margin:0 0 10px;padding:10px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:14px}
+.dialog{background:var(--surface);border:2px solid var(--text);border-radius:14px;padding:18px 20px;max-width:520px}
+.dialog h3{font-size:17px;margin-bottom:8px}
+.dialog p{font-size:14px;color:var(--muted);margin-bottom:8px}
+.dialog .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+
+/* ---- phone ---- */
+.narrow{max-width:420px}
+.narrow .big .pct{font-size:28px}
+.narrow .r{grid-template-columns:minmax(0,1fr) auto}
+.narrow .r .a{grid-column:1 / -1;text-align:left;margin-top:4px}
+.note{max-width:1400px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note code{font-family:var(--mono);font-size:12.5px}
+@media (forced-colors:active){.seg,.legend .k,.gh h3 .k{forced-color-adjust:none;border:1px solid CanvasText}}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Housekeeping: Disk use (revision 1, reorganized)</h1>
+  <p>Plan 0019 D8 to D10. The card now reads at a glance: one bar for the whole disk, then the rows <b>grouped by what you can do</b>: what ServerDock can free (with its buttons), ServerDock's own data that is kept, and what is not ServerDock's (shown only, with a command to check it yourself). Every row has the same shape: name, size on the right, at most one grey detail line. The main example is the 88 % host; other states are below. Sample data only.</p>
+</div>
+
+<!-- ======================= MAIN EXAMPLE, light and dark ======================= -->
+<div class="sbs">
+
+  <div>
+    <p class="tag">Light: the 88 % host, Docker's data on the same disk</p>
+    <div class="frame light">
+      <section class="card" id="l-disk-use" aria-labelledby="l-du">
+        <div class="head"><h2 id="l-du">Disk use</h2><span><span class="read">Read 12 s ago</span> <button class="btn" type="button">Refresh</button></span></div>
+
+        <p class="big"><span class="pct">88 % used</span><span class="rest"><b>2.7 GiB</b> free of <b>22.9 GiB</b></span></p>
+        <div class="bar" role="img" aria-label="Disk holding ServerDock's data: 2.0 GiB ServerDock can free, 5.3 GiB ServerDock's own data kept, 12.9 GiB not ServerDock's, 2.7 GiB free.">
+          <span class="seg s-free w9"></span><span class="seg s-kept w23"></span><span class="seg s-other w56"></span><span class="seg s-empty w12"></span>
+        </div>
+        <ul class="legend">
+          <li><span class="k s-free" aria-hidden="true"></span>ServerDock can free <b>2.0 GiB</b></li>
+          <li><span class="k s-kept" aria-hidden="true"></span>ServerDock's data, kept <b>5.3 GiB</b></li>
+          <li><span class="k s-other" aria-hidden="true"></span>Not ServerDock's <b>12.9 GiB</b></li>
+          <li><span class="k s-empty" aria-hidden="true"></span>Free <b>2.7 GiB</b></li>
+        </ul>
+        <p class="gnote">Also 1.1 GiB is reserved for the system and not counted as free.</p>
+
+        <div class="group" aria-labelledby="l-g1">
+          <div class="gh"><h3 id="l-g1"><span class="k s-free" aria-hidden="true"></span>ServerDock can free</h3><span class="sub">2.0 GiB</span></div>
+          <ul class="rows">
+            <li class="r"><span class="n">Images ServerDock pulled and no longer needs</span><span class="z">610 MiB</span><span class="a"><button class="btn" type="button">Clean up now</button></span><span class="d">No live or rollback version uses them. Up to this much: layers can be shared.</span></li>
+            <li class="r"><span class="n">ServerDock's build cache</span><span class="z">1.4 GiB</span><span class="a"><button class="btn" type="button">Empty build cache</button></span><span class="d">The next git build is slower; nothing else changes.</span></li>
+          </ul>
+        </div>
+
+        <div class="group" aria-labelledby="l-g2">
+          <div class="gh"><h3 id="l-g2"><span class="k s-kept" aria-hidden="true"></span>ServerDock's own data, kept</h3><span class="sub">5.3 GiB</span></div>
+          <ul class="rows">
+            <li class="r"><span class="n">ServerDock's data directory</span><span class="z">119 MiB</span><span class="a"></span><span class="d">Includes state backups, 41 MiB (the newest 7 are kept).</span></li>
+            <li class="r"><span class="n">Images of live and rollback versions</span><span class="z">2.6 GiB</span><span class="a"></span><span class="d">Each service's Versions kept setting decides how many.</span></li>
+            <li class="r"><span class="n">Your apps' volumes</span><span class="z">2.6 GiB</span><span class="a"></span><span class="d">Removed only when you delete a service and choose to.</span></li>
+          </ul>
+        </div>
+
+        <div class="group" aria-labelledby="l-g3">
+          <div class="gh"><h3 id="l-g3"><span class="k s-other" aria-hidden="true"></span>Not ServerDock's: shown only</h3><span class="sub">12.9 GiB</span></div>
+          <p class="gnote">ServerDock never removes these. Each line says how to check it yourself.</p>
+          <ul class="rows">
+            <li class="r"><span class="n">Other Docker images</span><span class="z">4.8 GiB</span><span class="a"></span><span class="d">About 2.1 GiB not used by any container · check: <code>docker image ls</code></span></li>
+            <li class="r"><span class="n">Other Docker volumes</span><span class="z">1.1 GiB</span><span class="a"></span><span class="d">300 MiB not used by a container · check: <code>docker volume ls</code></span></li>
+            <li class="r"><span class="n">Containers' own files</span><span class="z">380 MiB</span><span class="a"></span><span class="d">12 MiB in stopped containers · check: <code>docker ps -as</code></span></li>
+            <li class="r"><span class="n">Docker's build cache</span><span class="z">900 MiB</span><span class="a"></span><span class="d">700 MiB reclaimable · check: <code>docker builder du</code></span></li>
+            <li class="r"><span class="n">System journal</span><span class="z">1.0 GiB</span><span class="a"></span><span class="d">check: <code>journalctl --disk-usage</code></span></li>
+            <li class="r"><span class="n">Other</span><span class="z">4.7 GiB</span><span class="a"></span><span class="d">System files, logs, swap file, container logs · check: <code>sudo du -xh / --max-depth=1</code></span></li>
+          </ul>
+          <p class="more"><a href="#">Preview a cleanup of Docker's own images and volumes on the Docker page</a></p>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div>
+    <p class="tag">Dark: the same host</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="d-du">
+        <div class="head"><h2 id="d-du">Disk use</h2><span><span class="read">Read 12 s ago</span> <button class="btn" type="button">Refresh</button></span></div>
+
+        <p class="big"><span class="pct">88 % used</span><span class="rest"><b>2.7 GiB</b> free of <b>22.9 GiB</b></span></p>
+        <div class="bar" role="img" aria-label="Disk holding ServerDock's data: 2.0 GiB ServerDock can free, 5.3 GiB ServerDock's own data kept, 12.9 GiB not ServerDock's, 2.7 GiB free.">
+          <span class="seg s-free w9"></span><span class="seg s-kept w23"></span><span class="seg s-other w56"></span><span class="seg s-empty w12"></span>
+        </div>
+        <ul class="legend">
+          <li><span class="k s-free" aria-hidden="true"></span>ServerDock can free <b>2.0 GiB</b></li>
+          <li><span class="k s-kept" aria-hidden="true"></span>ServerDock's data, kept <b>5.3 GiB</b></li>
+          <li><span class="k s-other" aria-hidden="true"></span>Not ServerDock's <b>12.9 GiB</b></li>
+          <li><span class="k s-empty" aria-hidden="true"></span>Free <b>2.7 GiB</b></li>
+        </ul>
+        <p class="gnote">Also 1.1 GiB is reserved for the system and not counted as free.</p>
+
+        <div class="group" aria-labelledby="d-g1">
+          <div class="gh"><h3 id="d-g1"><span class="k s-free" aria-hidden="true"></span>ServerDock can free</h3><span class="sub">2.0 GiB</span></div>
+          <ul class="rows">
+            <li class="r"><span class="n">Images ServerDock pulled and no longer needs</span><span class="z">610 MiB</span><span class="a"><button class="btn" type="button">Clean up now</button></span><span class="d">No live or rollback version uses them. Up to this much: layers can be shared.</span></li>
+            <li class="r"><span class="n">ServerDock's build cache</span><span class="z">1.4 GiB</span><span class="a"><button class="btn" type="button">Empty build cache</button></span><span class="d">The next git build is slower; nothing else changes.</span></li>
+          </ul>
+        </div>
+
+        <div class="group" aria-labelledby="d-g2">
+          <div class="gh"><h3 id="d-g2"><span class="k s-kept" aria-hidden="true"></span>ServerDock's own data, kept</h3><span class="sub">5.3 GiB</span></div>
+          <ul class="rows">
+            <li class="r"><span class="n">ServerDock's data directory</span><span class="z">119 MiB</span><span class="a"></span><span class="d">Includes state backups, 41 MiB (the newest 7 are kept).</span></li>
+            <li class="r"><span class="n">Images of live and rollback versions</span><span class="z">2.6 GiB</span><span class="a"></span><span class="d">Each service's Versions kept setting decides how many.</span></li>
+            <li class="r"><span class="n">Your apps' volumes</span><span class="z">2.6 GiB</span><span class="a"></span><span class="d">Removed only when you delete a service and choose to.</span></li>
+          </ul>
+        </div>
+
+        <div class="group" aria-labelledby="d-g3">
+          <div class="gh"><h3 id="d-g3"><span class="k s-other" aria-hidden="true"></span>Not ServerDock's: shown only</h3><span class="sub">12.9 GiB</span></div>
+          <p class="gnote">ServerDock never removes these. Each line says how to check it yourself.</p>
+          <ul class="rows">
+            <li class="r"><span class="n">Other Docker images</span><span class="z">4.8 GiB</span><span class="a"></span><span class="d">About 2.1 GiB not used by any container · check: <code>docker image ls</code></span></li>
+            <li class="r"><span class="n">Other Docker volumes</span><span class="z">1.1 GiB</span><span class="a"></span><span class="d">300 MiB not used by a container · check: <code>docker volume ls</code></span></li>
+            <li class="r"><span class="n">Containers' own files</span><span class="z">380 MiB</span><span class="a"></span><span class="d">12 MiB in stopped containers · check: <code>docker ps -as</code></span></li>
+            <li class="r"><span class="n">Docker's build cache</span><span class="z">900 MiB</span><span class="a"></span><span class="d">700 MiB reclaimable · check: <code>docker builder du</code></span></li>
+            <li class="r"><span class="n">System journal</span><span class="z">1.0 GiB</span><span class="a"></span><span class="d">check: <code>journalctl --disk-usage</code></span></li>
+            <li class="r"><span class="n">Other</span><span class="z">4.7 GiB</span><span class="a"></span><span class="d">System files, logs, swap file, container logs · check: <code>sudo du -xh / --max-depth=1</code></span></li>
+          </ul>
+          <p class="more"><a href="#">Preview a cleanup of Docker's own images and volumes on the Docker page</a></p>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= PHONE ======================= -->
+<div class="sbs small">
+  <div>
+    <p class="tag">Phone, 390 px, light: the same groups; the button wraps under its row</p>
+    <div class="frame light narrow">
+      <section class="card" aria-labelledby="pl-du">
+        <div class="head"><h2 id="pl-du">Disk use</h2><button class="btn" type="button">Refresh</button></div>
+        <p class="big"><span class="pct">88 % used</span><span class="rest"><b>2.7 GiB</b> free of <b>22.9 GiB</b></span></p>
+        <div class="bar" role="img" aria-label="2.0 GiB ServerDock can free, 5.3 GiB kept, 12.9 GiB not ServerDock's, 2.7 GiB free."><span class="seg s-free w9"></span><span class="seg s-kept w23"></span><span class="seg s-other w56"></span><span class="seg s-empty w12"></span></div>
+        <ul class="legend"><li><span class="k s-free" aria-hidden="true"></span>Can free <b>2.0</b></li><li><span class="k s-kept" aria-hidden="true"></span>Kept <b>5.3</b></li><li><span class="k s-other" aria-hidden="true"></span>Not ours <b>12.9</b></li><li><span class="k s-empty" aria-hidden="true"></span>Free <b>2.7 GiB</b></li></ul>
+        <div class="group" aria-labelledby="pl-g1">
+          <div class="gh"><h3 id="pl-g1">ServerDock can free</h3><span class="sub">2.0 GiB</span></div>
+          <ul class="rows">
+            <li class="r"><span class="n">Images no longer needed</span><span class="z">610 MiB</span><span class="a"><button class="btn" type="button">Clean up now</button></span></li>
+            <li class="r"><span class="n">ServerDock's build cache</span><span class="z">1.4 GiB</span><span class="a"><button class="btn" type="button">Empty build cache</button></span></li>
+          </ul>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Phone, 390 px, dark: the shown-only group</p>
+    <div class="frame dark narrow">
+      <section class="card" aria-labelledby="pd-g3">
+        <div class="gh"><h3 id="pd-g3">Not ServerDock's: shown only</h3><span class="sub">12.9 GiB</span></div>
+        <ul class="rows">
+          <li class="r"><span class="n">Other Docker images</span><span class="z">4.8 GiB</span><span class="d">check: <code>docker image ls</code></span></li>
+          <li class="r"><span class="n">System journal</span><span class="z">1.0 GiB</span><span class="d">check: <code>journalctl --disk-usage</code></span></li>
+          <li class="r"><span class="n">Other</span><span class="z">4.7 GiB</span><span class="d">System files, logs, swap</span></li>
+        </ul>
+        <p class="more"><a href="#">Docker page: preview a cleanup</a></p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= OTHER STATES ======================= -->
+<h2 class="sec-h">Other states</h2>
+<div class="sbs small">
+  <div>
+    <p class="tag">Dark: 92 % (▲ High) with Docker's data on another disk, and unknowns</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="o1-du">
+        <div class="head"><h2 id="o1-du">Disk use</h2><button class="btn" type="button">Refresh</button></div>
+        <p class="big"><span class="pct">92 % used</span><span class="word"><span aria-hidden="true">▲</span> High</span><span class="rest"><b>1.8 GiB</b> free of <b>22.9 GiB</b></span></p>
+        <div class="bar" role="img" aria-label="Disk holding ServerDock's data: at least 4.8 GiB ServerDock's own data, at most 16.3 GiB not ServerDock's, 1.8 GiB free."><span class="seg s-kept w21"></span><span class="seg s-other w71b"></span><span class="seg s-empty w8"></span></div>
+        <ul class="legend"><li><span class="k s-kept" aria-hidden="true"></span>ServerDock's data, kept <b>at least 4.8 GiB</b></li><li><span class="k s-other" aria-hidden="true"></span>Not ServerDock's <b>at most 16.3 GiB</b></li><li><span class="k s-empty" aria-hidden="true"></span>Free <b>1.8 GiB</b></li></ul>
+        <div class="group" aria-labelledby="o1-g2">
+          <div class="gh"><h3 id="o1-g2">ServerDock's own data, kept</h3><span class="sub">at least 4.8 GiB</span></div>
+          <ul class="rows"><li class="r"><span class="n">ServerDock's data directory</span><span class="z">at least 4.8 GiB</span><span class="a"></span><span class="d">Not fully counted: more than 200,000 files.</span></li></ul>
+        </div>
+        <div class="group" aria-labelledby="o1-g3">
+          <div class="gh"><h3 id="o1-g3">Not ServerDock's: shown only</h3><span class="sub">at most 16.3 GiB</span></div>
+          <ul class="rows">
+            <li class="r"><span class="n">System journal</span><span class="z unk">◌ Not readable</span><span class="a"></span><span class="d">ServerDock may not read /var/log/journal · check: <code>journalctl --disk-usage</code></span></li>
+            <li class="r"><span class="n">Other</span><span class="z">at most 16.3 GiB</span><span class="a"></span><span class="d">ServerDock's data was not fully counted; includes the system journal.</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="o1-other">
+        <div class="gh"><h3 id="o1-other">On another disk (Docker's data root)</h3><span class="sub">at least 4.6 GiB</span></div>
+        <ul class="rows">
+          <li class="r"><span class="n">ServerDock's build cache</span><span class="z">1.4 GiB</span><span class="a"><button class="btn" type="button">Empty build cache</button></span></li>
+          <li class="r"><span class="n">Images ServerDock pulled and no longer needs</span><span class="z">610 MiB</span><span class="a"><button class="btn" type="button">Clean up now</button></span></li>
+          <li class="r"><span class="n">Images of live and rollback versions</span><span class="z">2.6 GiB</span><span class="a"></span></li>
+          <li class="r"><span class="n">Other Docker volumes</span><span class="z unk">◌ Not readable</span><span class="a"></span><span class="d">2 volumes use a driver that does not report size · check: <code>docker volume ls</code></span></li>
+          <li class="r"><span class="n">Docker's build cache</span><span class="z unk">◌ Not readable</span><span class="a"></span><span class="d">Docker did not answer within 60 s; Refresh tries again.</span></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+
+  <div>
+    <p class="tag">Light: "Other" when it cannot be worked out (one line each)</p>
+    <div class="frame light">
+      <section class="card" aria-label="Other row variants">
+        <ul class="rows">
+          <li class="r"><span class="n">Other</span><span class="z unk">◌ Not worked out</span><span class="a"></span><span class="d">Could not tell whether Docker's data is on this disk.</span></li>
+          <li class="r"><span class="n">Other</span><span class="z unk">◌ Not worked out</span><span class="a"></span><span class="d">Docker's data may share this disk (btrfs subvolumes).</span></li>
+          <li class="r"><span class="n">Other</span><span class="z unk">◌ Not worked out</span><span class="a"></span><span class="d">Docker's figures do not add up on this host.</span></li>
+        </ul>
+      </section>
+      <p class="tag">Light: Empty build cache, confirm then result</p>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="l-ebc">
+        <h3 id="l-ebc">Empty ServerDock's build cache (about 1.4 GiB)?</h3>
+        <p>The next git build downloads and builds everything again, so it takes longer. Nothing else changes. Recorded in the audit log.</p>
+        <div class="acts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Empty build cache</button></div>
+      </div>
+      <p class="status" role="status"><b>Done:</b> ServerDock's build cache was emptied (about 1.4 GiB freed). Disk use was read again.</p>
+    </div>
+  </div>
+
+  <div>
+    <p class="tag">Dark: refusals and loading, never shown as success</p>
+    <div class="frame dark">
+      <p class="status" role="alert"><b><span aria-hidden="true">▲</span> Not emptied:</b> a build is running; try again when it ends.</p>
+      <p class="status" role="alert"><b><span aria-hidden="true">▲</span> Not emptied:</b> Docker kept the build cache volume: a container still uses it. Nothing was removed.</p>
+      <p class="status" role="status"><span aria-hidden="true">…</span> Reading disk use… (this can take a few seconds)</p>
+      <p class="status">Disk cleanup: nothing ServerDock can remove right now. The disk is 88 % full; <a href="#l-disk-use">Disk use</a> shows what fills it, and most of it is not ServerDock's to remove.</p>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only, sample data.</b> The main example adds up: 2.0 + 5.3 + 12.9 GiB used plus 2.7 GiB free = 22.9 GiB (88 % used).
+  <ul>
+    <li>The bar is plain divs with width classes; its meaning is in the <code>role="img"</code> label and the legend, and the three groups differ by fill <b>and</b> pattern (solid, hatched, light), never by colour alone. In forced colours each segment keeps a border.</li>
+    <li>Rows share one pattern: name, a right-aligned tabular size, an optional action, and at most one grey detail line. Unknown sizes read "◌ Not readable" or "at least / at most X", with the reason in the detail line, never 0.</li>
+    <li>Only the "ServerDock can free" group has buttons: Clean up now (the existing image cleanup, fresh two-factor) and Empty build cache. The "Not ServerDock's" group only shows a command to check it yourself and links to the Docker page (plan 0022), the only place with a previewed cleanup of foreign resources.</li>
+    <li>When Docker's data root is on another disk, its rows leave the bar and move to their own small card, "On another disk".</li>
+    <li>"Your apps' volumes" sits under kept data: they carry ServerDock's label, and are removed only when a service is deleted with its volumes.</li>
+  </ul>
+</div>
+</body>
+</html>
