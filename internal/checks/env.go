@@ -283,7 +283,10 @@ func (o OSFS) DiskSize(name string) (uint64, uint64, error) {
 	if err := syscall.Statfs(o.path(name), &sfs); err != nil {
 		return 0, 0, err
 	}
-	bs := uint64(sfs.Bsize)                                      //nolint:unconvert,gosec // field types differ per OS
+	// The block counts are in units of the fragment size (f_frsize), not f_bsize: on a file
+	// system where they differ, f_bsize would misread the size (plan 0019 R7d, so the Overview and
+	// Housekeeping agree).
+	bs := fragmentSize(&sfs)
 	return uint64(sfs.Blocks) * bs, uint64(sfs.Bavail) * bs, nil //nolint:unconvert,gosec // field types differ per OS
 }
 

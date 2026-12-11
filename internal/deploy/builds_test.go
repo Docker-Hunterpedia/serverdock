@@ -27,6 +27,9 @@ type fakeBuilder struct {
 	out  string
 	res  build.Result
 	err  error
+	// ClearCache's answer.
+	cleared  bool
+	clearErr error
 }
 
 func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
@@ -45,6 +48,8 @@ func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.Log
 	r.Tag = req.Tag
 	return r, nil
 }
+
+func (f *fakeBuilder) ClearCache(context.Context) (bool, error) { return f.cleared, f.clearErr }
 
 type buildRig struct {
 	*svcRig

@@ -194,6 +194,16 @@ type fakeDocker struct {
 	dieOnBuild  bool // the build stops the container (buildkitd killed)
 	oomKilled   bool // State.OOMKilled
 	exitCode    int  // State.ExitCode
+
+	// Plan 0019 (ClearCache): the cache volume.
+	volExists  bool
+	volLabeled bool  // carries the builder label
+	volInUse   bool  // VolumeRemove answers conflict
+	volRemoved int   // VolumeRemove calls that removed it
+	volCalls   int   // VolumeRemove calls
+	volErr     error // VolumeRemove fails with it
+	stopErr    error // Stop fails with it
+	removeErr  error // BuilderRemove fails with it
 }
 
 const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -228,6 +238,9 @@ func (f *fakeDocker) LogsSince(ctx context.Context, id string, tail int, since t
 func (f *fakeDocker) BuilderRemove(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeErr != nil {
+		return f.removeErr
+	}
 	f.removes++
 	f.exists, f.running = false, false
 	return nil
@@ -242,6 +255,9 @@ func (f *fakeDocker) ContainerStart(ctx context.Context, id string) error {
 func (f *fakeDocker) Stop(ctx context.Context, id string, g int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stopErr != nil {
+		return f.stopErr
+	}
 	f.stops++
 	f.running = false
 	return nil
@@ -250,7 +266,37 @@ func (f *fakeDocker) BuildNetworkEnsure(ctx context.Context, n string, l map[str
 	return nil
 }
 func (f *fakeDocker) VolumeCreate(ctx context.Context, n string, l map[string]string) (dockerapi.VolumeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volExists, f.volLabeled = true, true
 	return dockerapi.VolumeInfo{}, nil
+}
+func (f *fakeDocker) VolumeInspect(ctx context.Context, n string) (dockerapi.VolumeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.volExists {
+		return dockerapi.VolumeInfo{}, dockerapi.ErrNotFound
+	}
+	if f.volLabeled {
+		return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{LabelBuilder: "inst"}}, nil
+	}
+	return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{}}, nil
+}
+func (f *fakeDocker) VolumeRemove(ctx context.Context, n string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volCalls++
+	switch {
+	case f.volErr != nil:
+		return f.volErr
+	case f.volInUse:
+		return dockerapi.ErrConflict
+	case !f.volExists:
+		return dockerapi.ErrNotFound
+	}
+	f.volExists = false
+	f.volRemoved++
+	return nil
 }
 func (f *fakeDocker) ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error) {
 	if ref == BuildKitImage {

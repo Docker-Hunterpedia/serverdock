@@ -64,6 +64,7 @@ type fakeDocker struct {
 	events                       func(w http.ResponseWriter, r *http.Request)
 	listExtra                    []map[string]any // raw list entries appended as they are
 	imagesJSON                   string           // the body of GET /images/json (plan 0019 tests)
+	dfJSON                       string           // the body of GET /system/df
 
 	// Plan 0005 step 3: volumes and project networks.
 	volumes       map[string]*fakeVolume
@@ -203,6 +204,8 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/info":
 		json.NewEncoder(w).Encode(map[string]string{"DockerRootDir": f.dataRoot})
+	case path == "/system/df":
+		io.WriteString(w, f.dfJSON)
 	case path == "/images/json":
 		io.WriteString(w, f.imagesJSON)
 	case path == "/images/create":

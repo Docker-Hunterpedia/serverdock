@@ -87,11 +87,14 @@ type hkRig struct {
 	hk  *Housekeeping
 }
 
-func newHKRig(t *testing.T) *hkRig {
+func newHKRig(t *testing.T, mods ...func(*Housekeeping)) *hkRig {
 	t.Helper()
 	g := newSvcRig(t)
 	f := &fakeHK{inUse: map[string]bool{}}
 	h := &Housekeeping{DB: g.st, Ops: f, Now: g.clk.Now}
+	for _, m := range mods {
+		m(h)
+	}
 	RegisterHousekeepingActions(g.reg, h)
 	return &hkRig{svcRig: g, ops: f, hk: h}
 }

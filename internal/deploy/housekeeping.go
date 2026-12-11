@@ -77,6 +77,10 @@ type Housekeeping struct {
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
 
+	// Disk, if set, is the disk-use breakdown (housekeeping.disk). A cleanup drops its
+	// cached answer when it ends, whatever the outcome.
+	Disk *DiskUse
+
 	// removing serializes the image removals: cleanup.run and (plan 0019 D4)
 	// services.remove_versions never interleave.
 	removing sync.Mutex
@@ -420,6 +424,7 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	h.removing.Lock()
 	defer h.removing.Unlock()
+	defer h.Disk.Invalidate()
 	out, ps, err := h.plan(ctx)
 	if err != nil {
 		return out, err
@@ -747,6 +752,13 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 		},
 		Execute: func(ctx context.Context, _ actions.Call, _ CleanupIn) (CleanupOut, error) { return h.run(ctx) },
 	})
+	if h.Disk != nil {
+		actions.Register(r, actions.Def[actions.None, DiskUseOut]{
+			Name: "housekeeping.disk", Summary: "What uses the disk holding ServerDock's data: the disk's size and use, ServerDock's data and build cache, the images, containers and volumes of Docker (this install's and others), the system journal and the remainder. A figure that cannot be read is left out with its reason, never 0. Kept for 60 seconds (complete answers only); a miss asks Docker once and walks two directories (bounded). Only ServerDock's own build cache and old images can be freed from ServerDock; everything else is shown, never removed.",
+			Risk: actions.RiskRead, Scope: actions.ScopeWrite,
+			Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DiskUseOut, error) { return h.Disk.Read(ctx) },
+		})
+	}
 	actions.Register(r, actions.Def[ServiceRefIn, VersionsOut]{
 		Name: "services.versions", Summary: "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,

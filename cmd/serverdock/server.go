@@ -886,7 +886,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the image update check,
 	// run daily as tasks of M7b's housekeeping job (no timer of its own), and live logs
 	// and log search (nothing collected in the background).
-	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log,
+	// The disk-use breakdown (plan 0019 Part B): lazy, nothing runs unless a page asks.
+	diskUse := deploy.NewDiskUse(deploy.DiskUseDeps{DB: st, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{}),
+		DockerRoot: docker.DataRoot, Usage: opsClient.DiskUsage})
+	builds.engine.Disk = diskUse
+	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Daily: dailyHook(alertEngine, routes, st, domStore, log), Notice: noticeHook(alertEngine)}
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	maint.daily = dailyHK

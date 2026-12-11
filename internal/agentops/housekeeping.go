@@ -7,6 +7,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 )
 
 // Plan 0011 (M8): the local-only ops of disk cleanup (image_list, image_remove) and of
@@ -39,6 +40,9 @@ type ImageListResult struct {
 type ImageRemoveArgs struct {
 	ImageID string `json:"image_id"`
 }
+
+// DiskUsageResult is the disk_usage result: /system/df as aggregates (plan 0019 D8).
+type DiskUsageResult = dockerapi.DiskUsage
 
 // DistributionArgs asks the registry for the digest of Ref. Auth is an optional
 // X-Registry-Auth value: a secret, sent on this one request and never returned.
@@ -85,6 +89,18 @@ func (h *handlers) imageRemove(ctx context.Context, raw json.RawMessage, _ *agen
 		return nil, h.fail(agent.OpImageRemove, err)
 	}
 	return Empty{}, nil
+}
+
+func (h *handlers) diskUsage(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	var a Empty
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	u, err := h.Docker.DiskUsage(ctx, h.Instance, build.CacheVolumeName(h.Instance), build.LabelBuilder)
+	if err != nil {
+		return nil, h.fail(agent.OpDiskUsage, err)
+	}
+	return u, nil
 }
 
 func (h *handlers) imageDistribution(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -134,6 +150,43 @@ func (c *Client) ImageRemove(ctx context.Context, imageID string) error {
 	}
 	var r Empty
 	return c.call(ctx, agent.OpImageRemove, ImageRemoveArgs{ImageID: imageID}, &r, nil)
+}
+
+// DiskUsage reads Docker's disk use as aggregates: images (at most 2,000), containers,
+// volumes in three groups and the build cache. Every number is checked.
+func (c *Client) DiskUsage(ctx context.Context) (DiskUsageResult, error) {
+	var r DiskUsageResult
+	if err := c.call(ctx, agent.OpDiskUsage, Empty{}, &r, nil); err != nil {
+		return DiskUsageResult{}, err
+	}
+	if err := checkDiskUsage(r); err != nil {
+		return DiskUsageResult{}, err
+	}
+	return r, nil
+}
+
+// checkDiskUsage refuses a result with a negative number (-1 is only for the two image
+// fields that say "not reported") or more than MaxImageList images.
+func checkDiskUsage(r DiskUsageResult) error {
+	if len(r.Images) > MaxImageList {
+		return bad(agent.OpDiskUsage, "too many images")
+	}
+	for _, e := range r.Images {
+		if !okImageID(e.ID) || e.Size < 0 || e.SharedSize < -1 || e.Containers < -1 {
+			return bad(agent.OpDiskUsage, "bad image entry")
+		}
+	}
+	neg := r.LayersSize < -1 || r.BuildCache.Entries < 0 || r.BuildCache.Total < 0 || r.BuildCache.Reclaimable < 0
+	for _, c := range []dockerapi.ContainerAgg{r.OurContainers, r.OtherContainers} {
+		neg = neg || c.Count < 0 || c.SizeRw < 0 || c.Unknown < 0 || c.Stopped < 0 || c.StoppedSizeRw < 0
+	}
+	for _, v := range []dockerapi.VolumeAgg{r.BuildCacheVolume, r.OurVolumes, r.OtherVolumes} {
+		neg = neg || v.Count < 0 || v.Size < 0 || v.Unknown < 0 || v.Unused < 0
+	}
+	if neg {
+		return bad(agent.OpDiskUsage, "negative number")
+	}
+	return nil
 }
 
 // ImageDistribution asks the registry (through the daemon) for ref's digest. auth is

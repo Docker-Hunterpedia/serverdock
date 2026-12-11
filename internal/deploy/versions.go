@@ -408,6 +408,7 @@ func (h *Housekeeping) removeVersionsPlan(ctx context.Context, in RemoveVersions
 func (h *Housekeeping) removeVersions(ctx context.Context, in RemoveVersionsIn) (RemoveVersionsOut, error) {
 	h.removing.Lock()
 	defer h.removing.Unlock()
+	defer h.Disk.Invalidate()
 	out := RemoveVersionsOut{Service: in.Service, Versions: []RemovedVersionOut{}}
 	sv, err := h.versions(ctx, in.Service)
 	if err != nil {

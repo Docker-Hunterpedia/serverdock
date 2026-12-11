@@ -53,6 +53,8 @@ const (
 	OpImageList         = "image_list"
 	OpImageRemove       = "image_remove"
 	OpImageDistribution = "image_distribution"
+	// Plan 0019: the disk-use read of Housekeeping (one /system/df). Local-only.
+	OpDiskUsage = "disk_usage"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -121,6 +123,9 @@ var opSpecs = []OpSpec{
 	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
 	{Name: OpImageRemove, Timeout: shortOpTimeout},
 	{Name: OpImageDistribution, Timeout: shortOpTimeout},
+	// Plan 0019 D8: at most 2,000 images at about 200 bytes each plus fixed aggregates fit
+	// in 1 MiB. Docker measures every volume, so the call may take up to a minute.
+	{Name: OpDiskUsage, MaxResult: 1 << 20, Timeout: diskUsageOpTimeout},
 }
 
 const (
@@ -134,6 +139,8 @@ const (
 	MaxPullProgressLines = 20000
 	// certOpTimeout bounds the certificate ops (parsing at most 48 KiB of PEM).
 	certOpTimeout = 10 * time.Second
+	// diskUsageOpTimeout covers one /system/df (dockerapi.DiskUsageTimeout).
+	diskUsageOpTimeout = 60 * time.Second
 	// shortOpTimeout covers an op that makes a few short Docker calls (each is
 	// bounded at 30 s by the Docker client).
 	shortOpTimeout = 45 * time.Second
