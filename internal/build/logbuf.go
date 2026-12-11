@@ -49,7 +49,9 @@ type LogBuffer struct {
 
 // gitResolved is BuildKit's "git ls-remote" answer inside its git source step, as the
 // plain progress prints it: "#1 2.411 <sha>\trefs/heads/main".
-var gitResolved = regexp.MustCompile(`^#\d+ [0-9.]+ ([0-9a-f]{40})\s*(refs/heads/\S+)$`)
+var gitResolved = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^#\d+ [0-9.]+ ([0-9a-f]{40})\s*(refs/heads/\S+)$`)
+})
 
 // WatchBranch makes the buffer remember the commit BuildKit resolves branch to: the
 // first "<sha> refs/heads/<branch>" line of the step that loads the git source. That
@@ -81,7 +83,7 @@ func (b *LogBuffer) watchLocked(line string) {
 	if !strings.HasPrefix(line, b.gitStep) {
 		return
 	}
-	if m := gitResolved.FindStringSubmatch(line); m != nil && m[2] == b.branch {
+	if m := gitResolved().FindStringSubmatch(line); m != nil && m[2] == b.branch {
 		b.commit = m[1]
 	}
 }
