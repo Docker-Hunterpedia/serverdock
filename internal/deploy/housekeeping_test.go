@@ -904,3 +904,22 @@ func TestRollbackToAnUnavailableVersionIs409(t *testing.T) {
 		t.Fatal("a job row was created")
 	}
 }
+
+// Plan 0026 B: a cleanup that works resolves cleanup_failed; an update check that finds
+// none resolves update_available.
+func TestDailyTasksResolveTheirAlerts(t *testing.T) {
+	g := newHKRig(t)
+	g.hk.Run = &fakeInvoker{}
+	var resolved []string
+	g.hk.Resolve = func(key string) { resolved = append(resolved, key) }
+	ctx := context.Background()
+	if _, err := g.hk.CleanupTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.hk.UpdatesTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 2 || resolved[0] != "cleanup_failed" || resolved[1] != "update_available" {
+		t.Fatalf("resolved %v", resolved)
+	}
+}

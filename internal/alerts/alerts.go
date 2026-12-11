@@ -48,8 +48,13 @@ const (
 
 // Thresholds (plan 0011 decisions D9, D10).
 const (
+	// DedupeWindow guards against flapping: nothing is sent within it of the last send,
+	// across a resolve too.
 	DedupeWindow = time.Hour
-	HourlyCap    = 30
+	// RemindAfter: a loud alert that stays open is sent once more after this long, as
+	// "Still happening" (plan 0026 B). A quiet one is re-sent only when its detail changes.
+	RemindAfter = 24 * time.Hour
+	HourlyCap   = 30
 	// LoudReserve is how many of the HourlyCap slots only a loud alert may use: quiet
 	// alerts, the digest and the other quiet messages stop at HourlyCap - LoudReserve,
 	// so a flood of them can never suppress a loud one (plan 0018 E5).
@@ -322,6 +327,8 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	now := e.now()
 	e.loadOpen(ctx)
 	var lastSent sql.NullInt64
+	var wasOpen bool // the row existed and was not resolved
+	var oldDetail string
 	var svc any
 	if a.Service > 0 {
 		svc = a.Service
@@ -331,7 +338,9 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		quiet = 1
 	}
 	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT last_sent_at FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent)
+		var resolvedAt sql.NullInt64
+		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail)
+		wasOpen = err == nil && !resolvedAt.Valid
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			_, err = tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count, quiet) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
@@ -359,6 +368,20 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.suppress(ctx, a.Key)
 		return
 	}
+	// One notification per ongoing problem: an open alert already sent is not sent again,
+	// except a loud one as a reminder after RemindAfter, or a quiet one whose detail changed.
+	repeat := false
+	if wasOpen && lastSent.Valid {
+		age := now.Sub(time.Unix(lastSent.Int64, 0))
+		switch {
+		case !a.Quiet && age >= RemindAfter:
+			repeat = true
+		case a.Quiet && a.Detail != oldDetail:
+		default:
+			e.suppress(ctx, a.Key)
+			return
+		}
+	}
 	chans, err := e.Sender.Enabled(ctx)
 	if err != nil {
 		e.log().Warn("alerts: the channels could not be read", "err", err.Error())
@@ -374,7 +397,11 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
 		return
 	}
-	m := notify.Message{Kind: a.Kind, Title: a.Title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet}
+	title := a.Title
+	if repeat {
+		title = "Still happening: " + title
+	}
+	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: notify.ThreadID(a.Key), Repeat: repeat}
 	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
@@ -756,7 +783,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed or shield"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`
@@ -788,7 +815,7 @@ func unixText(v sql.NullInt64) string {
 // Register adds alerts.recent.
 func Register(r *actions.Registry, db *store.Store) {
 	actions.Register(r, actions.Def[actions.None, RecentOut]{
-		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent.",
+		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent. One notification per problem; a reminder after 24 hours if it is still open.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (RecentOut, error) {
 			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at,

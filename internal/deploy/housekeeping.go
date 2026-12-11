@@ -77,6 +77,9 @@ type Housekeeping struct {
 	Daily func(ctx context.Context)
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
+	// Resolve, if set, closes the alert with that key (a cleanup that worked, an update
+	// check that finds nothing).
+	Resolve func(key string)
 
 	// Disk, if set, is the disk-use breakdown (housekeeping.disk). A cleanup drops its
 	// cached answer when it ends, whatever the outcome.
@@ -222,6 +225,9 @@ func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
 		ok = o.Unrecorded == 0
 	}
 	h.note(ctx, summary, ok)
+	if h.Resolve != nil {
+		h.Resolve("cleanup_failed")
+	}
 	return summary, nil
 }
 
@@ -251,6 +257,9 @@ func (h *Housekeeping) UpdatesTask(ctx context.Context) (string, error) {
 		msg = "no image updates available"
 	}
 	h.note(ctx, msg, true)
+	if n == 0 && h.Resolve != nil {
+		h.Resolve("update_available")
+	}
 	if n > 0 && h.Notice != nil {
 		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
 			"A newer image is published for: "+strings.Join(names, ", ")+". ServerDock never updates an app by itself: redeploy it when you are ready.")

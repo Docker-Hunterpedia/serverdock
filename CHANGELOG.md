@@ -4,6 +4,11 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Small items before v0.1.0 (plan 0026)
+- **One notification per ongoing problem.** An alert is sent when it is new or was resolved; while it stays open a loud alert is sent once more after 24 hours as "Still happening: ...", and a quiet one only when its detail changes. The 1-hour flap guard stays. Before, an open problem was sent again every hour.
+- **Webhook body** gains `thread` (the same for every message about one problem) and `repeat` (true for a reminder). Both are additive. E-mail carries `Message-ID`, `In-Reply-To` and `References` built from a hash of the alert key, so mail clients group one problem.
+- `update_available` is now quiet. `cleanup_failed` resolves when a cleanup works, and `update_available` when an update check finds nothing.
+
 ### The Docker page (plan 0022, ADR 0025)
 - **A new Docker page** lists every container, image, volume and network on the server, ServerDock's or not, read-only, with "Managed by", "Used by" and a clean-up bar. A list Docker could not give is "Status unknown", never an empty table. Sizes of volumes are read only on request.
 - **Clean-up of what ServerDock did not create** (`docker.prune`, destructive): a preview shows exactly what would go; you tick it, type a confirmation (`prune 3 containers`, a volume's name, `prune build cache`) and give a fresh two-factor code. Volumes start unticked (20 at a time at most). The agent checks each item again and removes nothing that is running, used, or ServerDock's; nothing is forced. API tokens, MCP and webhooks can never run it, and it is never unattended.

@@ -106,6 +106,7 @@ func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups d
 
 func noticeHook(eng *alerts.Engine) func(kind, key, title, detail string) {
 	return func(kind, key, title, detail string) {
-		eng.Notice(alerts.Alert{Key: key, Kind: kind, Title: title, Detail: detail})
+		// An image update is information, not a problem to act on at once: quiet.
+		eng.Notice(alerts.Alert{Key: key, Kind: kind, Title: title, Detail: detail, Quiet: kind == alerts.KindUpdateAvailable})
 	}
 }
