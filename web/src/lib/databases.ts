@@ -63,3 +63,5 @@ export function size(n: number | undefined | null): string {
 	}
 	return `${v < 10 && i > 0 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
+
+export { PRESETS, presetOf, scheduleWords } from './schedule';

@@ -19,8 +19,11 @@
 		/** Above the phone switch, show the cards instead of a table that would scroll sideways (its columns hold
 		 *  actions that must stay in view). The table is still laid out, hidden, to know when it fits again. */
 		cardsWhenTight?: boolean;
+		/** One class per column, for a shared fixed width set in the page's own CSS (never an inline style). With it the
+		 *  table is laid out fixed: it is never wider than its box, and a long value is cut by the cell's own rule. */
+		colClasses?: string[];
 	};
-	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false, cardsWhenTight = false }: Props = $props();
+	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false, cardsWhenTight = false, colClasses }: Props = $props();
 
 	// One id per instance: the Services page renders a table for every project.
 	const uid = $props.id();
@@ -83,7 +86,7 @@
 {#if rows.length === 0}
 	<p class="empty-note">{empty}</p>
 {:else}
-	<div class="tables" class:tight class:dense={cardsWhenTight}>
+	<div class="tables" class:tight class:dense={cardsWhenTight} class:fixed={!!colClasses}>
 	<p class="scroll-cue" id={cueId} hidden={!overflows || cardsWhenTight}>Scroll sideways for more columns</p>
 	<!-- A focusable, named group: a keyboard user can scroll it with the arrow keys even when no cell holds a link
 	     (the Settings tables). role="group", not "region", so many tables do not each become a landmark. -->
@@ -91,6 +94,7 @@
 	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows && !cardsWhenTight ? cueId : undefined}>
 	<table>
 		<caption id={captionId} class:sr={hideCaption}>{caption}</caption>
+		{#if colClasses}<colgroup>{#each colClasses as c, i (i)}<col class={c} />{/each}</colgroup>{/if}
 		<thead>
 			<tr>{#each columns as c, i (c.key)}<th scope="col" class:first={i === 0}>{c.label}</th>{/each}</tr>
 		</thead>
@@ -150,6 +154,9 @@
 	}
 	.tight .cards {
 		display: grid;
+	}
+	.fixed table {
+		table-layout: fixed;
 	}
 	.table-wrap:focus-visible {
 		outline-offset: -2px;

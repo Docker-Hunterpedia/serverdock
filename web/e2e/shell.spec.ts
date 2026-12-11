@@ -42,7 +42,7 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		const nav = page.getByRole('navigation', { name: 'Main' });
-		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']);
+		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']);
 		await expect(nav.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
 		await expect(nav.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current', /.+/);
 		await nav.getByRole('link', { name: 'Settings' }).click();
@@ -235,6 +235,8 @@ test.describe('keyboard, focus and targets', () => {
 		await expect(page.getByRole('link', { name: 'Services' })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Databases', exact: true })).toBeFocused();
+		await tab(page);
+		await expect(page.getByRole('link', { name: 'Docker', exact: true })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'ShieldDock', exact: true })).toBeFocused();
 		await tab(page);
@@ -515,7 +517,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		const svgs = page.locator('nav svg, header svg');
 		expect(await svgs.count()).toBeGreaterThan(4);
 		expect(await svgs.evaluateAll((els) => els.every((e) => e.getAttribute('aria-hidden') === 'true' && e.getAttribute('focusable') === 'false'))).toBe(true);
-		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']);
+		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']);
 		await expect(mainNav(page).getByRole('button', { name: 'Sign out' })).toBeVisible();
 	});
 
@@ -573,7 +575,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		test.skip(isPhone(page), 'the sidebar layout');
 		await page.setViewportSize({ width: 1000, height: 400 });
 		await openOverview(page);
-		for (const name of ['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']) {
 			await mainNav(page).getByRole('link', { name, exact: true }).focus();
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeInViewport();
 		}
@@ -587,7 +589,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await openOverview(page);
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
-		for (const name of ['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}
@@ -609,7 +611,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await page.keyboard.press('Enter');
 		await expect(button).toHaveAttribute('aria-expanded', 'true');
 		await expect(button).toBeFocused(); // opening keeps focus on Menu
-		for (const name of ['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}

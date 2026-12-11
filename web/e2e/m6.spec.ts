@@ -21,6 +21,11 @@ test.describe('Databases', () => {
 		await expect(page.getByRole('link', { name: 'Read how databases and backups work (opens GitHub)' })).toBeVisible();
 		await expectNoAxeViolations(page, 'databases, empty');
 		await noHorizontalScroll(page);
+		await expect(page.getByRole('button', { name: 'Create database' })).toHaveCount(0); // the form lives on /databases/new
+		await page.getByRole('link', { name: 'New database' }).click();
+		await expect(page).toHaveURL(/\/databases\/new$/);
+		await expect(page.getByRole('heading', { name: 'New database', level: 1 })).toBeFocused();
+		await expectNoAxeViolations(page, 'databases, new');
 
 		await page.getByRole('button', { name: 'Create database' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: '2 problems. Nothing was created.' })).toBeFocused();
@@ -32,13 +37,15 @@ test.describe('Databases', () => {
 		await page.getByRole('radio', { name: 'PostgreSQL' }).check();
 		await page.getByRole('checkbox', { name: /Start it now/ }).uncheck();
 		await page.getByRole('button', { name: 'Create database' }).click();
-		await expect(page.getByRole('status')).toContainText('shop/db created.');
-		const link = page.getByRole('link', { name: 'shop/db' }).filter({ visible: true }).first();
-		await expect(link).toBeVisible();
-		await expectNoAxeViolations(page, 'databases, one');
-
-		await link.click();
+		await expect(page).toHaveURL(/\/databases\/shop\/db$/);
 		await expect(page.getByRole('heading', { name: 'shop/db', level: 1 })).toBeVisible();
+		await expect(page.getByRole('status')).toContainText('shop/db created.');
+		await page.getByRole('link', { name: 'Databases', exact: true }).first().click();
+		await expect(page.getByRole('link', { name: 'shop/db' }).filter({ visible: true }).first()).toBeVisible();
+		await expectNoAxeViolations(page, 'databases, one');
+		await page.getByRole('link', { name: 'shop/db' }).filter({ visible: true }).first().click();
+		await expect(page.getByRole('heading', { name: 'shop/db', level: 1 })).toBeVisible();
+		await expect(page.getByRole('status')).not.toContainText('created'); // shown once
 		await expect(page.getByText('postgres://app:<password>@db:5432/app')).toBeVisible();
 		await expect(page.getByText('No S3 target is saved, so backups cannot run.')).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Back up now' })).toHaveAttribute('aria-disabled', 'true');
@@ -76,6 +83,51 @@ test.describe('Databases', () => {
 		await expectNoAxeViolations(page, 'restore dialog');
 		await dlg.getByRole('button', { name: 'Cancel' }).click();
 		await expect(page.getByRole('status')).toContainText('Cancelled. Nothing was restored.');
+	});
+});
+
+test.describe('Backup schedule presets, plan 0020 D5', () => {
+	const mock = (page: Page, schedule: string | null) =>
+		mockAction(page, 'backups.list', { service: 'shop/db', target: true, schedule, timezone: 'UTC', keep: 7, next_run: '2026-12-11T03:00:00.000Z', backups: [], restores: [] });
+
+	test('a saved exact cron selects its preset; @daily selects Custom and shows the expression', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await callAction(page, server, 'databases.create', { project: 'shop', name: 'db', engine: 'postgres' });
+		await mock(page, '0 3 * * *');
+		await page.goto(`${server.baseURL}/databases/shop/db`);
+		await expect(page.getByRole('radio', { name: 'Daily at 03:00' })).toBeChecked();
+		await expect(page.getByLabel('Custom schedule (cron)')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'schedule presets');
+		await page.unroute('**/api/v1/actions/backups.list');
+		await mock(page, '@daily');
+		await page.goto(`${server.baseURL}/databases/shop/db`);
+		await expect(page.getByRole('radio', { name: 'Custom (cron)' })).toBeChecked();
+		await expect(page.getByLabel('Custom schedule (cron)')).toHaveValue('@daily');
+	});
+
+	test('each preset saves its exact cron; a bad Custom shows a linked error', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await callAction(page, server, 'databases.create', { project: 'shop', name: 'db', engine: 'postgres' });
+		await mock(page, null);
+		const sent: { schedule: string }[] = [];
+		await page.route('**/api/v1/actions/backups.schedule_set', async (route) => {
+			sent.push(route.request().postDataJSON());
+			await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { schedule: sent.at(-1)!.schedule, next_run: '2026-12-11T03:00:00.000Z' } }) });
+		});
+		await page.goto(`${server.baseURL}/databases/shop/db`);
+		await expect(page.getByRole('radio', { name: 'Off' })).toBeChecked();
+		for (const [label, cron] of [['Daily at 03:00', '0 3 * * *'], ['Every 6 hours', '0 */6 * * *'], ['Weekly on Sunday at 03:00', '0 3 * * 0'], ['Off', '']]) {
+			await page.getByRole('radio', { name: label }).check();
+			await page.getByRole('button', { name: 'Save schedule' }).click();
+			await expect.poll(() => sent.at(-1)?.schedule).toBe(cron);
+		}
+		await page.getByRole('radio', { name: 'Custom (cron)' }).check();
+		await page.getByLabel('Custom schedule (cron)').fill('nope');
+		await page.getByRole('button', { name: 'Save schedule' }).click();
+		await expect(page.getByRole('alert')).toBeFocused();
+		await page.getByRole('alert').getByRole('link', { name: /Custom schedule/ }).click();
+		await expect(page.getByLabel('Custom schedule (cron)')).toBeFocused();
+		await expectNoAxeViolations(page, 'schedule presets, error');
 	});
 });
 

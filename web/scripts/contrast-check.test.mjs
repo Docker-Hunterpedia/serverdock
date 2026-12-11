@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { appCssLiterals, checkTokens, ratio, run, svelteLiterals, tokens } from './contrast-check.mjs';
+import { appCssLiterals, checkTokens, parseRules, ratio, run, svelteLiterals, tokens } from './contrast-check.mjs';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 const webDir = fileURLToPath(new URL('..', import.meta.url));
@@ -49,4 +49,22 @@ test('a literal colour outside the token blocks of app.css fails, inside them pa
 	assert.equal(appCssLiterals('a { color: var(--text) } :root { --x: #fff }').length, 0);
 	assert.equal(appCssLiterals('a { color: #fff }').length, 1);
 	assert.equal(appCssLiterals('@media (forced-colors: active) { a { color: CanvasText } }').length, 0);
+});
+
+test('the forced-dark attribute block carries the same tokens as the dark media block, in both contrasts (plan 0020 D4)', () => {
+	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+	const rules = parseRules(css);
+	const plain = rules.filter((r) => r.selector.replace(/\s+/g, '') === ":root[data-theme='dark']" && r.body.includes('--bg'));
+	const media = rules.filter((r) => r.selector.replace(/\s+/g, '') === ":root:not([data-theme='light'])" && r.body.includes('--bg'));
+	assert.equal(plain[0].body.replace(/\s+/g, ''), media[0].body.replace(/\s+/g, ''));
+	const plainMore = rules.filter((r) => r.selector.replace(/\s+/g, '') === ":root[data-theme='dark']" && r.body.includes('--on-accent'));
+	const mediaMore = rules.filter((r) => r.selector.replace(/\s+/g, '') === ":root:not([data-theme='light'])" && r.body.includes('--on-accent'));
+	assert.equal(plainMore.at(-1).body.replace(/\s+/g, ''), mediaMore.at(-1).body.replace(/\s+/g, ''));
+});
+
+test('a bad token in the forced-dark block fails the contrast check', () => {
+	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+	const bad = css.replace("--code-text: #f2f2f0;\n}\n:root[data-theme='light']", "--code-text: #f2f2f0;\n\t--faint: #1c1c1c;\n}\n:root[data-theme='light']");
+	assert.notEqual(bad, css);
+	assert.ok(checkTokens(bad).some((f) => f.startsWith('dark:') && f.includes('faint')), 'a bad forced-dark token was not caught');
 });

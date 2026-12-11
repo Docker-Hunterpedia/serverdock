@@ -85,7 +85,12 @@ export function tokens(css, { dark = false, more = false } = {}) {
 	const t = {};
 	// Document order is cascade order: later rules win, like the browser.
 	for (const r of parseRules(css)) {
-		if (r.selector !== ':root') continue;
+		// :root:not([data-theme='light']) sits inside the dark media query; :root[data-theme='dark'] is
+		// the same dark tokens for a forced dark theme (plan 0020 D4). Other :root rules are not tokens.
+		const sel = r.selector.replace(/\s+/g, '');
+		const forcedDark = sel === ":root[data-theme='dark']";
+		if (sel !== ':root' && sel !== ":root:not([data-theme='light'])" && !forcedDark) continue;
+		if (forcedDark && !dark) continue;
 		const ok = r.conditions.every((c) => {
 			if (c.includes('prefers-color-scheme: dark')) return dark;
 			if (c.includes('prefers-contrast: more')) return more;
@@ -175,7 +180,7 @@ export function svelteLiterals(source) {
 export function appCssLiterals(css) {
 	const found = [];
 	for (const r of parseRules(css)) {
-		if (r.selector === ':root') continue;
+		if (r.selector.startsWith(':root')) continue;
 		if (r.conditions.some((c) => c.includes('forced-colors'))) continue; // system colours
 		found.push(...literalColours(r.body).map((f) => `${r.selector}: ${f}`));
 	}

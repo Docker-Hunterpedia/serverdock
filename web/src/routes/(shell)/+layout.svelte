@@ -10,6 +10,7 @@
 	import Logo from '../../lib/Logo.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
+	import ThemeSwitch from '../../lib/ThemeSwitch.svelte';
 
 	let { children } = $props();
 
@@ -163,6 +164,7 @@
 			<li class="sep"><button type="button" class="signout" onclick={signOut}><Icon name="signout" />Sign out</button></li>
 		</ul>
 	</nav>
+		<section class="foot" aria-label="Appearance"><ThemeSwitch /></section>
 		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
 	</div>
 
@@ -199,8 +201,12 @@
 		border-right: 1px solid var(--line);
 		padding: 1.25rem 0.875rem;
 	}
-	.status {
+	.foot {
 		margin-top: auto;
+		padding: 0.75rem 0 0;
+	}
+	.status {
+		margin-top: 0;
 	}
 	.brand {
 		display: flex;

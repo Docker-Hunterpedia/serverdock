@@ -45,3 +45,12 @@ export function takeListNotice(): { message: string; job?: number; ref?: string 
 	delete listNotice.ref;
 	return m;
 }
+
+/** The notice after "New database" (plan 0020 D6): the database page shows it once and clears it. */
+export const dbCreated = $state<{ service?: string; notice?: string }>({});
+export function takeDbCreated(service: string): string {
+	const m = dbCreated.service === service ? (dbCreated.notice ?? '') : '';
+	delete dbCreated.service;
+	delete dbCreated.notice;
+	return m;
+}

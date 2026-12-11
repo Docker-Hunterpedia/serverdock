@@ -30,9 +30,12 @@
 	--mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
-/* Dark variant of the same style (QPV-1): same layout, tokens mapped; white primary buttons. */
+/* Dark variant of the same style (QPV-1): same layout, tokens mapped; white primary buttons.
+   The theme switch (plan 0020 D4) sets data-theme on <html>: "light" opts out of the system's dark
+   tokens, "dark" brings them in on a light system. With no attribute the system decides. The dark
+   tokens appear twice because a media query and an attribute cannot share one rule. */
 @media (prefers-color-scheme: dark) {
-	:root {
+	:root:not([data-theme='light']) {
 		--bg: #121212;
 		--surface: #1c1c1c;
 		--surface-soft: #181818;
@@ -49,6 +52,28 @@
 		--code-text: #f2f2f0;
 	}
 }
+:root[data-theme='dark'] {
+	--bg: #121212;
+	--surface: #1c1c1c;
+	--surface-soft: #181818;
+	--surface-2: #262626;
+	--line: #2e2e2e;
+	--line-2: #3a3a3a;
+	--field: #8a8a85;
+	--text: #f2f2f0;
+	--muted: #d0d0cc;
+	--faint: #a3a39e;
+	--accent: #f2f2f0;
+	--on-accent: #121212;
+	--code-bg: #0a0a0a;
+	--code-text: #f2f2f0;
+}
+:root[data-theme='light'] {
+	color-scheme: light;
+}
+:root[data-theme='dark'] {
+	color-scheme: dark;
+}
 
 @media (prefers-contrast: more) {
 	:root {
@@ -63,7 +88,7 @@
 		--focus-width: 4px;
 	}
 	@media (prefers-color-scheme: dark) {
-		:root {
+		:root:not([data-theme='light']) {
 			--text: #ffffff;
 			--muted: #f2f2f2;
 			--faint: #d8d8d8;
@@ -73,6 +98,16 @@
 			--accent: #ffffff;
 			--on-accent: #000000;
 		}
+	}
+	:root[data-theme='dark'] {
+		--text: #ffffff;
+		--muted: #f2f2f2;
+		--faint: #d8d8d8;
+		--field: #ffffff;
+		--line: #a3a3a3;
+		--line-2: #a3a3a3;
+		--accent: #ffffff;
+		--on-accent: #000000;
 	}
 }
 
@@ -394,6 +429,23 @@ button[aria-disabled='true'],
 button:disabled {
 	border-style: dashed;
 	color: var(--muted);
+	cursor: not-allowed;
+}
+/* The pointer on every clickable control (plan 0020 D13); disabled ones keep the not-allowed cursor. */
+input[type='radio'],
+input[type='checkbox'],
+label:has(> input[type='radio'], > input[type='checkbox']),
+select,
+summary,
+input[type='file']::file-selector-button,
+[role='button'],
+[role='tab'] {
+	cursor: pointer;
+}
+:disabled,
+input:disabled,
+select:disabled,
+label:has(> input:disabled) {
 	cursor: not-allowed;
 }
 button.primary[aria-disabled='true'],
