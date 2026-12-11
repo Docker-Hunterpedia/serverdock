@@ -2459,7 +2459,7 @@ export interface components {
                 resolved_at?: string;
                 /** @description why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply) */
                 send_error?: string;
-                /** @description what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded) */
+                /** @description what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded) */
                 send_state?: string;
                 /** @description the channels that accepted the last send */
                 sent_to?: string[];

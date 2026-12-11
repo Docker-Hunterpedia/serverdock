@@ -376,7 +376,7 @@
 		<h2 id="keep-h">IP address</h2>
 		<label class="chk">
 			<input type="checkbox" role="switch" id="keep-switch" checked={keepOn} aria-disabled={flag || busy ? 'true' : undefined} aria-describedby="keep-h2" onchange={toggleKeep} onclick={(e) => { if (flag || busy) e.preventDefault(); }} />
-			Keep the panel working on the IP address<span aria-hidden="true" class="onoff">· {keepOn ? 'On' : 'Off'}</span>
+			Keep the panel working on the IP address{' '}<span aria-hidden="true" class="onoff">· {keepOn ? 'On' : 'Off'}</span>
 		</label>
 		<p class="hint" id="keep-h2">
 			{#if flag}On, set by the server flag <code>--panel-keep-ip</code>. The switch can't be changed here. Remove the flag and restart ServerDock to change it.
