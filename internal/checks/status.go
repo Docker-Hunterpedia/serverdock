@@ -55,6 +55,29 @@ type StatusDB struct {
 	PanelDomain  string
 	JobsSince    int // jobs queued, started or finished at or after the `since` time asked for
 	Shield       ShieldDB
+	// AutoUpdate is the automatic update policies (plan 0021 D16); Known is false when
+	// the database predates them (nothing is then printed).
+	AutoUpdate AutoUpdateDB
+}
+
+// AutoUpdateDB is the auto-update policies as the read-only look found them.
+type AutoUpdateDB struct {
+	Known    bool
+	Policies []AutoUpdateInfo // at most MaxStatusAutoUpdates, enabled ones first
+	Total    int
+}
+
+// MaxStatusAutoUpdates caps the policies `status` lists.
+const MaxStatusAutoUpdates = 20
+
+// AutoUpdateInfo is one policy as `status` lists it.
+type AutoUpdateInfo struct {
+	Service     string `json:"service"`
+	Level       string `json:"level"`
+	State       string `json:"state" doc:"on, paused, running or off"`
+	Candidate   string `json:"candidate,omitempty"`
+	LastOutcome string `json:"last_outcome,omitempty"`
+	LastAt      string `json:"last_at,omitempty"`
 }
 
 // ShieldDB is ShieldDock's stored state as the read-only look found it (plan 0018 N-3).
@@ -325,7 +348,11 @@ type StatusReport struct {
 	Jobs    JobsView       `json:"jobs"`
 	Events  []PendingEvent `json:"pending_events"`
 	Shield  ShieldView     `json:"shield"`
-	Notes   []string       `json:"notes"`
+	// AutoUpdate lists the services with an automatic update policy (omitted when the
+	// database has none or predates them).
+	AutoUpdate     []AutoUpdateInfo `json:"auto_update,omitempty"`
+	AutoUpdateMore int              `json:"auto_update_more,omitempty"`
+	Notes          []string         `json:"notes"`
 }
 
 // maxStatusEpisodes caps the open alerts `status` lists.
@@ -444,6 +471,18 @@ func Status(ctx context.Context, env Env) *StatusReport {
 	}
 
 	rep.Shield = shieldView(db, dbOK, db.Unclean)
+	if dbOK && db.AutoUpdate.Known {
+		for i, p := range db.AutoUpdate.Policies {
+			if i >= MaxStatusAutoUpdates {
+				break
+			}
+			rep.AutoUpdate = append(rep.AutoUpdate, AutoUpdateInfo{Service: terminalSafe(p.Service, 120), Level: terminalSafe(p.Level, 12), State: terminalSafe(p.State, 12),
+				Candidate: terminalSafe(p.Candidate, 80), LastOutcome: terminalSafe(p.LastOutcome, 20), LastAt: terminalSafe(p.LastAt, 40)})
+		}
+		if db.AutoUpdate.Total > len(rep.AutoUpdate) {
+			rep.AutoUpdateMore = db.AutoUpdate.Total - len(rep.AutoUpdate)
+		}
+	}
 	rep.Jobs = JobsView{List: []JobInfo{}}
 	if db.Unclean {
 		rep.Jobs.Meaning = "Not known: " + uncleanText
@@ -607,6 +646,23 @@ func (s *StatusReport) WriteText(w io.Writer) {
 	fmt.Fprintf(w, "Jobs:      %s\n", s.Jobs.Meaning)
 	for _, j := range s.Jobs.List {
 		fmt.Fprintf(w, "           job %d (%s), started %s\n", j.ID, j.Kind, orWord(j.StartedAt))
+	}
+
+	if len(s.AutoUpdate) > 0 {
+		fmt.Fprintf(w, "Auto-update: %d service(s) with a policy\n", len(s.AutoUpdate)+s.AutoUpdateMore)
+		for _, p := range s.AutoUpdate {
+			line := fmt.Sprintf("           %s: %s (%s)", p.Service, p.State, p.Level)
+			if p.Candidate != "" {
+				line += ", next " + p.Candidate
+			}
+			if p.LastOutcome != "" {
+				line += ", last " + p.LastOutcome
+			}
+			fmt.Fprintln(w, line)
+		}
+		if s.AutoUpdateMore > 0 {
+			fmt.Fprintf(w, "           and %d more\n", s.AutoUpdateMore)
+		}
 	}
 
 	sh := s.Shield
