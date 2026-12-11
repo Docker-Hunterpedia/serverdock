@@ -1229,3 +1229,31 @@ func TestDataRootIsTheRawPath(t *testing.T) {
 		t.Fatalf("Facts %q %v", f.DockerRootDir, err)
 	}
 }
+
+// Counts asks /info once and only that (plan 0017 D4).
+func TestCountsReadsInfoOnly(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	c, _ := startEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/version":
+			io.WriteString(w, `{"Version":"29.9.3","ApiVersion":"1.54"}`)
+		case "/info":
+			io.WriteString(w, `{"MemTotal":1,"NCPU":1,"Containers":9,"ContainersRunning":6,"ContainersPaused":0,"DockerRootDir":"/x"}`)
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	mu.Lock()
+	paths = nil // negotiation
+	mu.Unlock()
+	run, total, err := c.Counts(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || run != 6 || total != 9 || strings.Join(paths, ",") != "/info" {
+		t.Fatalf("%d %d %v %v", run, total, err, paths)
+	}
+}
