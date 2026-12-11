@@ -4,6 +4,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Overview: server usage at a glance (plan 0017)
+- **The Overview now opens with four usage rings** (CPU, memory, disk and swap; each says "Unknown" when it could not be read), then a facts strip, Needs attention, the busiest services and recent activity. CPU is the average over the collector's existing 15 s tick, so there is no new timer. ShieldDock problems and a pre-28 Docker engine appear in Needs attention and link to the ShieldDock page; the server checks list moved there.
+- New read data: `system.host` usage fields and `metrics.top` (the five busiest services). No new dependency.
+
 ### ShieldDock revision 2, Phase 1 (plan 0018, ADR 0022)
 - **Breaking: notification channels and housekeeping task switches can now be changed only from a signed-in session with a fresh two-factor code.** `notify.set`, `notify.delete` and `housekeeping.set_task` are now `Sensitive`, so API tokens, MCP clients and webhooks that called them get `mfa_required`. Removing, disabling or retargeting a channel, or turning the daily digest off, first sends a loud alert to every enabled channel (including the one being changed, at its old destination); a failed send does not block the change. Reading channels (`notify.list`) and `notify.test` are unchanged.
 - **One weakening check.** `shield.Classify` compares the stored panel allowlist, "webhooks must also pass the allowlist" and alert delivery with the proposed change inside each write's own lock and transaction, and the audit log records `weakens` and `reasons` (`shield.classified`). Turning the allowlist off, turning `hooks_strict` off and a console reset are always loud; a wider trial list raises a quiet "protection weakened" alert. Every change to the allowlist still needs a fresh code.

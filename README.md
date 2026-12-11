@@ -26,7 +26,7 @@ Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/pr
 
 | | What it means | Evidence |
 |---|---|---|
-| **Light** | The panel, agent and proxy idle at about **54 MB RAM and 0.00% CPU**. Popular panels idle at 0.7–1.2 GB. | CI bench on every change; [research/01](docs/research/01-coolify-dokploy.md), [research/05](docs/research/05-phase0-measurements.md) |
+| **Light** | The panel, agent and proxy idle at about **54 MB RAM and 0.00% CPU** in CI (60 MB on one real amd64 host run, 2026-12-11). Popular panels idle at 0.7–1.2 GB. | CI bench on every change; [research/01](docs/research/01-coolify-dokploy.md), [research/05](docs/research/05-phase0-measurements.md) |
 | **No dropped requests** | Blue-green deploys switch traffic without reloading the proxy. A failing new version never takes traffic. | 0 failed requests and 0 proxy reloads across repeated switches under load |
 | **Crash-safe** | Kill ServerDock at any of 20 deploy stages and it comes back to a correct state: finished, rolled back, or cleaned up. | `kill -9` test at every blue-green and stop-first stage |
 | **Honest** | The UI says `unknown` when it doesn't know, and never reports success before the work is done. Failures come with evidence and a next step. | Rule in [CLAUDE.md](CLAUDE.md); checked in review |
@@ -65,6 +65,8 @@ Built and tested in milestones M1 to M3b:
 - **Delete** that needs fresh 2FA and the service name typed out.
 - **REST API** with an [OpenAPI document](docs/api/openapi.json), and an audit log of every action.
 - **A web UI** that works on desktop and phone.
+
+Also built and merged, but not closed (reviews and real-host checks are open, and nothing is released): domains with automatic HTTPS, the installer and signed releases, state backup and self-update, git builds and push-to-deploy, Compose, databases with S3 backups, passkeys, metrics, logs and alerts, a read-only MCP endpoint, the Overview with four usage rings, and ShieldDock (host checks, the panel IP allowlist, a check for changes that weaken protection, loud and quiet alerts with a daily digest, and warnings before you lock yourself out). See the [roadmap](docs/roadmap.md) and the [changelog](CHANGELOG.md).
 
 ## What's next
 
