@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started checklist on the Overview (plan 0020 D8) mockup</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1200px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:90ch}
+.tag{max-width:1200px;margin:0 auto 6px;font-weight:600;font-size:13px;color:#3A3A3A}
+.frame{max-width:1200px;margin:0 auto 28px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden;padding:24px 28px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.h1{font-size:26px;letter-spacing:-.02em}
+.sub{color:var(--faint);font-size:13.5px;margin-top:2px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;font:600 14px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);white-space:nowrap;cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.quiet{border-color:var(--field);font-size:13px;padding:0 12px}
+.gs{background:var(--surface);border:1px solid var(--line2);border-radius:14px;padding:14px 18px 10px;margin-bottom:16px}
+.gs-h{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.gs-h h2{font-size:16px}
+.gs-h .count{font-weight:400;color:var(--faint);font-size:14px;margin-left:6px}
+meter{display:block;width:100%;height:8px;margin:8px 0 4px}
+.gs ol{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:8px 0 6px}
+.gs li{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.gs li.done{background:var(--soft)}
+.gs li.todo{border:1px solid var(--field)}
+.st{font-size:12.5px;font-weight:700}
+.st.todo{font-weight:600;color:var(--muted)}
+.gs li b{font-size:14px}
+.gs li .why{font-size:12.5px;color:var(--faint)}
+.gs li a{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:600;margin-top:auto}
+.gs .foot{font-size:12.5px;color:var(--faint);padding-top:6px}
+.rings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.ring{height:120px;border:1px dashed var(--line2);border-radius:14px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:13px}
+.status{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:14px}
+.narrow{max-width:390px;margin:0;padding:16px}
+.narrow .gs ol{grid-template-columns:1fr}
+.narrow .gs li{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:10px}
+.narrow .gs li a{margin-top:0;margin-left:auto}
+.pair{display:flex;gap:24px;flex-wrap:wrap;max-width:1200px;margin:0 auto 28px;align-items:flex-start}
+.note{max-width:1200px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note code{font-family:var(--mono);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Getting started checklist</h1>
+  <p>Plan 0020 D8. A card at the top of the Overview, above the usage rings, shown until every step is done or it is hidden. Each step is worked out from data ServerDock already has (one read, <code>overview.setup</code>, on page load and Refresh), and links to the page where it is done. Nothing runs in the background.</p>
+</div>
+
+<p class="tag">Light, 1280 px: 2 of 5 done</p>
+<div class="frame light">
+  <div class="head">
+    <div><h2 class="h1">Overview</h2><p class="sub">srv · Ubuntu 24.04 · up 3 days 4 h · updated 12:23 UTC</p></div>
+    <div class="actions"><button class="btn" type="button">Refresh</button><a class="btn primary" href="#">New service</a></div>
+  </div>
+  <section class="gs" aria-labelledby="l-gs">
+    <div class="gs-h">
+      <h2 id="l-gs">Getting started <span class="count">2 of 5 done</span></h2>
+      <button class="btn quiet" type="button">Hide this checklist</button>
+    </div>
+    <meter min="0" max="5" value="2" aria-label="Getting started: 2 of 5 steps done"></meter>
+    <ol>
+      <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Deploy your first service</b><span class="why">shop/api is running.</span></li>
+      <li class="todo"><span class="st todo"><span aria-hidden="true">○</span> To do</span><b>Give the panel a domain</b><span class="why">A trusted certificate, and sign-in with a passkey.</span><a href="#">Set a domain<span class="sr"> for the panel</span></a></li>
+      <li class="todo"><span class="st todo"><span aria-hidden="true">○</span> To do</span><b>Save an S3 target</b><span class="why">Database and ServerDock backups leave this server.</span><a href="#">Set a target<span class="sr"> for backups</span></a></li>
+      <li class="todo"><span class="st todo"><span aria-hidden="true">○</span> To do</span><b>Add a notification channel</b><span class="why">Hear about failed deploys and alerts.</span><a href="#">Add a channel</a></li>
+      <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Set the backup passphrase</b><span class="why">ServerDock backs up its own data daily.</span></li>
+    </ol>
+    <p class="foot">Two-factor sign-in was set up when you created the admin account. Hidden checklists stay hidden in every browser.</p>
+  </section>
+  <div class="rings" aria-hidden="true"><div class="ring">CPU ring</div><div class="ring">Memory ring</div><div class="ring">Disk ring</div><div class="ring">Swap ring</div></div>
+</div>
+
+<p class="tag">Dark, 1280 px: 4 of 5 done</p>
+<div class="frame dark">
+  <div class="head">
+    <div><h2 class="h1">Overview</h2><p class="sub">srv · Ubuntu 24.04 · up 3 days 4 h · updated 12:23 UTC</p></div>
+    <div class="actions"><button class="btn" type="button">Refresh</button><a class="btn primary" href="#">New service</a></div>
+  </div>
+  <section class="gs" aria-labelledby="d-gs">
+    <div class="gs-h">
+      <h2 id="d-gs">Getting started <span class="count">4 of 5 done</span></h2>
+      <button class="btn quiet" type="button">Hide this checklist</button>
+    </div>
+    <meter min="0" max="5" value="4" aria-label="Getting started: 4 of 5 steps done"></meter>
+    <ol>
+      <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Deploy your first service</b><span class="why">shop/api is running.</span></li>
+      <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Give the panel a domain</b><span class="why">panel.example.com</span></li>
+      <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Save an S3 target</b><span class="why">Saved</span></li>
+      <li class="todo"><span class="st todo"><span aria-hidden="true">○</span> To do</span><b>Add a notification channel</b><span class="why">Hear about failed deploys and alerts.</span><a href="#">Add a channel</a></li>
+      <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Set the backup passphrase</b><span class="why">ServerDock backs up its own data daily.</span></li>
+    </ol>
+    <p class="foot">Two-factor sign-in was set up when you created the admin account.</p>
+  </section>
+  <div class="rings" aria-hidden="true"><div class="ring">CPU ring</div><div class="ring">Memory ring</div><div class="ring">Disk ring</div><div class="ring">Swap ring</div></div>
+</div>
+
+<div class="pair">
+  <div>
+    <p class="tag">Phone, 390 px, light</p>
+    <div class="frame light narrow">
+      <section class="gs" aria-labelledby="p-gs">
+        <div class="gs-h"><h2 id="p-gs">Getting started <span class="count">2 of 5 done</span></h2></div>
+        <meter min="0" max="5" value="2" aria-label="Getting started: 2 of 5 steps done (phone)"></meter>
+        <ol>
+          <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Deploy your first service</b></li>
+          <li class="todo"><span class="st todo"><span aria-hidden="true">○</span> To do</span><b>Give the panel a domain</b><a href="#">Set a domain<span class="sr"> for the panel</span></a></li>
+          <li class="todo"><span class="st todo"><span aria-hidden="true">○</span> To do</span><b>Save an S3 target</b><a href="#">Set a target<span class="sr"> for backups</span></a></li>
+          <li class="todo"><span class="st todo"><span aria-hidden="true">○</span> To do</span><b>Add a notification channel</b><a href="#">Add a channel</a></li>
+          <li class="done"><span class="st"><span aria-hidden="true">✓</span> Done</span><b>Set the backup passphrase</b></li>
+        </ol>
+        <button class="btn quiet" type="button">Hide this checklist</button>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">After "Hide this checklist" (dark)</p>
+    <div class="frame dark narrow">
+      <p class="status" role="status">Checklist hidden. The pages it linked to are in Settings.</p>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only.</b>
+  <ul>
+    <li>Steps and where each is read: first service (<code>services</code> has a row), panel domain (<code>panel.status</code> has a domain), S3 target (<code>backups.target_get</code> configured), notification channel (at least one channel), backup passphrase (<code>system.maintenance</code> <code>passphrase_set</code>). The server answers with five booleans, the hidden flag and at most the first service's name and the panel domain (both shown elsewhere to any signed-in reader). It never returns the S3 endpoint, bucket or access key, so the target step says only "Saved".</li>
+    <li>"2FA set up" is not a step: two-factor is required when the admin account is created, so it would always be ticked. The card says so in its footer, and the backup passphrase takes its place.</li>
+    <li>The card disappears by itself when all five are done. "Hide this checklist" stores the choice on the server (same store as dismissed notices) and moves focus to the page heading.</li>
+    <li>The <code>&lt;meter&gt;</code> is decoration for sighted users; its label repeats the count, which is also in the heading as text.</li>
+  </ul>
+</div>
+</body>
+</html>

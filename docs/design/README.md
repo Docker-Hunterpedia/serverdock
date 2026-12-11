@@ -139,3 +139,11 @@ Plan points that are unclear
 - **"Clock not synchronised" and "clock unknown" (ruling, plan 0009 Revision 11).** The file source cannot tell "not synchronised" from "another time service is used", so "not synchronised" is dropped: the clock has two states, Synchronised and Unknown, and Unknown is a card line only. Asking `NTPSynchronized` over D-Bus or `timedatectl` is deferred and needs its own plan and security, systems and footprint review (`NoExecPaths=/` forbids exec).
 - The docs URL and the item wording are settled in Revision 11 (the URL is a constant in the server; step 15 writes the "Server checks" section of `docs/install.md`).
 - `panel-v2/`: the panel redesign mockups the maintainer approved on 2026-12-09. They follow the wireframes' layout and style (light grey page, white cards, black buttons, outlined status badges) for the Phase 1 screens: Overview, Services, Service detail, failed deploy, New service, Environment, Domains, Settings, sign-in and the phone incident view. Open `panel-v2/index.html`; screenshots are in `panel-v2/shots/`.
+
+## Docker page mockups (plan 0022, step 0)
+
+Static HTML previews in `docker-page/`, **pending the accessibility review and the maintainer's visual sign-off**; nothing is built yet. Panel v2 style, self-contained, both themes (a toggle button, or `?theme=dark` / `?theme=light`; the default follows the system).
+
+- `docker-page/containers.html`: the Containers tab (five columns with two-line cells, no sideways scroll at 1456 px, cards below 900 px), the large-host and Docker-unreachable states.
+- `docker-page/images.html`: the Images tab with the shared-size note and the optional "Disk use by Docker" disclosure (drawn open).
+- `docker-page/prune-preview.html`: the five clean-up previews (stopped containers ticked, only untagged images ticked, volumes never ticked with the stronger confirmation), the step-up dialog and the result states.

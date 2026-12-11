@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theme switch in the sidebar footer (plan 0020 D4) mockup</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1200px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:90ch}
+.pair{display:flex;gap:24px;flex-wrap:wrap;max-width:1200px;margin:0 auto 28px;align-items:flex-start}
+.tag{font-weight:600;font-size:13px;color:#3A3A3A;margin-bottom:6px;max-width:260px}
+.frame{background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden}
+.side{width:232px;height:620px;background:var(--soft);border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;padding:4px 8px 18px}
+.brand svg{width:24px;height:24px}
+.nav{list-style:none;display:grid;gap:2px}
+.nav a,.nav button{display:flex;align-items:center;width:100%;min-height:44px;padding:0 10px;border-radius:9px;color:var(--muted);text-decoration:none;font:500 15px var(--sans);background:none;border:0;text-align:left}
+.nav a[aria-current]{background:var(--s2);color:var(--text);font-weight:700;box-shadow:inset 3px 0 0 var(--text)}
+.nav .sep{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
+.foot{margin-top:auto;display:grid;gap:12px}
+fieldset.theme{border:0;border-top:1px solid var(--line);padding:12px 0 0}
+fieldset.theme legend{font-size:12.5px;color:var(--faint);padding:0 8px 6px;float:left;width:100%}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;clear:both}
+.seg label{display:flex;align-items:center;justify-content:center;gap:5px;min-height:44px;border:1px solid var(--field);border-radius:9px;font-size:13px;color:var(--muted);cursor:pointer;position:relative}
+.seg input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.seg label.on{border:2px solid var(--text);color:var(--text);font-weight:700;background:var(--surface)}
+.seg label:has(input:focus-visible){outline:3px solid var(--text);outline-offset:2px}
+.self{border-top:1px solid var(--line);padding:12px 8px 2px;font-size:12.5px;color:var(--faint)}
+.self b{display:block;font:500 13px var(--mono);color:var(--text);margin:3px 0}
+.phone{width:390px}
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:6px 12px 6px 16px;border-bottom:1px solid var(--line);background:var(--surface);min-height:56px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;font:600 14px var(--sans);padding:0 14px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text)}
+.menu{background:var(--soft);border-bottom:1px solid var(--field);padding:12px 14px 16px;display:grid;gap:12px}
+.note{max-width:1200px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Theme switch</h1>
+  <p>Plan 0020 D4. Three choices, <b>System</b>, <b>Light</b> and <b>Dark</b>, as a group of native radio buttons at the foot of the sidebar, just above "ServerDock itself". The choice is kept in this browser only (localStorage). System follows the operating system, as the panel does today. A small script in <code>index.html</code> applies a saved choice before the first paint, so the wrong theme never flashes.</p>
+</div>
+
+<div class="pair">
+  <div>
+    <p class="tag">Light, System chosen (the default)</p>
+    <div class="frame light"><div class="side">
+      <span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span>
+      <nav aria-label="Main (1)"><ul class="nav"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Services</a></li><li><a href="#">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#">Settings</a></li><li class="sep"><button type="button">Sign out</button></li></ul></nav>
+      <div class="foot">
+        <fieldset class="theme"><legend>Theme</legend><div class="seg">
+          <label class="on"><input type="radio" name="t1" checked>System</label>
+          <label><input type="radio" name="t1">Light</label>
+          <label><input type="radio" name="t1">Dark</label>
+        </div></fieldset>
+        <div class="self">ServerDock itself<b>49 MB · 0.1 % CPU</b>0.1.0</div>
+      </div>
+    </div></div>
+  </div>
+
+  <div>
+    <p class="tag">Light chosen on a dark operating system</p>
+    <div class="frame light"><div class="side">
+      <span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span>
+      <nav aria-label="Main (2)"><ul class="nav"><li><a href="#">Overview</a></li><li><a href="#" aria-current="page">Services</a></li><li><a href="#">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#">Settings</a></li><li class="sep"><button type="button">Sign out</button></li></ul></nav>
+      <div class="foot">
+        <fieldset class="theme"><legend>Theme</legend><div class="seg">
+          <label><input type="radio" name="t2">System</label>
+          <label class="on"><input type="radio" name="t2" checked>Light</label>
+          <label><input type="radio" name="t2">Dark</label>
+        </div></fieldset>
+        <div class="self">ServerDock itself<b>49 MB · 0.1 % CPU</b>0.1.0</div>
+      </div>
+    </div></div>
+  </div>
+
+  <div>
+    <p class="tag">Dark chosen</p>
+    <div class="frame dark"><div class="side">
+      <span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span>
+      <nav aria-label="Main (3)"><ul class="nav"><li><a href="#">Overview</a></li><li><a href="#">Services</a></li><li><a href="#">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#" aria-current="page">Settings</a></li><li class="sep"><button type="button">Sign out</button></li></ul></nav>
+      <div class="foot">
+        <fieldset class="theme"><legend>Theme</legend><div class="seg">
+          <label><input type="radio" name="t3">System</label>
+          <label><input type="radio" name="t3">Light</label>
+          <label class="on"><input type="radio" name="t3" checked>Dark</label>
+        </div></fieldset>
+        <div class="self">ServerDock itself<b>49 MB · 0.1 % CPU</b>0.1.0</div>
+      </div>
+    </div></div>
+  </div>
+</div>
+
+<div class="pair">
+  <div>
+    <p class="tag">Phone (390 px, dark): the open menu ends with Theme, then "ServerDock itself"</p>
+    <div class="frame dark phone">
+      <header class="topbar"><span class="brand" style="padding:0"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span><button class="btn" type="button" aria-expanded="true"><span aria-hidden="true">✕</span>&nbsp;Menu</button></header>
+      <div class="menu">
+        <nav aria-label="Main (phone)"><ul class="nav"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Services</a></li><li><a href="#">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#">Settings</a></li><li class="sep"><button type="button">Sign out</button></li></ul></nav>
+        <fieldset class="theme"><legend>Theme</legend><div class="seg">
+          <label><input type="radio" name="t4">System</label>
+          <label><input type="radio" name="t4">Light</label>
+          <label class="on"><input type="radio" name="t4" checked>Dark</label>
+        </div></fieldset>
+        <div class="self">ServerDock itself<b>49 MB · 0.1 % CPU</b>0.1.0</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only.</b> (The one inline <code>style</code> attribute above is mockup-only; the panel uses classes.)
+  <ul>
+    <li>A <code>&lt;fieldset&gt;</code> with the legend "Theme" and three real radio inputs, so the arrow keys move between them and a screen reader says "Theme, System, radio button, 1 of 3, checked". The chosen one has a 2 px border and bold text, not colour.</li>
+    <li>Each choice is 44 px tall and about 66 px wide in the 232 px sidebar.</li>
+    <li>Changing it applies at once. Storage that is blocked (a private window that refuses localStorage) still changes the theme for this page; it just is not remembered.</li>
+    <li>Forced colours: the system colours win, as today; the switch stays usable and its chosen state still shows by its border.</li>
+    <li>Not in Settings: Settings holds the server's settings for every browser, and this choice belongs to one browser.</li>
+  </ul>
+</div>
+</body>
+</html>

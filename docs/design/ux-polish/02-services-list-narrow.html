@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Services list on a phone, card layout (plan 0020 D1) mockup</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1100px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:85ch}
+.pair{display:flex;gap:28px;flex-wrap:wrap;max-width:1100px;margin:0 auto 28px;align-items:flex-start}
+.tag{font-weight:600;font-size:13px;color:#3A3A3A;margin-bottom:6px}
+.frame{width:390px;max-width:100%;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:18px;overflow:hidden}
+.frame.w320{width:320px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 6px 16px;border-bottom:1px solid var(--line);background:var(--surface);min-height:56px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px}
+.brand svg{width:22px;height:22px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;font:600 14px var(--sans);padding:0 14px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+main{padding:18px 16px 28px}
+.h1{font-size:24px;letter-spacing:-.02em}
+.sub{color:var(--faint);font-size:13px;margin:2px 0 12px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.actions .btn{flex:1}
+.proj{font-size:16px;margin:16px 0 8px}
+.cards{list-style:none;display:grid;gap:10px}
+.cards li{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px 14px 10px}
+.ct{display:flex;flex-direction:column;margin-bottom:4px}
+.ct a{display:inline-flex;align-items:center;min-height:44px;font-weight:700;font-size:16px}
+code{font-family:var(--mono);font-size:12.5px;color:var(--faint);overflow-wrap:anywhere}
+dl div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:14px}
+dt{color:var(--faint);font-size:13px}
+dd{min-width:0;overflow-wrap:anywhere}
+dd a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;margin:-10px 0}
+.sl{display:block;color:var(--faint);font-size:12.5px}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding:2px 10px;border-radius:999px;border:1px solid var(--text);white-space:nowrap}
+.dd-code{color:var(--muted);font-size:13px}
+.note{max-width:1100px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Services list on a phone</h1>
+  <p>Plan 0020 D1, below the 900 px breakpoint. The same four fields as the desktop table, as one card per service (the existing ResponsiveTable card list: a <code>&lt;ul&gt;</code> of cards, each with a <code>&lt;dl&gt;</code>). On a card the full finish time is visible text under the relative time.</p>
+</div>
+
+<div class="pair">
+  <div>
+    <p class="tag">Light, 390 px</p>
+    <div class="frame light">
+      <header class="topbar"><span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span><a class="btn" href="#">Menu</a></header>
+      <main>
+        <h2 class="h1">Services</h2>
+        <p class="sub">5 services in 2 projects</p>
+        <div class="actions"><a class="btn" href="#">Refresh</a><a class="btn primary" href="#">New service</a></div>
+        <h3 class="proj"><span class="sr">Project </span>shop</h3>
+        <ul class="cards" aria-label="Services in shop">
+          <li>
+            <p class="ct"><a href="#">api</a><code>ghcr.io/example/api:1.9.0</code></p>
+            <dl>
+              <div><dt>State</dt><dd><span class="badge"><span aria-hidden="true">●</span> Running</span></dd></div>
+              <div><dt>Address</dt><dd><code class="dd-code">api.example.com</code> <span aria-hidden="true">●</span> Secure</dd></div>
+              <div><dt>Last deploy</dt><dd><a href="#">#128</a> <b><span aria-hidden="true">▲</span> Failed</b> · <time datetime="2026-12-09T12:05:00Z">18 min ago</time><span class="sl">Finished 2026-12-09 12:05 UTC · #127 still serving</span></dd></div>
+            </dl>
+          </li>
+          <li>
+            <p class="ct"><a href="#">worker</a><code>ghcr.io/example/worker:3.2.1</code></p>
+            <dl>
+              <div><dt>State</dt><dd><span class="badge"><span aria-hidden="true">●</span> Running</span><span class="sl"><b><span aria-hidden="true">▲</span> Out of memory 02:23 UTC</b></span></dd></div>
+              <div><dt>Address</dt><dd>Not exposed</dd></div>
+              <div><dt>Last deploy</dt><dd><span class="badge"><span aria-hidden="true">…</span> Deploying #32</span><span class="sl">Health check · started 2026-12-09 12:21 UTC</span></dd></div>
+            </dl>
+          </li>
+        </ul>
+      </main>
+    </div>
+  </div>
+
+  <div>
+    <p class="tag">Dark, 320 px, a 63-character name</p>
+    <div class="frame dark w320">
+      <header class="topbar"><span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span><a class="btn" href="#">Menu</a></header>
+      <main>
+        <h2 class="h1">Services</h2>
+        <p class="sub">2 services in 1 project</p>
+        <div class="actions"><a class="btn" href="#">Refresh</a><a class="btn primary" href="#">New service</a></div>
+        <h3 class="proj"><span class="sr">Project </span>blog</h3>
+        <ul class="cards" aria-label="Services in blog">
+          <li>
+            <p class="ct"><a href="#">ghost-editorial-preview-environment-for-the-winter-campaign-2026</a><code>registry.example.com/<wbr>blog/<wbr>ghost:<wbr>5.105</code></p>
+            <dl>
+              <div><dt>State</dt><dd><span class="badge"><span aria-hidden="true">●</span> Running</span></dd></div>
+              <div><dt>Address</dt><dd><code class="dd-code">http://203.0.113.10:8081</code><span class="sl">Plain HTTP, public port</span></dd></div>
+              <div><dt>Last deploy</dt><dd><a href="#">#2</a> <span aria-hidden="true">✓</span> Succeeded · <time datetime="2026-12-07T09:00:00Z">2 days ago</time><span class="sl">Finished 2026-12-07 09:00 UTC</span></dd></div>
+            </dl>
+          </li>
+        </ul>
+      </main>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only.</b>
+  <ul>
+    <li>The card title is the service link (44 px tall); the image is the next line, not a labelled row, so the card stays short.</li>
+    <li>The header actions are unchanged from today: Refresh, Compose stack and New service wrap to as many rows as needed (only two are drawn here to save space).</li>
+    <li>No page scrolls sideways at 320 px; long names break anywhere only above 16 characters, as today.</li>
+  </ul>
+</div>
+</body>
+</html>

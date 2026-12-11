@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UX polish before v0.1.0 (plan 0020): mockups</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#F4F4F2;color:#141414;font:15px/1.5 var(--sans);padding:40px 24px}
+main{max-width:1100px;margin:0 auto}
+h1{font-size:26px;letter-spacing:-.02em;margin-bottom:4px}
+.sub{color:#3A3A3A;font-size:14px;margin-bottom:22px;max-width:85ch}
+.gallery{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.gallery a{display:block;text-decoration:none;color:inherit;padding:16px 18px;height:100%;background:#FFFFFF;border:1px solid #E2E2DE;border-radius:14px}
+.gallery a:hover h2,.gallery a:focus-visible h2{text-decoration:underline}
+.gallery a:focus-visible{outline:3px solid #141414;outline-offset:2px}
+.gallery h2{font-size:16px;margin-bottom:4px}
+.gallery p{color:#3A3A3A;font-size:14px}
+.num{font:500 12.5px var(--mono);color:#666662}
+.note{margin-top:28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13px}
+.note b{color:#141414}
+</style>
+</head>
+<body>
+<main>
+  <h1>UX polish before v0.1.0</h1>
+  <p class="sub">Mockups for <a href="../../plans/0020-ux-polish-before-release.md">plan 0020</a>, in the panel-v2 style. Each file shows the light and the dark theme. Static HTML, no scripts.</p>
+  <ul class="gallery">
+    <li><a href="01-services-list.html"><span class="num">01-services-list.html</span><h2>Services list (desktop)</h2><p>Four columns: service with image, state, address, one-line last deploy.</p></a></li>
+    <li><a href="02-services-list-narrow.html"><span class="num">02-services-list-narrow.html</span><h2>Services list (phone)</h2><p>One card per service at 390 and 320 px; the full finish time is visible.</p></a></li>
+    <li><a href="03-service-detail-top.html"><span class="num">03-service-detail-top.html</span><h2>Service detail top and Runtime</h2><p>Running now with uptime, restarts, CPU and memory; Traffic with a one-line "Why?"; Runtime with Docker names, Copy and the shell command; a Compose example.</p></a></li>
+    <li><a href="04-theme-switch.html"><span class="num">04-theme-switch.html</span><h2>Theme switch</h2><p>System, Light, Dark at the foot of the sidebar and the phone menu.</p></a></li>
+    <li><a href="05-backup-schedule.html"><span class="num">05-backup-schedule.html</span><h2>Backup schedule presets</h2><p>Daily, every 6 hours, weekly, off, or custom cron.</p></a></li>
+    <li><a href="06-databases.html"><span class="num">06-databases.html</span><h2>Databases and New database</h2><p>The list with a New database button, and the form on its own page.</p></a></li>
+    <li><a href="07-needs-attention-dismiss.html"><span class="num">07-needs-attention-dismiss.html</span><h2>Needs attention: Dismiss</h2><p>Notices can be dismissed for every browser; problems cannot.</p></a></li>
+    <li><a href="08-getting-started.html"><span class="num">08-getting-started.html</span><h2>Getting started</h2><p>Five steps from existing data, each linking to its page; can be hidden.</p></a></li>
+  </ul>
+  <p class="note"><b>Mockups only, not the real panel.</b> Literal colours here mirror the tokens in <code>web/src/app.css</code>; the panel itself uses the tokens and no inline styles.</p>
+</main>
+</body>
+</html>

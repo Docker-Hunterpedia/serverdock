@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Needs attention with Dismiss (plan 0020 D7) mockup</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1200px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:90ch}
+.tag{max-width:1200px;margin:0 auto 6px;font-weight:600;font-size:13px;color:#3A3A3A}
+.frame{max-width:1200px;margin:0 auto 28px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden;padding:24px 28px}
+.attn{background:var(--surface);border:2px solid var(--text);border-radius:14px;padding:14px 18px}
+.attn h2{font-size:16px;margin-bottom:6px}
+.attn ul{list-style:none}
+.attn li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.attn li:first-child{border-top:0}
+.sym{font-weight:700;text-align:center}
+.txt{color:var(--muted);font-size:14px}
+.txt b{color:var(--text)}
+.acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.lnk{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:500}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;font:600 13px var(--sans);padding:0 12px;border-radius:9px;border:1px solid var(--field);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.foot{margin-top:6px;padding-top:8px;border-top:1px solid var(--line);font-size:12.5px;color:var(--faint)}
+.status{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:14px}
+.wordtag{display:inline-block;font-size:12px;font-weight:700;border:1px solid var(--text);border-radius:999px;padding:0 8px;margin-right:6px;color:var(--text)}
+.wordtag.info{border-style:dashed}
+.narrow{max-width:420px;margin:0}
+.narrow .attn li{grid-template-columns:22px minmax(0,1fr)}
+.narrow .acts{grid-column:2;justify-content:flex-start}
+.pair{display:flex;gap:24px;flex-wrap:wrap;max-width:1200px;margin:0 auto 28px;align-items:flex-start}
+.note{max-width:1200px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note code{font-family:var(--mono);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Needs attention: Dismiss for notices</h1>
+  <p>Plan 0020 D7, on the Overview. A <b>notice</b> (something that happened and needs nothing from you, such as a rolled-back update) gets a Dismiss button. A <b>problem</b> that needs action never does: it leaves the list only when it is fixed. Dismissal is stored on the server, so it holds in every browser, and it is recorded in the audit log.</p>
+</div>
+
+<p class="tag">Light: one problem and two notices</p>
+<div class="frame light">
+  <section class="attn" aria-labelledby="l-na" data-testid="needs-attention">
+    <h2 id="l-na">Needs attention · 3</h2>
+    <ul>
+      <li><span class="sym" aria-hidden="true">▲</span><p class="txt"><b>shop/api</b>: Last deploy #128 failed (the previous version kept serving).</p><span class="acts"><a class="lnk" href="#">See what happened</a></span></li>
+      <li><span class="sym" aria-hidden="true">◇</span><p class="txt" id="l-n1"><span class="wordtag info">Notice</span>The update to 0.2.3 was rolled back. 0.2.0 is serving again; changes made during the trial were discarded.</p><span class="acts"><a class="lnk" href="#">Open Updates</a><button class="btn" type="button" aria-describedby="l-n1">Dismiss</button></span></li>
+      <li><span class="sym" aria-hidden="true">◇</span><p class="txt" id="l-n2"><span class="wordtag info">Notice</span>State backups are stored only on this server. Save an S3 target to keep copies off it.</p><span class="acts"><a class="lnk" href="#">Open Backups</a><button class="btn" type="button" aria-describedby="l-n2">Dismiss</button></span></li>
+    </ul>
+    <p class="foot">Dismissed notices stay hidden in every browser. Problems cannot be dismissed. To see dismissed notices again: Settings › Backups and updates › Show dismissed notices.</p>
+  </section>
+</div>
+
+<p class="tag">Dark: after dismissing the update notice (focus moved to the next Dismiss button)</p>
+<div class="frame dark">
+  <p class="status" role="status">Dismissed: "The update to 0.2.3 was rolled back." It stays hidden in every browser.</p>
+  <section class="attn" aria-labelledby="d-na">
+    <h2 id="d-na">Needs attention · 2</h2>
+    <ul>
+      <li><span class="sym" aria-hidden="true">▲</span><p class="txt"><b>shop/api</b>: Last deploy #128 failed (the previous version kept serving).</p><span class="acts"><a class="lnk" href="#">See what happened</a></span></li>
+      <li><span class="sym" aria-hidden="true">◇</span><p class="txt" id="d-n2"><span class="wordtag info">Notice</span>State backups are stored only on this server. Save an S3 target to keep copies off it.</p><span class="acts"><a class="lnk" href="#">Open Backups</a><button class="btn" type="button" aria-describedby="d-n2">Dismiss</button></span></li>
+    </ul>
+    <p class="foot">Dismissed notices stay hidden in every browser. Problems cannot be dismissed.</p>
+  </section>
+</div>
+
+<div class="pair">
+  <div>
+    <p class="tag">Phone, 390 px, light: actions wrap under the text</p>
+    <div class="frame light narrow">
+      <section class="attn" aria-labelledby="p-na">
+        <h2 id="p-na">Needs attention · 1</h2>
+        <ul>
+          <li><span class="sym" aria-hidden="true">◇</span><p class="txt" id="p-n1"><span class="wordtag info">Notice</span>The update to 0.2.3 was rolled back. 0.2.0 is serving again; changes made during the trial were discarded.</p><span class="acts"><a class="lnk" href="#">Open Updates</a><button class="btn" type="button" aria-describedby="p-n1">Dismiss</button></span></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">The dismiss request failed (dark)</p>
+    <div class="frame dark narrow">
+      <p class="status" role="alert"><b><span aria-hidden="true">▲</span> Not dismissed:</b> could not reach the server. The notice is still shown; try again.</p>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only.</b>
+  <ul>
+    <li>Which items are notices is decided by the server: every item with severity <code>info</code> carries a <code>dismiss_key</code>. The rolled-back update moves from <code>warning</code> to <code>info</code> (the old version is serving again on its own, so nothing has to be fixed to keep ServerDock running; the text still says that changes made during the trial were discarded, so you can check them before you dismiss it). Every <code>warning</code>, every service problem, domain, ShieldDock and check entry has no Dismiss button.</li>
+    <li>The key includes what the notice is about (for example <code>update_rolled_back:0.2.3:2026-12-09T09:14Z</code>), so a new rollback shows again.</li>
+    <li>Only notices get a tag word, "Notice" (dashed border). Problems keep their existing text, which already starts with its own word ("Problem:", "Warning:", "Last deploy … failed"), so no line ever reads "Problem Problem:".</li>
+    <li>Which items are dismissible is computed by the server; it hides only items whose own computed key is in the dismissed list, so a warning can never be hidden, even through the API.</li>
+    <li>The Dismiss button's description is the notice text, so a screen reader hears what it dismisses. After a dismiss, focus moves to the next Dismiss button, or to the card's heading if none is left, or to the page heading if the card is gone.</li>
+  </ul>
+</div>
+</body>
+</html>

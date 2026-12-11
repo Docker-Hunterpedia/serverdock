@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker page mockup: prune preview dialogs (plan 0022)</title>
+<style>
+:root{
+  --bg:#F4F4F2;--surface:#FFFFFF;--surface-soft:#FAFAF8;--surface-2:#ECECE8;--line:#E2E2DE;--line-2:#CFCFCA;--field:#85857F;
+  --text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--scrim:rgba(20,20,20,.08);
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#121212;--surface:#1C1C1C;--surface-soft:#181818;--surface-2:#262626;--line:#2E2E2E;--line-2:#3A3A3A;--field:#8A8A85;
+  --text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--scrim:rgba(0,0,0,.35);color-scheme:dark}}
+:root[data-theme=dark]{
+  --bg:#121212;--surface:#1C1C1C;--surface-soft:#181818;--surface-2:#262626;--line:#2E2E2E;--line-2:#3A3A3A;--field:#8A8A85;
+  --text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--scrim:rgba(0,0,0,.35);color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{overflow-x:hidden}
+body{background:var(--bg);color:var(--text);font:15px/1.5 var(--sans)}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+main{max-width:1180px;margin:0 auto;padding:28px 24px 64px}
+h1{font-size:24px;letter-spacing:-.02em;margin-bottom:6px}
+.lead{color:var(--muted);font-size:14px;max-width:90ch;margin-bottom:12px}
+.preview-h{margin:34px 0 10px;font-size:13px;font-weight:700;color:var(--faint);text-transform:uppercase;letter-spacing:.04em}
+.stage{background:var(--scrim);border-radius:16px;padding:28px 16px;display:grid;place-items:center}
+.dialog{background:var(--surface);border:1px solid var(--line-2);border-radius:16px;width:min(680px,100%);padding:22px 24px 20px;box-shadow:0 8px 30px rgba(0,0,0,.12)}
+.dialog h2{font-size:19px;letter-spacing:-.01em;margin-bottom:6px}
+.dialog p{font-size:14px;color:var(--muted);margin-bottom:10px}
+.dialog p b{color:var(--text)}
+.warn{border:2px solid var(--text);border-radius:12px;padding:12px 14px;margin:6px 0 12px;font-size:14px;color:var(--text)}
+.warn b{display:block;margin-bottom:2px}
+fieldset{border:1px solid var(--line);border-radius:12px;padding:6px 14px 10px;margin-bottom:12px}
+legend{font-weight:600;font-size:14px;padding:0 6px}
+.selbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0 6px;font-size:13.5px;color:var(--faint)}
+.list{max-height:260px;overflow-y:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -4px;padding:0 4px}
+.item{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line);min-height:44px}
+.item:last-child{border-bottom:0}
+.item input{width:18px;height:18px;margin-top:3px;accent-color:var(--text)}
+.item label{font-weight:600;font-size:14px;overflow-wrap:anywhere;cursor:pointer}
+.item label code{font-weight:600;color:var(--text)}
+.item small{display:block;font-weight:400;color:var(--faint);font-size:12.5px}
+.item .size{font-size:14px;white-space:nowrap;color:var(--muted)}
+.total{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px;margin:4px 0 12px}
+.total b{font-size:15px}
+.fld{display:grid;gap:5px;margin-bottom:12px}
+.fld label{font-weight:600;font-size:14px}
+.fld .hint{font-size:13px;color:var(--faint)}
+.fld input[type=text]{font:14px var(--mono);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:9px;padding:10px 12px;min-height:44px;width:100%}
+.ack{display:grid;grid-template-columns:22px 1fr;gap:10px;align-items:start;font-size:14px;margin:4px 0 14px;min-height:44px}
+.ack input{width:18px;height:18px;margin-top:3px;accent-color:var(--text)}
+.btns{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;font:600 14px var(--sans);padding:10px 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.btn.sm{min-height:36px;padding:6px 12px;font-size:13px}
+.btn.danger{border-width:2px}
+.btn[aria-disabled=true]{border-style:dashed;color:var(--muted);cursor:not-allowed}
+.btn.link{border:0;padding:6px 4px;text-decoration:underline;text-underline-offset:3px;font-weight:500;min-height:44px}
+code{font-family:var(--mono);font-size:13px;color:var(--muted)}
+.why{font-size:13px;color:var(--faint);margin:-4px 0 10px}
+.result{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px;max-width:760px}
+.result.strong{border:2px solid var(--text)}
+.result h3{font-size:15px;margin-bottom:6px}
+.result ul{list-style:none;margin-top:8px;font-size:14px}
+.result li{padding:6px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px}
+.result li span{overflow-wrap:anywhere}
+.result li em{font-style:normal;color:var(--faint);white-space:nowrap}
+.code-in{font:20px var(--mono);letter-spacing:.2em;width:12ch;text-align:center;border:1px solid var(--field);border-radius:9px;padding:10px;background:var(--surface);color:var(--text);min-height:44px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.mock-note{margin-top:32px;padding:14px 16px;border:1px dashed var(--faint);border-radius:12px;color:var(--faint);font-size:13px;max-width:110ch}
+.mock-note b{color:var(--text)}
+.theme{position:fixed;right:12px;bottom:12px;z-index:5;background:var(--surface)}
+@media (max-width:900px){
+  main{padding:18px 12px 64px}
+  .stage{padding:12px 8px}
+  .dialog{padding:18px 16px}
+  .item{grid-template-columns:22px minmax(0,1fr)}
+  .item .size{grid-column:2}
+  .btns .btn{flex:1 1 100%}
+  .grid2{grid-template-columns:minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>Docker page: clean-up previews</h1>
+  <p class="lead">Mockup of the prune dialogs (plan 0022, D8 and D9). Each kind has its own preview, read when the dialog opens. The list is exactly what would be removed; only ticked items are sent, and each is checked again just before it is removed. Removing needs a typed confirmation and then a fresh two-factor code.</p>
+
+  <h2 class="preview-h">1 · Stopped containers (all ticked by default)</h2>
+  <div class="stage">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d1-h" aria-describedby="d1-d">
+      <h2 id="d1-h">Remove stopped containers</h2>
+      <p id="d1-d">These containers are stopped and are not ServerDock's. Removing a container deletes its own files (shown as size). <b>Its volumes are kept</b>; unused ones then show under Volumes.</p>
+      <p class="why">Read just now, 10:44:12 UTC. Containers that start before you confirm are kept.</p>
+      <fieldset>
+        <legend>3 stopped containers</legend>
+        <div class="selbar"><button class="btn sm" type="button">Select all</button><button class="btn sm" type="button">Select none</button><span>3 of 3 selected</span></div>
+        <div class="list" tabindex="0" role="group" aria-label="Stopped containers to remove">
+          <div class="item"><input type="checkbox" id="c1" checked><label for="c1">redis-dev<small>Exited (0) 3 months ago · Compose: devstack / redis · image redis:7.2</small></label><span class="size">186 MB</span></div>
+          <div class="item"><input type="checkbox" id="c2" checked><label for="c2">quirky_hopper<small>Created 6 weeks ago, never started · image busybox:latest</small></label><span class="size">0 B</span></div>
+          <div class="item"><input type="checkbox" id="c3" checked><label for="c3">migrate-once<small>Dead · Compose: blog / migrate</small></label><span class="size">24 MB</span></div>
+        </div>
+      </fieldset>
+      <p class="total"><span>Frees about</span><b>210 MB</b></p>
+      <div class="fld">
+        <label for="t1">Type <code>prune 3 containers</code> to confirm</label>
+        <input type="text" id="t1" value="prune 3 contai" autocomplete="off" spellcheck="false" aria-describedby="t1-h">
+        <span class="hint" id="t1-h">The number follows what you tick. Then you confirm with a two-factor code. Recorded in the audit log.</span>
+      </div>
+      <div class="btns"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button" aria-disabled="true" aria-describedby="t1-h">Remove 3 containers</button></div>
+    </div>
+  </div>
+
+  <h2 class="preview-h" id="images">2 · Unused images (only untagged ones ticked)</h2>
+  <div class="stage">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d2-h">
+      <h2 id="d2-h">Remove unused images</h2>
+      <p>No container uses these images, and they are not ServerDock's. Untagged ones are ticked. A tagged image can usually be pulled again, so it is your choice.</p>
+      <fieldset>
+        <legend>5 unused images</legend>
+        <div class="selbar"><button class="btn sm" type="button">Select all</button><button class="btn sm" type="button">Select none</button><span>2 of 5 selected</span></div>
+        <div class="list" tabindex="0" role="group" aria-label="Unused images to remove">
+          <div class="item"><input type="checkbox" id="i1" checked><label for="i1">Untagged (dangling)<small>sha256:0c3d7e15 · created 2026-09-18</small></label><span class="size">about 492 MB</span></div>
+          <div class="item"><input type="checkbox" id="i2" checked><label for="i2">Untagged (dangling)<small>sha256:a81f02c4 · created 2026-08-02</small></label><span class="size">about 88 MB</span></div>
+          <div class="item"><input type="checkbox" id="i3"><label for="i3"><code>node:20-bookworm</code><small>tagged · can be pulled again from Docker Hub</small></label><span class="size">about 980 MB</span></div>
+          <div class="item"><input type="checkbox" id="i4"><label for="i4"><code>ghcr.io/example/old-tool:0.4</code><small>tagged · can be pulled again from ghcr.io, if it is still there</small></label><span class="size">about 310 MB</span></div>
+          <div class="item"><input type="checkbox" id="i5"><label for="i5"><code>localbuild:dev</code><small>tagged · built on this server: it cannot be pulled again</small></label><span class="size">up to 240 MB</span></div>
+        </div>
+      </fieldset>
+      <p class="total"><span>Frees about (shared layers make this an estimate)</span><b>580 MB</b></p>
+      <div class="fld">
+        <label for="t2">Type <code>prune 2 images</code> to confirm</label>
+        <input type="text" id="t2" value="prune 2 images" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="btns"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button">Remove 2 images</button></div>
+    </div>
+  </div>
+
+  <h2 class="preview-h">3 · Unused volumes (nothing ticked, no Select all, stronger confirmation)</h2>
+  <div class="stage">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d3-h" aria-describedby="d3-w">
+      <h2 id="d3-h">Delete unused volumes</h2>
+      <div class="warn" id="d3-w"><b><span aria-hidden="true">▲</span> This deletes data.</b>A volume holds an app's files, such as a database. No container uses these now, but an app you start later may expect them. ServerDock has no backup of them. Tick each one you are sure about. At most 20 at a time.</div>
+      <fieldset>
+        <legend>4 unused volumes, none selected</legend>
+        <p class="why">Read just now, 10:44:40 UTC. Sizes from Docker.</p>
+        <div class="list" tabindex="0" role="group" aria-label="Unused volumes, tick each to delete">
+          <div class="item"><input type="checkbox" id="v1" checked><label for="v1"><code>devstack_redis-data</code><small>local · created 2026-06-03 · last mounted by a container that no longer exists</small></label><span class="size">1.1 GB</span></div>
+          <div class="item"><input type="checkbox" id="v2"><label for="v2"><code>blog_uploads</code><small>local · created 2025-11-20</small></label><span class="size">96 MB</span></div>
+          <div class="item"><input type="checkbox" id="v3"><label for="v3"><code>7d1e0c…a92f</code> (anonymous)<small>local · created 2026-10-11 · left by a removed container</small></label><span class="size">2.4 MB</span></div>
+          <div class="item"><input type="checkbox" id="v4"><label for="v4"><code>nfs_media</code><small>driver: local (nfs) · created 2026-02-14</small></label><span class="size">◌ Not reported by Docker</span></div>
+        </div>
+      </fieldset>
+      <p class="total"><span>Deletes 1 volume, about</span><b>1.1 GB</b></p>
+      <label class="ack"><input type="checkbox" id="ack" aria-describedby="d3-w"><span>I understand: the data in this volume is deleted for good, and ServerDock has no backup of it.</span></label>
+      <div class="fld">
+        <label for="t3">Type the volume's name, <code>devstack_redis-data</code>, to confirm</label>
+        <input type="text" id="t3" value="" autocomplete="off" spellcheck="false" aria-describedby="t3-h">
+        <span class="hint" id="t3-h">With more than one volume, you type <code>delete 2 volumes</code> (the number you ticked). Then a two-factor code.</span>
+      </div>
+      <div class="btns"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button" aria-disabled="true" aria-describedby="t3-h">Delete 1 volume</button></div>
+    </div>
+  </div>
+
+  <h2 class="preview-h">4 · Networks and Docker's build cache</h2>
+  <div class="grid2">
+    <div class="stage">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d4-h">
+        <h2 id="d4-h">Remove unused networks</h2>
+        <p>No container, running or stopped, uses these networks. Networks use no disk space.</p>
+        <fieldset>
+          <legend>2 unused networks</legend>
+          <div class="list" tabindex="0" role="group" aria-label="Unused networks to remove">
+            <div class="item"><input type="checkbox" id="n1" checked><label for="n1"><code>devstack_default</code><small>bridge · created 2026-06-03</small></label><span class="size"></span></div>
+            <div class="item"><input type="checkbox" id="n2" checked><label for="n2"><code>test-net</code><small>bridge · internal · created 2026-09-30</small></label><span class="size"></span></div>
+          </div>
+        </fieldset>
+        <div class="fld"><label for="t4">Type <code>prune 2 networks</code> to confirm</label><input type="text" id="t4" autocomplete="off" spellcheck="false"></div>
+        <div class="btns"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button" aria-disabled="true">Remove 2 networks</button></div>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d5-h">
+        <h2 id="d5-h">Empty Docker's build cache</h2>
+        <p>This is the cache of builds run with Docker on this server (for example <code>docker build</code>). ServerDock's own build cache is emptied in Settings › Housekeeping.</p>
+        <p><b>214 cache entries not in use, about 3.4 GB.</b> Last used between 2026-04-02 and 2026-12-09. Entries used after you opened this are kept. The next build that needed them takes longer.</p>
+        <div class="fld"><label for="t5">Type <code>prune build cache</code> to confirm</label><input type="text" id="t5" autocomplete="off" spellcheck="false"></div>
+        <div class="btns"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button" aria-disabled="true">Empty build cache</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="preview-h">5 · Step-up (the shared two-factor dialog)</h2>
+  <div class="stage">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d6-h">
+      <h2 id="d6-h">Confirm with your two-factor code</h2>
+      <p>Removing 3 containers needs a fresh code from your authenticator app.</p>
+      <div class="fld"><label for="code">Six-digit code</label><input class="code-in" id="code" inputmode="numeric" autocomplete="one-time-code" value="4821"></div>
+      <div class="btns"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button">Remove 3 containers</button></div>
+    </div>
+  </div>
+
+  <h2 class="preview-h">6 · Results (announced in the page's status region; the page reads Docker again)</h2>
+  <div class="grid2">
+    <div class="result" role="status">
+      <h3><span aria-hidden="true">✓</span> Done: 2 containers removed (about 186 MB). 1 kept: it is running now.</h3>
+      <ul>
+        <li><span>redis-dev</span><em>Removed</em></li>
+        <li><span>migrate-once</span><em>Removed</em></li>
+        <li><span>quirky_hopper</span><em>Kept: running now</em></li>
+      </ul>
+    </div>
+    <div class="result strong" role="alert">
+      <h3><span aria-hidden="true">▲</span> Stopped: 1 volume removed before it; the rest were not tried.</h3>
+      <p>Docker stopped answering. Use Refresh to see what is there now.</p>
+      <ul>
+        <li><span>devstack_redis-data</span><em>Removed</em></li>
+        <li><span>blog_uploads</span><em>Not tried</em></li>
+      </ul>
+    </div>
+    <div class="result" role="status">
+      <h3><span aria-hidden="true">◆</span> Done: 1 image removed (about 88 MB). 1 kept: changed since the preview.</h3>
+      <ul>
+        <li><span>sha256:a81f02c4</span><em>Removed</em></li>
+        <li><span>sha256:0c3d7e15</span><em>Kept: its tags changed since the preview</em></li>
+      </ul>
+    </div>
+    <div class="result strong" role="alert">
+      <h3><span aria-hidden="true">◌</span> The removal may or may not have happened.</h3>
+      <p>The connection to ServerDock was lost before it answered. Use Refresh to check, then open the preview again if needed.</p>
+    </div>
+  </div>
+
+  <p class="mock-note"><b>Mockup only, not the real panel (plan 0022, step 0).</b> Panel v2 style, both themes (the button at the bottom right, or <code>?theme=dark</code> / <code>?theme=light</code>). The dialogs are drawn open on a plain background; in the panel they sit over the Docker page. Cancel has default focus in the confirmation dialogs; the code field has it in the step-up. The confirm button stays <code>aria-disabled</code>, described by the hint, until the typed text matches exactly. The volume dialog in state 3 shows one volume ticked by the user to draw the confirmation; on opening, none is ticked. Wording is a proposal. Sample data.</p>
+</main>
+<button class="btn theme" type="button" id="theme">Switch theme</button>
+<script>
+(function(){var p=new URLSearchParams(location.search).get('theme');var r=document.documentElement;if(p==='dark'||p==='light')r.dataset.theme=p;
+document.getElementById('theme').onclick=function(){var d=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=d==='dark'?'light':'dark';};})();
+</script>
+</body>
+</html>
