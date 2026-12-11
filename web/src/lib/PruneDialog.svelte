@@ -259,11 +259,12 @@
 </dialog>
 
 {#snippet row(it: PreviewItem)}
-	<div class="item">
-		<input type="checkbox" id="pd-{uid}-{it.ref}" bind:checked={picked[it.ref]} />
-		<label for="pd-{uid}-{it.ref}">{it.label}{#if it.detail}<small>{it.detail}</small>{/if}{#if it.pull_again}<small>tagged · can usually be pulled again</small>{/if}</label>
+	<!-- the whole row is the label: one large target, and the checkbox is never covered by its own row -->
+	<label class="item">
+		<input type="checkbox" bind:checked={picked[it.ref]} />
+		<span class="txt">{it.label}{#if it.detail}<small>{it.detail}</small>{/if}{#if it.pull_again}<small>tagged · can usually be pulled again</small>{/if}</span>
 		<span class="size">{it.bytes == null ? (kind === 'volumes' ? '◌ Size not reported by Docker' : '') : bytes(it.bytes)}</span>
-	</div>
+	</label>
 {/snippet}
 
 <style>
@@ -327,6 +328,7 @@
 		gap: 0.75rem;
 		padding: 0.5rem 0.25rem;
 		border-bottom: 1px solid var(--line);
+		cursor: pointer;
 	}
 	.item input {
 		width: 1.25rem;
@@ -334,7 +336,7 @@
 		margin: 0.65rem 0 0;
 		flex: none;
 	}
-	.item label {
+	.item .txt {
 		flex: 1 1 auto;
 		min-width: 0;
 		padding: 0.4rem 0;
