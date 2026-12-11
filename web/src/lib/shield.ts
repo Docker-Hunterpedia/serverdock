@@ -12,12 +12,15 @@ export type ShieldAlert = ShieldStatus['alerts'][number];
 export type AccessGet = Schemas['AccessGetOutput'];
 export type AccessEntry = AccessGet['active'][number];
 export type AccessSet = Schemas['AccessSetOutput'];
+export type Warning = Schemas['AccessCheckOutput']['warnings'][number];
 
 export const DOCS = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md';
 
 export const getShield = (signal?: AbortSignal) => runAction<ShieldStatus>('shield.status', {}, signal);
 export const getAccess = (signal?: AbortSignal) => runAction<AccessGet>('access.get', {}, signal);
-export const setAccess = (entries: { cidr: string; label?: string }[]) => runAction<AccessSet>('access.set', { entries });
+type Entries = { cidr: string; label?: string }[];
+export const checkAccess = (entries: Entries) => runAction<Schemas['AccessCheckOutput']>('access.check', { entries });
+export const setAccess = (entries: Entries, ack?: boolean) => runAction<AccessSet>('access.set', ack ? { entries, ack_warnings: true } : { entries });
 export const confirmAccess = () => runAction<{ active: AccessEntry[] }>('access.confirm', {});
 export const disableAccess = () => runAction<{ removed: number }>('access.disable', {});
 export const setHooksStrict = (strict: boolean) => runAction<Schemas['AccessSetHooksOutput']>('access.set_hooks', { strict });
@@ -53,12 +56,25 @@ export function summary(s: ShieldStatus): { symbol: string; word: string; text: 
 	return { ...checkState('ok'), text: `All ${s.checks.length} host checks are OK.` };
 }
 
-/** The panel allowlist in words for the Overview card. */
-export function accessText(a: ShieldStatus['access']): string {
-	if (a.unreadable) return 'The stored allowlist could not be read: only an SSH tunnel reaches the panel until it is reset.';
-	if (a.pending) return `A new allowlist is on trial until ${a.deadline ? clock(a.deadline) : 'its deadline'}: confirm it, or the previous one comes back.`;
-	if (a.enabled) return `On: ${a.entries} ${a.entries === 1 ? 'address range' : 'address ranges'} may reach the panel.`;
-	return 'Off: any address can reach the sign-in page.';
+/** Where an open alert came from, in words. */
+const SOURCES: Record<string, string> = { host_check: 'Host check', sign_in_surge: 'Failed sign-ins', allowlist_reverted: 'Allowlist reverted', allowlist_reset: 'Allowlist reset', protection_weakened: 'Protection weakened' };
+
+/** The honest state lines of the ShieldDock page (plan 0018 E7, Phase 1): each a glyph and a word, never "working" when it is not. */
+export function stateLines(s: ShieldStatus): { symbol: string; text: string }[] {
+	const a = s.access;
+	const out = [
+		a.unreadable
+			? { symbol: '✕', text: 'Unreadable: only an SSH tunnel reaches the panel.' }
+			: a.pending
+				? { symbol: '◆', text: `On trial until ${a.deadline ? new Date(a.deadline).toISOString().slice(11, 16) + ' UTC' : 'its deadline'}: reverts unless kept.` }
+				: a.enabled
+					? { symbol: '●', text: `On: ${a.entries} ${a.entries === 1 ? 'address range' : 'address ranges'} may reach the panel.` }
+					: { symbol: '○', text: 'Off: every address can reach the sign-in page.' }
+	];
+	if (!s.alerts_delivered) out.push({ symbol: '▲', text: 'Alerts show here only: no notification channel is set up.' });
+	if (s.app_protection === 'not_available') out.push({ symbol: '○', text: 'App protection: not available yet; ShieldDock does not filter app traffic.' });
+	for (const x of s.alerts) out.push({ symbol: x.needs_action ? '▲' : '○', text: `${SOURCES[x.source] ?? x.source}: ${x.title}${x.needs_action ? '' : ' (handled)'}` });
+	return out;
 }
 
 /** One line per entry the admin types: "203.0.113.7 office" (address, then an optional label). */

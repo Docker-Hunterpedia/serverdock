@@ -145,6 +145,8 @@ const INFO = { version: '0.9.0', uptime_seconds: 3 * 86400, cpu_seconds: 412, go
 const SHIELD = {
 	access: { enabled: false, entries: 0, pending: false, unreadable: false },
 	alerts: [],
+	alerts_delivered: true,
+	app_protection: 'not_available',
 	checks: [
 		{ id: 'ssh-password', title: 'SSH password sign-in', source: 'service', state: 'ok', detail: 'SSH accepts keys only.', docs: 'https://example.test/docs#ssh-password', checked_at: iso(10) },
 		{ id: 'updates', title: 'System updates', source: 'service', state: 'ok', detail: 'No pending updates. Automatic security updates are on.', docs: 'https://example.test/docs#updates', checked_at: iso(10) },

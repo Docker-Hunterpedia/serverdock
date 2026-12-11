@@ -19,7 +19,7 @@ const CASES: Case[] = [
 ];
 
 // ShieldDock's own checks are real-host dependent; they are answered healthy here so only the server checks count.
-const SHIELD_OK = { checks: [], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [] };
+const SHIELD_OK = { checks: [], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available' };
 
 test.describe('Server checks', () => {
 	test.beforeEach(async ({ page }) => {

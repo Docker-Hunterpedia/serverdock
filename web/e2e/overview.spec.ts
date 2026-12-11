@@ -28,7 +28,7 @@ const HOST = {
 	swap_free_bytes: 0.8 * GIB
 };
 const DOCKER = { available: true, engine: '28.0.1', api: '1.48', mem_total_mb: 1024, ncpu: 2, acknowledged: '28.0.1', containers_running: 9, containers_total: 9 };
-const SHIELD_OK = { checks: [{ id: 'firewall', state: 'ok', title: 'Firewall', detail: 'ufw is active.', source: 'service', docs: 'https://example.com/d' }], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [] };
+const SHIELD_OK = { checks: [{ id: 'firewall', state: 'ok', title: 'Firewall', detail: 'ufw is active.', source: 'service', docs: 'https://example.com/d' }], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available' };
 const FOUR = () => [
 	serviceFixture({ project: 'shop', name: 'api', state: 'running', active_deploy: 2 }),
 	serviceFixture({ project: 'shop', name: 'worker', state: 'running', active_deploy: 1 }),
@@ -323,7 +323,7 @@ test.describe('Overview structure', () => {
 		await mockAction(page, 'shield.status', {
 			...SHIELD_OK,
 			checks: [c('ssh-password', 'warning', 'SSH password sign-in'), c('open-ports', 'problem', 'Open ports'), c('updates', 'unknown', 'System updates'), c('firewall', 'ok', 'Firewall')],
-			alerts: [{ source: 'a', key: '1', title: 'x', opened_at: SAMPLED }, { source: 'a', key: '2', title: 'y', opened_at: SAMPLED }]
+			alerts: [{ source: 'a', key: '1', title: 'x', opened_at: SAMPLED, needs_action: true, handled: false }, { source: 'a', key: '2', title: 'y', opened_at: SAMPLED, needs_action: true, handled: false }, { source: 'a', key: '3', title: 'z', opened_at: SAMPLED, needs_action: false, handled: true }]
 		});
 		await signIn(page, server, admin);
 		await open(page, server);
@@ -603,7 +603,7 @@ test.describe('Requests, reflow and the unmocked server', () => {
 		await healthy(page, { services: FOUR() });
 		await mockActivity(page, KINDS.slice(0, 20));
 		await mockChecks(page, 'not_supervised', 'disk_warning', 'clock_unknown');
-		await mockAction(page, 'shield.status', { ...SHIELD_OK, alerts: [{ source: 'a', key: '1', title: 'x', opened_at: SAMPLED }] });
+		await mockAction(page, 'shield.status', { ...SHIELD_OK, alerts: [{ source: 'a', key: '1', title: 'x', opened_at: SAMPLED, needs_action: true, handled: false }] });
 		await mockAction(page, 'system.docker', { ...DOCKER, pre_28: true });
 		await mockExposure(page, [{ name: 'grafana', ports: [[3000, 'tcp']] }]);
 		await signIn(page, server, admin);

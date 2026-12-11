@@ -111,7 +111,7 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 		const w = checkState(c.state);
 		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, text: `${w.word}: ${c.title}.`, href: '/shield', hrefText: 'Open ShieldDock' });
 	}
-	const open = i.shield?.alerts.length ?? 0;
+	const open = i.shield?.alerts.filter((a) => a.needs_action).length ?? 0;
 	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', symbol: '▲', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
 	if ((i.exposed ?? 0) > 0) {
 		out.push({ key: 'exposure', kind: 'exposure', symbol: '▲', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '/shield#exposure-row', hrefText: 'See the exposure row on ShieldDock' });
