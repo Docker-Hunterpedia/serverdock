@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -278,6 +279,30 @@ func TestStatusFileWrittenTempThenRename(t *testing.T) {
 	bad.Checks.Firewall = "pf"
 	if err := WriteHostStatus(t.TempDir(), bad); err == nil {
 		t.Error("an invalid status was written")
+	}
+}
+
+// B1: under the doctor's 0077 umask Mkdir made the directory 0700 and the service (another
+// user) could not read the status file. The directory is widened to 0755, also when an
+// older run already left it 0700.
+func TestStatusDirReadableUnderRestrictiveUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	dir := filepath.Join(t.TempDir(), "serverdock-host")
+	if err := WriteHostStatus(dir, goodStatus()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(dir); err != nil || st.Mode().Perm() != 0o755 {
+		t.Fatalf("new dir mode under umask 0077: %v %v", st.Mode().Perm(), err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteHostStatus(dir, goodStatus()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(dir); err != nil || st.Mode().Perm() != 0o755 {
+		t.Fatalf("existing 0700 dir not widened: %v %v", st.Mode().Perm(), err)
 	}
 }
 
