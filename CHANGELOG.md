@@ -4,6 +4,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Real-host fixes (2026-12-11)
+- **ShieldDock host status readable again:** `serverdock doctor` (umask 0077) left `/var/lib/serverdock-host` at 0700, so the service read the firewall as unknown; the directory is now set to 0755, also when an earlier run left it 0700.
+- **Builds:** a build whose BuildKit container the kernel OOM-killed is reported as out of memory (naming the cap and Settings › Builds), not as a broken stream; a container that stopped for another reason says so. A repository URL without `.git` is fetched as a git repository. A branch build records the commit it built (from BuildKit's git source step; linked on GitHub). The idle BuildKit container is stopped and then removed (buildkitd exits 1 on SIGTERM, so a stopped one looked failed in `docker ps`); its cache volume stays.
+- **Backups:** `backups.target_set` refuses a loopback or link-local S3 endpoint up front (the dialer never connects to them, even with `allow_private`) and points to the Docker bridge or LAN address.
+- **Image updates** show and check only the live version (after a deploy of another image the old answer is hidden and a check asks again at once); a version built from git is never asked of a registry.
+- **Alert delivery is visible:** migration 0012 adds each alert's last send outcome (sent and to which channels, no channels, failed with the channels' reasons, held back by the hourly cap) and each channel's last try. Settings › Notifications shows them. Written only when an alert is raised or a channel is tested.
+- A finished self-update records when it ended (`ended_at`).
+
 ### Phase 1 integration fix round
 - **Binary size:** 21.79 MB gzip (linux/amd64 with the panel), down from 22.10 MB. The release ceiling is raised from 21.5 MB to 22 MB gzip (maintainer, 2026-12-11): Phase 1 feature code, 303 KB already cut, no new dependencies; the figure is from a local stdlib build and is to be confirmed with the release container. See [architecture.md](docs/architecture.md) (Footprint budget).
 - **State archives carry an authentication tag** (HMAC with a key derived from the passphrase and kept sealed): an archive forged with the public key alone is refused at restore. Set the backup passphrase again after upgrading from a build of this branch; archives made before have no tag and cannot be restored.
