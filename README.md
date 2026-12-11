@@ -99,6 +99,17 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup.
 | [Plans](docs/plans/) · [Decisions](docs/decisions/) | Milestone plans and ADRs |
 | [Research](docs/research/) | Other tools, measurements and options |
 
+## Release keys
+
+Releases are signed. Check a release against these key ids, published here and not in the release itself:
+
+| Key | Key id |
+|---|---|
+| `current` | `0c1792caeeda08e1` |
+| `next` | `abaefd7f0b492a7c` |
+
+How they are kept and how to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).

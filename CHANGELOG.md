@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Release keys
+- **The real release public keys are committed** (`internal/release/keys/current.pem` and `next.pem`), so the build, `make release-manifest` and verification no longer fail closed on placeholders. Key ids: `current` `0c1792caeeda08e1` (Mac Secure Enclave), `next` `abaefd7f0b492a7c` (a passphrase-encrypted key file kept offline; no YubiKey, ADR 0017 revised 2026-12-11). They are published in the README, `SECURITY.md` and on the website.
+
 ### Phase 1 integration fix round
 - **Binary size:** 21.79 MB gzip (linux/amd64 with the panel), down from 22.10 MB. The release ceiling is raised from 21.5 MB to 22 MB gzip (maintainer, 2026-12-11): Phase 1 feature code, 303 KB already cut, no new dependencies; the figure is from a local stdlib build and is to be confirmed with the release container. See [architecture.md](docs/architecture.md) (Footprint budget).
 - **State archives carry an authentication tag** (HMAC with a key derived from the passphrase and kept sealed): an archive forged with the public key alone is refused at restore. Set the backup passphrase again after upgrading from a build of this branch; archives made before have no tag and cannot be restored.
