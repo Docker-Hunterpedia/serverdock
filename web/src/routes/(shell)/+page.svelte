@@ -21,11 +21,15 @@
 		getActivity,
 		getHost,
 		getTop,
+		dismissKey,
+		getSetup,
+		setupSteps,
 		ringsOf,
 		subtitleOf,
 		topRows,
 		type TopRow,
 		type ActivityItem,
+		type Setup,
 		type SystemHost,
 		type Top
 	} from '../../lib/overview';
@@ -81,6 +85,7 @@
 	let maintenance: Maintenance | undefined = $state();
 	let activityFailed = $state(false);
 	let shield: ShieldStatus | undefined = $state();
+	let setup: Setup | undefined = $state();
 	let ackBusy = $state(false);
 	let ackError: string | null = $state(null);
 	let error: string | null = $state(null);
@@ -109,7 +114,7 @@
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp, stp] = await Promise.all([
 				listServices(c.signal),
 				soft(getExposure(c.signal)),
 				soft(getDocker(c.signal)),
@@ -127,7 +132,8 @@
 				soft(getMaintenance(c.signal)),
 				soft(getShield(c.signal)),
 				soft(listDatabases(c.signal)),
-				soft(getTop(c.signal))
+				soft(getTop(c.signal)),
+				soft(getSetup(c.signal))
 			]);
 			// The panel's own certificate date is read only when there is no panel domain (a domain's date is in panel.status).
 			const cert = pn && !pn.domain ? await soft(runAction<{ not_after?: string }>('system.panel_cert', {}, c.signal)) : undefined;
@@ -147,6 +153,7 @@
 			activityFailed = !act.ok;
 			maintenance = mnt.x;
 			shield = shd.x;
+			setup = stp.x;
 			loadedAt = new Date().toISOString();
 			if (announce) {
 				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x, shield: shd.x }).length;
@@ -171,6 +178,7 @@
 			top = undefined;
 			activity = undefined;
 			shield = undefined;
+			setup = undefined;
 			status = '';
 			error = msg;
 			await tick();
@@ -226,6 +234,56 @@
 			ackBusy = false;
 		}
 	}
+
+	// ---- Dismiss for notices and Hide for the checklist (plan 0020 D7, D8): stored on the server, for every browser ----
+	let dismissBusy = $state(false);
+	async function dismissNotice(e: { key: string; text: string; dismissKey?: string }) {
+		if (!e.dismissKey || dismissBusy || !maintenance) return;
+		dismissBusy = true;
+		ackError = null;
+		try {
+			await dismissKey(e.dismissKey);
+			maintenance = { ...maintenance, attention: maintenance.attention.filter((a) => a.dismiss_key !== e.dismissKey) };
+			status = `Dismissed: "${e.text}" It stays hidden in every browser.`;
+			await tick();
+			const next = document.querySelector<HTMLElement>('[data-testid="needs-attention"] [data-dismiss]');
+			if (next) next.focus();
+			else if (!focusAttention()) document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) await loadErrorMessage(err);
+			else {
+				status = '';
+				ackError = `Not dismissed: ${err instanceof ApiError ? err.message : 'could not reach the server.'} The notice is still shown; try again.`;
+				await tick();
+				alerts?.focus();
+			}
+		} finally {
+			dismissBusy = false;
+		}
+	}
+	async function hideSetup() {
+		if (dismissBusy) return;
+		dismissBusy = true;
+		ackError = null;
+		try {
+			await dismissKey('getting_started');
+			if (setup) setup = { ...setup, hidden: true };
+			status = 'Checklist hidden. The pages it linked to are in Settings.';
+			await tick();
+			document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) await loadErrorMessage(err);
+			else {
+				status = '';
+				ackError = `Not hidden: ${err instanceof ApiError ? err.message : 'could not reach the server.'} The checklist is still shown; try again.`;
+				await tick();
+				alerts?.focus();
+			}
+		} finally {
+			dismissBusy = false;
+		}
+	}
+	const steps = $derived(setupSteps(setup));
 
 	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance, shield }));
 
@@ -318,6 +376,27 @@
 {:else if services === undefined}
 	<p class="note">Loading the overview…</p>
 {:else}
+	{#if steps}
+		{@const doneN = steps.filter((x) => x.done).length}
+		<div class="stack">
+			<Card id="gs" title="Getting started: {doneN} of {steps.length} done" testid="getting-started">
+				{#snippet actions()}<button type="button" class="quiet" onclick={hideSetup} aria-disabled={dismissBusy ? 'true' : undefined}>Hide this checklist</button>{/snippet}
+				<meter class="gsbar" min="0" max={steps.length} value={doneN} aria-label="Getting started: {doneN} of {steps.length} steps done"></meter>
+				<ol class="steps">
+					{#each steps as st (st.id)}
+						<li class:done={st.done}>
+							<span class="st"><span aria-hidden="true">{st.done ? '✓' : '○'}</span> {st.done ? 'Done' : 'To do'}</span>
+							<b>{st.title}</b>
+							{#if st.why}<span class="why">{st.why}</span>{/if}
+							{#if st.link}<a href={st.link.href}>{st.link.text}{#if st.link.sr}<span class="sr">{st.link.sr}</span>{/if}</a>{/if}
+						</li>
+					{/each}
+				</ol>
+				<p class="foot">Two-factor sign-in was set up when you created the admin account. A hidden checklist stays hidden in every browser.</p>
+			</Card>
+		</div>
+	{/if}
+
 	<section class="usage" aria-labelledby="usage-title">
 		<h2 id="usage-title" class="sr">Server usage</h2>
 		{#each rings as r (r.key)}<Ring ring={r} />{/each}
@@ -343,6 +422,7 @@
 						<li data-kind={e.kind}>
 							<span aria-hidden="true">{e.symbol}</span>
 							<div>
+								{#if e.notice}<span class="wordtag">Notice</span>{/if}
 								{#if e.kind === 'service' && e.service}
 									<a href={servicePath(e.service)}>{e.service.service}</a>: {e.text}
 								{:else if e.kind === 'check' && e.check}
@@ -360,8 +440,13 @@
 										{#if isPausedName(d) && retryAvailable(d)}<button type="button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
 									</div>
 								{:else}
-									{e.text}
-									{#if e.href}<div class="acts"><a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a></div>{/if}
+									<span id="n-{e.key}">{e.text}</span>
+									{#if e.href || e.dismissKey}
+										<div class="acts">
+											{#if e.href}<a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{/if}
+											{#if e.dismissKey}<button type="button" data-dismiss aria-describedby="n-{e.key}" onclick={() => dismissNotice(e)} aria-disabled={dismissBusy ? 'true' : undefined}>Dismiss</button>{/if}
+										</div>
+									{/if}
 								{/if}
 							</div>
 						</li>
@@ -426,6 +511,70 @@
 {/if}
 
 <style>
+	.quiet {
+		border-color: transparent;
+		background: none;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+	.gsbar {
+		display: block;
+		width: 100%;
+		height: 0.5rem;
+		margin: 0 0 0.75rem;
+	}
+	.steps {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.steps li {
+		display: grid;
+		grid-template-columns: 6rem minmax(0, 14rem) minmax(0, 1fr) auto;
+		gap: 0.25rem 0.75rem;
+		align-items: center;
+		padding: 0.5rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.steps li:first-child {
+		border-top: 0;
+	}
+	.st {
+		font-size: 0.8125rem;
+		font-weight: 600;
+	}
+	.why {
+		color: var(--muted);
+		font-size: 0.875rem;
+	}
+	.steps a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+	}
+	.foot {
+		color: var(--muted);
+		font-size: 0.8125rem;
+		margin: 0.5rem 0 0;
+	}
+	@media (max-width: 45rem) {
+		.steps li {
+			grid-template-columns: 5.5rem minmax(0, 1fr);
+		}
+		.steps li > .why,
+		.steps li > a {
+			grid-column: 2;
+		}
+	}
+	.wordtag {
+		display: inline-block;
+		border: 1px dashed var(--text);
+		border-radius: 0.375rem;
+		padding: 0 0.375rem;
+		margin-right: 0.375rem;
+		font-size: 0.75rem;
+		font-weight: 700;
+	}
 	.alist > li {
 		grid-template-columns: 1.375rem minmax(0, 1fr);
 	}

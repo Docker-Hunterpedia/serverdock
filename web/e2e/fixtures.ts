@@ -66,6 +66,17 @@ export const test = base.extend<Fixtures>({
 		},
 		{ auto: true }
 	],
+	// The Overview's Getting started card (plan 0020 D8) reads overview.setup. Every test sees it hidden so no extra card or
+	// link appears; e2e/overview.spec.ts and the Settings tests mock their own, and a later page.route wins.
+	quietSetup: [
+		async ({ page }, use) => {
+			await page.route('**/api/v1/actions/overview.setup', (route) =>
+				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { hidden: true, steps: [] } }) })
+			);
+			await use();
+		},
+		{ auto: true }
+	],
 	// The service page's Kept versions card reads services.versions when it opens (plan 0019). A fresh test server has no
 	// Docker images, so every test sees an empty list; e2e/versions-disk.spec.ts mocks its own.
 	quietVersions: [

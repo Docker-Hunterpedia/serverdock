@@ -5,9 +5,12 @@
 import { goto } from '$app/navigation';
 import { getContext, setContext, tick } from 'svelte';
 import { ApiError, Cancelled, runAction, signedOutReason } from './api';
+import type { components } from './api-types';
 import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service } from './services';
 
 const KEY = Symbol('service-detail');
+
+export type Runtime = components['schemas']['ServicesRuntimeOutput'];
 
 export class ServiceCtx {
 	project = $state('');
@@ -15,6 +18,9 @@ export class ServiceCtx {
 	service: Service | undefined = $state();
 	deploys: DeployItem[] | undefined = $state();
 	loading = $state(true);
+	/** services.runtime (plan 0020 D2): read when the service loads and on Refresh, never on a timer. */
+	runtime: Runtime | undefined = $state();
+	runtimeFailed = $state(false);
 	/** The last load failed: the cards say "status unknown" (the last good service stays so the forms keep their input). */
 	loadError: string | null = $state(null);
 	notFound = $state(false);
@@ -51,6 +57,7 @@ export class ServiceCtx {
 			if (c !== this.ctrl) return;
 			this.service = s;
 			this.deploys = d;
+			void this.loadRuntime(c, ref, !!d.find((x) => x.active));
 			if (announce) this.status = 'Updated.';
 		} catch (e) {
 			if (c !== this.ctrl) return;
@@ -69,6 +76,25 @@ export class ServiceCtx {
 			this.focusAlert?.();
 		} finally {
 			if (c === this.ctrl) this.loading = false;
+		}
+	}
+
+	/** One read of CPU, memory, uptime and the container names; only with a live version. A failure says unknown. */
+	private async loadRuntime(c: AbortController, ref: string, hasLive: boolean) {
+		if (!hasLive) {
+			this.runtime = undefined;
+			this.runtimeFailed = false;
+			return;
+		}
+		try {
+			const r = await runAction<Runtime>('services.runtime', { service: ref }, c.signal);
+			if (c !== this.ctrl) return;
+			this.runtime = r;
+			this.runtimeFailed = false;
+		} catch {
+			if (c !== this.ctrl) return;
+			this.runtime = undefined;
+			this.runtimeFailed = true;
 		}
 	}
 

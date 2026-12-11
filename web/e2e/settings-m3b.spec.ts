@@ -428,7 +428,7 @@ test.describe('Overview: the Docker fact, its entries and the bind warnings on S
 		await expectNoAxeViolations(page, 'overview, acknowledged');
 	});
 
-	test('an out-of-memory entry names the deploy and whether it was the live version, and the Services list shows the memory column', async ({ page, server, admin }) => {
+	test('an out-of-memory entry names the deploy and whether it was the live version, and the Services list shows the out-of-memory line (the memory column is gone)', async ({ page, server, admin }) => {
 		const svc = serviceFixture({ project: 'shop', name: 'api', memory_mb: 256, last_oom_at: '2026-11-22T14:02:00Z', oom: { at: '2026-11-22T14:02:00Z', deploy: 13, live: false, memory_mb: 256 } });
 		await mockServices(page, [svc, serviceFixture({ project: 'shop', name: 'db', state: 'running' })]);
 		await mockAction(page, 'system.docker', DOCKER);
@@ -437,10 +437,10 @@ test.describe('Overview: the Docker fact, its entries and the bind warnings on S
 		await expect(page.getByTestId('needs-attention')).toContainText('A process in shop/api ran out of memory at 2026-11-22 14:02 UTC (deploy #13, not the live version, memory limit 256 MB).');
 		await page.goto(`${server.baseURL}/services`);
 		const api = page.locator('[data-row="shop/api"]:visible');
-		await expect(api).toContainText('256 MB limit');
-		await expect(api).toContainText('ran out of memory 2026-11-22 14:02 UTC');
-		await expect(page.locator('[data-row="shop/db"]:visible')).toContainText('No limit');
-		await expectNoAxeViolations(page, 'services list, memory column');
+		await expect(api).toContainText('Out of memory 14:02 UTC');
+		await expect(page.locator('[data-row="shop/db"]:visible')).not.toContainText('Out of memory');
+		await expect(page.getByRole('columnheader', { name: 'Memory' })).toHaveCount(0);
+		await expectNoAxeViolations(page, 'services list, out-of-memory line');
 	});
 });
 

@@ -242,7 +242,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(page.locator('[data-row="new.example.com"]:visible')).toContainText('Setting up HTTPS');
 	});
 
-	test('Services list: a Domain column with the primary domain, and "No domain"', async ({ page, server, admin }) => {
+	test('Services list: the Address column shows the primary domain and its state, and "Not exposed"', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'api', domains: [dom({ name: 'shop.example.com', state: 'secure', primary: true }), dom({ name: 'b.example.com', state: 'secure' }), dom({ name: 'c.example.com', state: 'secure' })] }),
@@ -253,8 +253,8 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(page.locator('[data-row="shop/api"]:visible')).toContainText('shop.example.com');
 		await expect(page.locator('[data-row="shop/api"]:visible')).toContainText('and 2 more');
 		await expect(page.locator('[data-row="shop/site"]:visible')).toContainText("Needs action");
-		await expect(page.locator('[data-row="shop/db"]:visible')).toContainText('No domain');
-		await expectNoAxeViolations(page, 'Services, Domain column');
+		await expect(page.locator('[data-row="shop/db"]:visible')).toContainText('Not exposed');
+		await expectNoAxeViolations(page, 'Services, Address column');
 	});
 
 	test('the refused IP sign-in page shows the link, not an error', async ({ page, server, admin: _admin }) => {
