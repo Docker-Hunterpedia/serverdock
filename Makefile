@@ -104,7 +104,7 @@ release-verify:
 # Write the release manifest for the four artifacts in $(DIST) (serverdock-linux-amd64,
 # serverdock-linux-arm64, install.sh, docker.asc) at this VERSION (X.Y.Z, no leading v) and the
 # floor from build/FLOOR. It refuses while the committed release keys are placeholders.
-# Sign the result with the hardware key, then check it with `serverdock verify-manifest`
+# Sign the result with a release key, then check it with `serverdock verify-manifest`
 # (RELEASING.md, step 10b). It depends on release-install-script: the manifest lists the stamped install.sh.
 release-manifest: release-install-script
 	$(need_release_version)

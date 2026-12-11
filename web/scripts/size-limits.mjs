@@ -21,8 +21,8 @@
 // projects, the theme switch, the service page's Running now and Runtime cards with Copy, the schedule presets, the
 // New database route, Dismiss for notices, the Getting started card and the Settings off-site section, measured
 // +10,109 B on the merged build of plan 0022 (274,546 B -> 284,655 B), rounded up to 10,200 B. That is 3,200 B over the
-// +7,000 B the plan approved (its estimate was +6.0 KB), so it needs the maintainer's written approval before it
-// merges. BUDGET is the smallest multiple of 500 at or above 275,000 + 10,200 = 285,200.
+// +7,000 B the plan approved (its estimate was +6.0 KB); the maintainer approved the measured raise in writing
+// (2026-12-12). BUDGET is the smallest multiple of 500 at or above 275,000 + 10,200 = 285,200.
 // Raised again for plan 0023 (host update awareness): the Restart needed row's guide link and `sudo reboot`, the Overview
 // entry with its guide link, the Recent activity labels and the "Restart check" alert label. Measured +761 B on the merged
 // build after the accessibility fixes (284,655 -> 285,416 B), rounded up to 800 B (JS_TRACKS.hostUpdates; the plan's cap is
@@ -30,9 +30,11 @@
 // of 500 at or above 275,000 + 10,200 + 800 = 286,000.
 // Raised again for plan 0021 (auto-update policies): the Auto-update section on Service > Settings (with the review's accessibility
 // fixes), the Housekeeping summary and the Image updates line, measured +3,226 B on its own base and +3,918 B on the merged build (289,334 B against 285,416 B), rounded up to
-// 3,900 B (JS_TRACKS.autoUpdate), pending maintainer approval (the cap was 2,500 B). BUDGET is the smallest multiple of 500 at or above
-// 275,000 + 10,200 + 800 + 3,900 = 289,900; with plan 0026's 100 B (smallItems) 290,000, which the same rule gives: 290,000.
-export const BUDGET = 290_000;
+// 4,000 B (JS_TRACKS.autoUpdate); the cap was 2,500 B, and the maintainer approved the raise in writing (2026-12-12). BUDGET is the
+// smallest multiple of 500 at or above 275,000 + 10,200 + 800 + 4,000 = 290,000.
+// Raised again for plan 0026 (small items): +438 B measured, rounded up to 500 B (JS_TRACKS.smallItems), pending maintainer approval. BUDGET is the
+// smallest multiple of 500 at or above 275,000 + 10,200 + 800 + 4,000 + 500 = 290,500.
+export const BUDGET = 290_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -72,26 +74,25 @@ export const JS_TRACKS = {
 	// +1,325 B (cap 1,500 B); it fitted the hard BUDGET of 251,500 at the time.
 	shieldPhase1: 1_300,
 	// Plan 0019 batch 3 (versions kept and disk use): total 251,430 -> 260,157 B, measured +8,948 B, rounded up to
-	// 8,800 B. Approved by the maintainer 2026-12-11 (first cap +3,000 B).
+	// 9,000 B. Approved by the maintainer 2026-12-11 (first cap +3,000 B).
 	versionsAndDisk: 9_000,
 	// Plan 0022 (the Docker page): measured +14,239 B, rounded up to 14,300 B. Approved by the maintainer 2026-12-11.
 	dockerPage: 14_300,
 	// Plan 0020 (UX polish before v0.1.0): measured +10,109 B, rounded up to 10,200 B. The plan's cap was +7,000 B; the
-	// extra 3,200 B awaits the maintainer's approval (see the BUDGET comment above).
+	// maintainer approved the measured raise (2026-12-12).
 	uxPolish: 10_200,
 	// Plan 0023 (host update awareness): measured +761 B, rounded up to 800 B (the plan's cap). Approved 2026-12-11.
 	hostUpdates: 800,
-	// Plan 0021 (auto-update policies): measured +3,918 B on the merged build, rounded up to 3,900 B; pending maintainer approval (cap was 2,500 B).
-	autoUpdate: 3_900,
-	// Plan 0026 (small items): the DNS provider help link, the "Gone from the bucket" backup row. Merged build 289,772 B, 72 B over the
-	// allowance without it; rounded up to 100 B, pending maintainer approval.
-	smallItems: 100
+	// Plan 0021 (auto-update policies): measured +3,918 B on the merged build, rounded up to 4,000 B; approved by the maintainer 2026-12-12 (cap was 2,500 B).
+	autoUpdate: 4_000,
+	// Plan 0026 (small items): the DNS provider help link and the "Gone from the bucket" row, measured +438 B on the merged build (289,334 B -> 289,772 B), rounded up to 500 B (100 B steps), pending maintainer approval.
+	smallItems: 500
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
 export const CSS_BASELINE = 12_567;
 // Plan 0020 (the dark tokens repeated under [data-theme], the services list, Runtime, Getting started): measured 20,580 B
-// on the merged build, 13 B over 12,567 + 8,000; raised by 100 B. Needs the maintainer's approval with the JS raise.
-// Raised by another 100 B for plan 0021 (the paused box's 2 px border; merged build 20,720 B), pending the same approval.
-// Raised by 100 B for plan 0026 (the help link and the gone-row icon; merged build 20,830 B), pending the same approval.
+// on the merged build, 13 B over 12,567 + 8,000; raised by 100 B.
+// Raised by another 100 B for plan 0021 (the paused box's 2 px border; merged build 20,720 B). Both approved by the maintainer 2026-12-12.
+// Raised by 100 B for plan 0026 (the help link and the gone-row icon; +110 B measured, 20,720 -> 20,830 B), pending the maintainer's approval.
 export const CSS_ALLOWANCE = 8_300;

@@ -9,7 +9,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - New actions `services.auto_update_set`, `services.auto_update_off`, `services.auto_update_resume`; `services.get`, `services.list`, `updates.list`, `updates.check` and `housekeeping.status` gain auto-update fields; `deploys` have a new kind `auto_update`. Two system-only actions (`autoupdate.run`, `jobs.run_auto_update`) are listed in `docs/security.md`. `serverdock status` lists the policies.
 - Migration 0015 adds `auto_update_policies` and rebuilds `backups` to allow the kind `pre_update` (ids and restores are kept).
 - The Housekeeping text no longer says ServerDock never updates an app by itself: it does so only where you turned auto-update on.
-- **JS budget** raised by 2,500 B (measured +2,480 B). One system job kind (`autoupdate`), queued at the next due time; no new goroutine or timer at idle.
+- **JS budget** raised by 4,000 B (measured +3,918 B on the merged build, with the review's accessibility fixes; the plan's cap was 2,500 B, and the maintainer approved the raise 2026-12-12). The CSS allowance goes from 8,100 B to 8,200 B. One system job kind (`autoupdate`), queued at the next due time; no new goroutine or timer at idle.
 ### Small items before v0.1.0 (plan 0026)
 - **One notification per ongoing problem.** An alert is sent when it is new or was resolved; while it stays open a loud alert is sent once more after 24 hours as "Still happening: ...", and a quiet one only when its detail changes. The 1-hour flap guard stays. Before, an open problem was sent again every hour.
 - **Webhook body** gains `thread` (the same for every message about one problem) and `repeat` (true for a reminder). Both are additive. E-mail carries `Message-ID`, `In-Reply-To` and `References` built from a hash of the alert key, so mail clients group one problem.
@@ -36,7 +36,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **State backups now go to the backup S3 target automatically** when one is saved: uploaded, downloaded again and checked, 7 copies kept (ADR 0023). A switch on Settings > Backups and updates turns this off (on by default; turning it off needs a fresh two-factor code). Each copy holds everything needed to rebuild the server, including the master key and every secret, encrypted with the backup passphrase. Copies wait until the passphrase is set again if it was set before this version or accepted as weak. The guide `docs/guides/restore-from-s3.md` restores from one.
 - New actions `services.runtime` (read), `overview.setup` (session only) and `attention.dismiss` (session only); `container_inspect` reports the container name (checked against the strict name pattern); `housekeeping.set_task` accepts `state_backup_upload`.
 - Panel: services list with a filter, chips and collapsible projects (relative times, fixed column widths); service page with Running now, Traffic and Runtime cards (real container names, copyable `docker exec` and `docker ps` commands, an honest Compose note); theme switch (System, Light, Dark); Getting started checklist; Dismiss for notices; backup schedule presets; a New database page; `/settings` opens Security; a pointer cursor on usable controls.
-- JS budget raised for this plan: measured +10,109 B (rounded up to 10,200 B), 3,200 B over the +7,000 B the plan approved; needs the maintainer's written approval.
+- JS budget raised for this plan: measured +10,109 B (rounded up to 10,200 B), 3,200 B over the +7,000 B the plan approved; the maintainer approved it in writing (2026-12-12).
 - No new dependency, goroutine or timer.
 
 ### Versions kept and disk use (plan 0019)
@@ -46,6 +46,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Disk use** on Settings › Housekeeping (`housekeeping.disk`, kept 60 s, one request when the page opens): the disk's use, then ServerDock's own build cache and old images (what it can free), ServerDock's own data (kept), and what is not ServerDock's (shown with the command to check it, never removed). A figure that cannot be read says so; it is never 0. New **Empty build cache** (`builds.clear_cache`) removes only ServerDock's own BuildKit cache volume.
 - **Breaking changes:** the daily cleanup no longer prunes Docker's own build cache (it is not ServerDock's); `cleanup.preview` and `cleanup.run` lose their `build_cache_*` fields; the agent op `build_cache` is removed. `services.update` refuses to lower `keep_versions` from an API token.
 - No new dependency, goroutine at idle, or timer.
+
+### Release keys
+- **The real release public keys are committed** (`internal/release/keys/current.pem` and `next.pem`), so the build, `make release-manifest` and verification no longer fail closed on placeholders. Key ids: `current` `0c1792caeeda08e1` (Mac Secure Enclave), `next` `abaefd7f0b492a7c` (a passphrase-encrypted key file kept offline; no YubiKey, ADR 0017 revised 2026-12-11). They are published in the README, `SECURITY.md` and on the website.
 
 ### Overview: server usage at a glance (plan 0017)
 - **The Overview now opens with four usage rings** (CPU, memory, disk and swap; each says "Unknown" when it could not be read), then a facts strip, Needs attention, the busiest services and recent activity. CPU is the average over the collector's existing 15 s tick, so there is no new timer. ShieldDock problems and a pre-28 Docker engine appear in Needs attention and link to the ShieldDock page; the server checks list moved there.

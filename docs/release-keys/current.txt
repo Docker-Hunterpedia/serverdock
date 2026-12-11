@@ -1,0 +1,7 @@
+# The "current" release signing key (ADR 0017, item 4).
+key id: 0c1792caeeda08e1
+public key: internal/release/keys/current.pem (ECDSA P-256)
+made by: build/sesign, built at commit bd8ccb2 (sesign.swift last changed in 47f85f6)
+kept in: the maintainer's Mac Secure Enclave; the key cannot be exported
+signing: Touch ID for every signature
+attestation: none; trust rests on this published key id

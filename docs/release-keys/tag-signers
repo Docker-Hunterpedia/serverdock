@@ -6,6 +6,9 @@
 # SSH and X.509 signed tags are refused: release tags are signed with gpg only.
 #
 # The maintainer adds their own fingerprint here, one per line, in a reviewed pull request, before the
-# first release (RELEASING.md, "One time: the signing key"). Read it from the key on the token:
+# first release (RELEASING.md, "One time: the signing key"). Read it from your keyring:
 #   gpg --fingerprint --with-colons <key id> | grep '^fpr'
-# Spaces inside a fingerprint are fine; `#` starts a comment. This file lists no signer yet.
+# Spaces inside a fingerprint are fine; `#` starts a comment.
+
+# Oday Bakkour, ServerDock release tags (Ed25519, added 2026-12-11)
+839B7B478B9BA877D41646956228DA4BC5D6FAA1
