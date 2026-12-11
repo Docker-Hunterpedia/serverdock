@@ -23,6 +23,8 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
+	let stepWhy = '';
+	let reloading = false;
 	let ctrl: AbortController | undefined;
 	let busy = $state(false);
 	let pass = $state('');
@@ -54,7 +56,7 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask());
+		setStepUpHandler(() => stepUp!.ask(stepWhy));
 		void load();
 	});
 	onDestroy(() => {
@@ -78,7 +80,10 @@
 		if (e instanceof Cancelled) return say('Nothing was changed: the two-factor check was cancelled.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-		if (e.status === 409) await load();
+		if (e.status === 409 && !reloading) {
+			reloading = true;
+			await load().finally(() => (reloading = false));
+		}
 		await stop(prefix + mutationMessage(e) + (e.status === 409 ? ' Reloaded.' : ''));
 	}
 	/** Runs one action with the page busy; the result sentence comes from ok, a refusal goes to the alert. */
@@ -104,6 +109,7 @@
 			const l = passErr ? [{ id: 'b-pass', text: `Backup passphrase: ${passErr}` }] : [{ id: 'b-pass2', text: `Repeat the passphrase: ${pass2Err}` }];
 			return stop('The passphrase was not set. Fix the problem and try again.', l);
 		}
+		stepWhy = 'to set the backup passphrase';
 		await run(
 			'Setting the passphrase…',
 			async () => {
@@ -135,6 +141,7 @@
 		run('Saving…', async () => {
 			if (!m) return undefined;
 			const on = task === 'state_backup' ? !m.backup.daily_on : !m.update.check_on;
+			stepWhy = task === 'state_backup' ? 'to change the daily backup' : 'to change the daily update check';
 			await setTask(task, on);
 			await load();
 			if (task === 'state_backup') return on ? 'The daily backup is on.' : 'The daily backup is off. The Overview says so once the newest archive is more than 48 hours old.';
@@ -159,6 +166,7 @@
 			],
 			confirm: `Update to ${v}`
 		});
+		stepWhy = `to update ServerDock to ${v}`;
 		if (ok) await run('Starting the update…', async () => (await startUpdate(v), await load(), 'The update is queued. This page says when it has finished; use Refresh.'), 'The update was not started: ');
 	}
 </script>

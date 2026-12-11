@@ -66,7 +66,7 @@ export function stateLines(s: ShieldStatus): { symbol: string; text: string }[] 
 		a.unreadable
 			? { symbol: '✕', text: 'Unreadable: only an SSH tunnel reaches the panel.' }
 			: a.pending
-				? { symbol: '◆', text: `On trial until ${a.deadline ? new Date(a.deadline).toISOString().slice(11, 16) + ' UTC' : 'its deadline'}: reverts unless kept.` }
+				? { symbol: '◆', text: `On trial until ${a.deadline ? clock(a.deadline) : 'its deadline'}: reverts unless kept.` }
 				: a.enabled
 					? { symbol: '●', text: `On: ${a.entries} ${a.entries === 1 ? 'address range' : 'address ranges'} may reach the panel.` }
 					: { symbol: '○', text: 'Off: every address can reach the sign-in page.' }
