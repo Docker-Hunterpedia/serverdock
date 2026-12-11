@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,11 +32,11 @@ import (
 // (housekeeping.set) and report "skipped" when it is off.
 // Housekeeping rules (plan 0011 D11 to D14).
 const (
-	// KeepRollbacks: the images of the newest 10 deploys that were once live are kept for
-	// every service (rollback targets), besides the live one and any queued or running.
+	// KeepRollbacks is the default and the maximum of a service's "versions kept"
+	// (services.keep_versions, 1 to 10; plan 0019): cleanup keeps the live version and
+	// that many newest other versions (one image is one version), besides any image a
+	// queued or running deploy uses.
 	KeepRollbacks = 10
-	// BuildCacheUnusedH: build cache entries unused for a day are removed.
-	BuildCacheUnusedH = 24
 	// HousekeepingEvery is the daily run's period.
 	HousekeepingEvery = 24 * time.Hour
 	// UpdateCheckMinGap: an on-demand check skips a service checked less than a minute ago.
@@ -48,7 +49,7 @@ const (
 
 // CleanupReason is the written reason the daily run may remove images unattended
 // (docs/security.md, "Unattended destructive actions").
-const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or recent rollback deploy uses, and build cache unused for a day (never forced)"
+const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or kept rollback version (each service's Versions kept setting) uses (never forced)"
 
 // UpdateCheckReason is the reason the daily run may ask registries for digests.
 const UpdateCheckReason = "daily housekeeping: ask registries whether a service's image tag points at a newer image (nothing is pulled or deployed)"
@@ -57,7 +58,6 @@ const UpdateCheckReason = "daily housekeeping: ask registries whether a service'
 type HousekeepingOps interface {
 	ImageList(ctx context.Context) (agentops.ImageListResult, error)
 	ImageRemove(ctx context.Context, imageID string) error
-	BuildCache(ctx context.Context, prune bool, unusedH int) (agentops.BuildCacheResult, error)
 	ImageDistribution(ctx context.Context, ref, auth string) (string, error)
 	ImageInspect(ctx context.Context, refOrID string, byID bool) (agentops.ImageInfo, error)
 }
@@ -76,6 +76,10 @@ type Housekeeping struct {
 	Daily func(ctx context.Context)
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
+
+	// removing serializes the image removals: cleanup.run and (plan 0019 D4)
+	// services.remove_versions never interleave.
+	removing sync.Mutex
 
 	mu    sync.Mutex
 	parts []string // the summary of the daily run under way
@@ -193,11 +197,14 @@ func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
 		}
 		return msg, err
 	}
-	summary := ""
+	summary, ok := "", true
 	if o, isOut := res.Out.(CleanupOut); isOut {
 		summary = o.Summary
+		// Images removed but not recorded: the run did its work, but a rollback may show
+		// Ready for them until the next cleanup records them.
+		ok = o.Unrecorded == 0
 	}
-	h.note(ctx, summary, true)
+	h.note(ctx, summary, ok)
 	return summary, nil
 }
 
@@ -242,19 +249,18 @@ type CleanupImage struct {
 	Refs    []string `json:"refs" doc:"its tags, or the reference ServerDock pulled it as"`
 	Size    int64    `json:"size" doc:"bytes; layers shared with kept images are not freed, so the total is an upper bound"`
 	Created string   `json:"created,omitempty"`
-	Outcome string   `json:"outcome,omitempty" doc:"run only: removed, in_use (a container uses it: kept) or gone"`
+	Outcome string   `json:"outcome,omitempty" doc:"run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone"`
 }
 
 // CleanupOut is the output of cleanup.preview and cleanup.run.
 type CleanupOut struct {
 	Images      []CleanupImage `json:"images"`
 	ImagesBytes int64          `json:"images_bytes" doc:"the sizes added up (an upper bound)"`
-	Kept        int            `json:"kept" doc:"images ServerDock pulled that are kept (live, queued, running or recent rollback versions)"`
-	// The build cache: entries unused for a day.
-	BuildCacheBytes int64  `json:"build_cache_bytes" doc:"preview: the build cache unused for a day; run: what Docker reports reclaimed"`
-	BuildCacheKnown bool   `json:"build_cache_known" doc:"false when the build cache size could not be read"`
-	Skipped         string `json:"skipped,omitempty" doc:"why images were not touched (a deploy is queued or running)"`
-	Summary         string `json:"summary"`
+	Kept        int            `json:"kept" doc:"images ServerDock pulled that are kept (live, queued, running or kept rollback versions: each service's Versions kept setting)"`
+	// Unrecorded counts images Docker removed whose removal could not be recorded.
+	Unrecorded int    `json:"unrecorded,omitempty" doc:"run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them"`
+	Skipped    string `json:"skipped,omitempty" doc:"why images were not touched (a deploy is queued or running)"`
+	Summary    string `json:"summary"`
 }
 
 // CleanupIn is the input of cleanup.run (nothing to choose: the rules decide).
@@ -263,81 +269,127 @@ type CleanupIn struct{}
 // Validate implements actions.Validator.
 func (CleanupIn) Validate() error { return nil }
 
-// plan works out what cleanup would remove.
-func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, error) {
+// planState is what plan read besides the images to remove: the repair pass of
+// cleanup.run uses it. plan itself writes nothing.
+type planState struct {
+	// managed are the managed_images ids, read BEFORE the image list: an image recorded
+	// after the list was read is never in this set.
+	managed map[string]string
+	listed  map[string]bool
+	// listOK: the list was read and was not cut (a cut list proves nothing about an
+	// image that is missing from it).
+	listOK bool
+}
+
+// plan works out what cleanup would remove. It reads only (cleanup.preview shares it).
+func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) {
 	out := CleanupOut{Images: []CleanupImage{}}
+	var ps planState
 	if h.Ops == nil {
-		return out, actions.Unavailable("disk cleanup needs the local agent")
+		return out, ps, actions.Unavailable("disk cleanup needs the local agent")
 	}
 	var busy int
 	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`).Scan(&busy); err != nil {
-		return out, err
+		return out, ps, err
 	}
 	if busy > 0 {
 		out.Skipped = "a deploy, restart or delete is queued or running: images are left alone until it ends"
-	} else {
-		keep := map[string]bool{}
-		rows, err := h.DB.R.QueryContext(ctx, `SELECT d.image_id FROM deploys d WHERE d.image_id IS NOT NULL AND (
-				d.id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL)
-				OR d.status IN ('queued', 'running')
-				OR d.id IN (SELECT r.id FROM deploys r WHERE r.service_id = d.service_id AND r.committed_at IS NOT NULL ORDER BY r.number DESC LIMIT ?))`, KeepRollbacks)
-		if err != nil {
-			return out, err
-		}
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				keep[id] = true
-			}
-		}
-		if err := rows.Close(); err != nil {
-			return out, err
-		}
-		managed := map[string]string{}
-		mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
-		if err != nil {
-			return out, err
-		}
-		for mr.Next() {
-			var id, ref string
-			if mr.Scan(&id, &ref) == nil {
-				managed[id] = ref
-			}
-		}
-		if err := mr.Close(); err != nil {
-			return out, err
-		}
-		list, err := h.Ops.ImageList(ctx)
-		if err != nil {
-			return out, actions.Unavailable("the image list could not be read from Docker")
-		}
-		for _, img := range list.Images {
-			ref, ours := managed[img.ID]
-			if !ours {
-				continue // never an image ServerDock did not pull
-			}
-			if keep[img.ID] {
-				out.Kept++
-				continue
-			}
-			ci := CleanupImage{ID: img.ID, Refs: img.RepoTags, Size: img.Size}
-			if len(ci.Refs) == 0 && ref != "" {
-				ci.Refs = []string{ref}
-			}
-			if ci.Refs == nil {
-				ci.Refs = []string{}
-			}
-			if img.Created > 0 {
-				ci.Created = time.Unix(img.Created, 0).UTC().Format(time.RFC3339)
-			}
-			out.Images = append(out.Images, ci)
-			out.ImagesBytes += img.Size
+		return out, ps, nil
+	}
+	keep, err := keepSet(ctx, h.DB.R)
+	if err != nil {
+		return out, ps, err
+	}
+	ps.managed = map[string]string{}
+	mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
+	if err != nil {
+		return out, ps, err
+	}
+	for mr.Next() {
+		var id, ref string
+		if mr.Scan(&id, &ref) == nil {
+			ps.managed[id] = ref
 		}
 	}
-	if bc, err := h.Ops.BuildCache(ctx, false, BuildCacheUnusedH); err == nil {
-		out.BuildCacheBytes, out.BuildCacheKnown = bc.Reclaimable, true
+	if err := mr.Close(); err != nil {
+		return out, ps, err
 	}
-	return out, nil
+	list, err := h.Ops.ImageList(ctx)
+	if err != nil {
+		return out, ps, actions.Unavailable("the image list could not be read from Docker")
+	}
+	ps.listed = make(map[string]bool, len(list.Images))
+	ps.listOK = !list.Truncated
+	for _, img := range list.Images {
+		ps.listed[img.ID] = true
+		ref, ours := ps.managed[img.ID]
+		if !ours {
+			continue // never an image ServerDock did not pull
+		}
+		if keep.Kept(img.ID) {
+			out.Kept++
+			continue
+		}
+		ci := CleanupImage{ID: img.ID, Refs: img.RepoTags, Size: img.Size}
+		if len(ci.Refs) == 0 && ref != "" {
+			ci.Refs = []string{ref}
+		}
+		if ci.Refs == nil {
+			ci.Refs = []string{}
+		}
+		if img.Created > 0 {
+			ci.Created = time.Unix(img.Created, 0).UTC().Format(time.RFC3339)
+		}
+		out.Images = append(out.Images, ci)
+		out.ImagesBytes += img.Size
+	}
+	return out, ps, nil
+}
+
+// markRemoved records that ServerDock removed an image (or found it gone): every deploy
+// row of the image gets image_removed_at, and its managed_images row goes, in one
+// transaction. It runs on a detached context with a 5 s bound, so a request that was
+// cancelled after Docker removed the image still records it (plan 0019 R3). The error is
+// returned: a caller must never drop it.
+func (h *Housekeeping) markRemoved(ctx context.Context, imageID string) error {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	at := h.now().Unix()
+	return h.DB.WriteTx(wctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL`, at, imageID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ?`, imageID)
+		return err
+	})
+}
+
+// repairRemoved marks every managed image that Docker no longer lists: it is truly not on
+// this server, whoever removed it. It also repairs an earlier removed_unrecorded. It
+// returns how many it marked and how many it could not. Only cleanup.run (and
+// services.remove_versions) call it, under h.removing and after the busy check passed;
+// plan and cleanup.preview never do. A cut image list proves nothing, so then it does
+// nothing.
+func (h *Housekeeping) repairRemoved(ctx context.Context, ps planState) (marked, failed int) {
+	if !ps.listOK {
+		return 0, 0
+	}
+	ids := make([]string, 0)
+	for id := range ps.managed {
+		if !ps.listed[id] {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if err := h.markRemoved(ctx, id); err != nil {
+			h.log().Warn("housekeeping: an image missing from Docker could not be recorded as removed", "image", shortImageID(id), "err", agent.CleanText(err.Error(), 200))
+			failed++
+			continue
+		}
+		marked++
+	}
+	return marked, failed
 }
 
 func sizeText(b int64) string {
@@ -353,30 +405,26 @@ func sizeText(b int64) string {
 }
 
 func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
-	out, err := h.plan(ctx)
+	out, _, err := h.plan(ctx)
 	if err != nil {
 		return out, err
 	}
-	if len(out.Images) == 0 && out.BuildCacheKnown && out.BuildCacheBytes == 0 {
+	if len(out.Images) == 0 {
 		out.Summary = "Nothing to remove."
 		return out, nil
 	}
-	s := fmt.Sprintf("%s, up to %s", plural(len(out.Images), "old image", "old images"), sizeText(out.ImagesBytes))
-	if out.BuildCacheKnown {
-		s += fmt.Sprintf("; build cache unused for a day: %s", sizeText(out.BuildCacheBytes))
-	} else {
-		s += "; build cache size unknown"
-	}
-	out.Summary = s + " would be removed."
+	out.Summary = fmt.Sprintf("%s, up to %s would be removed.", plural(len(out.Images), "old image", "old images"), sizeText(out.ImagesBytes))
 	return out, nil
 }
 
 func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
-	out, err := h.plan(ctx)
+	h.removing.Lock()
+	defer h.removing.Unlock()
+	out, ps, err := h.plan(ctx)
 	if err != nil {
 		return out, err
 	}
-	removed, inUse := 0, 0
+	removed, inUse, unrecorded := 0, 0, 0
 	var freed int64
 	for i := range out.Images {
 		img := &out.Images[i]
@@ -395,18 +443,23 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 			}
 			return out, actions.Unavailable("Docker did not remove image %s; %d removed before it", shortImageID(img.ID), removed)
 		}
-		id := img.ID
-		_ = h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `DELETE FROM managed_images WHERE image_id = ?`, id)
-			return err
-		})
+		// Right after its own removal, so a later failure cannot lose it. A failed write
+		// is never ignored: the image is gone from Docker, so say so.
+		if err := h.markRemoved(ctx, img.ID); err != nil {
+			h.log().Warn("housekeeping: a removed image could not be recorded", "image", shortImageID(img.ID), "err", agent.CleanText(err.Error(), 200))
+			img.Outcome = "removed_unrecorded"
+			unrecorded++
+		}
+	}
+	repaired := 0
+	if out.Skipped == "" {
+		var failed int
+		repaired, failed = h.repairRemoved(ctx, ps)
+		unrecorded += failed
 	}
 	out.ImagesBytes = freed
-	out.BuildCacheBytes, out.BuildCacheKnown = 0, false
-	if bc, err := h.Ops.BuildCache(ctx, true, BuildCacheUnusedH); err == nil {
-		out.BuildCacheBytes, out.BuildCacheKnown = bc.Reclaimed, true
-	}
-	if removed == 0 && inUse == 0 && out.Skipped == "" && out.BuildCacheKnown && out.BuildCacheBytes == 0 {
+	out.Unrecorded = unrecorded
+	if removed == 0 && inUse == 0 && repaired == 0 && unrecorded == 0 && out.Skipped == "" {
 		out.Summary = "Nothing to remove."
 		return out, nil
 	}
@@ -414,13 +467,14 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	if inUse > 0 {
 		s += fmt.Sprintf(", %d kept because a container uses them", inUse)
 	}
+	if repaired > 0 {
+		s += fmt.Sprintf("; %s no longer on this server recorded", plural(repaired, "image", "images"))
+	}
 	if out.Skipped != "" {
 		s = "images left alone (a job is running)"
 	}
-	if out.BuildCacheKnown {
-		s += fmt.Sprintf("; build cache: %s reclaimed", sizeText(out.BuildCacheBytes))
-	} else {
-		s += "; build cache not pruned (its size could not be read)"
+	if unrecorded > 0 {
+		s += fmt.Sprintf("; %s removed, but not recorded: their rollback may show Ready until the next cleanup records them", plural(unrecorded, "image", "images"))
 	}
 	out.Summary = s + "."
 	return out, nil
@@ -635,7 +689,7 @@ func (h *Housekeeping) listUpdates(ctx context.Context, only string) (UpdatesOut
 
 // HousekeepingOut is the output of housekeeping.status and housekeeping.set.
 type HousekeepingOut struct {
-	AutoCleanup bool   `json:"auto_cleanup" doc:"the daily run removes old images and build cache by itself"`
+	AutoCleanup bool   `json:"auto_cleanup" doc:"the daily run removes old images ServerDock pulled that no service keeps"`
 	UpdateCheck bool   `json:"update_check" doc:"the daily run checks for newer app images (it never updates them)"`
 	LastRunAt   string `json:"last_run_at,omitempty"`
 	LastRun     string `json:"last_run,omitempty" doc:"what the last daily run did"`
@@ -671,7 +725,7 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 		panic("deploy: RegisterHousekeepingActions needs a database")
 	}
 	actions.Register(r, actions.Def[actions.None, CleanupOut]{
-		Name: "cleanup.preview", Summary: "What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or recent rollback version (the newest 10 that were live) uses, and build cache unused for a day. Changes nothing.",
+		Name: "cleanup.preview", Summary: "What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or kept rollback version (each service's Versions kept setting) uses. Changes nothing.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (CleanupOut, error) { return h.preview(ctx) },
 	})

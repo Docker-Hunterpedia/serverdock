@@ -642,7 +642,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or recent rollback version (the newest 10 that were live) uses, and build cache unused for a day. Changes nothing. */
+        /** What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or kept rollback version (each service's Versions kept setting) uses. Changes nothing. */
         post: operations["cleanup.preview"];
         delete?: never;
         options?: never;
@@ -2954,14 +2954,10 @@ export interface components {
         };
         CleanupPreviewInput: Record<string, never>;
         CleanupPreviewOutput: {
-            /** @description preview: the build cache unused for a day; run: what Docker reports reclaimed */
-            build_cache_bytes: number;
-            /** @description false when the build cache size could not be read */
-            build_cache_known: boolean;
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -2970,22 +2966,20 @@ export interface components {
             }[];
             /** @description the sizes added up (an upper bound) */
             images_bytes: number;
-            /** @description images ServerDock pulled that are kept (live, queued, running or recent rollback versions) */
+            /** @description images ServerDock pulled that are kept (live, queued, running or kept rollback versions: each service's Versions kept setting) */
             kept: number;
             /** @description why images were not touched (a deploy is queued or running) */
             skipped?: string;
             summary: string;
+            /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
+            unrecorded?: number;
         };
         CleanupRunInput: Record<string, never>;
         CleanupRunOutput: {
-            /** @description preview: the build cache unused for a day; run: what Docker reports reclaimed */
-            build_cache_bytes: number;
-            /** @description false when the build cache size could not be read */
-            build_cache_known: boolean;
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -2994,11 +2988,13 @@ export interface components {
             }[];
             /** @description the sizes added up (an upper bound) */
             images_bytes: number;
-            /** @description images ServerDock pulled that are kept (live, queued, running or recent rollback versions) */
+            /** @description images ServerDock pulled that are kept (live, queued, running or kept rollback versions: each service's Versions kept setting) */
             kept: number;
             /** @description why images were not touched (a deploy is queued or running) */
             skipped?: string;
             summary: string;
+            /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
+            unrecorded?: number;
         };
         ComposeCheckInput: {
             /** @description compose.deploy: queue a deploy of every service once its settings are saved */
@@ -3196,6 +3192,8 @@ export interface components {
                 finished_at?: string;
                 image_id?: string;
                 image_ref?: string;
+                /** @description ServerDock removed this deploy's image from the server (disk cleanup or a version delete) */
+                image_removed: boolean;
                 /** @description deploy, redeploy or rollback */
                 kind: string;
                 /** @description a deploy log file exists (read it with deploys.log) */
@@ -3204,6 +3202,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 repo_digest?: string;
+                /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
+                rollback?: string;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -3251,6 +3251,8 @@ export interface components {
                 finished_at?: string;
                 image_id?: string;
                 image_ref?: string;
+                /** @description ServerDock removed this deploy's image from the server (disk cleanup or a version delete) */
+                image_removed: boolean;
                 /** @description deploy, redeploy or rollback */
                 kind: string;
                 /** @description a deploy log file exists (read it with deploys.log) */
@@ -3259,6 +3261,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 repo_digest?: string;
+                /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
+                rollback?: string;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -3958,7 +3962,7 @@ export interface components {
             update_check: boolean;
         };
         HousekeepingSetOutput: {
-            /** @description the daily run removes old images and build cache by itself */
+            /** @description the daily run removes old images ServerDock pulled that no service keeps */
             auto_cleanup: boolean;
             /** @description what the last daily run did */
             last_run?: string;
@@ -3979,7 +3983,7 @@ export interface components {
         };
         HousekeepingStatusInput: Record<string, never>;
         HousekeepingStatusOutput: {
-            /** @description the daily run removes old images and build cache by itself */
+            /** @description the daily run removes old images ServerDock pulled that no service keeps */
             auto_cleanup: boolean;
             /** @description what the last daily run did */
             last_run?: string;
@@ -4353,6 +4357,8 @@ export interface components {
                 timeout_s?: number | null;
             } | null;
             image_ref: string;
+            /** @description 1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one */
+            keep_versions?: number | null;
             name: string;
             project: string;
             /** @description needs a container port; exposes the app on this host port over plain HTTP */
@@ -4483,6 +4489,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -4756,6 +4764,8 @@ export interface components {
             };
             /** @description the image the next deploy uses */
             image_ref: string;
+            /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+            keep_versions: number;
             /** @description the newest deploy of any kind and result; null when the service was never deployed */
             last_deploy?: {
                 /** @description yes, no or unknown: did the previous version keep serving? */
@@ -4925,6 +4935,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5145,6 +5157,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5358,6 +5372,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5569,6 +5585,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5768,6 +5786,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5969,6 +5989,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -6166,6 +6188,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -6373,6 +6397,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -6458,6 +6484,8 @@ export interface components {
             } | null;
             /** @description another tag or digest of the same repository (changing the repository needs services.set_source) */
             image_ref?: string | null;
+            /** @description 1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A write token may raise it; lowering it needs an admin token or a signed-in session, because the next cleanup removes the older images */
+            keep_versions?: number | null;
             /** @description <project>/<service> */
             service: string;
             stop_grace_s?: number | null;
@@ -6584,6 +6612,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */

@@ -4,22 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
-// Plan 0011 (M8): the local-only ops of disk cleanup (image_list, image_remove,
-// build_cache) and of the "update available" digest check (image_distribution).
+// Plan 0011 (M8): the local-only ops of disk cleanup (image_list, image_remove) and of
+// the "update available" digest check (image_distribution). The build_cache op is gone
+// (plan 0019 D3a).
 
 // Caps of the image list result.
 const (
 	MaxImageList    = 2000
 	maxTagsPerImage = 8
-	// MinBuildCacheUnusedH is the shortest "unused for" a build cache prune accepts.
-	MinBuildCacheUnusedH = 1
-	MaxBuildCacheUnusedH = 24 * 365
 )
 
 // ImageEntry is one local image.
@@ -33,27 +30,14 @@ type ImageEntry struct {
 // ImageListResult is the image_list result.
 type ImageListResult struct {
 	Images []ImageEntry `json:"images"`
+	// Truncated: a cap (Docker client or this handler) cut the list, so an image that is
+	// not in it may still be on disk.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // ImageRemoveArgs names an image by id (sha256:<64 hex>).
 type ImageRemoveArgs struct {
 	ImageID string `json:"image_id"`
-}
-
-// BuildCacheArgs asks for the build cache's size (Prune false) or prunes the entries
-// unused for UnusedH hours.
-type BuildCacheArgs struct {
-	Prune   bool `json:"prune"`
-	UnusedH int  `json:"unused_h"`
-}
-
-// BuildCacheResult is the build_cache result: the sizes before a prune, and what the
-// prune reclaimed (0 without one).
-type BuildCacheResult struct {
-	Total       int64 `json:"total"`
-	Reclaimable int64 `json:"reclaimable"`
-	Entries     int   `json:"entries"`
-	Reclaimed   int64 `json:"reclaimed"`
 }
 
 // DistributionArgs asks the registry for the digest of Ref. Auth is an optional
@@ -73,13 +57,14 @@ func (h *handlers) imageList(ctx context.Context, raw json.RawMessage, _ *agent.
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	imgs, err := h.Docker.ImageList(ctx)
+	imgs, truncated, err := h.Docker.ImageList(ctx)
 	if err != nil {
 		return nil, h.fail(agent.OpImageList, err)
 	}
-	out := ImageListResult{Images: make([]ImageEntry, 0, min(len(imgs), MaxImageList))}
+	out := ImageListResult{Images: make([]ImageEntry, 0, min(len(imgs), MaxImageList)), Truncated: truncated}
 	for _, i := range imgs {
 		if len(out.Images) == MaxImageList {
+			out.Truncated = true
 			break
 		}
 		out.Images = append(out.Images, ImageEntry{ID: i.ID, RepoTags: capped(i.RepoTags, maxTagsPerImage), Size: i.Size, Created: i.Created})
@@ -100,30 +85,6 @@ func (h *handlers) imageRemove(ctx context.Context, raw json.RawMessage, _ *agen
 		return nil, h.fail(agent.OpImageRemove, err)
 	}
 	return Empty{}, nil
-}
-
-func (h *handlers) buildCache(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	var a BuildCacheArgs
-	if err := decode(raw, &a); err != nil {
-		return nil, err
-	}
-	if a.UnusedH < MinBuildCacheUnusedH || a.UnusedH > MaxBuildCacheUnusedH {
-		return nil, opErr(agent.CodeInvalid, "unused_h must be %d..%d", MinBuildCacheUnusedH, MaxBuildCacheUnusedH)
-	}
-	unused := time.Duration(a.UnusedH) * time.Hour
-	u, err := h.Docker.BuildCache(ctx, time.Now().Add(-unused))
-	if err != nil {
-		return nil, h.fail(agent.OpBuildCache, err)
-	}
-	out := BuildCacheResult{Total: u.Total, Reclaimable: u.Reclaimable, Entries: u.Entries}
-	if a.Prune && u.Reclaimable > 0 {
-		n, err := h.Docker.BuildCachePrune(ctx, unused)
-		if err != nil {
-			return nil, h.fail(agent.OpBuildCache, err)
-		}
-		out.Reclaimed = n
-	}
-	return out, nil
 }
 
 func (h *handlers) imageDistribution(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -173,19 +134,6 @@ func (c *Client) ImageRemove(ctx context.Context, imageID string) error {
 	}
 	var r Empty
 	return c.call(ctx, agent.OpImageRemove, ImageRemoveArgs{ImageID: imageID}, &r, nil)
-}
-
-// BuildCache reads the build cache's size, and prunes the entries unused for unusedH
-// hours when prune is set.
-func (c *Client) BuildCache(ctx context.Context, prune bool, unusedH int) (BuildCacheResult, error) {
-	var r BuildCacheResult
-	if err := c.call(ctx, agent.OpBuildCache, BuildCacheArgs{Prune: prune, UnusedH: unusedH}, &r, nil); err != nil {
-		return BuildCacheResult{}, err
-	}
-	if r.Total < 0 || r.Reclaimable < 0 || r.Reclaimed < 0 || r.Entries < 0 {
-		return BuildCacheResult{}, bad(agent.OpBuildCache, "negative size")
-	}
-	return r, nil
 }
 
 // ImageDistribution asks the registry (through the daemon) for ref's digest. auth is

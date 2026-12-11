@@ -267,14 +267,15 @@ type sourceDeploy struct {
 	snapshot            string
 	imageID, repoDigest sql.NullString
 	committed           sql.NullString
+	removed             bool // ServerDock removed its image (plan 0019)
 }
 
 func (d *svcDeps) sourceByNumber(ctx context.Context, q interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }, service int64, number int) (sourceDeploy, error) {
 	var s sourceDeploy
-	err := q.QueryRowContext(ctx, `SELECT id, number, snapshot_json, image_id, repo_digest, committed_at FROM deploys WHERE service_id = ? AND number = ?`,
-		service, number).Scan(&s.id, &s.number, &s.snapshot, &s.imageID, &s.repoDigest, &s.committed)
+	err := q.QueryRowContext(ctx, `SELECT id, number, snapshot_json, image_id, repo_digest, committed_at, image_removed_at IS NOT NULL FROM deploys WHERE service_id = ? AND number = ?`,
+		service, number).Scan(&s.id, &s.number, &s.snapshot, &s.imageID, &s.repoDigest, &s.committed, &s.removed)
 	return s, err
 }
 
@@ -419,6 +420,11 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	snap, err := pinned(src.snapshot, src.imageID, src.repoDigest)
 	if err != nil {
 		return DeployOut{}, err
+	}
+	// ServerDock removed that image and nothing can pull it again (built here, or no
+	// digest): refuse now, before any job row, instead of failing at the pull stage.
+	if src.removed && !digestPullable(src.snapshot, src.imageID, src.repoDigest) {
+		return DeployOut{}, actions.Conflict("the image of deploy #%d was deleted from this server and was built here (or has no digest), so it cannot be rolled back to; build or deploy again", in.To)
 	}
 	// What the rollback runs with (plan 0005, "What a deploy records"): the TARGET's
 	// env version, and the service's mounts and limits NOW. A rollback never detaches

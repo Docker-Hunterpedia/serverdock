@@ -52,7 +52,6 @@ const (
 	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only.
 	OpImageList         = "image_list"
 	OpImageRemove       = "image_remove"
-	OpBuildCache        = "build_cache"
 	OpImageDistribution = "image_distribution"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
@@ -121,7 +120,6 @@ var opSpecs = []OpSpec{
 	// digest check read it widely.
 	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
 	{Name: OpImageRemove, Timeout: shortOpTimeout},
-	{Name: OpBuildCache, Timeout: volumeRemoveOpTimeout}, // a prune of a large cache: up to 5 min
 	{Name: OpImageDistribution, Timeout: shortOpTimeout},
 }
 

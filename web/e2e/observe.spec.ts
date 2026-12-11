@@ -121,9 +121,7 @@ const PREVIEW = {
 	images: [{ id: 'sha256:' + 'a'.repeat(64), refs: ['shop/api:v1'], size: 52428800, created: '2026-11-01T10:00:00Z' }],
 	images_bytes: 52428800,
 	kept: 4,
-	build_cache_bytes: 1048576,
-	build_cache_known: true,
-	summary: '1 old image, up to 50 MiB; build cache unused for a day: 1 MiB would be removed.'
+	summary: '1 old image, up to 50 MiB would be removed.'
 };
 const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
 
@@ -134,7 +132,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 	await mockAction(page, 'cleanup.preview', PREVIEW);
 	await page.route('**/api/v1/actions/cleanup.run', (r) => {
 		confirm = r.request().headers()['sd-confirm'] ?? null;
-		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image removed (up to 50 MiB); build cache: 1 MiB reclaimed.' } }) });
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image removed (up to 50 MiB).' } }) });
 	});
 	await page.route('**/api/v1/actions/housekeeping.set', (r) => {
 		setBody = r.request().postDataJSON();
@@ -154,7 +152,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 	await expectNoAxeViolations(page, 'housekeeping, confirm dialog');
 	await dlg.getByLabel('Type images to confirm').fill('images');
 	await dlg.getByRole('button', { name: 'Clean up' }).click();
-	await expect(page.getByText('Done: 1 image removed (up to 50 MiB); build cache: 1 MiB reclaimed.')).toBeVisible();
+	await expect(page.getByText('Done: 1 image removed (up to 50 MiB).')).toBeVisible();
 	expect(confirm).toBe('images');
 	await page.getByLabel('Clean up the disk automatically').uncheck();
 	await page.getByRole('button', { name: 'Save', exact: true }).click();

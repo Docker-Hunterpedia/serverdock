@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Settings > Housekeeping (plan 0011 steps 3 and 4): disk cleanup with a preview, and the daily run's settings
 	// (automatic cleanup, the "update available" check). Cleanup only ever removes images ServerDock pulled that no
-	// live, queued, running or recent rollback version uses, and build cache unused for a day.
+	// live, queued, running or kept rollback version uses.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
@@ -85,7 +85,7 @@
 
 	async function cleanUp() {
 		if (busy || !preview) return;
-		if (preview.images.length === 0 && !(preview.build_cache_bytes > 0)) {
+		if (preview.images.length === 0) {
 			status = 'Nothing to remove right now.';
 			return;
 		}
@@ -93,8 +93,8 @@
 		const asked = await formDialog?.ask({
 			title: 'Clean up the disk now?',
 			lines: [
-				`Removes ${n} old ${n === 1 ? 'image' : 'images'} (up to ${sizeText(preview.images_bytes)}) and the build cache unused for a day${preview.build_cache_known ? ` (${sizeText(preview.build_cache_bytes)})` : ''}.`,
-				'Kept: every live version, anything queued or running, the newest 10 versions of each service that were live (for rollback), and every image ServerDock did not pull. An older version can still be rolled back to: its image is pulled again.',
+				`Removes ${n} old ${n === 1 ? 'image' : 'images'} (up to ${sizeText(preview.images_bytes)}).`,
+				'Kept: every live version, anything queued or running, the versions each service keeps (its Versions kept setting), and every image ServerDock did not pull. A removed version of a registry image can still be rolled back to: its image is pulled again.',
 				'This needs a fresh two-factor code.'
 			],
 			label: 'Type images to confirm',
@@ -180,7 +180,7 @@
 			{:else}
 				<p data-testid="cleanup-summary">{preview.summary}</p>
 				{#if preview.skipped}<p class="warn"><span aria-hidden="true">▲</span> {preview.skipped}</p>{/if}
-				<p class="note">{preview.kept} {preview.kept === 1 ? 'image is' : 'images are'} kept (live, queued, running or recent rollback versions). Sizes are an upper bound: layers shared with kept images stay.</p>
+				<p class="note">{preview.kept} {preview.kept === 1 ? 'image is' : 'images are'} kept (live, queued, running or kept rollback versions). Sizes are an upper bound: layers shared with kept images stay.</p>
 				<ResponsiveTable
 					hideCaption
 					caption="Images cleanup would remove"
@@ -198,7 +198,7 @@
 					{/snippet}
 				</ResponsiveTable>
 				<p>
-					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || (preview.images.length === 0 && !(preview.build_cache_bytes > 0)) ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
+					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || preview.images.length === 0 ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
 				</p>
 				<p id="cleanup-why" class="hint">You'll confirm with a fresh two-factor code and by typing the word images. Every cleanup is recorded in the audit log.</p>
 			{/if}

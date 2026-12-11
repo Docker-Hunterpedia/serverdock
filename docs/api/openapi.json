@@ -2031,14 +2031,6 @@
       "CleanupPreviewOutput": {
         "additionalProperties": false,
         "properties": {
-          "build_cache_bytes": {
-            "description": "preview: the build cache unused for a day; run: what Docker reports reclaimed",
-            "type": "integer"
-          },
-          "build_cache_known": {
-            "description": "false when the build cache size could not be read",
-            "type": "boolean"
-          },
           "images": {
             "items": {
               "additionalProperties": false,
@@ -2050,7 +2042,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "description": "run only: removed, in_use (a container uses it: kept) or gone",
+                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone",
                   "type": "string"
                 },
                 "refs": {
@@ -2079,7 +2071,7 @@
             "type": "integer"
           },
           "kept": {
-            "description": "images ServerDock pulled that are kept (live, queued, running or recent rollback versions)",
+            "description": "images ServerDock pulled that are kept (live, queued, running or kept rollback versions: each service's Versions kept setting)",
             "type": "integer"
           },
           "skipped": {
@@ -2088,14 +2080,16 @@
           },
           "summary": {
             "type": "string"
+          },
+          "unrecorded": {
+            "description": "run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them",
+            "type": "integer"
           }
         },
         "required": [
           "images",
           "images_bytes",
           "kept",
-          "build_cache_bytes",
-          "build_cache_known",
           "summary"
         ],
         "type": "object"
@@ -2108,14 +2102,6 @@
       "CleanupRunOutput": {
         "additionalProperties": false,
         "properties": {
-          "build_cache_bytes": {
-            "description": "preview: the build cache unused for a day; run: what Docker reports reclaimed",
-            "type": "integer"
-          },
-          "build_cache_known": {
-            "description": "false when the build cache size could not be read",
-            "type": "boolean"
-          },
           "images": {
             "items": {
               "additionalProperties": false,
@@ -2127,7 +2113,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "description": "run only: removed, in_use (a container uses it: kept) or gone",
+                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone",
                   "type": "string"
                 },
                 "refs": {
@@ -2156,7 +2142,7 @@
             "type": "integer"
           },
           "kept": {
-            "description": "images ServerDock pulled that are kept (live, queued, running or recent rollback versions)",
+            "description": "images ServerDock pulled that are kept (live, queued, running or kept rollback versions: each service's Versions kept setting)",
             "type": "integer"
           },
           "skipped": {
@@ -2165,14 +2151,16 @@
           },
           "summary": {
             "type": "string"
+          },
+          "unrecorded": {
+            "description": "run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them",
+            "type": "integer"
           }
         },
         "required": [
           "images",
           "images_bytes",
           "kept",
-          "build_cache_bytes",
-          "build_cache_known",
           "summary"
         ],
         "type": "object"
@@ -2773,6 +2761,10 @@
               "image_ref": {
                 "type": "string"
               },
+              "image_removed": {
+                "description": "ServerDock removed this deploy's image from the server (disk cleanup or a version delete)",
+                "type": "boolean"
+              },
               "kind": {
                 "description": "deploy, redeploy or rollback",
                 "type": "string"
@@ -2791,6 +2783,10 @@
                 "type": "string"
               },
               "repo_digest": {
+                "type": "string"
+              },
+              "rollback": {
+                "description": "present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)",
                 "type": "string"
               },
               "stage": {
@@ -2824,6 +2820,7 @@
               "number",
               "kind",
               "status",
+              "image_removed",
               "active",
               "was_live",
               "log_kept",
@@ -2947,6 +2944,10 @@
                 "image_ref": {
                   "type": "string"
                 },
+                "image_removed": {
+                  "description": "ServerDock removed this deploy's image from the server (disk cleanup or a version delete)",
+                  "type": "boolean"
+                },
                 "kind": {
                   "description": "deploy, redeploy or rollback",
                   "type": "string"
@@ -2965,6 +2966,10 @@
                   "type": "string"
                 },
                 "repo_digest": {
+                  "type": "string"
+                },
+                "rollback": {
+                  "description": "present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)",
                   "type": "string"
                 },
                 "stage": {
@@ -2998,6 +3003,7 @@
                 "number",
                 "kind",
                 "status",
+                "image_removed",
                 "active",
                 "was_live",
                 "log_kept",
@@ -5155,7 +5161,7 @@
         "additionalProperties": false,
         "properties": {
           "auto_cleanup": {
-            "description": "the daily run removes old images and build cache by itself",
+            "description": "the daily run removes old images ServerDock pulled that no service keeps",
             "type": "boolean"
           },
           "last_run": {
@@ -5226,7 +5232,7 @@
         "additionalProperties": false,
         "properties": {
           "auto_cleanup": {
-            "description": "the daily run removes old images and build cache by itself",
+            "description": "the daily run removes old images ServerDock pulled that no service keeps",
             "type": "boolean"
           },
           "last_run": {
@@ -6385,6 +6391,13 @@
           "image_ref": {
             "type": "string"
           },
+          "keep_versions": {
+            "description": "1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -6790,6 +6803,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -6989,6 +7006,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -7639,6 +7657,10 @@
             "description": "the image the next deploy uses",
             "type": "string"
           },
+          "keep_versions": {
+            "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+            "type": "integer"
+          },
           "last_deploy": {
             "additionalProperties": false,
             "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -7838,6 +7860,7 @@
           "strategy",
           "drain_s",
           "stop_grace_s",
+          "keep_versions",
           "state",
           "routes_stale",
           "routes_ready",
@@ -8155,6 +8178,10 @@
                   "description": "the image the next deploy uses",
                   "type": "string"
                 },
+                "keep_versions": {
+                  "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                  "type": "integer"
+                },
                 "last_deploy": {
                   "additionalProperties": false,
                   "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -8354,6 +8381,7 @@
                 "strategy",
                 "drain_s",
                 "stop_grace_s",
+                "keep_versions",
                 "state",
                 "routes_stale",
                 "routes_ready",
@@ -8835,6 +8863,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -9034,6 +9066,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -9492,6 +9525,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -9691,6 +9728,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -10135,6 +10173,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -10334,6 +10376,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -10747,6 +10790,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -10946,6 +10993,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -11369,6 +11417,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -11568,6 +11620,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -11975,6 +12028,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -12174,6 +12231,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -12610,6 +12668,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -12809,6 +12871,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -12878,6 +12941,13 @@
             "description": "another tag or digest of the same repository (changing the repository needs services.set_source)",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "keep_versions": {
+            "description": "1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A write token may raise it; lowering it needs an admin token or a signed-in session, because the next cleanup removes the older images",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -13276,6 +13346,10 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
               "last_deploy": {
                 "additionalProperties": false,
                 "description": "the newest deploy of any kind and result; null when the service was never deployed",
@@ -13475,6 +13549,7 @@
               "strategy",
               "drain_s",
               "stop_grace_s",
+              "keep_versions",
               "state",
               "routes_stale",
               "routes_ready",
@@ -21645,7 +21720,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or recent rollback version (the newest 10 that were live) uses, and build cache unused for a day. Changes nothing.",
+        "summary": "What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or kept rollback version (each service's Versions kept setting) uses. Changes nothing.",
         "tags": [
           "cleanup"
         ],
