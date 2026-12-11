@@ -400,14 +400,15 @@ func TestBuildRunsAndLoads(t *testing.T) {
 			}
 		}
 	}
-	// The idle stop is armed after the build and stops the container.
+	// The idle stop is armed after the build, stops the container and removes it
+	// (B10: buildkitd exits 1 on SIGTERM, so a stopped one reads as "Exited (1)").
 	if !b.IdleArmed() {
 		t.Fatal("idle stop not armed")
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		f.mu.Lock()
-		stopped := f.stops == 1 && !f.running
+		stopped := f.stops == 1 && !f.running && f.removes == 1 && !f.exists
 		f.mu.Unlock()
 		if stopped && !b.IdleArmed() {
 			break
@@ -416,6 +417,26 @@ func TestBuildRunsAndLoads(t *testing.T) {
 			t.Fatal("the idle builder was not stopped")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// B10: at start a builder left by an earlier process is removed: stopped first when
+// it runs, removed as is when an older version left it "Exited (1)".
+func TestSweepRemovesTheLeftBuilder(t *testing.T) {
+	f := &fakeDocker{exists: true, running: true, exitCode: 1}
+	newTestBuilder(f, netpolicy.Policy{}).Sweep(context.Background())
+	if f.stops != 1 || f.removes != 1 || f.exists {
+		t.Fatalf("running: stops %d removes %d exists %v", f.stops, f.removes, f.exists)
+	}
+	f = &fakeDocker{exists: true, exitCode: 1}
+	newTestBuilder(f, netpolicy.Policy{}).Sweep(context.Background())
+	if f.stops != 0 || f.removes != 1 || f.exists {
+		t.Fatalf("exited: stops %d removes %d exists %v", f.stops, f.removes, f.exists)
+	}
+	f = &fakeDocker{}
+	newTestBuilder(f, netpolicy.Policy{}).Sweep(context.Background())
+	if f.stops != 0 || f.removes != 0 {
+		t.Fatal("acted with no builder")
 	}
 }
 
