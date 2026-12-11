@@ -6051,6 +6051,33 @@
             "description": "the daily run removes old images ServerDock pulled that no service keeps",
             "type": "boolean"
           },
+          "auto_update": {
+            "additionalProperties": false,
+            "properties": {
+              "due": {
+                "description": "how many have an update that may start now or later (not paused)",
+                "type": "integer"
+              },
+              "next_run_at": {
+                "description": "the earliest time an automatic update may start",
+                "type": "string"
+              },
+              "paused": {
+                "description": "how many of them wait for a human",
+                "type": "integer"
+              },
+              "policies": {
+                "description": "services with an auto-update policy that is on",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "policies",
+              "paused",
+              "due"
+            ],
+            "type": "object"
+          },
           "last_run": {
             "description": "what the last daily run did",
             "type": "string"
@@ -6065,7 +6092,7 @@
             "type": "string"
           },
           "update_check": {
-            "description": "the daily run checks for newer app images (it never updates them)",
+            "description": "the daily run checks for newer app images; it updates only the services with an auto-update policy",
             "type": "boolean"
           }
         },
@@ -6073,7 +6100,8 @@
           "auto_cleanup",
           "update_check",
           "last_run_ok",
-          "schedule"
+          "schedule",
+          "auto_update"
         ],
         "type": "object"
       },
@@ -6122,6 +6150,33 @@
             "description": "the daily run removes old images ServerDock pulled that no service keeps",
             "type": "boolean"
           },
+          "auto_update": {
+            "additionalProperties": false,
+            "properties": {
+              "due": {
+                "description": "how many have an update that may start now or later (not paused)",
+                "type": "integer"
+              },
+              "next_run_at": {
+                "description": "the earliest time an automatic update may start",
+                "type": "string"
+              },
+              "paused": {
+                "description": "how many of them wait for a human",
+                "type": "integer"
+              },
+              "policies": {
+                "description": "services with an auto-update policy that is on",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "policies",
+              "paused",
+              "due"
+            ],
+            "type": "object"
+          },
           "last_run": {
             "description": "what the last daily run did",
             "type": "string"
@@ -6136,7 +6191,7 @@
             "type": "string"
           },
           "update_check": {
-            "description": "the daily run checks for newer app images (it never updates them)",
+            "description": "the daily run checks for newer app images; it updates only the services with an auto-update policy",
             "type": "boolean"
           }
         },
@@ -6144,7 +6199,8 @@
           "auto_cleanup",
           "update_check",
           "last_run_ok",
-          "schedule"
+          "schedule",
+          "auto_update"
         ],
         "type": "object"
       },
@@ -18271,6 +18327,28 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "candidate": {
+                  "additionalProperties": false,
+                  "description": "what the policy would deploy next, or why nothing",
+                  "properties": {
+                    "due_at": {
+                      "description": "the earliest time it may start",
+                      "type": "string"
+                    },
+                    "ref": {
+                      "description": "the tag that would be deployed",
+                      "type": "string"
+                    },
+                    "waiting": {
+                      "description": "why nothing is due (settling, paused, update check off, not checked, or the reason none was found)",
+                      "type": "string"
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "checked_at": {
                   "type": "string"
                 },
@@ -18280,6 +18358,53 @@
                 "image_ref": {
                   "description": "the reference of the live version",
                   "type": "string"
+                },
+                "policy": {
+                  "additionalProperties": false,
+                  "description": "the service's auto-update policy, when it has one that is on",
+                  "properties": {
+                    "level": {
+                      "description": "patch or minor",
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "window": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "end": {
+                          "description": "minutes after midnight; before start means the window crosses midnight",
+                          "type": "integer"
+                        },
+                        "start": {
+                          "description": "minutes after midnight (0 to 1439) in tz",
+                          "type": "integer"
+                        },
+                        "tz": {
+                          "description": "an IANA time zone name",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end",
+                        "tz"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "level",
+                    "paused"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "service": {
                   "type": "string"
@@ -18322,6 +18447,28 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "candidate": {
+                  "additionalProperties": false,
+                  "description": "what the policy would deploy next, or why nothing",
+                  "properties": {
+                    "due_at": {
+                      "description": "the earliest time it may start",
+                      "type": "string"
+                    },
+                    "ref": {
+                      "description": "the tag that would be deployed",
+                      "type": "string"
+                    },
+                    "waiting": {
+                      "description": "why nothing is due (settling, paused, update check off, not checked, or the reason none was found)",
+                      "type": "string"
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "checked_at": {
                   "type": "string"
                 },
@@ -18331,6 +18478,53 @@
                 "image_ref": {
                   "description": "the reference of the live version",
                   "type": "string"
+                },
+                "policy": {
+                  "additionalProperties": false,
+                  "description": "the service's auto-update policy, when it has one that is on",
+                  "properties": {
+                    "level": {
+                      "description": "patch or minor",
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "window": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "end": {
+                          "description": "minutes after midnight; before start means the window crosses midnight",
+                          "type": "integer"
+                        },
+                        "start": {
+                          "description": "minutes after midnight (0 to 1439) in tz",
+                          "type": "integer"
+                        },
+                        "tz": {
+                          "description": "an IANA time zone name",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end",
+                        "tz"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "level",
+                    "paused"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "service": {
                   "type": "string"
@@ -42241,7 +42435,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Ask the registry whether each deployed service's image tag now points at a newer image (or one service's). Nothing is pulled or deployed: ServerDock never updates an app by itself. A service checked in the last minute keeps its stored answer.",
+        "summary": "Ask the registry whether each deployed service's image tag now points at a newer image (or one service's), and list the tags of services with an auto-update policy to find the next version. Nothing is pulled or deployed: an app is updated only by a policy a human turned on. A service checked in the last minute keeps its stored answer.",
         "tags": [
           "updates"
         ],

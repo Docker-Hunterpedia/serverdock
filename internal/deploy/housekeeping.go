@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
@@ -53,7 +54,7 @@ const (
 const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or kept rollback version (each service's Versions kept setting) uses (never forced)"
 
 // UpdateCheckReason is the reason the daily run may ask registries for digests.
-const UpdateCheckReason = "daily housekeeping: ask registries whether a service's image tag points at a newer image (nothing is pulled or deployed)"
+const UpdateCheckReason = "daily housekeeping: ask registries whether a service's image tag points at a newer image, and list the tags of services with an auto-update policy (nothing is pulled or deployed)"
 
 // HousekeepingOps is what housekeeping asks of the agent: *agentops.Client.
 type HousekeepingOps interface {
@@ -77,6 +78,11 @@ type Housekeeping struct {
 	Daily func(ctx context.Context)
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
+	// Tags lists a repository's tags for the services with an auto-update policy
+	// (*registry.Client). Nil: no tag is listed (only same-tag rebuilds are found).
+	Tags TagLister
+	// AutoUpdate is where the auto-update code sends alerts and audit rows (plan 0021).
+	AutoUpdate *autoupdate.Hub
 
 	// Disk, if set, is the disk-use breakdown (housekeeping.disk). A cleanup drops its
 	// cached answer when it ends, whatever the outcome.
@@ -246,14 +252,48 @@ func (h *Housekeeping) UpdatesTask(ctx context.Context) (string, error) {
 			names = append(names, u.Service)
 		}
 	}
+	// A service whose policy is on is not listed in the notice: it is summed up.
+	auto := 0
+	var manual []string
+	onPolicy := map[string]bool{}
+	for _, u := range o.Services {
+		if u.Policy != nil {
+			onPolicy[u.Service] = true
+		}
+	}
+	for _, name := range names {
+		if onPolicy[name] {
+			auto++
+		} else {
+			manual = append(manual, name)
+		}
+	}
+	// Auto-update candidates count too (a newer tag is an update the policy will apply).
+	for _, u := range o.Services {
+		if u.Policy != nil && u.Candidate != nil && u.Candidate.Ref != "" && u.State != UpdateAvailable {
+			auto++
+		}
+	}
 	msg := plural(n, "image update", "image updates") + " available"
 	if n == 0 {
 		msg = "no image updates available"
 	}
+	if auto > 0 {
+		msg += fmt.Sprintf("; %d will update automatically", auto)
+	}
 	h.note(ctx, msg, true)
-	if n > 0 && h.Notice != nil {
-		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
-			"A newer image is published for: "+strings.Join(names, ", ")+". ServerDock never updates an app by itself: redeploy it when you are ready.")
+	if (len(manual) > 0 || auto > 0) && h.Notice != nil {
+		detail := ""
+		if len(manual) > 0 {
+			detail = "A newer image is published for: " + strings.Join(manual, ", ") + ". Redeploy it when you are ready, or turn on auto-update for it."
+		}
+		if auto > 0 {
+			if detail != "" {
+				detail += " "
+			}
+			detail += fmt.Sprintf("%d will update automatically in their windows.", auto)
+		}
+		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", len(manual)+auto), detail)
 	}
 	return msg, nil
 }
@@ -726,6 +766,20 @@ func (in UpdatesIn) Validate() error {
 	return err
 }
 
+// UpdatePolicyOut is the auto-update policy of an updates row.
+type UpdatePolicyOut struct {
+	Level  string               `json:"level" doc:"patch or minor"`
+	Window *AutoUpdateWindowOut `json:"window,omitempty"`
+	Paused bool                 `json:"paused"`
+}
+
+// UpdateCandidateOut is what the policy would deploy next.
+type UpdateCandidateOut struct {
+	Ref     string `json:"ref,omitempty" doc:"the tag that would be deployed"`
+	DueAt   string `json:"due_at,omitempty" doc:"the earliest time it may start"`
+	Waiting string `json:"waiting,omitempty" doc:"why nothing is due (settling, paused, update check off, not checked, or the reason none was found)"`
+}
+
 // UpdateOut is one service's last check.
 type UpdateOut struct {
 	Service   string `json:"service"`
@@ -733,6 +787,9 @@ type UpdateOut struct {
 	State     string `json:"state" doc:"up_to_date, available (the tag now points at another image), pinned (the reference names a digest) or unknown (the check failed; detail says why)"`
 	CheckedAt string `json:"checked_at"`
 	Detail    string `json:"detail,omitempty"`
+	// Policy and Candidate are set for a service with an auto-update policy that is on.
+	Policy    *UpdatePolicyOut    `json:"policy,omitempty" doc:"the service's auto-update policy, when it has one that is on"`
+	Candidate *UpdateCandidateOut `json:"candidate,omitempty" doc:"what the policy would deploy next, or why nothing"`
 }
 
 // UpdatesOut is the output of updates.check and updates.list.
@@ -741,7 +798,10 @@ type UpdatesOut struct {
 }
 
 type updTarget struct {
-	id                int64
+	id       int64
+	deployID int64  // the live deploy
+	base     string // the live image's registry digest, when found
+
 	ref, svc, imageID string
 	repoDigest        string
 	checkedAt         sql.NullInt64
@@ -752,7 +812,7 @@ type updTarget struct {
 const liveRefSQL = `COALESCE(json_extract(d.snapshot_json, '$.image_ref'), s.image_ref)`
 
 func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTarget, error) {
-	q := `SELECT s.id, p.name || '/' || s.name, ` + liveRefSQL + `, COALESCE(d.image_id, ''), COALESCE(d.repo_digest, ''), u.checked_at, u.image_ref
+	q := `SELECT s.id, d.id, p.name || '/' || s.name, ` + liveRefSQL + `, COALESCE(d.image_id, ''), COALESCE(d.repo_digest, ''), u.checked_at, u.image_ref
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
 		LEFT JOIN image_updates u ON u.service_id = s.id`
 	args := []any{}
@@ -769,7 +829,7 @@ func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTar
 	var out []updTarget
 	for rows.Next() {
 		var t updTarget
-		if err := rows.Scan(&t.id, &t.svc, &t.ref, &t.imageID, &t.repoDigest, &t.checkedAt, &t.checkedRef); err != nil {
+		if err := rows.Scan(&t.id, &t.deployID, &t.svc, &t.ref, &t.imageID, &t.repoDigest, &t.checkedAt, &t.checkedRef); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -827,7 +887,7 @@ func (h *Housekeeping) checkOne(ctx context.Context, t updTarget) (state, remote
 	if local[digest] {
 		return UpdateUpToDate, digest, ""
 	}
-	return UpdateAvailable, digest, "the tag now points at a newer image; redeploy to use it (ServerDock never updates by itself)"
+	return UpdateAvailable, digest, "the tag now points at a newer image; redeploy to use it, or turn on auto-update for this service"
 }
 
 func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesOut, error) {
@@ -842,6 +902,12 @@ func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesO
 		return UpdatesOut{}, actions.NotFound("no deployed service %s", in.Service)
 	}
 	now := h.now()
+	pols, err := h.policyChecks(ctx)
+	if err != nil {
+		return UpdatesOut{}, err
+	}
+	orderForListing(ts, pols)
+	var spent time.Duration // this run's tag-listing time (plan 0021 D5)
 	for _, t := range ts {
 		if t.checkedAt.Valid && t.checkedRef.String == t.ref && now.Sub(time.Unix(t.checkedAt.Int64, 0)) < UpdateCheckMinGap {
 			continue // this version was checked a moment ago: the stored answer stands
@@ -861,6 +927,19 @@ func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesO
 			return err
 		}); err != nil {
 			return UpdatesOut{}, err
+		}
+		if _, on := pols[t.id]; on {
+			p, err := autoupdate.Load(ctx, h.DB.R, t.id)
+			if err != nil {
+				return UpdatesOut{}, err
+			}
+			if p != nil && p.Enabled {
+				t.base = h.liveDigest(ctx, t)
+				c, detail, keep := h.findCandidate(ctx, t, p, state, remote, &spent)
+				if err := h.saveCandidate(ctx, t, c, detail, keep); err != nil {
+					return UpdatesOut{}, err
+				}
+			}
 		}
 		if ctx.Err() != nil {
 			return UpdatesOut{}, ctx.Err()
@@ -896,7 +975,11 @@ func (h *Housekeeping) listUpdates(ctx context.Context, only string) (UpdatesOut
 		u.CheckedAt = time.Unix(at, 0).UTC().Format(time.RFC3339)
 		out.Services = append(out.Services, u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return UpdatesOut{}, err
+	}
+	rows.Close()
+	return out, h.attachPolicies(ctx, &out)
 }
 
 // ---- housekeeping settings ----
@@ -904,11 +987,21 @@ func (h *Housekeeping) listUpdates(ctx context.Context, only string) (UpdatesOut
 // HousekeepingOut is the output of housekeeping.status and housekeeping.set.
 type HousekeepingOut struct {
 	AutoCleanup bool   `json:"auto_cleanup" doc:"the daily run removes old images ServerDock pulled that no service keeps"`
-	UpdateCheck bool   `json:"update_check" doc:"the daily run checks for newer app images (it never updates them)"`
+	UpdateCheck bool   `json:"update_check" doc:"the daily run checks for newer app images; it updates only the services with an auto-update policy"`
 	LastRunAt   string `json:"last_run_at,omitempty"`
 	LastRun     string `json:"last_run,omitempty" doc:"what the last daily run did"`
 	LastRunOK   bool   `json:"last_run_ok"`
 	Schedule    string `json:"schedule"`
+	// AutoUpdate sums up the auto-update policies (plan 0021).
+	AutoUpdate AutoUpdateSummaryOut `json:"auto_update"`
+}
+
+// AutoUpdateSummaryOut is the auto-update line of housekeeping.status.
+type AutoUpdateSummaryOut struct {
+	Policies  int    `json:"policies" doc:"services with an auto-update policy that is on"`
+	Paused    int    `json:"paused" doc:"how many of them wait for a human"`
+	Due       int    `json:"due" doc:"how many have an update that may start now or later (not paused)"`
+	NextRunAt string `json:"next_run_at,omitempty" doc:"the earliest time an automatic update may start"`
 }
 
 // HousekeepingSetIn is the input of housekeeping.set.
@@ -923,6 +1016,7 @@ func (HousekeepingSetIn) Validate() error { return nil }
 func (h *Housekeeping) status(ctx context.Context) HousekeepingOut {
 	out := HousekeepingOut{AutoCleanup: h.flag(ctx, metaAutoCleanup), UpdateCheck: h.flag(ctx, metaUpdateCheck),
 		Schedule: "Once a day, about an hour after the server starts and then every 24 hours"}
+	out.AutoUpdate = h.autoUpdateSummary(ctx)
 	if v, ok := h.metaGet(ctx, metaLastRun); ok {
 		var lr lastRun
 		if json.Unmarshal([]byte(v), &lr) == nil && lr.At > 0 {
@@ -987,7 +1081,7 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 		},
 	})
 	actions.Register(r, actions.Def[UpdatesIn, UpdatesOut]{
-		Name: "updates.check", Summary: "Ask the registry whether each deployed service's image tag now points at a newer image (or one service's). Nothing is pulled or deployed: ServerDock never updates an app by itself. A service checked in the last minute keeps its stored answer.",
+		Name: "updates.check", Summary: "Ask the registry whether each deployed service's image tag now points at a newer image (or one service's), and list the tags of services with an auto-update policy to find the next version. Nothing is pulled or deployed: an app is updated only by a policy a human turned on. A service checked in the last minute keeps its stored answer.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, System: UpdateCheckReason,
 		Target: func(in UpdatesIn) string {
 			if in.Service == "" {

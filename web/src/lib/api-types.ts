@@ -2223,7 +2223,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask the registry whether each deployed service's image tag now points at a newer image (or one service's). Nothing is pulled or deployed: ServerDock never updates an app by itself. A service checked in the last minute keeps its stored answer. */
+        /** Ask the registry whether each deployed service's image tag now points at a newer image (or one service's), and list the tags of services with an auto-update policy to find the next version. Nothing is pulled or deployed: an app is updated only by a policy a human turned on. A service checked in the last minute keeps its stored answer. */
         post: operations["updates.check"];
         delete?: never;
         options?: never;
@@ -4433,12 +4433,22 @@ export interface components {
         HousekeepingSetOutput: {
             /** @description the daily run removes old images ServerDock pulled that no service keeps */
             auto_cleanup: boolean;
+            auto_update: {
+                /** @description how many have an update that may start now or later (not paused) */
+                due: number;
+                /** @description the earliest time an automatic update may start */
+                next_run_at?: string;
+                /** @description how many of them wait for a human */
+                paused: number;
+                /** @description services with an auto-update policy that is on */
+                policies: number;
+            };
             /** @description what the last daily run did */
             last_run?: string;
             last_run_at?: string;
             last_run_ok: boolean;
             schedule: string;
-            /** @description the daily run checks for newer app images (it never updates them) */
+            /** @description the daily run checks for newer app images; it updates only the services with an auto-update policy */
             update_check: boolean;
         };
         HousekeepingSetTaskInput: {
@@ -4454,12 +4464,22 @@ export interface components {
         HousekeepingStatusOutput: {
             /** @description the daily run removes old images ServerDock pulled that no service keeps */
             auto_cleanup: boolean;
+            auto_update: {
+                /** @description how many have an update that may start now or later (not paused) */
+                due: number;
+                /** @description the earliest time an automatic update may start */
+                next_run_at?: string;
+                /** @description how many of them wait for a human */
+                paused: number;
+                /** @description services with an auto-update policy that is on */
+                policies: number;
+            };
             /** @description what the last daily run did */
             last_run?: string;
             last_run_at?: string;
             last_run_ok: boolean;
             schedule: string;
-            /** @description the daily run checks for newer app images (it never updates them) */
+            /** @description the daily run checks for newer app images; it updates only the services with an auto-update policy */
             update_check: boolean;
         };
         LogsLiveInput: {
@@ -8367,10 +8387,33 @@ export interface components {
         };
         UpdatesCheckOutput: {
             services: {
+                /** @description what the policy would deploy next, or why nothing */
+                candidate?: {
+                    /** @description the earliest time it may start */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref?: string;
+                    /** @description why nothing is due (settling, paused, update check off, not checked, or the reason none was found) */
+                    waiting?: string;
+                } | null;
                 checked_at: string;
                 detail?: string;
                 /** @description the reference of the live version */
                 image_ref: string;
+                /** @description the service's auto-update policy, when it has one that is on */
+                policy?: {
+                    /** @description patch or minor */
+                    level: string;
+                    paused: boolean;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 service: string;
                 /** @description up_to_date, available (the tag now points at another image), pinned (the reference names a digest) or unknown (the check failed; detail says why) */
                 state: string;
@@ -8382,10 +8425,33 @@ export interface components {
         };
         UpdatesListOutput: {
             services: {
+                /** @description what the policy would deploy next, or why nothing */
+                candidate?: {
+                    /** @description the earliest time it may start */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref?: string;
+                    /** @description why nothing is due (settling, paused, update check off, not checked, or the reason none was found) */
+                    waiting?: string;
+                } | null;
                 checked_at: string;
                 detail?: string;
                 /** @description the reference of the live version */
                 image_ref: string;
+                /** @description the service's auto-update policy, when it has one that is on */
+                policy?: {
+                    /** @description patch or minor */
+                    level: string;
+                    paused: boolean;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 service: string;
                 /** @description up_to_date, available (the tag now points at another image), pinned (the reference names a digest) or unknown (the check failed; detail says why) */
                 state: string;
