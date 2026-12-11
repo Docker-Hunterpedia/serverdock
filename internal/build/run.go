@@ -125,10 +125,18 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		if f := b.builderStopped(ctx, id, set); f != nil {
 			return Result{}, f
 		}
+		var f *Failure
 		if err != nil {
-			return Result{}, &Failure{Code: CodeBuild, Msg: "the build stream broke: " + log.Redact(agent.CleanText(err.Error(), 200))}
+			f = &Failure{Code: CodeBuild, Msg: "the build stream broke: " + log.Redact(agent.CleanText(err.Error(), 200))}
+		} else {
+			f = b.classify(log, code, set)
 		}
-		return Result{}, b.classify(log, code, set)
+		// A failed build leaves cache behind too: trim it while the builder still runs (not
+		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild).
+		if f.Code == CodeBuild {
+			b.prune(context.WithoutCancel(ctx), id, set, log)
+		}
+		return Result{}, f
 	}
 	rawW.Close()
 	onStage(StageLoad)
@@ -152,6 +160,13 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		return Result{}, &Failure{Code: CodeLoad, Msg: "the built image is not in Docker after the load"}
 	}
 	if info.HasReservedLabel {
+		// The image is Docker's now and ServerDock will never record it: remove it by the
+		// id Docker just reported, never forced (best effort).
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if err := b.cfg.Docker.ImageRemove(rctx, info.ID); err != nil {
+			log.Line("== note: the refused image could not be removed now; clean-up will not touch it, remove it with docker image rm")
+		}
+		rcancel()
 		return Result{}, &Failure{Code: CodeBuild, Msg: "the built image carries a serverdock.* label, which ServerDock reserves; remove it from the Dockerfile"}
 	}
 	b.prune(context.WithoutCancel(ctx), id, set, log)

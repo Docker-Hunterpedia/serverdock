@@ -217,8 +217,18 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return fail(build.CodeBuild, agent.CleanText(err.Error(), 300))
 	}
 	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE builds SET image_tag = ?, image_id = ?, stage = ? WHERE id = ?`, res.Tag, res.ImageID, build.StageDeploy, b.id)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE builds SET image_tag = ?, image_id = ?, stage = ? WHERE id = ?`, res.Tag, res.ImageID, build.StageDeploy, b.id); err != nil {
+			return err
+		}
+		// ServerDock built this image: record it as its own now, not only when a deploy
+		// takes it, so one whose deploy is superseded, cancelled or never queued is still
+		// cleaned up. Until that deploy runs, the busy rule (the build and deploy jobs
+		// hold service:<id>) keeps cleanup away from it (plan 0026 D).
+		if strings.HasPrefix(res.ImageID, "sha256:") {
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO managed_images(image_id, ref, first_seen) VALUES (?, ?, ?)`, res.ImageID, res.Tag, time.Now().Unix())
+			return err
+		}
+		return nil
 	}); err != nil {
 		return fail(build.CodeBuild, "the built image could not be recorded")
 	}

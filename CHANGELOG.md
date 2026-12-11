@@ -8,6 +8,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **One notification per ongoing problem.** An alert is sent when it is new or was resolved; while it stays open a loud alert is sent once more after 24 hours as "Still happening: ...", and a quiet one only when its detail changes. The 1-hour flap guard stays. Before, an open problem was sent again every hour.
 - **Webhook body** gains `thread` (the same for every message about one problem) and `repeat` (true for a reminder). Both are additive. E-mail carries `Message-ID`, `In-Reply-To` and `References` built from a hash of the alert key, so mail clients group one problem.
 - `update_available` is now quiet. `cleanup_failed` resolves when a cleanup works, and `update_available` when an update check finds nothing.
+- **Built images are always cleanable.** A built image is recorded as ServerDock's when the build succeeds (not only when its deploy runs), so a superseded or cancelled build's image is removed by the next cleanup. An image refused for a reserved label is removed, and the build cache is trimmed after a failed build too.
 
 ### The Docker page (plan 0022, ADR 0025)
 - **A new Docker page** lists every container, image, volume and network on the server, ServerDock's or not, read-only, with "Managed by", "Used by" and a clean-up bar. A list Docker could not give is "Status unknown", never an empty table. Sizes of volumes are read only on request.
