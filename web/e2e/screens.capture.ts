@@ -73,6 +73,7 @@ const service = (name: string, over: Partial<Schemas['ServicesGetOutput']> = {})
 	routes_stale: false,
 	routes_ready: true,
 	warnings: [],
+	keep_versions: 10,
 	created_at: iso(60 * 24 * 30),
 	updated_at: iso(178),
 	...over
@@ -175,6 +176,20 @@ const METRICS = {
 	points: Array.from({ length: 60 }, (_, i) => ({ t: iso(59 - i), cpu_pct: Math.round((2.5 + 1.5 * Math.sin(i / 6)) * 10) / 10, mem_bytes: Math.round((90 + 6 * Math.sin(i / 9)) * 1024 * 1024) }))
 } satisfies Schemas['MetricsServiceOutput'];
 const UPDATES = { services: [] } satisfies Schemas['UpdatesListOutput'];
+// The Kept versions card (plan 0019): the live image and two older versions of api, demo sizes. The ids are hex but never
+// shown as text (only the first 12 characters of one appear in a dialog, which no view opens).
+const VERSIONS = {
+	service: `${DEMO.project}/api`,
+	keep_versions: 10,
+	live_image_id: DEMO.digests[0],
+	note: 'Sizes include layers shared with other images, so deleting frees at most this much.',
+	total_bytes: 3 * 160 * 1024 ** 2,
+	versions: [
+		{ image_id: DEMO.digests[0], refs: [`${DEMO.registry}/api:1.4.0`], deploys: [6], size: 160 * 1024 ** 2, state: 'live', deletable: false, why_not: 'Live versions and versions a deploy is using are never deleted.', if_deleted: 'pull_again' },
+		{ image_id: `sha256:${'a1'.repeat(32)}`, refs: [`${DEMO.registry}/api:1.3.0`], deploys: [5], size: 158 * 1024 ** 2, state: 'kept', deletable: true, if_deleted: 'pull_again', rollback: 'ready' },
+		{ image_id: `sha256:${'b2'.repeat(32)}`, refs: [`${DEMO.registry}/api:1.1.0`], deploys: [3, 1], size: 152 * 1024 ** 2, state: 'kept', deletable: true, if_deleted: 'pull_again', rollback: 'ready' }
+	]
+} satisfies Schemas['ServicesVersionsOutput'];
 const ENV = { service: `${DEMO.project}/api`, version: 3, live_version: 3, applied: true, lost: false, vars: [{ name: 'LOG_LEVEL', secret: false, value: 'info' }, { name: 'DATABASE_URL', secret: true }] } satisfies Schemas['ServicesEnvGetOutput'];
 
 
@@ -233,6 +248,7 @@ const deploy = (number: number, over: Partial<Schemas['DeploysListOutput']['depl
 	strategy: 'blue_green',
 	active: false,
 	was_live: false,
+	image_removed: false,
 	log_kept: false,
 	triggered_by: 'user',
 	created_at: iso(60 * (30 - number * 4)),
@@ -266,6 +282,7 @@ const LIVE_DEPLOY = {
 		strategy: 'blue_green',
 		active: false,
 		was_live: false,
+		image_removed: false,
 		log_kept: false,
 		triggered_by: 'user',
 		created_at: iso(3),
@@ -742,6 +759,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'deploys.list', HISTORY);
 			await mockAction(page, 'metrics.service', METRICS);
 			await mockAction(page, 'updates.list', UPDATES);
+			await mockAction(page, 'services.versions', VERSIONS);
 			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);
@@ -761,6 +779,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'deploys.list', HISTORY);
 			await mockAction(page, 'metrics.service', METRICS);
 			await mockAction(page, 'updates.list', UPDATES);
+			await mockAction(page, 'services.versions', VERSIONS);
 			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);

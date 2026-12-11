@@ -1,0 +1,235 @@
+<script lang="ts">
+	// "Kept versions" (plan 0019 D4, D5): the images a service keeps for rollback, with Delete per version and
+	// Delete all but live. Read once when the page opens (one services.versions call, no polling); Refresh asks
+	// again. A delete is destructive: a confirm dialog (or the typed reference), then a fresh two-factor code. The
+	// result is said only after the server answers, in the page's one status region.
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from './api';
+	import Badge from './Badge.svelte';
+	import Card from './Card.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
+	import FormDialog from './FormDialog.svelte';
+	import ResponsiveTable from './ResponsiveTable.svelte';
+	import StepUpDialog from './StepUpDialog.svelte';
+	import { useService } from './servicectx.svelte';
+	import { imageParts, loadErrorMessage } from './services';
+	import {
+		builtHere,
+		deletableVersions,
+		deleteOneSpec,
+		doneText,
+		getVersions,
+		ifDeletedText,
+		isBusyReason,
+		stateWords,
+		sizeCell,
+		sumSizes,
+		upTo,
+		versionNumber,
+		versionRef,
+		type Removed,
+		type Version,
+		type Versions
+	} from './versions';
+	import { sizeText } from './observe';
+
+	const ctx = useService();
+	let data: Versions | undefined = $state();
+	let loadError: string | null = $state(null);
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let formDialog: FormDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	let refreshBtn: HTMLButtonElement | undefined = $state();
+	let stepUpFor = '';
+	let ctrl: AbortController | undefined;
+
+	async function load(announce = false) {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		try {
+			const out = await getVersions(ctx.ref, c.signal);
+			if (c !== ctrl) return;
+			data = out;
+			loadError = null;
+			if (announce) ctx.say('Updated.');
+		} catch (e) {
+			if (c !== ctrl) return;
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) loadError = msg;
+		}
+	}
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(stepUpFor, 'Delete'));
+		void load();
+	});
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+		confirmDialog?.close();
+		formDialog?.close();
+	});
+
+	const versions = $derived(data?.versions ?? []);
+	const busyWhy = $derived(versions.find((v) => isBusyReason(v.why_not))?.why_not);
+	const deletable = $derived(deletableVersions(versions));
+	const deletableSize = $derived(sumSizes(deletable));
+	const columns = [
+		{ key: 'version', label: 'Version' },
+		{ key: 'image', label: 'Image' },
+		{ key: 'size', label: 'Size' },
+		{ key: 'state', label: 'State' },
+		{ key: 'rollback', label: 'Rollback' },
+		{ key: 'actions', label: 'Actions' }
+	];
+	const others = (v: Version) => v.deploys.slice(1).map((n) => `#${n}`).join(', ');
+	/** Why this row's Delete is off (a version that is not deletable always carries the server's reason). */
+	const whyOff = (v: Version) => (v.deletable ? '' : (v.why_not ?? 'This version cannot be deleted now.'));
+	const whyId = (v: Version, view: string) => (isBusyReason(v.why_not) ? 'kv-busy' : `kv-why-${versionNumber(v)}-${view}`);
+
+	/** One answer for both flows. `what` is how the failure names the action. */
+	async function remove(input: { image_ids?: string[]; all_but_live?: boolean }, what: string) {
+		const ref = ctx.ref;
+		const end = ctx.begin('Delete request sent, waiting for the answer…');
+		if (!end) return;
+		stepUpFor = `to delete ${what} of ${ref}`;
+		try {
+			// The exact service reference goes in SD-Confirm; a fresh code is asked for if the window has passed.
+			const out = await withStepUp(() => runAction<Removed>('services.remove_versions', { service: ref, ...input }, undefined, ref));
+			if (ctx.ref !== ref) return;
+			await Promise.all([load(), ctx.load(false)]);
+			if (ctx.ref !== ref) return;
+			ctx.say(doneText(out));
+			await tick();
+			refreshBtn?.focus();
+		} catch (e) {
+			if (ctx.ref !== ref) return;
+			if (e instanceof Cancelled) {
+				ctx.say('Cancelled. Nothing was deleted.');
+			} else if (e instanceof ApiError && e.code === 'network') {
+				await ctx.alert('Could not reach the server. The delete may or may not have happened: use Refresh to check.');
+			} else {
+				await ctx.fail(e);
+				if (e instanceof ApiError && e.status !== 401) void load(); // what the refusal was about may have changed
+			}
+		} finally {
+			stepUpFor = '';
+			end();
+		}
+	}
+
+	async function deleteOne(v: Version) {
+		if (!v.deletable || !ctx.idle()) return;
+		const ref = ctx.ref;
+		const ok = await confirmDialog?.ask(deleteOneSpec(ref, v));
+		if (!ok || ctx.ref !== ref) {
+			ctx.say('Cancelled. Nothing was deleted.');
+			return;
+		}
+		await remove({ image_ids: [v.image_id] }, `version #${versionNumber(v)}`);
+	}
+
+	async function deleteAll() {
+		if (deletable.length === 0 || !ctx.idle()) return;
+		const ref = ctx.ref;
+		const n = deletable.length;
+		const here = deletable.filter((v) => v.if_deleted === 'unavailable');
+		const keptList = versions.filter((v) => v.state !== 'live' && !v.deletable).map((v) => `#${versionNumber(v)}: ${v.why_not ?? 'kept'}`);
+		const lines = [`${n} ${n === 1 ? 'version' : 'versions'}, ${upTo(deletableSize)}.`];
+		if (here.length) lines.push(`${here.length} ${here.length === 1 ? 'was' : 'were'} built here or ${here.length === 1 ? 'has' : 'have'} no recorded digest, so ${here.length === 1 ? 'it' : 'they'} can no longer be rolled back to (${here.map((v) => `#${versionNumber(v)}`).join(', ')}). The others are pulled again from their registry by digest.`);
+		else lines.push('Each is pulled again from its registry by digest when you roll back to it.');
+		lines.push('Recorded in the audit log. Next, a fresh two-factor code.');
+		const r = await formDialog?.ask({
+			title: `Delete every version of ${ref} except the live one?`,
+			lines,
+			...(keptList.length ? { list: { heading: 'Kept, not deletable now:', items: keptList } } : {}),
+			label: `Type ${ref} to confirm`,
+			value: '',
+			match: ref,
+			invalid: `Type ${ref} exactly as shown, then choose Delete ${n} ${n === 1 ? 'version' : 'versions'}.`,
+			confirm: `Delete ${n} ${n === 1 ? 'version' : 'versions'}`,
+			confirmHint: `Delete ${n} ${n === 1 ? 'version' : 'versions'} works once the name above matches exactly.`,
+			danger: true
+		});
+		if (!r?.ok || ctx.ref !== ref) {
+			ctx.say('Cancelled. Nothing was deleted.');
+			return;
+		}
+		await remove({ all_but_live: true }, 'versions');
+	}
+</script>
+
+<ConfirmDialog bind:this={confirmDialog} />
+<FormDialog bind:this={formDialog} />
+<StepUpDialog bind:this={stepUp} />
+
+<Card id="kept-versions" title="Kept versions" testid="kept-versions">
+	{#snippet actions()}
+		<button type="button" bind:this={refreshBtn} onclick={() => load(true)}>Refresh<span class="sr">{' '}kept versions</span></button>
+	{/snippet}
+	{#if loadError}
+		<p class="note"><span aria-hidden="true">◌</span> Status unknown: the kept versions could not be read. {loadError}</p>
+	{:else if !data}
+		<p class="note">Reading the images of {ctx.ref}…</p>
+	{:else}
+		<p class="note" data-testid="kv-summary">Keeps the live version and up to {data.keep_versions} others · {versions.length} on this server · up to {sizeText(data.total_bytes)}</p>
+		{#if busyWhy}<p class="warn" id="kv-busy" data-testid="kv-busy"><span aria-hidden="true">…</span> {busyWhy}</p>{/if}
+		<ResponsiveTable
+			hideCaption
+			caption="Images of {ctx.ref} on this server, newest first. {data.note}"
+			{columns}
+			rows={versions}
+			rowKey={(v: Version) => v.image_id}
+			rowLabel={(v: Version) => `Version #${versionNumber(v)}`}
+			empty="No images of this service are on this server yet."
+		>
+			{#snippet cell(v: Version, key: string, view: 'table' | 'cards')}
+				{#if key === 'version'}
+					<b>#{versionNumber(v)}</b>{#if v.deploys.length > 1}{' '}<span class="small">also {others(v)}</span>{/if}
+				{:else if key === 'image'}
+					<code class="ref">{#each imageParts(versionRef(v)) as part, i (i)}{part}<wbr />{/each}</code>
+					{#if builtHere(versionRef(v))}<span class="small">built here from git</span>{/if}
+				{:else if key === 'size'}
+					{sizeCell(v.size)}
+				{:else if key === 'state'}
+					{@const w = stateWords(v)}
+					<Badge symbol={w.symbol} word={w.word} tone={w.tone} />
+					{#if v.shared_with?.length}<span class="small">Also used by {v.shared_with.join(', ')}</span>{/if}
+				{:else if key === 'rollback'}
+					{#if !v.rollback}<span aria-hidden="true">—</span><span class="sr">Not applicable: the live version</span>
+					{:else}{ifDeletedText(v)}{/if}
+				{:else if key === 'actions'}
+					{#if !v.deletable && !isBusyReason(v.why_not)}<span class="sr" id={whyId(v, view)}>{whyOff(v)}</span>{/if}
+					<button type="button" onclick={() => deleteOne(v)} aria-disabled={!v.deletable || ctx.busy ? 'true' : undefined} aria-describedby={!v.deletable ? whyId(v, view) : undefined}>Delete<span class="sr"> version #{versionNumber(v)}</span></button>
+				{/if}
+			{/snippet}
+		</ResponsiveTable>
+		<div class="foot">
+			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref} and with a fresh two-factor code.</p>
+			<button type="button" class="danger-confirm" onclick={deleteAll} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
+		</div>
+		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p id="kv-none" class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}
+		<p class="hint">{data.note}</p>
+	{/if}
+</Card>
+
+<style>
+	.foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding-top: 0.75rem;
+	}
+	.foot p {
+		margin: 0;
+		max-width: 38rem;
+	}
+	/* The Image cell's reference wraps at its slashes; a slightly smaller face keeps the table to one screen width. */
+	:global(td) > .ref {
+		font-size: 0.8125rem;
+	}
+	:global(td) button {
+		white-space: nowrap;
+	}
+</style>

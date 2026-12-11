@@ -78,7 +78,7 @@ export class ServiceCtx {
 
 	/** False (and a spoken reason) when another action on this service is still running. */
 	idle(): boolean {
-		if (this.busy) this.say('Another action on this service is still running. Wait for it to finish, then try again.');
+		if (this.busy) this.say('Another action is running. Try again when it finishes.');
 		return !this.busy;
 	}
 	/** Bumped when another service is opened: a request that started for the old one must not free the new one's lock. */

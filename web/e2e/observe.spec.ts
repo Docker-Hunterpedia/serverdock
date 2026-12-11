@@ -123,6 +123,7 @@ const PREVIEW = {
 	kept: 4,
 	summary: '1 old image, up to 50 MiB would be removed.'
 };
+const DISK_UNREAD = { sampled_at: '2026-12-11T10:53:00Z', complete: true, rows: [], other: { unknown_reason: 'Not worked out: the disk could not be read' } };
 const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
 
 test('housekeeping: preview, clean up with a typed confirmation, settings; axe', async ({ page, server, admin }) => {
@@ -130,6 +131,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 	let setBody: Record<string, unknown> | undefined;
 	await mockAction(page, 'housekeeping.status', HK);
 	await mockAction(page, 'cleanup.preview', PREVIEW);
+	await mockAction(page, 'housekeeping.disk', DISK_UNREAD);
 	await page.route('**/api/v1/actions/cleanup.run', (r) => {
 		confirm = r.request().headers()['sd-confirm'] ?? null;
 		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image removed (up to 50 MiB).' } }) });
@@ -163,6 +165,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 test('housekeeping: a preview that cannot be read says unknown, never 0', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	await mockAction(page, 'housekeeping.status', HK);
+	await mockAction(page, 'housekeeping.disk', DISK_UNREAD);
 	await mockAction(page, 'cleanup.preview', { error: { code: 'unavailable', message: 'the image list could not be read from Docker', request_id: 'r' } }, 503);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/housekeeping`);

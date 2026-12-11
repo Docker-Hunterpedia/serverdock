@@ -75,6 +75,7 @@
 	}
 	let drainS = $state(String(first.drain_s));
 	let graceS = $state(String(first.stop_grace_s));
+	let keepVersions = $state(String(first.keep_versions));
 	let fErrors: Record<string, string> = $state({});
 	let fSummary: string | null = $state(null);
 	let fLinks: { id: string; text: string }[] = $state([]);
@@ -88,7 +89,8 @@
 		timeoutS: 'Health timeout',
 		passes: 'Health passes',
 		drainS: 'Drain time',
-		graceS: 'Stop grace'
+		graceS: 'Stop grace',
+		keepVersions: 'Versions kept for rollback'
 	};
 	const idOf = (k: string) => `s-${k}`;
 
@@ -125,6 +127,8 @@
 		if (dr === 'bad' || dr === undefined) errs.drainS = 'Enter a number of seconds from 10 to 300.';
 		const gr = intField(graceS, 0, 300);
 		if (gr === 'bad' || gr === undefined) errs.graceS = 'Enter a number of seconds from 0 to 300.';
+		const kv = intField(keepVersions, 1, 10);
+		if (kv === 'bad' || kv === undefined) errs.keepVersions = 'Enter a whole number from 1 to 10.';
 		if (healthKind !== 'running' && cp === undefined) errs.containerPort = 'This health check needs the port your app listens on. Fill it in, or choose "Stays running".';
 		if (healthKind === 'http' && !/^\/\S{0,255}$/.test(healthPath.trim())) errs.healthPath = 'Enter a path that starts with /, for example /health.';
 		if (Object.keys(errs).length) {
@@ -139,15 +143,24 @@
 			health: { kind: healthKind, ...(healthKind === 'http' ? { path: healthPath.trim() } : {}), timeout_s: t as number, passes: pa as number }
 		};
 		if (typeof cp === 'number' && cp !== current.container_port) input.container_port = cp;
+		// Sent only when changed, so a write token that leaves it alone is never refused for it. Lowering it removes images at the next cleanup: the server asks for a fresh code.
+		const lowering = typeof kv === 'number' && kv < current.keep_versions;
+		if (typeof kv === 'number' && kv !== current.keep_versions) input.keep_versions = kv;
 		fBusy = true;
 		fErrors = {};
 		fSummary = null;
 		fLinks = [];
 		try {
-			const out = await runAction<ServiceChange>('services.update', input);
+			stepUpFor = lowering ? `to lower the versions kept of ${ctx.ref}` : '';
+			const out = await withStepUp(() => runAction<ServiceChange>('services.update', input));
 			ctx.service = out.service;
+			keepVersions = String(out.service.keep_versions);
 			fStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
+			if (err instanceof Cancelled) {
+				await failForm('Not saved: the fresh code was not given, so the versions kept setting and the other fields were not changed.', {});
+				return;
+			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -155,6 +168,7 @@
 			}
 			await failForm(mutationMessage(err), {});
 		} finally {
+			stepUpFor = '';
 			fBusy = false;
 		}
 	}
@@ -504,6 +518,7 @@
 			</fieldset>
 			<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300." />
 			<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300." />
+			<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again. Lowering it asks for a fresh two-factor code." />
 			<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
 		</form>
 	</section>

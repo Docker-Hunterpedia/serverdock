@@ -27,7 +27,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Railpack auto-build (no Dockerfile needed) | P2 | Railway; Nixpacks is deprecated |
 | GitHub / GitLab / Gitea / Bitbucket integration, push-to-deploy webhooks, commit status + PR comment | P1 (GitHub, generic webhook) / P2 (others) | Coolify, Dokploy |
 | Zero-downtime blue-green handover with **post-deploy health gate and automatic rollback** | P1 | Kamal + ours |
-| One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes) | P1 | Openship |
+| One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes); a deleted version's image is pulled again by digest, or rollback says it is unavailable | P1 | Openship |
 | Auto-cancel superseded deploys; per-app deploy lock | P1 | Coolify |
 | Pre/post-deploy commands (migrations) | P2 | Dokploy request |
 | PR preview deployments, **including Compose** | P2 | Coolify, Dokploy #2028 |
@@ -148,7 +148,7 @@ These are features competitors have that the first draft missed. They were found
 |---|---|---|
 | Private registry credentials (GHCR, Docker Hub, self-hosted) | P1 | all |
 | Persistent volumes & bind mounts (policy-checked), per-project private network with service DNS names | P1 | all, Uncloud |
-| Automatic disk cleanup: old images, build cache, stopped containers, with retention and disk alerts | P1 | common pain (disk full) |
+| Automatic disk cleanup: old images (per-service versions kept, 1–10), with a disk-use breakdown; never removes what ServerDock did not pull | P1 | common pain (disk full) |
 | Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P1 | Dokploy, Portainer. **Built (plan 0022, ADR 0025):** a read-only Docker page with four tabs; clean-up of foreign objects only by an admin after a preview, a typed confirmation and a fresh two-factor code; never unattended |
 | Multiple processes from one repo (web + worker), replicas on one server | P2 | Dokku (Procfile), Coolify |
 | Deploy from a local folder / upload (`serverdock up`) | P2 | Dokploy, Openship |

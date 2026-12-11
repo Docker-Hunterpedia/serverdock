@@ -3,17 +3,20 @@
 // Sizes are the total gzip of everything under build/_app/immutable (each file compressed on its
 // own, CSS summed per file); 1 KB = 1000 bytes like the bench.
 // Raising one needs a written reason in the plan or an ADR, and a `footprint` review.
-// The hard JS budget (plan 0003), 250 KB, raised once to 251.5 KB (maintainer, 2026-12-11; plan 0017 batch 2):
-// the Overview's rings, facts strip and Busiest services, with the Server checks list moved onto the ShieldDock
-// page, measured +982 B and took the total to 250,162 B. 251.5 KB is the smallest round figure that fits it plus
-// at most 1.5 KB of room for ShieldDock revision 2 (plan 0018, N-4). The per-track allowance below still gates
-// every change, and trimming comes first: the plan's removed cards were already counted in the measurement.
+// The hard JS budget (plan 0003), 250 KB, raised to 251.5 KB (maintainer, 2026-12-11; plan 0017 batch 2: the Overview's
+// rings, facts strip and Busiest services, measured +982 B), and again for plan 0019 (versions kept and disk use):
+// the Settings field, the Kept versions card with its two delete flows, the Deploys table's rollback states and the
+// Housekeeping Disk use card (three groups, the stacked bar, On another disk) with Empty build cache, measured
+// +8,948 B (rounded up to 9,000 B) on a total of 251,430 B. BUDGET is the smallest multiple of 500 at or above
+// 251,500 + 9,000. The maintainer first approved +3,000 B for plan 0019, then approved
+// the measured raise in writing (2026-12-11). The per-track allowance below
+// still gates every change.
 //
-// Raised again to 266.0 KB for the Docker page (plan 0022, step 7): the page, its four tabs, the prune dialogs and
-// the shared lib chunk, measured +14,239 B (rounded up to 14,300 B), total 251,430 -> 265,669 B. 266.0 KB is the
-// smallest multiple of 500 at or above 251,500 + 14,100. This is 7,100 B over the +7,000 B cap
-// the plan first set; approved by the maintainer 2026-12-11.
-export const BUDGET = 266_000;
+// Raised again for the Docker page (plan 0022, step 7): the page, its four tabs, the prune dialogs and the shared
+// lib chunk, measured +14,239 B (rounded up to 14,300 B), 7,100 B over the +7,000 B the plan first set; approved by
+// the maintainer (2026-12-11). BUDGET is the smallest multiple of 500 at or above 251,500 + 9,000 + 14,300 = 274,800; the merged build measures 274,546 B
+// (both tracks), measured on the merged build.
+export const BUDGET = 275_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -50,9 +53,12 @@ export const JS_TRACKS = {
 	overviewUsage: 982,
 	// Plan 0018 N-4 (ShieldDock revision 2): the allowlist warnings with "I understand", the state lines, the step-up
 	// prompt on channel and task writes, the digest and protection_weakened words. Total 250,162 -> 251,487 B, measured
-	// +1,325 B (cap 1,500 B); the hard BUDGET (251,500) was raised for it and is not raised again.
+	// +1,325 B (cap 1,500 B); it fitted the hard BUDGET of 251,500 at the time.
 	shieldPhase1: 1_300,
-	// Plan 0022 (the Docker page): measured +14,239 B (approved by the maintainer 2026-12-11; see BUDGET above).
+	// Plan 0019 batch 3 (versions kept and disk use): total 251,430 -> 260,157 B, measured +8,948 B, rounded up to
+	// 8,800 B. Approved by the maintainer 2026-12-11 (first cap +3,000 B).
+	versionsAndDisk: 9_000,
+	// Plan 0022 (the Docker page): measured +14,239 B, rounded up to 14,300 B. Approved by the maintainer 2026-12-11.
 	dockerPage: 14_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
