@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, nextCode, signIn, test } from './fixtures';
 import { mockAction } from './domains-helpers';
 import { seedService } from './seed';
 
@@ -27,6 +27,8 @@ const ALERT = {
 	first_at: '2026-12-10T09:00:00Z',
 	last_at: '2026-12-10T09:30:00Z',
 	count: 3,
+	needs_action: true,
+	handled: false,
 	last_sent_at: '2026-12-10T09:00:00Z',
 	suppressed: 2
 };
@@ -76,7 +78,7 @@ test('notifications: channels, add a webhook, send a test, recent alerts; axe', 
 // Real-host findings B5 / U14: the Sent column says what became of each alert's last send, in sentence case, and a
 // channel says when it was last tried and last delivered.
 test('notifications: the Sent column says what became of each alert, and channels their last send', async ({ page, server, admin }) => {
-	const at = { first_at: '2026-12-11T10:00:00Z', last_at: '2026-12-11T10:53:00Z', count: 1, suppressed: 0 };
+	const at = { needs_action: true, handled: false, first_at: '2026-12-11T10:00:00Z', last_at: '2026-12-11T10:53:00Z', count: 1, suppressed: 0 };
 	await mockAction(page, 'notify.list', {
 		channels: [
 			{ ...CH, name: 'tg', kind: 'telegram', settings: { chat_id: '-100123' }, last_attempt_at: '2026-12-11T10:53:00Z', last_sent_at: '2026-12-11T10:53:00Z' },
@@ -240,4 +242,51 @@ test('image updates: an available update is said in words; Check now asks again'
 	await card.getByRole('button', { name: 'Check now' }).click();
 	await expect(card.getByText('Checked: Up to date.')).toBeVisible();
 	expect(checks).toBe(1);
+});
+
+// Plan 0018 N-3, N-4: channel writes need a fresh two-factor code; a removal says it first announces itself.
+test('notifications: saving asks for a fresh code, says it may take 10 s, and a 409 reloads; digest and ShieldDock words', async ({ page, server, admin }) => {
+	let sets = 0;
+	const at = { needs_action: false, handled: true, first_at: '2026-12-11T10:00:00Z', last_at: '2026-12-11T10:53:00Z', count: 1, suppressed: 0 };
+	await mockAction(page, 'notify.list', { channels: [CH] });
+	await mockAction(page, 'alerts.recent', { alerts: [{ ...at, kind: 'shield', title: 'ShieldDock: healed', send_state: 'digest' }] });
+	const refusal = (status: number, code: string, message: string) => ({ status, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
+	await page.route('**/api/v1/actions/notify.set', (r) => (++sets === 1 ? r.fulfill(refusal(403, 'mfa_required', 'A fresh code is needed.')) : r.fulfill(refusal(409, 'conflict', 'the channel was changed meanwhile: reload the page and try again'))));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	await expect(page.getByTestId('recent-alerts').getByText('Held for the daily digest').filter({ visible: true }).first()).toBeVisible();
+	await expect(page.getByTestId('recent-alerts').getByText('ShieldDock').filter({ visible: true }).first()).toBeVisible();
+	const table = page.getByTestId('channels');
+	await table.getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first().click();
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText('to change the channel ops');
+	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Confirm' }).click();
+	await expect(page.getByRole('alert')).toContainText('changed meanwhile');
+	await expect(page.getByRole('alert')).toContainText('Nothing was changed.');
+});
+
+test('notifications: deleting a channel asks for a fresh code and says it may take 10 s', async ({ page, server, admin }) => {
+	let deletes = 0;
+	await mockAction(page, 'notify.list', { channels: [CH] });
+	await mockAction(page, 'alerts.recent', { alerts: [] });
+	await page.route('**/api/v1/actions/notify.delete', (r) => {
+		deletes++;
+		return deletes === 1 ? r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.' } }) }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { name: 'ops' } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	const table = page.getByTestId('channels');
+	await table.getByRole('button', { name: 'Delete ops' }).filter({ visible: true }).first().click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Delete ops' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText('to delete the channel ops');
+	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Confirm' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Deleted ops.' })).toBeVisible();
+	await expectNoAxeViolations(page, 'notifications, after a delete');
+	await noSideScroll(page);
 });
