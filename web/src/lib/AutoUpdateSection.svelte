@@ -11,6 +11,7 @@
 	let { ctx, reason }: { ctx: ServiceCtx; reason: (why: string) => void } = $props();
 	const a = $derived((ctx.service?.auto_update ?? { available: false, enabled: false, paused: false }) as AutoUpdate);
 	const last = $derived(a.last ? lastText(a.last) : null);
+	const failedUpdate = $derived(a.last?.outcome === 'failed' || a.last?.outcome === 'rolled_back');
 	const levels = $derived(a.levels?.length ? a.levels : ['patch']);
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -95,9 +96,13 @@
 		<div class="actions">
 			{#if a.enabled && a.paused}
 				<div role="group" aria-label="Resume auto-update for {ctx.ref}" class="resume">
-					<label class="chk"><input type="checkbox" bind:checked={skip} aria-describedby="au-sh" /> Don't try {a.last?.to ?? 'that version'} again</label>
-					<p id="au-sh" class="hint">Only newer versions are tried. Clear this to try it once more.</p>
-					<button type="button" class="primary" aria-disabled={busy ? 'true' : undefined} onclick={() => run('services.auto_update_resume', { service: ctx.ref, skip_failed: skip }, 'Auto-update resumed.', `to resume auto-update for ${ctx.ref}`)}>Resume…</button>
+					{#if failedUpdate}
+						<label class="chk"><input type="checkbox" bind:checked={skip} aria-describedby="au-sh" /> Don't try {a.last?.to ?? 'that version'} again</label>
+						<p id="au-sh" class="hint">Only newer versions are tried. Clear this to try it once more.</p>
+					{:else}
+						<p class="hint">Auto-update was paused before any update started. Resuming lets the next check go ahead.</p>
+					{/if}
+					<button type="button" class="primary" aria-disabled={busy ? 'true' : undefined} onclick={() => run('services.auto_update_resume', { service: ctx.ref, ...(failedUpdate ? { skip_failed: skip } : {}) }, 'Auto-update resumed.', `to resume auto-update for ${ctx.ref}`)}>Resume…</button>
 				</div>
 			{/if}
 			<button type="button" id="au-open" class={a.enabled ? '' : 'primary'} onclick={open}>{a.enabled ? 'Change…' : 'Turn on auto-update…'}</button>

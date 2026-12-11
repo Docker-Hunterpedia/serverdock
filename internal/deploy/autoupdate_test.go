@@ -309,3 +309,22 @@ func TestAutoUpdateSetWithoutWindowClearsIt(t *testing.T) {
 		t.Fatalf("window kept: %+v", o.Window)
 	}
 }
+
+// A policy paused by a guard (the window closed) has no failed image: resuming puts nothing on the skip list.
+func TestAutoUpdateResumeAfterAGuardPauseSkipsNothing(t *testing.T) {
+	g := newAURig(t)
+	g.svc("web", "nginx:1.27.3", nil)
+	if _, err := g.set("web", m{"level": "patch"}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
+		SELECT 901, service_id, 901, 'auto_update', '{"v":2,"image_ref":"nginx:1.27.4","pin_digest":"sha256:pinned","from_ref":"nginx:1.27.3"}', 'cancelled', 'system', 'system', 'x' FROM auto_update_policies`)
+	mustExec(t, g.st, `UPDATE auto_update_policies SET paused_at = 5, paused_reason = 'the update window closed before the update started', last_outcome = 'skipped', last_deploy_id = 901, last_at = 5`)
+	if _, err := callAs[AutoUpdateChangeOut](g.svcRig, adminActor(), "services.auto_update_resume", m{"service": "shop/web"}); err != nil {
+		t.Fatal(err)
+	}
+	var skip string
+	if err := g.st.R.QueryRow(`SELECT COALESCE(skip_digest, '') FROM auto_update_policies`).Scan(&skip); err != nil || skip != "" {
+		t.Fatalf("skip_digest %q (%v)", skip, err)
+	}
+}

@@ -147,6 +147,17 @@ test.describe('Auto-update on Service > Settings', () => {
 		expect(sent).toEqual([{ service: REF, skip_failed: false }]);
 	});
 
+	test('paused by a guard: no skip box, a fixed sentence, Resume sends no skip_failed', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, { ...PAUSED, paused_reason: 'the update window closed before the update started', last: { at: AT, outcome: 'skipped' } });
+		await expect(section(page).getByRole('checkbox', { name: /again/ })).toHaveCount(0);
+		await expect(section(page)).toContainText('paused before any update started');
+		const sent = capture(page, 'services.auto_update_resume');
+		await section(page).getByRole('button', { name: 'Resume…' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'Auto-update resumed.' })).toBeVisible();
+		expect(sent).toEqual([{ service: REF }]);
+	});
+
 	test('not available: the reason is shown and nothing can be turned on', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, { available: false, enabled: false, paused: false, why_not: 'Auto-update needs a version tag such as 1.2.3, not latest.' });

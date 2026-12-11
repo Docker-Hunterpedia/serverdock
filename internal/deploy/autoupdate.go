@@ -480,7 +480,7 @@ func (d *svcDeps) autoUpdateResume(ctx context.Context, c actions.Call, in AutoU
 		// same image is not tried again whatever tag it is found under; only an update
 		// that did not succeed is skipped.
 		digest := ""
-		if skip && stored.LastDeploy > 0 && stored.LastOutcome != autoupdate.OutcomeSucceeded {
+		if skip && stored.LastDeploy > 0 && (stored.LastOutcome == autoupdate.OutcomeFailed || stored.LastOutcome == autoupdate.OutcomeRolledBack) {
 			var pin sql.NullString
 			if err := tx.QueryRowContext(ctx, `SELECT json_extract(snapshot_json, '$.pin_digest') FROM deploys WHERE id = ? AND service_id = ?`, stored.LastDeploy, row.id).Scan(&pin); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err

@@ -85,7 +85,7 @@ CREATE TRIGGER auto_update_ended AFTER UPDATE OF status ON deploys
 	WHEN NEW.kind = 'auto_update' AND NEW.status IN ('superseded', 'cancelled')
 BEGIN
 	UPDATE auto_update_policies
-		SET last_outcome = NEW.status, last_at = CAST(strftime('%s', 'now') AS INTEGER),
+		SET last_outcome = NEW.status, last_at = MAX(CAST(strftime('%s', 'now') AS INTEGER), COALESCE(candidate_checked_at, 0)),
 			last_detail = CASE NEW.status WHEN 'superseded' THEN 'a deploy of your own replaced it' ELSE 'it was cancelled' END
 		WHERE last_deploy_id = NEW.id AND last_outcome = 'running';
 END;
