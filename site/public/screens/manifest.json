@@ -1,7 +1,7 @@
 {
-	"inputs_hash": "311b3fa7949fefe47574870c95b134bb808c8a07",
-	"captured_at": "2026-12-11T13:43:50Z",
-	"run_id": "48794459784",
+	"inputs_hash": "1e25d52cc554ec5443b69603a50c2ed4533d69c7",
+	"captured_at": "2026-12-11T16:04:05Z",
+	"run_id": "48817865703",
 	"runner_image": "ubuntu26-20261129.15.1",
 	"chromium": "Google Chrome for Testing 159.0.8154.6",
 	"growth": [
@@ -100,6 +100,10 @@
 		{
 			"captured_at": "2026-12-11T13:43:50Z",
 			"bytes_added": 646806
+		},
+		{
+			"captured_at": "2026-12-11T16:04:05Z",
+			"bytes_added": 290688
 		}
 	],
 	"entries": [
@@ -112,14 +116,14 @@
 				{
 					"name": "overview-dark-800.webp",
 					"width": 800,
-					"height": 891,
-					"bytes": 42494
+					"height": 1366,
+					"bytes": 43782
 				},
 				{
 					"name": "overview-dark-1600.webp",
 					"width": 1600,
-					"height": 1782,
-					"bytes": 104782
+					"height": 2733,
+					"bytes": 97658
 				}
 			]
 		},
@@ -132,14 +136,14 @@
 				{
 					"name": "overview-light-800.webp",
 					"width": 800,
-					"height": 891,
-					"bytes": 44818
+					"height": 1366,
+					"bytes": 45950
 				},
 				{
 					"name": "overview-light-1600.webp",
 					"width": 1600,
-					"height": 1782,
-					"bytes": 110824
+					"height": 2733,
+					"bytes": 103298
 				}
 			]
 		},
