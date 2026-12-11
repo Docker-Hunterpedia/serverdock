@@ -50,10 +50,10 @@ test.describe('Backups and updates', () => {
 		await realMaintenance(page);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/maintenance`);
-		await expect(page.getByRole('heading', { name: 'Backups and updates', level: 1 })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Panel backups and updates', level: 1 })).toBeVisible();
 		await expect(page.getByTestId('passphrase-state')).toContainText('Not set: no state backup exists');
 		await expect(page.getByTestId('local-only')).toContainText('Stored only on this server');
-		await expect(page.getByRole('link', { name: 'Backups and updates' })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('link', { name: 'Panel backups and updates' })).toHaveAttribute('aria-current', 'page');
 		await expect(page.getByTestId('current')).toContainText('ServerDock');
 		await expect(page.getByTestId('latest')).toContainText('Not checked yet');
 		await noScroll(page);

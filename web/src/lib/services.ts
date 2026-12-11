@@ -259,7 +259,8 @@ export function stagesSummary(d: DeployItem): string {
 	}
 }
 
-const TRIGGERS: Record<string, string> = { user: 'Signed-in user', token: 'API token', mcp: 'MCP client', webhook: 'Webhook', system: 'ServerDock itself' };
+// "by you" in the deploys table, as the Overview says it (the deploy detail capitalises it).
+const TRIGGERS: Record<string, string> = { user: 'you', token: 'API token', mcp: 'MCP client', webhook: 'Webhook', system: 'ServerDock itself' };
 export const triggeredBy = (d: DeployItem) => TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown';
 
 export const KIND_WORDS: Record<string, string> = { deploy: 'Deploy', redeploy: 'Redeploy', rollback: 'Rollback' };

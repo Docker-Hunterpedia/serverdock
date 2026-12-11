@@ -163,11 +163,11 @@
 		<section class="panel" aria-labelledby="result-title">
 			<div class="panel-pad">
 				<h2 id="result-title" tabindex="-1">{check.ok ? 'Ready to deploy' : 'Refused'}</h2>
-				{#if stale}<p><span aria-hidden="true">▲ </span>The stack changed since this check. Check it again before deploying.</p>{/if}
+				{#if stale}<p><span aria-hidden="true">▲</span> The stack changed since this check. Check it again before deploying.</p>{/if}
 				{#if !check.ok}
 					<ul class="rows" role="list">
 						{#each check.problems as p (p.path + p.reason)}
-							<li><span aria-hidden="true">✕ </span><code>{p.path}</code>: {p.reason}</li>
+							<li><span aria-hidden="true">✕</span> <code>{p.path}</code>: {p.reason}</li>
 						{/each}
 					</ul>
 				{:else}

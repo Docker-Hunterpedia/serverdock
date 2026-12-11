@@ -23,3 +23,24 @@ test('known keys still map', () => {
 	assert.equal(reasonLabel('health_timeout'), 'the health check timed out');
 	assert.equal(byLabel('you'), 'by you');
 });
+
+test('Recent activity: a run of the same event is one line with its count and oldest time; deploys never merge; at most 10 lines', async () => {
+	const { collapseRuns } = await import('../src/lib/labels.ts');
+	const signIn = (at) => ({ kind: 'signed_in', at, by: 'you', result: 'ok' });
+	const items = [
+		signIn('2026-12-11T12:15:00Z'),
+		signIn('2026-12-11T11:00:00Z'),
+		signIn('2026-12-11T10:08:00Z'),
+		{ kind: 'deploy', at: '2026-12-11T10:00:00Z', by: 'you', subject: 'a/b', number: 2 },
+		{ kind: 'deploy', at: '2026-12-11T09:59:00Z', by: 'you', subject: 'a/b', number: 1 },
+		signIn('2026-12-11T09:00:00Z'),
+		{ kind: 'signed_in', at: '2026-12-11T08:00:00Z', by: 'you', result: 'failed' }
+	];
+	const out = collapseRuns(items);
+	assert.deepEqual(out.map((l) => [l.kind, l.n]), [['signed_in', 3], ['deploy', 1], ['deploy', 1], ['signed_in', 1], ['signed_in', 1]]);
+	assert.equal(out[0].at, '2026-12-11T12:15:00Z');
+	assert.equal(out[0].from, '2026-12-11T10:08:00Z');
+	const many = Array.from({ length: 20 }, (_, i) => ({ kind: i % 2 ? 'signed_in' : 'signed_out', at: `2026-12-11T10:${String(59 - i).padStart(2, '0')}:00Z` }));
+	assert.equal(collapseRuns(many).length, 10);
+	assert.equal(collapseRuns(many, 3).length, 3);
+});

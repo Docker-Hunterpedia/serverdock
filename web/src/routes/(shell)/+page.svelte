@@ -44,6 +44,8 @@
 		type Service
 	} from '../../lib/services';
 	import { DOCKER_N13_URL } from '../../lib/services';
+	import { collapseRuns } from '../../lib/labels';
+	import { absolute } from '../../lib/time';
 	import { accessText, checkState as shieldState, getShield, safeDocs as shieldDocs, sourceText, withCommands as shieldCommands, type ShieldStatus } from '../../lib/shield';
 
 	// Shown once, right after signing in; never from storage.
@@ -58,7 +60,7 @@
 		document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
 	}
 	const failures = $derived(notice?.totp_failures ?? 0);
-	const when = $derived(notice?.last_failure_at ? new Date(notice.last_failure_at * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '');
+	const when = $derived(notice?.last_failure_at ? absolute(notice.last_failure_at) : '');
 
 	// The summary loads on navigation and by Refresh only: no polling, no timers (each action is called once per load).
 	let services: Service[] | undefined = $state();
@@ -287,7 +289,7 @@
 	// 0.0.0.0 and on :: is one entry.
 	const portText = (c: { ports: { host_port: number; proto: string }[]; ports_truncated?: boolean }) =>
 		[...new Set(c.ports.map((p) => `${p.host_port}/${p.proto}`))].join(', ') + (c.ports_truncated ? ', …' : '');
-	const lines = $derived((activity ?? []).map((it, i) => activityLine(it, i, dlist?.domains)));
+	const lines = $derived(collapseRuns(activity ?? []).map((it, i) => ({ ...activityLine(it, i, dlist?.domains), n: it.n, from: it.from })));
 	const checkRows = $derived(checks?.checks ?? []);
 </script>
 
@@ -526,9 +528,9 @@
 					{#each lines as l (l.key)}
 						<li>
 							<span>
-								{#if l.subject}<strong>{#if l.subjectHref}<a href={l.subjectHref}>{l.subject}</a>{:else}{l.subject}{/if}</strong>{' · '}{/if}{#if l.deployHref}<a href={l.deployHref}>{l.label}{#if l.subject}<span class="sr"> for {l.subject}</span>{/if}</a>{:else}{l.label}{/if}
+								{#if l.subject}<strong>{#if l.subjectHref}<a href={l.subjectHref}>{l.subject}</a>{:else}{l.subject}{/if}</strong>{' · '}{/if}{#if l.deployHref}<a href={l.deployHref}>{l.label}{#if l.subject}<span class="sr"> for {l.subject}</span>{/if}</a>{:else}{l.label}{#if l.n > 1}{' '}<span aria-hidden="true">× {l.n}</span><span class="sr">, {l.n} times</span>{/if}{/if}
 							</span>
-							<time class="small" datetime={l.at}>{clockText(l.at)}</time>
+							<time class="small" datetime={l.at}>{#if l.n > 1}{clockText(l.from).replace(/ UTC$/, '')}–{/if}{clockText(l.at)}</time>
 							{#if l.detail}<small class="small">{l.detail}</small>{/if}
 						</li>
 					{/each}

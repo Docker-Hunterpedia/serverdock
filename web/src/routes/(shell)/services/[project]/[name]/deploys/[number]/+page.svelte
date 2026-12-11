@@ -277,7 +277,7 @@
 		<p class="unknown-note" data-testid="status-refused"><span aria-hidden="true">▲</span> The server refused to show this deploy: {watch.refused} This page does not ask again.</p>
 	{:else if watch.unknown || (!d && !watch.loading)}
 		<div data-vanishes>
-			<p class="unknown-note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not reach the server.{#if d} What is shown below may be out of date.{/if}</p>
+			<p class="unknown-note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not reach the server.{#if d}{' '}What is shown below may be out of date.{/if}</p>
 			<p class="hint">This page asks again by itself while it is open; you can also ask now.</p>
 			<p><button type="button" data-testid="check-again" onclick={() => void watch.refresh(true)}>Check again</button></p>
 		</div>
@@ -300,7 +300,7 @@
 					<dd data-testid="deploy-reason">{supersededText(watch.data)}</dd>
 				{:else if d.status === 'failed' || (d.reason && d.status !== 'cancelled')}
 					<dt>Reason</dt>
-					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'} <span data-testid="oom-hint">Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.</span>{/if}</dd>
+					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'}{' '}<span data-testid="oom-hint">Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.</span>{/if}</dd>
 				{:else if d.status === 'cancelled'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">It was cancelled.</dd>
@@ -344,7 +344,7 @@
 					{:else if !cfg}Not recorded for this deploy{:else}None{/if}
 				</dd>
 				<dt>Triggered by</dt>
-				<dd>{triggeredBy(d)}</dd>
+				<dd>{d.triggered_by === 'user' ? 'You' : triggeredBy(d)}</dd>
 				<dt>Created</dt>
 				<dd>{absolute(d.created_at)}</dd>
 				{#if d.started_at}<dt>Started</dt><dd>{absolute(d.started_at)}</dd>{/if}

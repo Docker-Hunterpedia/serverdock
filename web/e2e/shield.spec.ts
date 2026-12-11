@@ -165,7 +165,7 @@ test.describe('ShieldDock', () => {
 		const access = page.getByTestId('panel-access');
 		await expect(access.getByTestId('your-address')).toContainText("ServerDock sees Cloudflare's address, not yours");
 		await expect(access.getByRole('button', { name: 'Set up an allowlist' })).toHaveCount(0);
-		await access.getByText('Locked out? Reset the list from the server').click();
+		await expect(access.getByRole('heading', { name: 'Locked out? Reset the list from the server', level: 3 })).toBeVisible();
 		await expect(access.getByTestId('reset-command')).toHaveText('sudo -u serverdock serverdock access reset --data /var/lib/serverdock');
 		await expectNoAxeViolations(page, 'ShieldDock, behind Cloudflare');
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

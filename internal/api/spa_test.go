@@ -194,6 +194,19 @@ func TestBuiltSPAIsServedAndMeetsTheCSP(t *testing.T) {
 	if rec.Code != 200 || strings.Contains(csp, "unsafe-") || strings.Count(csp, "'sha256-") != len(inlineScriptHashes(string(raw))) || len(inlineScriptHashes(string(raw))) == 0 {
 		t.Fatalf("%d %s", rec.Code, csp)
 	}
+	// The favicon: linked from index.html, served as an SVG image (img-src 'self' allows it), and the
+	// apple-touch-icon beside it.
+	if !strings.Contains(string(raw), `<link rel="icon" href="/favicon.svg" type="image/svg+xml"`) {
+		t.Error("index.html does not link /favicon.svg")
+	}
+	for p, ct := range map[string]string{"/favicon.svg": "image/svg+xml", "/apple-touch-icon.png": "image/png"} {
+		if rec := serve(t, h, p, nil); rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), ct) {
+			t.Errorf("%s: %d %q", p, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+	if !strings.Contains(csp, "img-src 'self'") {
+		t.Errorf("the CSP does not allow the favicon: %s", csp)
+	}
 	// Every .js and .css has a .gz that decompresses to it, and is served as such.
 	n := 0
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {

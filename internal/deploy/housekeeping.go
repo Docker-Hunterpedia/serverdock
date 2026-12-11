@@ -132,12 +132,37 @@ func (h *Housekeeping) note(ctx context.Context, part string, ok bool) {
 	h.mu.Lock()
 	h.parts = append(h.parts, part)
 	h.ok = h.ok && ok
-	lr := lastRun{At: h.now().Unix(), Summary: strings.Join(h.parts, "; "), OK: h.ok}
+	lr := lastRun{At: h.now().Unix(), Summary: joinParts(h.parts), OK: h.ok}
 	h.mu.Unlock()
 	b, _ := json.Marshal(lr)
 	if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error { return h.metaSet(ctx, tx, metaLastRun, string(b)) }); err != nil {
 		h.log().Warn("housekeeping: the daily run's outcome was not recorded", "err", err.Error())
 	}
+}
+
+// joinParts makes one sentence of the daily run's parts: each part's own full stop is
+// dropped, the parts are joined with "; ", and the whole starts with a capital and
+// ends with one full stop ("Nothing to remove; no image updates available.").
+func joinParts(parts []string) string {
+	var kept []string
+	for _, p := range parts {
+		if p = strings.TrimRight(strings.TrimSpace(p), "."); p != "" {
+			kept = append(kept, p)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	s := strings.Join(kept, "; ")
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// plural is "1 image" or "3 images".
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // CertificatesTask opens a daily run: the certificate expiry check and the pruning of
@@ -197,7 +222,10 @@ func (h *Housekeeping) UpdatesTask(ctx context.Context) (string, error) {
 			names = append(names, u.Service)
 		}
 	}
-	msg := fmt.Sprintf("%d update(s) available", n)
+	msg := plural(n, "image update", "image updates") + " available"
+	if n == 0 {
+		msg = "no image updates available"
+	}
 	h.note(ctx, msg, true)
 	if n > 0 && h.Notice != nil {
 		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
@@ -329,7 +357,11 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 	if err != nil {
 		return out, err
 	}
-	s := fmt.Sprintf("%d old image(s), up to %s", len(out.Images), sizeText(out.ImagesBytes))
+	if len(out.Images) == 0 && out.BuildCacheKnown && out.BuildCacheBytes == 0 {
+		out.Summary = "Nothing to remove."
+		return out, nil
+	}
+	s := fmt.Sprintf("%s, up to %s", plural(len(out.Images), "old image", "old images"), sizeText(out.ImagesBytes))
 	if out.BuildCacheKnown {
 		s += fmt.Sprintf("; build cache unused for a day: %s", sizeText(out.BuildCacheBytes))
 	} else {
@@ -374,7 +406,11 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	if bc, err := h.Ops.BuildCache(ctx, true, BuildCacheUnusedH); err == nil {
 		out.BuildCacheBytes, out.BuildCacheKnown = bc.Reclaimed, true
 	}
-	s := fmt.Sprintf("%d image(s) removed (up to %s)", removed, sizeText(freed))
+	if removed == 0 && inUse == 0 && out.Skipped == "" && out.BuildCacheKnown && out.BuildCacheBytes == 0 {
+		out.Summary = "Nothing to remove."
+		return out, nil
+	}
+	s := fmt.Sprintf("%s removed (up to %s)", plural(removed, "image", "images"), sizeText(freed))
 	if inUse > 0 {
 		s += fmt.Sprintf(", %d kept because a container uses them", inUse)
 	}
@@ -618,7 +654,7 @@ func (HousekeepingSetIn) Validate() error { return nil }
 
 func (h *Housekeeping) status(ctx context.Context) HousekeepingOut {
 	out := HousekeepingOut{AutoCleanup: h.flag(ctx, metaAutoCleanup), UpdateCheck: h.flag(ctx, metaUpdateCheck),
-		Schedule: "once a day, about an hour after the server starts and then every 24 hours"}
+		Schedule: "Once a day, about an hour after the server starts and then every 24 hours"}
 	if v, ok := h.metaGet(ctx, metaLastRun); ok {
 		var lr lastRun
 		if json.Unmarshal([]byte(v), &lr) == nil && lr.At > 0 {

@@ -5,6 +5,7 @@
 // plain text from internal/domains/copy.go: the SPA renders it as text and never builds
 // HTML from it.
 import { runAction } from './api';
+import { absolute as absoluteUTC } from './time';
 import type { components } from './api-types';
 
 type Schemas = components['schemas'];
@@ -136,12 +137,8 @@ export function stateSub(d: Domain): string {
 	}
 }
 
-/** "2026-12-02 14:20 UTC" */
-export function absoluteUTC(iso: string): string {
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return 'unknown';
-	return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
-}
+/** "2026-12-02 14:20 UTC": the panel's one absolute-time format (lib/time.ts). */
+export { absoluteUTC };
 
 /** What the status region says when a domain changed state while the page was open. */
 export function changeText(d: Domain): string {
