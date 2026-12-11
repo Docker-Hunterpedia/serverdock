@@ -4,6 +4,12 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### UX polish before v0.1.0 (plan 0020)
+- **Breaking (API):** `system.maintenance` `update_rolled_back` is now severity `info` (it was `warning`); `backup.local_only` now means "no verified off-site copy for the current target" rather than always true; `attention[].dismiss_key` is new, and dismissed notices are left out of `attention`.
+- **State backups now go to the backup S3 target automatically** when one is saved: uploaded, downloaded again and checked, 7 copies kept (ADR 0023). A switch on Settings > Backups and updates turns this off (on by default; turning it off needs a fresh two-factor code). Each copy holds everything needed to rebuild the server, including the master key and every secret, encrypted with the backup passphrase. Copies wait until the passphrase is set again if it was set before this version or accepted as weak. The guide `docs/guides/restore-from-s3.md` restores from one.
+- New actions `services.runtime` (read), `overview.setup` (session only) and `attention.dismiss` (session only); `container_inspect` reports the container name (checked against the strict name pattern); `housekeeping.set_task` accepts `state_backup_upload`.
+- No new dependency, goroutine or timer.
+
 ### Versions kept and disk use (plan 0019)
 - **Versions kept per service (1 to 10, default 10).** Settings › Service settings has a new "Versions kept for rollback" field. Daily and manual cleanup keep the live version plus that many older images; the live version is never removed. Lowering it needs a signed-in admin session with a fresh two-factor code, because the next cleanup removes images; a write token may raise it.
 - **Kept versions card** on the service page: each image with its deploy numbers, size (an upper bound: shared layers count), state and what rollback relies on, with Delete per version and Delete all but live. Both need a fresh two-factor code and the typed (or confirmed) `<project>/<service>`; API tokens and MCP are always denied. Nothing is deleted while any deploy, restart or delete is queued or running, and an image another service also keeps is not deletable from here.

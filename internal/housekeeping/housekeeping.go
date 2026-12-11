@@ -35,6 +35,10 @@ const (
 	// ShieldDock episodes, then sends the one daily digest of handled alerts. Its
 	// switch is housekeeping.set_task; turning it off weakens alert delivery.
 	TaskShieldDigest = "shield_digest"
+	// TaskStateBackupUpload is not a task of its own: it is the switch of the state
+	// backup task's copy to the S3 target (plan 0020 D9, on by default; an absent row
+	// means on). housekeeping.set_task writes it like the others.
+	TaskStateBackupUpload = "state_backup_upload"
 )
 
 // Interval is the time between two runs; FirstDelay is the delay of the first run

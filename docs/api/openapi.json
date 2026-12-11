@@ -574,6 +574,33 @@
         ],
         "type": "object"
       },
+      "AttentionDismissInput": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "description": "show every dismissed notice again, and the Getting started card",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "the dismiss_key of a notice that is shown now, or getting_started",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AttentionDismissOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "dismissed": {
+            "description": "how many entries are in the dismissed list now",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dismissed"
+        ],
+        "type": "object"
+      },
       "AuditVerifyInput": {
         "additionalProperties": false,
         "properties": {},
@@ -5226,7 +5253,7 @@
             "type": "boolean"
           },
           "task": {
-            "description": "update_check, state_backup or shield_digest",
+            "description": "update_check, state_backup, state_backup_upload or shield_digest",
             "type": "string"
           }
         },
@@ -5889,6 +5916,64 @@
         "required": [
           "name",
           "delivered"
+        ],
+        "type": "object"
+      },
+      "OverviewSetupInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "OverviewSetupOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "facts": {
+            "additionalProperties": false,
+            "properties": {
+              "domain": {
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e of the first service",
+                "type": "string"
+              },
+              "service_state": {
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "hidden": {
+            "description": "the checklist was hidden",
+            "type": "boolean"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "done": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "first_service, panel_domain, s3_target, notification_channel or backup_passphrase",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "done"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "hidden",
+          "steps"
         ],
         "type": "object"
       },
@@ -9236,6 +9321,99 @@
           "deploy",
           "job",
           "status"
+        ],
+        "type": "object"
+      },
+      "ServicesRuntimeInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesRuntimeOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "containers": {
+            "description": "the service's containers: at most three, live first",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "description": "the Docker container name; left out when it could not be confirmed",
+                  "type": "string"
+                },
+                "restart_count": {
+                  "description": "restarts since this container was created; left out when not read",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "role": {
+                  "description": "live (the active deploy), candidate (newer, during a switch) or old",
+                  "type": "string"
+                },
+                "started_at": {
+                  "description": "when the container last started (RFC 3339, UTC); left out when not read",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "running, restarting, or Docker's own word (exited, created, ...)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cpu_pct": {
+            "description": "CPU as a percentage of one core, from the newest sample of the last minute",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "mem_bytes": {
+            "description": "memory without the page cache, in bytes, from the same sample",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mem_limit_bytes": {
+            "description": "the memory limit the next deploy uses, in bytes, when there is one",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "sampled_at": {
+            "description": "when this answer was read (uptime is measured against it)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "sampled_at",
+          "containers"
         ],
         "type": "object"
       },
@@ -14350,6 +14528,10 @@
                 "code": {
                   "type": "string"
                 },
+                "dismiss_key": {
+                  "description": "set only on a notice (info); send it to attention.dismiss to hide that notice",
+                  "type": "string"
+                },
                 "link": {
                   "type": "string"
                 },
@@ -14404,6 +14586,10 @@
               "directory": {
                 "type": "string"
               },
+              "key_fp": {
+                "description": "the first 16 hex characters of the SHA-256 of the stored backup public key; admin-scope tokens and signed-in sessions only",
+                "type": "string"
+              },
               "last": {
                 "additionalProperties": false,
                 "properties": {
@@ -14449,6 +14635,93 @@
               },
               "passphrase_set": {
                 "type": "boolean"
+              },
+              "remote": {
+                "additionalProperties": false,
+                "description": "the copies of state archives in the S3 target",
+                "properties": {
+                  "copies": {
+                    "description": "verified copies in the current target",
+                    "type": "integer"
+                  },
+                  "enabled": {
+                    "description": "the switch: copy state backups to the S3 target (on by default)",
+                    "type": "boolean"
+                  },
+                  "items": {
+                    "description": "the copies, newest first",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kept_by_bucket": {
+                          "description": "the bucket's lock or lifecycle rule refused the delete: ServerDock no longer tries",
+                          "type": "boolean"
+                        },
+                        "key_fp": {
+                          "description": "which backup key (passphrase) opens this copy; admin-scope tokens and signed-in sessions only",
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "sha256": {
+                          "description": "admin-scope tokens and signed-in sessions only",
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "uploaded_at": {
+                          "format": "date-time",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "uploaded_at",
+                        "size"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "kept_by_bucket_count": {
+                    "type": "integer"
+                  },
+                  "last_error": {
+                    "description": "why the newest copy failed; admin-scope tokens and signed-in sessions only",
+                    "type": "string"
+                  },
+                  "location": {
+                    "description": "s3://bucket/prefix of the copies; admin-scope tokens and signed-in sessions only",
+                    "type": "string"
+                  },
+                  "newest": {
+                    "format": "date-time",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "passphrase_strength": {
+                    "description": "strong, weak or unknown: copies are only made for strong",
+                    "type": "string"
+                  },
+                  "target_configured": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "target_configured",
+                  "passphrase_strength",
+                  "copies",
+                  "kept_by_bucket_count"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "stale": {
                 "description": "the newest archive is older than about 48 hours",
@@ -16886,6 +17159,185 @@
         "x-sd-scope": "read",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/attention.dismiss": {
+      "post": {
+        "operationId": "attention.dismiss",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttentionDismissInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/AttentionDismissOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Hide a notice (an info item of Needs attention) or the Getting started card, for every browser, or show them all again with clear. Problems cannot be hidden. Only a signed-in session can do this; tokens and MCP clients cannot.",
+        "tags": [
+          "attention"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/audit.verify": {
@@ -27203,7 +27655,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
+        "summary": "Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
         "tags": [
           "housekeeping"
         ],
@@ -28844,6 +29296,185 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/overview.setup": {
+      "post": {
+        "operationId": "overview.setup",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverviewSetupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OverviewSetupOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The Getting started checklist: which of five steps are done, and the first service and the panel domain. Never a backup target's address, bucket or keys. Only a signed-in session can read it.",
+        "tags": [
+          "overview"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/panel.set_domain": {
@@ -32667,6 +33298,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.runtime": {
+      "post": {
+        "operationId": "services.runtime",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesRuntimeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesRuntimeOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A service's live figures: CPU and memory from the newest sample of the last minute, and each container's name, role, state, start time and restart count. A figure that was not read is left out, never 0.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

@@ -673,6 +673,11 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if n, ok := info.Networks[h.network]; ok {
 		r.IP, r.ConfiguredIP = n.IPAddress, n.ConfiguredIPv4
 	}
+	// The raw name (leading "/" already removed by the Docker layer) is checked against
+	// the strict pattern before anything else; no other name ever leaves the agent.
+	if len(info.Name) <= maxContainerName && containerName().MatchString(info.Name) {
+		r.Name = info.Name
+	}
 	if !info.State.StartedAt.IsZero() {
 		r.StartedAt = info.State.StartedAt.UTC().Format(time.RFC3339Nano)
 	}

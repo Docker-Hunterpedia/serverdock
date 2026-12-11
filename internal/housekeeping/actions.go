@@ -3,7 +3,9 @@ package housekeeping
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -36,14 +38,14 @@ type SetPassphraseOut struct {
 
 // SetTaskIn is the input of housekeeping.set_task.
 type SetTaskIn struct {
-	Task string `json:"task" doc:"update_check, state_backup or shield_digest"`
+	Task string `json:"task" doc:"update_check, state_backup, state_backup_upload or shield_digest"`
 	On   bool   `json:"on"`
 }
 
 // Validate implements actions.Validator.
 func (i SetTaskIn) Validate() error {
-	if i.Task != TaskUpdateCheck && i.Task != TaskStateBackup && i.Task != TaskShieldDigest {
-		return errors.New("task must be update_check, state_backup or shield_digest")
+	if i.Task != TaskUpdateCheck && i.Task != TaskStateBackup && i.Task != TaskShieldDigest && i.Task != TaskStateBackupUpload {
+		return errors.New("task must be update_check, state_backup, state_backup_upload or shield_digest")
 	}
 	return nil
 }
@@ -108,6 +110,34 @@ type BackupStatusOut struct {
 	Stale         bool           `json:"stale" doc:"the newest archive is older than about 48 hours"`
 	Last          *TaskResultOut `json:"last,omitempty"`
 	NextRun       *time.Time     `json:"next_run,omitempty"`
+	// KeyFP names the current backup key (admin or session only; see RemoteOut).
+	KeyFP  string     `json:"key_fp,omitempty" doc:"the first 16 hex characters of the SHA-256 of the stored backup public key; admin-scope tokens and signed-in sessions only"`
+	Remote *RemoteOut `json:"remote,omitempty" doc:"the copies of state archives in the S3 target"`
+}
+
+// RemoteCopyOut is one copy of a state archive in the S3 target.
+type RemoteCopyOut struct {
+	Name         string    `json:"name"`
+	UploadedAt   time.Time `json:"uploaded_at"`
+	Size         int64     `json:"size"`
+	KeptByBucket bool      `json:"kept_by_bucket,omitempty" doc:"the bucket's lock or lifecycle rule refused the delete: ServerDock no longer tries"`
+	SHA256       string    `json:"sha256,omitempty" doc:"admin-scope tokens and signed-in sessions only"`
+	KeyFP        string    `json:"key_fp,omitempty" doc:"which backup key (passphrase) opens this copy; admin-scope tokens and signed-in sessions only"`
+}
+
+// RemoteOut is the off-site part of the state backup status (plan 0020 D9). Counts and
+// times are for every reader; the location, the last error and the per-copy details only
+// for an admin-scope token or a signed-in session.
+type RemoteOut struct {
+	Enabled          bool            `json:"enabled" doc:"the switch: copy state backups to the S3 target (on by default)"`
+	TargetConfigured bool            `json:"target_configured"`
+	Strength         string          `json:"passphrase_strength" doc:"strong, weak or unknown: copies are only made for strong"`
+	Copies           int             `json:"copies" doc:"verified copies in the current target"`
+	Newest           *time.Time      `json:"newest,omitempty"`
+	KeptByBucket     int             `json:"kept_by_bucket_count"`
+	Location         string          `json:"location,omitempty" doc:"s3://bucket/prefix of the copies; admin-scope tokens and signed-in sessions only"`
+	LastError        string          `json:"last_error,omitempty" doc:"why the newest copy failed; admin-scope tokens and signed-in sessions only"`
+	Items            []RemoteCopyOut `json:"items,omitempty" doc:"the copies, newest first"`
 }
 
 // UpdateLastOut is the newest finished update.
@@ -150,6 +180,57 @@ type AttentionOut struct {
 	Severity string `json:"severity" doc:"warning or info"`
 	Text     string `json:"text"`
 	Link     string `json:"link"`
+	// DismissKey is set only on a notice (severity info): it names the instance, so a new
+	// event shows again. A problem has none and cannot be hidden.
+	DismissKey string `json:"dismiss_key,omitempty" doc:"set only on a notice (info); send it to attention.dismiss to hide that notice"`
+}
+
+// DismissIn is the input of attention.dismiss.
+type DismissIn struct {
+	Key   string `json:"key,omitempty" doc:"the dismiss_key of a notice that is shown now, or getting_started"`
+	Clear bool   `json:"clear,omitempty" doc:"show every dismissed notice again, and the Getting started card"`
+}
+
+// Validate implements actions.Validator.
+func (i DismissIn) Validate() error {
+	switch {
+	case i.Clear && i.Key != "":
+		return errors.New("give a key or clear, not both")
+	case !i.Clear && !ValidDismissKey(i.Key):
+		return errors.New("key is not a valid notice key")
+	}
+	return nil
+}
+
+var dismissKeyRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z_]{1,40}(:[A-Za-z0-9._:+-]{1,80})*$`) })
+
+// ValidDismissKey reports whether k looks like a notice key.
+func ValidDismissKey(k string) bool { return dismissKeyRe().MatchString(k) }
+
+// DismissOut is the result of attention.dismiss.
+type DismissOut struct {
+	Dismissed int `json:"dismissed" doc:"how many entries are in the dismissed list now"`
+}
+
+// SetupStepOut is one step of the Getting started checklist.
+type SetupStepOut struct {
+	ID   string `json:"id" doc:"first_service, panel_domain, s3_target, notification_channel or backup_passphrase"`
+	Done bool   `json:"done"`
+}
+
+// SetupFactsOut are the few facts the checklist shows. Never a target's address, bucket,
+// region or key.
+type SetupFactsOut struct {
+	Service      string `json:"service,omitempty" doc:"<project>/<service> of the first service"`
+	ServiceState string `json:"service_state,omitempty"`
+	Domain       string `json:"domain,omitempty"`
+}
+
+// SetupOut is the result of overview.setup.
+type SetupOut struct {
+	Hidden bool           `json:"hidden" doc:"the checklist was hidden"`
+	Steps  []SetupStepOut `json:"steps"`
+	Facts  *SetupFactsOut `json:"facts,omitempty"`
 }
 
 // MaintenanceOut is system.maintenance.
@@ -161,7 +242,11 @@ type MaintenanceOut struct {
 
 // ActionDeps is the work behind the actions, supplied by the server.
 type ActionDeps struct {
-	Status        func(ctx context.Context) (MaintenanceOut, error)
+	// Status builds system.maintenance for the caller: who decides what the read-scope
+	// split leaves out (the S3 location, the last error, the key fingerprints).
+	Status        func(ctx context.Context, who actions.Actor) (MaintenanceOut, error)
+	Dismiss       func(ctx context.Context, in DismissIn) (DismissOut, error)
+	Setup         func(ctx context.Context) (SetupOut, error)
 	SetPassphrase func(ctx context.Context, in SetPassphraseIn) (SetPassphraseOut, error)
 	SetTask       func(ctx context.Context, task string, on bool) error
 	RunNow        func(ctx context.Context) (int64, error)
@@ -175,8 +260,28 @@ func RegisterActions(reg *actions.Registry, d ActionDeps) {
 	actions.Register(reg, actions.Def[actions.None, MaintenanceOut]{
 		Name: "system.maintenance", Summary: "State backups and self-update: the archives on this server, the update check, the newest update and the needs-attention items.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (MaintenanceOut, error) {
-			return d.Status(ctx)
+		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (MaintenanceOut, error) {
+			return d.Status(ctx, c.Actor)
+		},
+	})
+	actions.Register(reg, actions.Def[DismissIn, DismissOut]{
+		Name: "attention.dismiss", Summary: "Hide a notice (an info item of Needs attention) or the Getting started card, for every browser, or show them all again with clear. Problems cannot be hidden. Only a signed-in session can do this; tokens and MCP clients cannot.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Target: func(in DismissIn) string {
+			if in.Clear {
+				return "all dismissed notices"
+			}
+			return in.Key
+		},
+		Execute: func(ctx context.Context, _ actions.Call, in DismissIn) (DismissOut, error) {
+			return d.Dismiss(ctx, in)
+		},
+	})
+	actions.Register(reg, actions.Def[actions.None, SetupOut]{
+		Name: "overview.setup", Summary: "The Getting started checklist: which of five steps are done, and the first service and the panel domain. Never a backup target's address, bucket or keys. Only a signed-in session can read it.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead, SessionOnly: true,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (SetupOut, error) {
+			return d.Setup(ctx)
 		},
 	})
 	actions.Register(reg, actions.Def[SetPassphraseIn, SetPassphraseOut]{
@@ -188,7 +293,7 @@ func RegisterActions(reg *actions.Registry, d ActionDeps) {
 		},
 	})
 	actions.Register(reg, actions.Def[SetTaskIn, TaskOut]{
-		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
+		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target: func(in SetTaskIn) string { return in.Task },
 		Execute: func(ctx context.Context, _ actions.Call, in SetTaskIn) (TaskOut, error) {
@@ -234,7 +339,11 @@ func RegisterActions(reg *actions.Registry, d ActionDeps) {
 // StubDeps answers every action with empty results (tests, the OpenAPI golden).
 func StubDeps() ActionDeps {
 	return ActionDeps{
-		Status: func(context.Context) (MaintenanceOut, error) { return MaintenanceOut{Attention: []AttentionOut{}}, nil },
+		Status: func(context.Context, actions.Actor) (MaintenanceOut, error) {
+			return MaintenanceOut{Attention: []AttentionOut{}}, nil
+		},
+		Dismiss: func(context.Context, DismissIn) (DismissOut, error) { return DismissOut{}, nil },
+		Setup:   func(context.Context) (SetupOut, error) { return SetupOut{Steps: []SetupStepOut{}}, nil },
 		SetPassphrase: func(context.Context, SetPassphraseIn) (SetPassphraseOut, error) {
 			return SetPassphraseOut{Warnings: []string{}}, nil
 		},

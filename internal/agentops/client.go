@@ -224,6 +224,9 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (ContainerStat
 	}
 	r.Labels = cleanLabels(r.Labels)
 	r.StartedAt = agent.CleanText(r.StartedAt, 40)
+	if len(r.Name) > maxContainerName || !containerName().MatchString(r.Name) {
+		r.Name = "" // checked again here: a name that is not ours is dropped
+	}
 	return r, nil
 }
 

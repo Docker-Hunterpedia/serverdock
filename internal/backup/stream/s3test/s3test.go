@@ -25,6 +25,13 @@ type Fake struct {
 	n       int
 	// Corrupt, if set, flips one byte of every object served by GET.
 	Corrupt bool
+	// DeleteStatus makes a DELETE of a key answer with that HTTP status and an S3 error
+	// (403 and 409 are what an object lock or a restricted key sends); the object stays.
+	DeleteStatus map[string]int
+	// Deleted lists the keys a DELETE removed or was refused for, in order.
+	Deleted []string
+	// MaxPart is the largest part or single body received.
+	MaxPart int
 }
 
 // New returns an empty bucket.
@@ -64,6 +71,7 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
+	f.MaxPart = max(f.MaxPart, len(body))
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=") || r.Header.Get("X-Amz-Content-Sha256") != hashHex(body) {
 		http.Error(w, "<Error><Code>SignatureDoesNotMatch</Code></Error>", 403)
 		return
@@ -119,6 +127,11 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(b)
 	case r.Method == http.MethodDelete:
+		f.Deleted = append(f.Deleted, key)
+		if st := f.DeleteStatus[key]; st != 0 {
+			http.Error(w, "<Error><Code>AccessDenied</Code></Error>", st)
+			return
+		}
 		delete(f.Objects, key)
 		w.WriteHeader(204)
 	default:

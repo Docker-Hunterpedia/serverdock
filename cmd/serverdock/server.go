@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -836,6 +837,20 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	// Plan 0020: state archives are copied to this target; Getting started reads the first service.
+	maint.offsite = backupOffsite{d: backupDeps}
+	maint.panelDomain = routes.PanelDomain
+	maint.firstService = func(ctx context.Context) (string, string, bool) {
+		res, err := inv.Invoke(ctx, "services.list", json.RawMessage(`{}`), actions.Options{})
+		if err != nil {
+			return "", "", false
+		}
+		out, ok := res.Out.(deploy.ServicesOut)
+		if !ok || len(out.Services) == 0 {
+			return "", "", false
+		}
+		return out.Services[0].Service, out.Services[0].State, true
+	}
 	builds.engine.Inv, builds.engine.Refresh = inv, authStore
 	backupRunner.SetInvoker(inv)
 	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
@@ -899,6 +914,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: rollupHook(alertEngine, engine, cfg.Data)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
+	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
 	// certificate-event callback, the restart budget, then the part the database says
 	// (every domain "not running" until the first route apply). No Docker call.

@@ -205,6 +205,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 		panic(err)
 	}
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
+	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st})
 	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
@@ -295,6 +296,8 @@ func actionPath(name string) string { return "/api/v1/actions/" + name }
 // validInput is a body every registered action accepts (strict decoding rejects extras).
 func validInput(name string) string {
 	switch name {
+	case "attention.dismiss":
+		return `{"key":"getting_started"}`
 	case "auth.password_change":
 		return `{"current_password":"` + testPassword + `","new_password":"a brand new passphrase"}`
 	case "auth.totp_reenroll_confirm":
@@ -308,7 +311,7 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
+	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
 		return `{"service":"p/x"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
