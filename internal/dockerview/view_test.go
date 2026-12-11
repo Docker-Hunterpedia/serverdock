@@ -121,6 +121,7 @@ type rig struct {
 	tm  *fakeTimers
 	v   *View
 	reg *actions.Registry
+	al  actions.Sink
 }
 
 func newRig(t *testing.T) *rig {
@@ -140,6 +141,7 @@ func newRig(t *testing.T) *rig {
 	g := &rig{t: t, st: st, ops: &fakeOps{}, clk: &clock{t: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)}, tm: &fakeTimers{}}
 	g.v = New(Deps{DB: st, Ops: g.ops, Install: install, Now: g.clk.Now, AfterFunc: g.tm.AfterFunc,
 		Managed: func(ctx context.Context) (map[string]string, error) { return deployManaged(ctx, st) }})
+	g.al = al
 	g.reg = actions.New(al, quiet())
 	Register(g.reg, g.v)
 	return g

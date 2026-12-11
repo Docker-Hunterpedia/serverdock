@@ -210,7 +210,9 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
 	deploy.RegisterLogActions(reg, &deploy.LiveLogs{DB: st})
-	dockerview.Register(reg, dockerview.New(dockerview.Deps{DB: st}))
+	dv := dockerview.New(dockerview.Deps{DB: st})
+	dockerview.Register(reg, dv)
+	dockerview.RegisterReads(reg, dv)
 }
 
 // ---- helpers --------------------------------------------------------------------------------

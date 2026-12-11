@@ -56,7 +56,9 @@ const (
 	// Plan 0019: the disk-use read of Housekeeping (one /system/df). Local-only.
 	OpDiskUsage = "disk_usage"
 	// Plan 0022: the Docker page. Local-only: they read Docker widely or change it.
-	OpDockerInventory = "docker_inventory"
+	OpDockerInventory    = "docker_inventory"
+	OpDockerVolumeSizes  = "docker_volume_sizes"
+	OpDockerPrunePreview = "docker_prune_preview"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -131,6 +133,10 @@ var opSpecs = []OpSpec{
 	// Plan 0022 D4: four streamed lists (each bounded at 30 s by the Docker client). The
 	// worst case at the caps is measured (SD_MEASURE) to fit.
 	{Name: OpDockerInventory, MaxResult: 4 << 20, Timeout: 2 * time.Minute},
+	// One /system/df?type=volume (its own 2 minute deadline) plus margin.
+	{Name: OpDockerVolumeSizes, MaxResult: 512 << 10, Timeout: 150 * time.Second},
+	// The stopped containers with sizes, the build cache records, or the per-item user reads.
+	{Name: OpDockerPrunePreview, MaxResult: 4 << 20, Timeout: 150 * time.Second},
 }
 
 const (

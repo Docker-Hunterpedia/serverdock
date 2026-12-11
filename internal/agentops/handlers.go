@@ -160,11 +160,13 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpTLSCertList: h.certList,
 		agent.OpCertStatus:  h.certStatus,
 
-		agent.OpImageList:         h.imageList,
-		agent.OpImageRemove:       h.imageRemove,
-		agent.OpImageDistribution: h.imageDistribution,
-		agent.OpDiskUsage:         h.diskUsage,
-		agent.OpDockerInventory:   h.dockerInventory,
+		agent.OpImageList:          h.imageList,
+		agent.OpImageRemove:        h.imageRemove,
+		agent.OpImageDistribution:  h.imageDistribution,
+		agent.OpDiskUsage:          h.diskUsage,
+		agent.OpDockerInventory:    h.dockerInventory,
+		agent.OpDockerVolumeSizes:  h.dockerVolumeSizes,
+		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 	}, nil
 }
 

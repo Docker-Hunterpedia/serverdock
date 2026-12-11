@@ -7,6 +7,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -35,6 +36,10 @@ type Deps struct {
 	DB      *store.Store
 	Ops     Ops
 	Install string
+	// Full is the agent with the prune ops (*agentops.Client); Ops falls back to it.
+	Full FullOps
+	// Gate is the df gate shared with housekeeping.disk (nil does not gate).
+	Gate *deploy.DFGate
 	// Managed reads managed_images (deploy.ManagedImages over the read pool).
 	Managed func(ctx context.Context) (map[string]string, error)
 	Now     func() time.Time
@@ -60,10 +65,16 @@ type View struct {
 	gen   uint64 // bumped by every fill and every Invalidate
 	timer Stopper
 	cur   *flight
+
+	prev  previewState
+	sizes cell[agentops.VolumeSizesResult]
 }
 
 // New returns a View. It starts nothing.
 func New(d Deps) *View {
+	if d.Ops == nil && d.Full != nil {
+		d.Ops = d.Full
+	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -201,6 +212,27 @@ func Register(r *actions.Registry, v *View) {
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
 		Execute: func(ctx context.Context, _ actions.Call, in InventoryIn) (InventoryOut, error) {
 			return v.Read(ctx, in.Fresh)
+		},
+	})
+}
+
+// RegisterReads registers the Docker page's other reads (the volume sizes and the prune
+// previews). Both are read risk, admin scope: MCP is denied because the registry lets MCP
+// run only read-scope actions.
+func RegisterReads(r *actions.Registry, v *View) {
+	actions.Register(r, actions.Def[actions.None, VolumeSizesOut]{
+		Name: "docker.volume_sizes", Summary: "The size of each Docker volume, from one /system/df?type=volume (Docker measures every local volume, which can take minutes on large ones). A volume Docker does not size is size_known false, never 0. Kept for 60 seconds; shares a one-slot gate with housekeeping.disk so two volume walks never run at once. Admin only.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (VolumeSizesOut, error) {
+			return v.volumeSizesOut(ctx)
+		},
+	})
+	actions.Register(r, actions.Def[PreviewIn, PreviewOut]{
+		Name: "docker.prune_preview", Summary: "What a prune of one kind (containers, images, volumes, networks or build_cache) would remove: only objects ServerDock did not create and nothing uses, at most 200, each with the fingerprint docker.prune re-checks. Read fresh from Docker, never from the inventory cache; one read per kind at a time and an answer under 10 seconds old is returned as is. Changes nothing. Admin only.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Target: func(in PreviewIn) string { return in.Kind },
+		Execute: func(ctx context.Context, _ actions.Call, in PreviewIn) (PreviewOut, error) {
+			return v.Preview(ctx, in.Kind)
 		},
 	})
 }
