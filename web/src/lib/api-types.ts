@@ -3629,6 +3629,8 @@ export interface components {
                 ref: string;
             }[];
             kind: string;
+            /** @description Docker's own list was cut: only the first Listed objects were looked at, so Total is at least that many */
+            listed?: number;
             note?: string;
             /** Format: date-time */
             sampled_at: string;

@@ -81,6 +81,24 @@ type snapshot struct {
 	builderImage string // the BuildKit container's image id
 }
 
+// netNameKey is the key of the by-name index of netUsers (a name cannot be mistaken for an id).
+func netNameKey(name string) string { return "name:" + name }
+
+// netUsersOf: the containers attached to a network, found by its id or its name.
+func (s *snapshot) netUsersOf(n dockerapi.InvNetwork) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, k := range []string{n.ID, netNameKey(n.Name)} {
+		for _, c := range s.netUsers[k] {
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
 func newSnapshot(inv agentops.InventoryResult, f Facts) *snapshot {
 	s := &snapshot{inv: inv, f: f, imageUsers: map[string][]string{}, volumeUsers: map[string][]string{}, netUsers: map[string][]string{}}
 	s.usersUnknown = inv.Containers.Truncated || inv.Containers.Failed
@@ -95,7 +113,11 @@ func newSnapshot(inv agentops.InventoryResult, f Facts) *snapshot {
 			s.volumeUsers[v] = append(s.volumeUsers[v], c.Name)
 		}
 		for _, n := range c.Networks {
-			s.netUsers[n.ID] = append(s.netUsers[n.ID], c.Name)
+			// By id, and by name too: a network entry can carry an empty or an odd id.
+			if n.ID != "" {
+				s.netUsers[n.ID] = append(s.netUsers[n.ID], c.Name)
+			}
+			s.netUsers[netNameKey(n.Name)] = append(s.netUsers[netNameKey(n.Name)], c.Name)
 		}
 		if c.SD.Labels[build.LabelBuilder] == f.Install && f.Install != "" {
 			s.builderImage = c.ImageID
@@ -318,7 +340,7 @@ func (s *snapshot) counts() CleanupCounts {
 	if !s.inv.Networks.Failed && !s.inv.Networks.Truncated {
 		n := 0
 		for _, x := range s.inv.Networks.Items {
-			if s.networkStructural(x) && len(s.netUsers[x.ID]) == 0 {
+			if s.networkStructural(x) && len(s.netUsersOf(x)) == 0 {
 				n++
 			}
 		}
@@ -373,7 +395,7 @@ func (s *snapshot) out(at time.Time) InventoryOut {
 	}
 	for _, n := range s.inv.Networks.Items {
 		o.Networks = append(o.Networks, NetworkOut{ID: n.ID, Name: n.Name, Driver: n.Driver, Scope: n.Scope, Internal: n.Internal,
-			UsedBy: s.usersOf(s.netUsers, n.ID), Managed: s.classNetwork(n)})
+			UsedBy: s.usersOf(map[string][]string{n.ID: s.netUsersOf(n)}, n.ID), Managed: s.classNetwork(n)})
 	}
 	return o
 }

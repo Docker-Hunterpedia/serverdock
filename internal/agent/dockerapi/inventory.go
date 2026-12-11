@@ -394,6 +394,11 @@ func (c *Client) ContainersUsing(ctx context.Context, kind, value string) ([]Con
 			if !isHex64(r.ID) {
 				return errors.New("a container with a bad id")
 			}
+			// An image id asks "does a container use exactly this image?": `ancestor` also matches
+			// descendants, so the exact id is compared while streaming, with no cap on the answer.
+			if kind == "ancestor" && strings.HasPrefix(value, "sha256:") && r.ImageID != value {
+				return nil
+			}
 			n := ""
 			if len(r.Names) > 0 {
 				n = strings.TrimPrefix(r.Names[0], "/")

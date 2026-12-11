@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
-	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
 // docker.prune (plan 0022 D8, D9, ADR 0025): the one path that can remove a Docker object
@@ -24,8 +24,6 @@ import (
 const (
 	// PruneTotalBound is the whole prune's bound; the rest are "not tried (time limit)".
 	PruneTotalBound = 10 * time.Minute
-	// itemBound bounds one item (a volume removal is up to 5 minutes).
-	itemBound = 7 * time.Minute
 )
 
 // PruneItem is one ticked object, exactly as the preview gave it.
@@ -204,15 +202,18 @@ func (v *View) keptByDatabase(in PruneIn, it PruneItem, f Facts) bool {
 }
 
 // prune runs the removal. The caller (the registry) has checked the policy and the typed
-// confirmation.
+// confirmation. From here the work no longer belongs to the HTTP request: a closed browser
+// tab must not leave a half-done removal with nothing recorded, so the loop runs on the
+// server's own lifetime context (View.Life), bounded by PruneTotalBound. A shutdown still
+// stops it between items.
 func (v *View) prune(ctx context.Context, call actions.Call, in PruneIn) (PruneOut, error) {
 	out := PruneOut{Kind: in.Kind, Outcomes: []PruneOutcome{}}
 	if v.Full == nil || v.HK == nil {
 		return out, actions.Unavailable("the Docker page needs the local agent")
 	}
-	unlock, ok := v.HK.TryLockRemovals()
-	if !ok {
-		return out, actions.Conflict("%s", deploy.RemovalBusy)
+	unlock, err := v.HK.LockRemovals(ctx, false)
+	if err != nil {
+		return out, err
 	}
 	defer unlock()
 	// Whatever the outcome, the next read must show what Docker holds now.
@@ -220,7 +221,6 @@ func (v *View) prune(ctx context.Context, call actions.Call, in PruneIn) (PruneO
 
 	var cutoff time.Time
 	if in.Kind == agentops.KindBuildCache {
-		var err error
 		cutoff, err = time.Parse(time.RFC3339Nano, in.Cutoff)
 		if err != nil || cutoff.After(v.Now()) || v.Now().Sub(cutoff) > agentops.MaxCacheAge {
 			return out, actions.InvalidInput("the cutoff must be in the past and no older than an hour: run the preview again")
@@ -232,47 +232,34 @@ func (v *View) prune(ctx context.Context, call actions.Call, in PruneIn) (PruneO
 	}
 	prev := v.lastPreview(in.Kind)
 
-	start := v.Now()
-	tctx, cancel := context.WithTimeout(ctx, PruneTotalBound)
+	life := v.Life
+	if life == nil {
+		life = context.Background()
+	}
+	// The server's lifetime, not the request's; the request's values (none the loop needs) are not carried.
+	tctx, cancel := context.WithTimeout(life, PruneTotalBound)
 	defer cancel()
+	start := v.Now()
 	var freed int64
 	freedKnown := true
 	stopped := ""
+	notTried := func() (string, string) {
+		if life.Err() != nil {
+			return StatusNotTried, "not tried (the server is shutting down)"
+		}
+		return StatusNotTried, "not tried (time limit)"
+	}
 	for _, it := range in.Items {
 		oc := PruneOutcome{Ref: it.Ref}
 		switch {
 		case stopped != "":
 			oc.Status = StatusNotTried
-		case v.Now().Sub(start) > PruneTotalBound || tctx.Err() != nil:
-			oc.Status, oc.Reason = StatusNotTried, "not tried (time limit)"
+		case tctx.Err() != nil || v.Now().Sub(start) > PruneTotalBound:
+			oc.Status, oc.Reason = notTried()
 		case v.keptByDatabase(in, it, facts):
 			oc.Status, oc.Reason = StatusKept, "it is ServerDock's"
 		default:
-			ictx, icancel := context.WithTimeout(tctx, itemBound)
-			res, rerr := v.Full.RemoveForeign(ictx, agentops.RemoveForeignArgs{Kind: in.Kind, Ref: it.Ref, Fingerprint: it.Fingerprint,
-				InstanceID: v.Install, Cutoff: in.Cutoff})
-			icancel()
-			switch {
-			case rerr != nil:
-				// Not about the item (the agent, Docker or the network): the outcome is unknown.
-				oc.Status, oc.Reason = StatusUnknown, "the agent did not answer, so it is not known whether this one was removed"
-				if tctx.Err() == nil {
-					stopped = fmt.Sprintf("Stopped: %d removed before it; the rest were not tried.", out.Removed)
-				}
-			case res.Outcome == agentops.OutcomeStopped:
-				oc.Status, oc.Reason = StatusUnknown, res.Reason
-				stopped = fmt.Sprintf("Stopped: %d removed before it; the rest were not tried.", out.Removed)
-			case res.Outcome == agentops.OutcomeKept:
-				oc.Status, oc.Reason = StatusKept, res.Reason
-			case res.Outcome == agentops.OutcomeGone:
-				oc.Status = StatusGone
-			default:
-				oc.Status = StatusRemoved
-				if in.Kind == agentops.KindBuildCache {
-					b := res.Reclaimed
-					out.SpaceReclaimed = &b
-				}
-			}
+			v.removeOne(tctx, in, it, &oc, &out, &stopped)
 		}
 		switch oc.Status {
 		case StatusRemoved, StatusGone:
@@ -305,8 +292,64 @@ func (v *View) prune(ctx context.Context, call actions.Call, in PruneIn) (PruneO
 		out.FreedEstimate, out.FreedWording = &freed, w
 	}
 	out.Summary = pruneSummary(in.Kind, out)
-	v.auditItems(ctx, call, in, out)
+	v.auditItems(call, in, out)
 	return out, nil
+}
+
+// removeOne asks the agent for one item and fills oc. Images are guarded here too: a deploy
+// that started, or an image the database now names as ServerDock's, ends the loop or keeps it.
+func (v *View) removeOne(ctx context.Context, in PruneIn, it PruneItem, oc *PruneOutcome, out *PruneOut, stopped *string) {
+	if in.Kind == agentops.KindImages {
+		if n, err := v.HK.Busy(ctx); err != nil || n > 0 {
+			why := fmt.Sprintf("a deploy started: %d removed, the rest is left", out.Removed)
+			if err != nil {
+				why = fmt.Sprintf("could not check for a running deploy: %d removed, the rest is left", out.Removed)
+			}
+			oc.Status, oc.Reason, *stopped = StatusNotTried, "not tried", why
+			return
+		}
+		// Read again: the image may have been recorded as ServerDock's since the loop began.
+		if m, err := v.Managed(ctx); err != nil || func() bool { _, ok := m[it.Ref]; return ok }() {
+			oc.Status, oc.Reason = StatusKept, "it is ServerDock's"
+			if err != nil {
+				oc.Reason = "could not check whether it is ServerDock's"
+			}
+			return
+		}
+	}
+	res, rerr := v.Full.RemoveForeign(ctx, agentops.RemoveForeignArgs{Kind: in.Kind, Ref: it.Ref, Fingerprint: it.Fingerprint,
+		InstanceID: v.Install, Cutoff: in.Cutoff})
+	var oe *agent.OpError
+	switch {
+	case errors.As(rerr, &oe) && oe.Code == agent.CodeInvalid:
+		// The agent refused the input before it touched anything: nothing happened to this item.
+		oc.Status, oc.Reason = StatusNotTried, agent.CleanText(oe.Msg, 200)
+	case rerr != nil:
+		// Not about the item (the agent, Docker or the network): the outcome is unknown.
+		oc.Status, oc.Reason = StatusUnknown, "the agent did not answer, so it is not known whether this one was removed"
+		if ctx.Err() == nil {
+			*stopped = fmt.Sprintf("Stopped: %d removed before it; the rest were not tried.", out.Removed)
+		}
+	case res.Outcome == agentops.OutcomeStopped:
+		oc.Status, oc.Reason = StatusUnknown, res.Reason
+		*stopped = fmt.Sprintf("Stopped: %d removed before it; the rest were not tried.", out.Removed)
+	case res.Outcome == agentops.OutcomeKept:
+		oc.Status, oc.Reason = StatusKept, res.Reason
+	case res.Outcome == agentops.OutcomeGone:
+		oc.Status = StatusGone
+	default:
+		oc.Status = StatusRemoved
+		if in.Kind == agentops.KindBuildCache {
+			b := res.Reclaimed
+			out.SpaceReclaimed = &b
+		}
+	}
+	if in.Kind == agentops.KindImages && (oc.Status == StatusRemoved || oc.Status == StatusGone) {
+		// Record it as cleanup does, so a rollback to a deploy of this image shows it is gone.
+		if err := v.HK.MarkRemoved(ctx, it.Ref); err != nil {
+			v.logf("docker.prune: an image was removed but the removal could not be recorded", "err", err.Error())
+		}
+	}
 }
 
 func pruneSummary(kind string, o PruneOut) string {
@@ -390,6 +433,9 @@ func (v *View) lastPreview(kind string) previewMemo {
 
 // dropAfterPrune drops the inventory (and its timer), the previews, the volume sizes and the
 // disk-use answer: the page's reload after a prune always reads fresh.
+// DropAfterRemoval is the hook of every other removal (cleanup.run, services.remove_versions).
+func (v *View) DropAfterRemoval() { v.dropAfterPrune() }
+
 func (v *View) dropAfterPrune() {
 	v.Invalidate()
 	v.invalidatePreviews()
@@ -399,28 +445,45 @@ func (v *View) dropAfterPrune() {
 }
 
 // auditItems records the per-item outcomes as one more intent and outcome pair, next to the
-// registry's own rows (which carry the input, intent first, and the result). Nothing in it is
-// secret: refs, fixed words and cleaned Docker text.
-func (v *View) auditItems(ctx context.Context, call actions.Call, in PruneIn, out PruneOut) {
+// registry's own rows (which carry the input, intent first, and the result). The registry
+// does not give an action its intent row's id, so the pair is linked by the request id. It is
+// written on a context that a closed connection or a shutdown cannot cancel; a failure is
+// logged, never silent. The result is not ok when an outcome is unknown or the loop stopped.
+func (v *View) auditItems(call actions.Call, in PruneIn, out PruneOut) {
 	if v.Audit == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	body, err := json.Marshal(struct {
 		Kind     string         `json:"kind"`
 		Outcomes []PruneOutcome `json:"outcomes"`
 		Stopped  string         `json:"stopped,omitempty"`
 	}{in.Kind, out.Outcomes, out.Stopped})
 	if err != nil {
+		v.logf("docker.prune: the per-item audit rows could not be built", "err", err.Error())
 		return
 	}
 	e := audit.Entry{ActorKind: string(call.Actor.Kind()), ActorID: call.Actor.ID(), Action: "docker.prune.items", Target: pruneTarget(in),
 		Risk: "destructive", Phase: audit.PhaseIntent, Result: audit.ResultPending, ArgsJSON: string(body), RequestID: call.RequestID}
 	id, err := v.Audit.Append(ctx, e)
 	if err != nil {
+		v.logf("docker.prune: the per-item audit row could not be written", "err", err.Error())
 		return
 	}
 	e.Phase, e.IntentID, e.Result = audit.PhaseOutcome, id, audit.ResultOK
-	_, _ = v.Audit.Append(ctx, e)
+	if out.Unknown > 0 || out.Stopped != "" {
+		e.Result = audit.ResultError
+	}
+	if _, err := v.Audit.Append(ctx, e); err != nil {
+		v.logf("docker.prune: the per-item audit outcome could not be written", "err", err.Error())
+	}
+}
+
+func (v *View) logf(msg string, args ...any) {
+	if v.Log != nil {
+		v.Log.Warn(msg, args...)
+	}
 }
 
 // RegisterPrune registers docker.prune.

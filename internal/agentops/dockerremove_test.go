@@ -52,7 +52,28 @@ func (f *rmFake) mux() *http.ServeMux {
 		}
 	}
 	m.HandleFunc("GET /containers/{id}/json", serve(&f.containers, func(r *http.Request) string { return r.PathValue("id") }))
-	m.HandleFunc("GET /images/{id}/json", serve(&f.images, func(r *http.Request) string { return r.PathValue("id") }))
+	// An image by id, or by tag (a tag has slashes): an exact key wins, else the image that lists the tag.
+	m.HandleFunc("GET /images/", func(w http.ResponseWriter, r *http.Request) {
+		rec(r)
+		key := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/images/"), "/json")
+		f.mu.Lock()
+		body, ok := f.images[key]
+		if !ok {
+			for _, b := range f.images {
+				if strings.Contains(b, `"`+key+`"`) {
+					body, ok = b, true
+					break
+				}
+			}
+		}
+		f.mu.Unlock()
+		if !ok {
+			w.WriteHeader(404)
+			io.WriteString(w, `{"message":"no such image"}`)
+			return
+		}
+		io.WriteString(w, body)
+	})
 	m.HandleFunc("GET /volumes/{name}", serve(&f.volumes, func(r *http.Request) string { return r.PathValue("name") }))
 	m.HandleFunc("GET /networks/{id}", serve(&f.networks, func(r *http.Request) string { return r.PathValue("id") }))
 	m.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
@@ -397,5 +418,54 @@ func TestRemoveForeignRefusesAnotherInstanceAndBadRefs(t *testing.T) {
 	}
 	if s, ok := agent.SpecFor(agent.OpDockerRemove); !ok || s.RemoteOK || s.Timeout < 6*time.Minute {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// Plan 0022 security review 3: a tag that moved to another image is not untagged, and a tag Docker
+// would not take is "not offered", before any tag is removed.
+func TestRemoveImageTagMovedAndUnusualTag(t *testing.T) {
+	r, f := newRm(t)
+	tags := []string{"a:1", "b:2"}
+	fp := dockerapi.TagsHash(tags)
+	f.images[imgID] = imgJSON(imgID, tags, "null")
+	f.images["b:2"] = imgJSON(otherImgID, []string{"b:2"}, "null") // b:2 now names another image
+	res := r.remove(KindImages, imgID, fp)
+	if res.Outcome != OutcomeKept || !strings.Contains(res.Reason, "1 of 2 tags removed, then a tag changed") {
+		t.Fatalf("%+v %v", res, f.removals())
+	}
+	if got := f.removals(); len(got) != 1 || !strings.Contains(got[0], "/images/a:1") {
+		t.Fatalf("only the first tag may go: %v", got)
+	}
+	// An unusual tag: nothing is removed at all.
+	r2, f2 := newRm(t)
+	odd := []string{"ok:1", "bad tag!"}
+	f2.images[imgID] = imgJSON(imgID, odd, "null")
+	res = r2.remove(KindImages, imgID, dockerapi.TagsHash(odd))
+	if res.Outcome != OutcomeKept || res.Reason != "not offered: unusual tag" || len(f2.removals()) != 0 {
+		t.Fatalf("%+v %v", res, f2.removals())
+	}
+}
+
+// Docker's refusal text can hold a path: only fixed words reach the answer.
+func TestRefusalTextIsFixed(t *testing.T) {
+	r, f := newRm(t)
+	id := hexid(7)
+	f.containers[id] = ctrJSON(id, "exited", "2026-01-02T03:04:05Z", "null")
+	f.deleteCode["/containers/"+id] = 500
+	res := r.remove(KindContainers, id, "2026-01-02T03:04:05Z")
+	if res.Outcome != OutcomeKept || strings.Contains(res.Reason, "unable") || strings.Contains(res.Reason, "/") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// A network found only by name (an empty id on the container's entry) still counts as used.
+func TestRemoveNetworkUsedByNameOnly(t *testing.T) {
+	r, f := newRm(t)
+	id := hexid(9)
+	f.networks[id] = netJSON(id, "legacy-net", "local", "2026-01-02T03:04:05.5Z", "null")
+	f.users["network:legacy-net"] = fmt.Sprintf(`[{"Id":"%s","Names":["/stopped"],"ImageID":"%s"}]`, hexid(1), imgID)
+	res := r.remove(KindNetworks, id, "2026-01-02T03:04:05.5Z")
+	if res.Outcome != OutcomeKept || !strings.HasPrefix(res.Reason, "in use now (stopped") || len(f.removals()) != 0 {
+		t.Fatalf("%+v %v", res, f.removals())
 	}
 }

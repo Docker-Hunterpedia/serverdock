@@ -65,7 +65,7 @@ test.describe('Docker page', () => {
 		await expect(page.locator('tr[data-row]')).toHaveCount(0);
 		await expect(page.getByRole('link', { name: 'Containers' })).toBeVisible(); // no count for an unknown list
 		await page.getByRole('link', { name: /Images/ }).click();
-		await expect(page.getByText('Showing the newest 1 of 1200 images')).toBeVisible();
+		await expect(page.getByText('Showing the newest 1 of 1200 images.')).toBeVisible();
 	});
 
 	test('a failed read shows the error and no stale list', async ({ page, server, admin, allow5xx }) => {

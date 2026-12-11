@@ -160,6 +160,7 @@ type PreviewOut struct {
 	Items         []PreviewItem      `json:"items"`
 	Total         int                `json:"total" doc:"candidates found; Items holds the first 200"`
 	Truncated     bool               `json:"truncated,omitempty"`
+	Listed        int                `json:"listed,omitempty" doc:"Docker's own list was cut: only the first Listed objects were looked at, so Total is at least that many"`
 	BytesEstimate *int64             `json:"bytes_estimate,omitempty"`
 	BytesWording  string             `json:"bytes_wording,omitempty" enum:"about,up to"`
 	Note          string             `json:"note,omitempty"`
@@ -374,9 +375,23 @@ func (v *View) previewUnused(ctx context.Context, s *snapshot, kind string, out 
 			if !s.networkStructural(n) || n.Created == "" {
 				continue
 			}
-			cands = append(cands, cand{ref: n.ID, fp: n.Created, label: n.Name, detail: n.Driver + " · no container attached", pre: true, users: s.netUsers[n.ID]})
+			cands = append(cands, cand{ref: n.ID, fp: n.Created, label: n.Name, detail: n.Driver + " · no container attached", pre: true, users: s.netUsersOf(n)})
 		}
 		out.Note = "Networks use no disk space."
+	}
+	// Docker's own list was cut at the cap: what is past it was never looked at.
+	var listCut bool
+	var listed int
+	switch kind {
+	case agentops.KindImages:
+		listCut, listed = s.inv.Images.Truncated, len(s.inv.Images.Items)
+	case agentops.KindVolumes:
+		listCut, listed = s.inv.Volumes.Truncated, len(s.inv.Volumes.Items)
+	case agentops.KindNetworks:
+		listCut, listed = s.inv.Networks.Truncated, len(s.inv.Networks.Items)
+	}
+	if listCut {
+		out.Truncated, out.Listed = true, listed
 	}
 	if s.usersUnknown {
 		out.UsersChecked = true

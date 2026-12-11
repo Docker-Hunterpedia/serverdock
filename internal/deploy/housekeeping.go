@@ -86,7 +86,11 @@ type Housekeeping struct {
 	// and (plan 0022) docker.prune never interleave. It is a one-slot semaphore so a caller
 	// can TryLock it or wait for it bounded by a context (lockRemovals is the one place).
 	removing     chan struct{}
-	removingOnce sync.Once
+	removingOnce sync.Once // the channel is made on first use: the struct is built as a literal
+
+	// OnRemoved, if set, runs when a removal ends (cleanup.run, services.remove_versions,
+	// docker.prune's own path): the Docker page drops its cached answers there.
+	OnRemoved func()
 
 	mu    sync.Mutex
 	parts []string // the summary of the daily run under way
@@ -196,6 +200,12 @@ func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
 		return "Automatic cleanup is off.", housekeeping.ErrSkipped
 	}
 	res, err := h.Run.Invoke(ctx, "cleanup.run", json.RawMessage(`{}`), actions.Options{})
+	if err != nil && errors.Is(err, actions.ErrConflict) && strings.Contains(err.Error(), RemovalBusy) {
+		// Another removal holds the slot: the daily run does not wait for it. Not a failure,
+		// so no alert; written on a context a shutdown cannot cancel.
+		h.note(context.WithoutCancel(ctx), SkippedRemoval, true)
+		return SkippedRemoval, housekeeping.ErrSkipped
+	}
 	if err != nil {
 		msg := "cleanup failed: " + agent.CleanText(err.Error(), 200)
 		h.note(ctx, msg, false)
@@ -312,12 +322,12 @@ func busyJobs(ctx context.Context, q busyQuerier) (int, error) {
 // RemovalBusy is the 409 text of a removal that finds another one running.
 const RemovalBusy = "a cleanup or another removal is running; try again when it ends"
 
-// lockRemovals serializes the removals (cleanup.run, services.remove_versions, docker.prune).
+// LockRemovals serializes the removals (cleanup.run, services.remove_versions, docker.prune).
 // It is the one place that knows how. A user-run removal (wait false) does not wait: a prune
 // can hold the slot for up to 10 minutes, so a busy slot is a 409. The daily housekeeping job
 // (wait true) waits, bounded by its own context: when that ends first the error is ctx's and
 // the caller skips its work.
-func (h *Housekeeping) lockRemovals(ctx context.Context, wait bool) (unlock func(), err error) {
+func (h *Housekeeping) LockRemovals(ctx context.Context, wait bool) (unlock func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -339,11 +349,22 @@ func (h *Housekeeping) lockRemovals(ctx context.Context, wait bool) (unlock func
 	}
 }
 
-// TryLockRemovals takes the removal slot without waiting (docker.prune). ok is false when
-// another removal holds it.
-func (h *Housekeeping) TryLockRemovals() (unlock func(), ok bool) {
-	unlock, err := h.lockRemovals(context.Background(), false)
-	return unlock, err == nil
+// removed is what every removal runs when it ends: the disk-use answer and the Docker
+// page's caches are stale then.
+func (h *Housekeeping) removed() {
+	h.Disk.Invalidate()
+	if h.OnRemoved != nil {
+		h.OnRemoved()
+	}
+}
+
+// Busy counts the queued or running service jobs (the one busy rule, plan 0019 R4).
+func (h *Housekeeping) Busy(ctx context.Context) (int, error) { return busyJobs(ctx, h.DB.R) }
+
+// MarkRemoved records that an image is gone (docker.prune removed it): its deploy rows get
+// image_removed_at and its managed_images row goes, on a detached context.
+func (h *Housekeeping) MarkRemoved(ctx context.Context, imageID string) error {
+	return h.markRemoved(ctx, imageID)
 }
 
 // ManagedImages reads managed_images: image id to the reference ServerDock pulled it by.
@@ -577,21 +598,15 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 // SkippedRemoval is what the daily run records when it could not take the removal slot.
 const SkippedRemoval = "skipped: a removal was running"
 
-// run removes what the plan lists. daily is the housekeeping job's own run (the system
-// actor): it waits for a running removal, bounded by its context, and skips when that
-// ends first; a user's "Clean up now" answers 409 instead.
-func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) { return h.runAs(ctx, false) }
-
-func (h *Housekeeping) runAs(ctx context.Context, daily bool) (CleanupOut, error) {
-	unlock, err := h.lockRemovals(ctx, daily)
+// run removes what the plan lists.
+func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
+	// Never waits, for a user or for the daily job: a prune can hold the slot for minutes.
+	unlock, err := h.LockRemovals(ctx, false)
 	if err != nil {
-		if daily && ctx.Err() != nil {
-			return CleanupOut{Images: []CleanupImage{}, Skipped: "a removal was running", Summary: SkippedRemoval}, nil
-		}
 		return CleanupOut{Images: []CleanupImage{}}, err
 	}
 	defer unlock()
-	defer h.Disk.Invalidate()
+	defer h.removed()
 	out, ps, err := h.plan(ctx)
 	if err != nil {
 		return out, err
@@ -944,9 +959,7 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 			}
 			return plan, nil
 		},
-		Execute: func(ctx context.Context, call actions.Call, _ CleanupIn) (CleanupOut, error) {
-			return h.runAs(ctx, call.Actor.Kind() == actions.KindSystem)
-		},
+		Execute: func(ctx context.Context, _ actions.Call, _ CleanupIn) (CleanupOut, error) { return h.run(ctx) },
 	})
 	if h.Disk != nil {
 		actions.Register(r, actions.Def[actions.None, DiskUseOut]{

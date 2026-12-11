@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -59,7 +60,17 @@ func refusal(err error, prefix string) *RemoveForeignResult {
 	case errors.Is(err, dockerapi.ErrNotFound):
 		return &RemoveForeignResult{Outcome: OutcomeGone}
 	case errors.As(err, &ae):
-		return &RemoveForeignResult{Outcome: OutcomeKept, Reason: prefix + "Docker refused: " + agent.CleanText(ae.Msg, 200)}
+		// Docker's own message can hold a path or a name: only fixed words are passed on.
+		why := "Docker refused it"
+		switch ae.Status {
+		case http.StatusConflict:
+			why = "Docker refused: it is in use or conflicts with something"
+		case http.StatusForbidden:
+			why = "Docker refused: not allowed"
+		case http.StatusInternalServerError:
+			why = "Docker refused: it failed to remove it"
+		}
+		return &RemoveForeignResult{Outcome: OutcomeKept, Reason: prefix + why}
 	}
 	return &RemoveForeignResult{Outcome: OutcomeStopped, Reason: prefix + "Docker did not answer, so it is not known whether it was removed"}
 }
@@ -176,6 +187,11 @@ func (h *handlers) removeImage(ctx context.Context, a RemoveForeignArgs) *Remove
 	if dockerapi.TagsHash(f.Tags) != a.Fingerprint {
 		return r.kept("its tags changed since the preview")
 	}
+	for _, tag := range f.Tags {
+		if !dockerapi.UsableTag(tag) {
+			return r.kept("not offered: unusual tag")
+		}
+	}
 	if len(f.Tags) == 0 {
 		if err := h.Docker.ImageRemove(ctx, a.Ref); err != nil {
 			return refusal(err, "")
@@ -185,7 +201,19 @@ func (h *handlers) removeImage(ctx context.Context, a RemoveForeignArgs) *Remove
 	}
 	// Tag by tag, in sorted order, never forced; removing the last tag removes the image.
 	for i, tag := range f.Tags {
-		err := h.Docker.ImageUntag(ctx, tag)
+		// The tag must still name THIS image: one moved to another image since the inspect
+		// is not untagged.
+		id, err := h.Docker.ImageIDOfTag(ctx, tag)
+		if err == nil && id != a.Ref {
+			res := r.kept("its tags changed since the preview")
+			if i > 0 {
+				res.Reason = fmt.Sprintf("%d of %d tags removed, then a tag changed; the tags already removed are not put back", i, len(f.Tags))
+			}
+			return res
+		}
+		if err == nil {
+			err = h.Docker.ImageUntag(ctx, tag)
+		}
 		if err == nil || errors.Is(err, dockerapi.ErrNotFound) {
 			continue
 		}
@@ -232,11 +260,18 @@ func (h *handlers) removeVolume(ctx context.Context, a RemoveForeignArgs) *Remov
 	// Never forced. A timeout leaves the outcome unknown: look again.
 	if err := h.Docker.VolumeRemove(ctx, a.Ref); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			if _, ierr := h.Docker.VolumeFacts(ctx, a.Ref); errors.Is(ierr, dockerapi.ErrNotFound) {
+			// The request's own time ran out: look again under a fresh, short bound.
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_, ierr := h.Docker.VolumeFacts(rctx, a.Ref)
+			switch {
+			case errors.Is(ierr, dockerapi.ErrNotFound):
 				r.Outcome = OutcomeRemoved
 				return r
+			case ierr == nil:
+				return &RemoveForeignResult{Outcome: OutcomeStopped, Reason: "the removal timed out and the volume is still there"}
 			}
-			return &RemoveForeignResult{Outcome: OutcomeStopped, Reason: "the removal timed out and the volume is still there"}
+			return &RemoveForeignResult{Outcome: OutcomeStopped, Reason: "the removal timed out and it is not known whether the volume is gone"}
 		}
 		return refusal(err, "")
 	}
@@ -265,10 +300,16 @@ func (h *handlers) removeNetwork(ctx context.Context, a RemoveForeignArgs) *Remo
 	}
 	// A network that only stopped containers use can be removed by Docker, and those
 	// containers then cannot start: check every state.
+	// By id, and by name too: a container entry with an empty network id is found by name.
 	users, err := h.Docker.ContainersUsing(ctx, "network", a.Ref)
 	if err != nil {
 		return refusal(err, "")
 	}
+	byName, err := h.Docker.ContainersUsing(ctx, "network", f.Name)
+	if err != nil {
+		return refusal(err, "")
+	}
+	users = append(users, byName...)
 	if len(users) > 0 {
 		return r.kept("in use now (%s)", namesText(users))
 	}

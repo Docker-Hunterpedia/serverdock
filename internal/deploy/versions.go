@@ -401,12 +401,12 @@ func (h *Housekeeping) removeVersionsPlan(ctx context.Context, in RemoveVersions
 
 func (h *Housekeeping) removeVersions(ctx context.Context, in RemoveVersionsIn) (RemoveVersionsOut, error) {
 	out := RemoveVersionsOut{Service: in.Service, Versions: []RemovedVersionOut{}}
-	unlock, err := h.lockRemovals(ctx, false)
+	unlock, err := h.LockRemovals(ctx, false)
 	if err != nil {
 		return out, err
 	}
 	defer unlock()
-	defer h.Disk.Invalidate()
+	defer h.removed()
 	sv, err := h.versions(ctx, in.Service)
 	if err != nil {
 		return out, err

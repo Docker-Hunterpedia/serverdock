@@ -2,6 +2,7 @@ package dockerview
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -39,7 +40,12 @@ type Deps struct {
 	Install string
 	// Full is the agent with the prune ops (*agentops.Client); Ops falls back to it.
 	Full FullOps
-	// HK holds the removal slot (TryLockRemovals) and the disk-use cache to drop.
+	// Life is the server's lifetime context: a prune that was confirmed runs on it, not on the
+	// request (nil: context.Background()). Cancelling it stops a prune between items.
+	Life context.Context
+	// Log records what cannot be returned (a failed audit row); nil is silent.
+	Log *slog.Logger
+	// HK holds the removal slot (LockRemovals) and the disk-use cache to drop.
 	HK *deploy.Housekeeping
 	// Audit records the per-item outcomes of a prune (the registry's own rows carry the input).
 	Audit audit.Appender

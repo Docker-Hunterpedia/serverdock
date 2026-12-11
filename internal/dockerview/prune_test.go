@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -458,5 +459,159 @@ func TestPruneAuditsIntentAndPerItemOutcomes(t *testing.T) {
 	}
 	if !strings.Contains(itemsRow, `"status":"kept"`) || !strings.Contains(itemsRow, "running now") {
 		t.Fatalf("per-item outcomes: %s", itemsRow)
+	}
+}
+
+// ---- the reviews of plan 0022 ----
+
+func (p *pruneRig) auditRows(like string) []string {
+	rows, err := p.st.R.Query(`SELECT action, phase, result FROM audit_log WHERE action LIKE ? ORDER BY id`, like)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var a, ph, r string
+		_ = rows.Scan(&a, &ph, &r)
+		got = append(got, a+"/"+ph+"/"+r)
+	}
+	return got
+}
+
+// Sys 2: a closed connection after the confirmation does not stop the removal or lose the record.
+func TestPruneSurvivesADisconnect(t *testing.T) {
+	p := newPruneRig(t)
+	req, cancelReq := context.WithCancel(t.Context())
+	n := 0
+	p.fo.removeFn = func(a agentops.RemoveForeignArgs) (agentops.RemoveForeignResult, error) {
+		if n++; n == 1 {
+			cancelReq() // the browser went away after the first item
+		}
+		return agentops.RemoveForeignResult{Outcome: agentops.OutcomeRemoved}, nil
+	}
+	in := PruneIn{Kind: "containers", Items: items("containers", 4)}
+	out, err := p.v.prune(req, actions.Call{Actor: p.admin(true), RequestID: "r1"}, in)
+	if err != nil || out.Removed != 4 || len(p.fo.removeCalls()) != 4 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if got := p.auditRows("docker.prune.items"); strings.Join(got, " ") != "docker.prune.items/intent/pending docker.prune.items/outcome/ok" {
+		t.Fatalf("audit %v", got)
+	}
+}
+
+// A shutdown stops the loop between items and says so (not "time limit"); an unknown outcome makes
+// the audit result an error.
+func TestPruneShutdownStopsBetweenItems(t *testing.T) {
+	p := newPruneRig(t)
+	life, shutdown := context.WithCancel(context.Background())
+	p.v.Life = life
+	p.fo.removeFn = func(a agentops.RemoveForeignArgs) (agentops.RemoveForeignResult, error) {
+		if a.Ref == hid(2) {
+			shutdown()
+			return agentops.RemoveForeignResult{}, context.Canceled // in flight: not known
+		}
+		return agentops.RemoveForeignResult{Outcome: agentops.OutcomeRemoved}, nil
+	}
+	out, err := p.v.prune(t.Context(), actions.Call{Actor: p.admin(true)}, PruneIn{Kind: "containers", Items: items("containers", 4)})
+	if err != nil || out.Removed != 1 || out.Unknown != 1 || out.NotTried != 2 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if r := out.Outcomes[2].Reason; r != "not tried (the server is shutting down)" {
+		t.Fatalf("reason %q", r)
+	}
+	if got := p.auditRows("docker.prune.items"); got[len(got)-1] != "docker.prune.items/outcome/error" {
+		t.Fatalf("audit %v", got)
+	}
+}
+
+// Sys 3: before each image, a queued deploy ends the loop; a removed image's deploy rows are marked.
+func TestPruneImagesStopWhenADeployStartsAndMarkRemovedImages(t *testing.T) {
+	p := newPruneRig(t)
+	p.service(7, "shop", "api")
+	in := PruneIn{Kind: "images", Items: items("images", 3)}
+	removedID := in.Items[0].Ref
+	p.exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, image_id) VALUES (7, 1, 'deploy', '{}', 'succeeded', 'user', '1', 'x', ?)`, removedID)
+	p.fo.removeFn = func(a agentops.RemoveForeignArgs) (agentops.RemoveForeignResult, error) {
+		if a.Ref == removedID { // a deploy starts while the first image goes
+			p.exec(`INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+				VALUES ('deploy', 'service:7', 'queued', 'user', '1', 'x', 'now', '{}', 'now', 60, 'now')`)
+		}
+		return agentops.RemoveForeignResult{Outcome: agentops.OutcomeRemoved}, nil
+	}
+	out, err := p.v.prune(t.Context(), actions.Call{Actor: p.admin(true)}, in)
+	if err != nil || out.Removed != 1 || out.NotTried != 2 || out.Stopped != "a deploy started: 1 removed, the rest is left" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if len(p.fo.removeCalls()) != 1 {
+		t.Fatalf("the agent was asked %d times", len(p.fo.removeCalls()))
+	}
+	var marked int
+	_ = p.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, removedID).Scan(&marked)
+	if marked != 1 {
+		t.Fatal("the removed image's deploy row was not marked image_removed_at")
+	}
+}
+
+// Sys 3: an image recorded as ServerDock's after the loop began (re-read per item) is kept.
+func TestPruneImageRecordedMeanwhileIsKept(t *testing.T) {
+	p := newPruneRig(t)
+	in := PruneIn{Kind: "images", Items: items("images", 2)}
+	p.fo.removeFn = func(a agentops.RemoveForeignArgs) (agentops.RemoveForeignResult, error) {
+		p.exec(`INSERT INTO managed_images(image_id, ref, first_seen) VALUES (?, 'x:1', 1)`, in.Items[1].Ref)
+		return agentops.RemoveForeignResult{Outcome: agentops.OutcomeRemoved}, nil
+	}
+	out, err := p.v.prune(t.Context(), actions.Call{Actor: p.admin(true)}, in)
+	if err != nil || out.Removed != 1 || out.Kept != 1 || len(p.fo.removeCalls()) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// Sys 6: an agent that refuses the input touched nothing: not tried, with its reason, not unknown.
+func TestPruneAgentInvalidIsNotTried(t *testing.T) {
+	p := newPruneRig(t)
+	p.fo.removeFn = func(a agentops.RemoveForeignArgs) (agentops.RemoveForeignResult, error) {
+		return agentops.RemoveForeignResult{}, &agent.OpError{Code: agent.CodeInvalid, Msg: "bad ref for containers"}
+	}
+	out, err := p.v.prune(t.Context(), actions.Call{Actor: p.admin(true)}, PruneIn{Kind: "containers", Items: items("containers", 2)})
+	if err != nil || out.NotTried != 2 || out.Unknown != 0 || out.Outcomes[0].Reason != "bad ref for containers" || out.Stopped != "" {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// Sys 4 and 5: a cut Docker list is said: the preview covers only what was listed.
+func TestPreviewOfACutListSaysSo(t *testing.T) {
+	g, fo := newFullRig(t)
+	l := list(img("a", []string{"a:1"}, 10, 0, 1))
+	l.Truncated, l.Total = true, 900
+	fo.res = agentops.InventoryResult{Images: l}
+	out, err := g.v.Preview(t.Context(), "images")
+	if err != nil || !out.Truncated || out.Listed != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	vl := list(vol("v1", "local", created, dockerapi.SDFacts{}))
+	vl.Truncated = true
+	fo.res = agentops.InventoryResult{Volumes: vl}
+	if out, err = g.v.Preview(t.Context(), "volumes"); err != nil || !out.Truncated || out.Listed != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// Sec 1: a container whose network entry has an empty id still uses the network, found by name.
+func TestNetworkUsersAreFoundByNameToo(t *testing.T) {
+	g, fo := newFullRig(t)
+	c := ctr(1, "old", "exited", imgid("a"), dockerapi.SDFacts{}, nil, nil)
+	c.Networks = []dockerapi.InvNet{{Name: "legacy", ID: ""}}
+	fo.res = agentops.InventoryResult{
+		Containers: list(c),
+		Networks:   list(dockerapi.InvNetwork{ID: hid(30), Name: "legacy", Driver: "bridge", Created: created}),
+	}
+	out, err := g.v.Preview(t.Context(), "networks")
+	if err != nil || len(out.Items) != 0 {
+		t.Fatalf("a used network was offered: %+v %v", out, err)
+	}
+	inv, err := g.v.Read(t.Context(), false)
+	if err != nil || !inv.Networks[0].UsedBy.Known || len(inv.Networks[0].UsedBy.Names) != 1 || inv.Networks[0].UsedBy.Names[0] != "old" {
+		t.Fatalf("%+v %v", inv.Networks, err)
 	}
 }

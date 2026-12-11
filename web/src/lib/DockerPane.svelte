@@ -83,7 +83,7 @@
 		{#if rows.length > shown}
 			<div class="more"><button type="button" onclick={more}>Show {Math.min(PAGE_SIZE, rows.length - shown)} more</button><span>Focus moves to the first new row.</span></div>
 		{/if}
-		{#if info.truncated}<p class="foot">Showing the newest {all.length} of {info.total} {noun} (Docker's order). Filters apply to these only.</p>{/if}
+		{#if info.truncated}<p class="foot">Showing {noun === 'volumes' || noun === 'networks' ? `the first ${all.length} Docker listed` : `the newest ${all.length}`} of {info.total} {noun}. Filters apply to these only.</p>{/if}
 		<p class="foot">{footnote}</p>
 	{/if}
 </section>

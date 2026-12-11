@@ -192,8 +192,8 @@
 				<p>Nothing to clean up here.</p>
 			{:else}
 				<fieldset disabled={phase === 'running'}>
-					<legend>{preview.truncated ? `The first ${items.length} of ${preview.total}` : items.length} unused {NOUN[kind][items.length === 1 ? 0 : 1]}{kind === 'volumes' ? ', none selected unless you tick them' : ''}</legend>
-					{#if preview.truncated}<p class="why">Only {items.length} are shown. Clean up again afterwards to see the rest.</p>{/if}
+					<legend>{preview.listed ? `At least ${preview.total}` : preview.truncated ? `The first ${items.length} of ${preview.total}` : items.length} unused {NOUN[kind][items.length === 1 ? 0 : 1]}{kind === 'volumes' ? ', none selected unless you tick them' : ''}{preview.listed ? `, from the first ${preview.listed} ${NOUN[kind][1]} Docker listed` : ''}</legend>
+					{#if preview.listed}<p class="why">Docker's list was cut: only the first {preview.listed} {NOUN[kind][1]} were looked at, and {items.length} are shown. Clean up again afterwards to see the rest.</p>{:else if preview.truncated}<p class="why">Only {items.length} are shown. Clean up again afterwards to see the rest.</p>{/if}
 					{#if kind !== 'volumes'}
 						<div class="selbar"><button type="button" onclick={() => setAll(true)}>Select all</button><button type="button" onclick={() => setAll(false)}>Select none</button></div>
 					{/if}

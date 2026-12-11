@@ -165,11 +165,35 @@ func (c *Client) ContainerRemoveKeep(ctx context.Context, id string) error {
 	return statusErr("container remove", st, body, http.StatusNoContent)
 }
 
+// ErrBadRef is a reference that is not sent to Docker.
+var ErrBadRef = errors.New("dockerapi: invalid image reference")
+
+// UsableTag says whether a tag can be sent to the untag call (the same rule it applies).
+func UsableTag(ref string) bool { return validRef(ref) && !strings.Contains(ref, "@") }
+
+// ImageIDOfTag inspects an image by one of its tags and returns its id, so the caller can
+// check that the tag still names the image it means to remove (a tag moved to another
+// image since the preview must not untag that other image).
+func (c *Client) ImageIDOfTag(ctx context.Context, tag string) (string, error) {
+	if !UsableTag(tag) {
+		return "", ErrBadRef
+	}
+	body, err := c.inspectBody(ctx, "image inspect", "/images/"+tag+"/json")
+	if err != nil {
+		return "", err
+	}
+	var r struct{ ID string }
+	if err := json.Unmarshal(body, &r); err != nil || !isImageID(r.ID) {
+		return "", errors.New("dockerapi: image inspect: bad answer")
+	}
+	return r.ID, nil
+}
+
 // ImageUntag removes one tag of an image (DELETE /images/{repo:tag}, never forced).
 // Removing the last tag removes the image.
 func (c *Client) ImageUntag(ctx context.Context, ref string) error {
-	if !validRef(ref) || strings.Contains(ref, "@") {
-		return errors.New("dockerapi: invalid image reference")
+	if !UsableTag(ref) {
+		return ErrBadRef
 	}
 	st, body, err := c.call(ctx, c.short, http.MethodDelete, "/images/"+ref+"?force=0&noprune=0", nil)
 	if err != nil {

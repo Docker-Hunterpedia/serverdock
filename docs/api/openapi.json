@@ -3857,6 +3857,10 @@
           "kind": {
             "type": "string"
           },
+          "listed": {
+            "description": "Docker's own list was cut: only the first Listed objects were looked at, so Total is at least that many",
+            "type": "integer"
+          },
           "note": {
             "type": "string"
           },
