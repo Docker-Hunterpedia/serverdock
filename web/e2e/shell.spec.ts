@@ -288,7 +288,7 @@ test.describe('presentation preferences', () => {
 			if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 			const clipped = await page.evaluate(() =>
 				[...document.querySelectorAll('main, nav, footer, header, h1, h2, p, a, button')]
-					.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline')
+					.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' && !e.matches('.sr')) // a visually hidden heading (the Overview's "Server usage") is 1 px by design
 					.map((e) => e.tagName + ':' + (e.textContent ?? '').slice(0, 20))
 			);
 			expect(clipped).toEqual([]);

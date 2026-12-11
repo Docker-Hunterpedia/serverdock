@@ -5,28 +5,32 @@
 	import { flash } from '../../lib/flow.svelte';
 	import PageHeading from '../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../lib/ResponsiveTable.svelte';
+	import Ring from '../../lib/Ring.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../lib/api';
 	import { getMaintenance, type Maintenance } from '../../lib/maintenance';
 	import { goto } from '$app/navigation';
-	import { domainPath, isPausedName, listDomains, panelStatus, retryAvailable, isSettingUp, type DomainList, type PanelStatus } from '../../lib/domains';
+	import { domainPath, isPausedName, listDomains, panelStatus, retryAvailable, type DomainList, type PanelStatus } from '../../lib/domains';
+	import { listDatabases, type Database } from '../../lib/databases';
 	import {
 		activityLine,
 		attentionEntries,
 		checkState,
 		clockText,
-		filterServices,
+		factsOf,
 		getActivity,
 		getHost,
-		liveVersion,
-		serverFacts,
-		shownText,
+		getTop,
+		ringsOf,
+		subtitleOf,
+		topRows,
+		type TopRow,
 		type ActivityItem,
-		type SystemHost
+		type SystemHost,
+		type Top
 	} from '../../lib/overview';
 	import {
 		DOCS_URL,
-		SEC6_DOCS_URL,
 		ackDocker,
 		checkTopic,
 		clockCheck,
@@ -37,16 +41,14 @@
 		loadErrorMessage,
 		safeDocs,
 		servicePath,
-		withCommands,
 		type DockerInfo,
 		type Exposure,
 		type SystemChecks,
 		type Service
 	} from '../../lib/services';
-	import { DOCKER_N13_URL } from '../../lib/services';
 	import { collapseRuns } from '../../lib/labels';
 	import { absolute } from '../../lib/time';
-	import { accessText, checkState as shieldState, getShield, safeDocs as shieldDocs, sourceText, withCommands as shieldCommands, type ShieldStatus } from '../../lib/shield';
+	import { getShield, type ShieldStatus } from '../../lib/shield';
 
 	// Shown once, right after signing in; never from storage.
 	let notice = $state(flash.notice);
@@ -65,22 +67,20 @@
 	// The summary loads on navigation and by Refresh only: no polling, no timers (each action is called once per load).
 	let services: Service[] | undefined = $state();
 	let exposure: Exposure | undefined = $state();
-	let exposureFailed = $state(false);
 	// Everything but the service list is a courtesy: when one call fails, its card says so and the rest still shows.
 	let dlist: DomainList | undefined = $state();
 	let panel: PanelStatus | undefined = $state();
 	let docker: DockerInfo | undefined = $state();
-	let dockerFailed = $state(false);
 	let checks: SystemChecks | undefined = $state();
-	let checksFailed = $state(false);
 	let host: SystemHost | undefined = $state();
-	let hostFailed = $state(false);
+	let databases: Database[] | undefined = $state();
+	let panelCertEnd: string | undefined = $state();
+	let top: Top | undefined = $state();
+	let topFailed = $state(false);
 	let activity: ActivityItem[] | undefined = $state();
 	let maintenance: Maintenance | undefined = $state();
 	let activityFailed = $state(false);
 	let shield: ShieldStatus | undefined = $state();
-	let shieldFailed = $state(false);
-	let exposureOpen = $state(false);
 	let ackBusy = $state(false);
 	let ackError: string | null = $state(null);
 	let error: string | null = $state(null);
@@ -109,7 +109,7 @@
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp] = await Promise.all([
 				listServices(c.signal),
 				soft(getExposure(c.signal)),
 				soft(getDocker(c.signal)),
@@ -125,35 +125,37 @@
 				soft(getHost(c.signal)),
 				soft(getActivity(c.signal)),
 				soft(getMaintenance(c.signal)),
-				soft(getShield(c.signal))
+				soft(getShield(c.signal)),
+				soft(listDatabases(c.signal)),
+				soft(getTop(c.signal))
 			]);
+			// The panel's own certificate date is read only when there is no panel domain (a domain's date is in panel.status).
+			const cert = pn && !pn.domain ? await soft(runAction<{ not_after?: string }>('system.panel_cert', {}, c.signal)) : undefined;
 			if (c !== ctrl) return;
 			dlist = dl;
 			panel = pn;
 			services = list;
 			exposure = exp.x;
-			exposureFailed = !exp.ok;
 			docker = dock.x;
-			dockerFailed = !dock.ok;
 			checks = chk.x;
-			checksFailed = !chk.ok;
 			host = hst.x;
-			hostFailed = !hst.ok;
+			databases = dbs.x;
+			panelCertEnd = cert?.x?.not_after;
+			top = tp.x;
+			topFailed = !tp.ok;
 			activity = act.x;
 			activityFailed = !act.ok;
 			maintenance = mnt.x;
 			shield = shd.x;
-			shieldFailed = !shd.ok;
-			shown = ''; // the filter's last announcement does not outlive the list it counted
 			loadedAt = new Date().toISOString();
 			if (announce) {
-				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x }).length;
+				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x, shield: shd.x }).length;
 				const n = list.length;
 				status =
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
 					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
 					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ` The clock status is ${checkState(clockCheck(chk.x)!.state).word.toLowerCase()}.` : '') : ' Could not read the server checks.') +
-					(hst.ok && dock.ok && act.ok && shd.ok ? '' : ' Some details could not be read.');
+					(hst.ok && dock.ok && act.ok && shd.ok && dbs.ok && tp.ok ? '' : ' Some details could not be read.');
 				clearLater();
 			} else status = '';
 		} catch (e) {
@@ -165,6 +167,8 @@
 			docker = undefined;
 			checks = undefined;
 			host = undefined;
+			databases = undefined;
+			top = undefined;
 			activity = undefined;
 			shield = undefined;
 			status = '';
@@ -186,7 +190,6 @@
 	onDestroy(() => {
 		ctrl?.abort();
 		clearTimeout(clearTimer);
-		clearTimeout(filterTimer);
 	});
 
 	/** After an action took away the button that had focus, focus goes to the heading of the card it was in (false: no card now). */
@@ -224,8 +227,7 @@
 		}
 	}
 
-	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance }));
-	const settingUpList = $derived((dlist?.domains ?? []).filter(isSettingUp));
+	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance, shield }));
 
 	let retryBusy = $state(false);
 	async function retryNow(d: { name: string }) {
@@ -260,37 +262,19 @@
 		retryBusy = false;
 	}
 
-	// ---- the services table and its filter (D18) ----
-	let q = $state('');
-	let shown = $state(''); // the live region's text: empty until the filter is used, then set 500 ms after the last keystroke
-	let filterTimer: ReturnType<typeof setTimeout> | undefined;
-	const domainOf = (s: Service) => {
-		if (!dlist) return '◌ unknown';
-		const mine = dlist.domains.filter((d) => d.service === s.service);
-		return (mine.find((d) => d.primary) ?? mine[0])?.name ?? '—';
-	};
-	const rows = $derived(filterServices(services ?? [], q, domainOf));
-	function onFilter() {
-		clearTimeout(filterTimer);
-		filterTimer = setTimeout(() => (shown = shownText(rows.length, services?.length ?? 0)), 500);
-	}
-	const columns = [
+	// ---- the cards' view models ----
+	const rings = $derived(ringsOf(host));
+	const now = $derived(new Date(host?.sampled_at ?? (loadedAt || Date.now())));
+	const facts = $derived(factsOf({ services, databases, docker, panel, panelCertEnd, host, now }));
+	const sub = $derived(subtitleOf(host));
+	const busiest = $derived(topRows(top, services ?? []));
+	const topColumns = [
 		{ key: 'service', label: 'Service' },
 		{ key: 'status', label: 'Status' },
-		{ key: 'version', label: 'Live version' },
-		{ key: 'domain', label: 'Domain' }
+		{ key: 'cpu', label: 'CPU' },
+		{ key: 'mem', label: 'Memory' }
 	];
-
-	// ---- the cards' view models ----
-	const facts = $derived(serverFacts(host, hostFailed, docker, services));
-	const exposed = $derived(exposure?.containers.length ?? 0);
-	const shownContainers = $derived((exposure?.containers ?? []).slice(0, 10));
-	// The port a container publishes on this server is its host port. The same port on
-	// 0.0.0.0 and on :: is one entry.
-	const portText = (c: { ports: { host_port: number; proto: string }[]; ports_truncated?: boolean }) =>
-		[...new Set(c.ports.map((p) => `${p.host_port}/${p.proto}`))].join(', ') + (c.ports_truncated ? ', …' : '');
 	const lines = $derived(collapseRuns(activity ?? []).map((it, i) => ({ ...activityLine(it, i, dlist?.domains), n: it.n, from: it.from })));
-	const checkRows = $derived(checks?.checks ?? []);
 </script>
 
 <svelte:head>
@@ -317,7 +301,7 @@
 	<div>
 		<PageHeading>Overview</PageHeading>
 		{#if loadedAt}
-			<p class="sub">{#if services && !error}{services.length} {services.length === 1 ? 'service' : 'services'}{' · '}{/if}{error ? 'Last loaded' : 'Loaded'} <time datetime={loadedAt}>{clockText(loadedAt)}</time></p>
+			<p class="sub">{#if sub.at && !error}{sub.lead}{sub.lead ? ' · ' : ''}updated <time datetime={sub.at.iso}>{sub.at.text}</time>{:else}{error ? 'Last loaded' : 'Loaded'} <time datetime={loadedAt}>{clockText(loadedAt)}</time>{/if}</p>
 		{/if}
 	</div>
 	<div class="actions">
@@ -328,13 +312,29 @@
 
 <Alerts error={error ?? ackError} {status} bind:this={alerts} />
 
-{#snippet cmdText(text: string)}{#each withCommands(text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}{/snippet}
 
 {#if error}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the overview. Use Refresh to try again.</p>
 {:else if services === undefined}
 	<p class="note">Loading the overview…</p>
 {:else}
+	<section class="usage" aria-labelledby="usage-title">
+		<h2 id="usage-title" class="sr">Server usage</h2>
+		{#each rings as r (r.key)}<Ring ring={r} />{/each}
+	</section>
+
+	<dl class="facts">
+		{#each facts as f (f.key)}
+			<div data-fact={f.key}>
+				<dt>{f.label}</dt>
+				<dd>
+					{#if f.href}<a href={f.href}>{f.text}</a>{:else}{f.text}{/if}
+					{#if f.sub.length}<span class="small">{#each f.sub as p, i (i)}{#if typeof p === 'string'}{p}{:else}<time datetime={p.iso}>{p.text}</time>{/if}{/each}</span>{/if}
+				</dd>
+			</div>
+		{/each}
+	</dl>
+
 	{#if entries.length > 0}
 		<div class="stack">
 			<Card id="attention" title="Needs attention" strong>
@@ -347,7 +347,7 @@
 									<a href={servicePath(e.service)}>{e.service.service}</a>: {e.text}
 								{:else if e.kind === 'check' && e.check}
 									<strong>{e.text}</strong>
-									{#if safeDocs(e.check.docs)}<div class="acts"><a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens GitHub)</a></div>{/if}
+									<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr">: {e.check.title}</span></a>{#if safeDocs(e.check.docs)}<a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens GitHub)</a>{/if}</div>
 								{:else if e.kind === 'docker' && docker}
 									{e.text}
 									<div class="acts"><button type="button" onclick={acknowledge} aria-disabled={ackBusy ? 'true' : undefined}>Acknowledge Docker version change ({docker.engine})</button></div>
@@ -361,7 +361,7 @@
 									</div>
 								{:else}
 									{e.text}
-									{#if e.href}<div class="acts"><a href={e.href} onclick={() => e.kind === 'exposure' && (exposureOpen = true)}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a></div>{/if}
+									{#if e.href}<div class="acts"><a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a></div>{/if}
 								{/if}
 							</div>
 						</li>
@@ -371,116 +371,6 @@
 		</div>
 	{/if}
 
-	<div class="row">
-		<Card id="server" title="This server" testid="server-card">
-			{#if hostFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the host details. Use Refresh to try again.</p>{/if}
-			<dl class="kv">
-				{#each facts as f (f.key)}
-					<dt>{f.label}</dt>
-					<dd data-fact={f.key}>
-						{#if f.unknown}<span aria-hidden="true">◌</span>{' '}{/if}{f.text}
-						{#if f.why}<span class="small">{f.why}</span>{/if}
-						{#if f.meter}<meter aria-hidden="true" min="0" max={f.meter.max} value={f.meter.value}></meter>{/if}
-					</dd>
-				{/each}
-			</dl>
-			{#if docker?.engine}
-				{#if docker.binds_enabled && docker.bind_warnings?.length}
-					<div class="unknown-note" data-testid="bind-warnings">
-						<p><span aria-hidden="true">▲</span> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>
-						<ul>{#each docker.bind_warnings as w, i (i)}<li>{w}</li>{/each}</ul>
-					</div>
-				{/if}
-				{#if docker.pre_28}
-					<p class="unknown-note" data-testid="pre28">
-						<span aria-hidden="true">▲</span> This Docker engine is older than 28.0. On engines before 28.0 with iptables, other machines on your network may be able to reach container ports that are not published. ServerDock has not checked your firewall. Docker 28 and later close this by default.
-						<span class="acts"><a href={DOCKER_N13_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></span>
-					</p>
-				{:else if docker.version_unrecognised}
-					<p class="small"><span aria-hidden="true">◌</span> ServerDock does not recognise this version string, so it says nothing about it.</p>
-				{/if}
-			{:else if dockerFailed || docker}
-				<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read Docker's details. Use Refresh to try again.</p>
-			{/if}
-		</Card>
-
-		<Card id="checks" title="Server checks" testid="checks-card">
-			{#if checksFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>{/if}
-			<ul class="rows" role="list">
-				{#each checkRows as c (c.id)}
-					{@const w = checkState(c.state)}
-					<li data-check={c.id}>
-						<span aria-hidden="true">{w.symbol}</span>
-						<span>{c.title}<span class="small">{@render cmdText(c.detail)}</span></span>
-						<span class="st">{w.word}</span>
-					</li>
-				{/each}
-				{#if exposed > 0}
-					<li id="exposure-row" data-testid="exposure-row">
-						<span aria-hidden="true">▲</span>
-						<span>Other containers publish ports<span class="small">{exposed} {exposed === 1 ? 'container' : 'containers'} outside ServerDock</span></span>
-						<span class="st">Warning</span>
-						<details bind:open={exposureOpen}>
-							<summary>What it means that other containers publish ports</summary>
-							<p>
-								{exposed}
-								{exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address:
-								{#each shownContainers as c, i (c.name)}{i > 0 ? ', ' : ''}{c.name} ({portText(c)}){/each}{#if exposed > shownContainers.length || exposure?.truncated}, and more{/if}.
-								A service there that uses HTTPS could receive your panel sign-in cookie.
-							</p>
-							<p class="acts"><a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></p>
-						</details>
-					</li>
-				{:else if exposureFailed}
-					<li id="exposure-row" data-testid="exposure-row">
-						<span aria-hidden="true">◌</span>
-						<span>Other containers publish ports<span class="small">Could not check which other containers publish ports on this server.</span></span>
-						<span class="st">Unknown</span>
-					</li>
-				{:else if exposure}
-					<li id="exposure-row" data-testid="exposure-row">
-						<span aria-hidden="true">●</span>
-						<span>Other containers publish ports<span class="small">No other container publishes a port on this server's address.</span></span>
-						<span class="st">OK</span>
-					</li>
-				{/if}
-			</ul>
-		</Card>
-	</div>
-
-	<div class="row">
-		<Card id="shield" title="ShieldDock" testid="shield-card">
-			{#snippet actions()}<a href="/shield">Open ShieldDock</a>{/snippet}
-			{#if shieldFailed || !shield}
-				<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read ShieldDock's checks. Use Refresh to try again.</p>
-			{:else}
-				<ul class="rows" role="list">
-					{#each shield.checks as c (c.id)}
-						{@const w = shieldState(c.state)}
-						<li data-shield-check={c.id}>
-							<span aria-hidden="true">{w.symbol}</span>
-							<span>{c.title}<span class="small">{#each shieldCommands(c.detail) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span><span class="small">{sourceText(c)}.{#if shieldDocs(c.docs)}{' '}<a href={shieldDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}</span></span>
-							<span class="st">{w.word}</span>
-						</li>
-					{/each}
-					<li data-shield-check="access">
-						<span aria-hidden="true">{shield.access.unreadable ? '✕' : shield.access.pending ? '…' : shield.access.enabled ? '●' : '○'}</span>
-						<span>Panel IP allowlist<span class="small">{accessText(shield.access)}</span></span>
-						<span class="st">{shield.access.unreadable ? 'Problem' : shield.access.pending ? 'On trial' : shield.access.enabled ? 'On' : 'Off'}</span>
-					</li>
-				</ul>
-				{#if shield.alerts.length}
-					<p class="alerts-title" id="shield-alerts-title"><strong>Open alerts</strong></p>
-					<ul class="rows act" role="list" aria-labelledby="shield-alerts-title" data-testid="shield-alerts">
-						{#each shield.alerts as a (a.source + a.key)}
-							<li><span>{a.title}</span><time class="small" datetime={a.opened_at}>since {clockText(a.opened_at)}</time></li>
-						{/each}
-					</ul>
-				{/if}
-			{/if}
-		</Card>
-	</div>
-
 	<div class="row wide">
 		{#if services.length === 0}
 			<Card id="empty" title="No services yet" testid="empty-card">
@@ -489,32 +379,27 @@
 				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
 			</Card>
 		{:else}
-			<Card id="services" title="Services" testid="services-card">
-				{#snippet actions()}
-					<input class="filter" type="search" aria-label="Filter services" placeholder="Filter…" bind:value={q} oninput={onFilter} autocomplete="off" />
-				{/snippet}
-				<p class="small count" aria-live="polite" aria-atomic="true" data-testid="filter-count">{shown}</p>
-				<ResponsiveTable
-					caption="Services on this server"
-					hideCaption
-					{columns}
-					{rows}
-					rowKey={(r: Service) => r.service}
-					rowLabel={(r: Service) => r.service}
-					empty="No service matches the filter."
-				>
-					{#snippet cell(r: Service, key: string)}
-						{#if key === 'service'}
-							<a href={servicePath(r)}>{r.service}</a>
-						{:else if key === 'status'}
-							<StateBadge state={r.state} />
-						{:else if key === 'version'}
-							<code>{liveVersion(r)}</code>
-						{:else if key === 'domain'}
-							{#if dlist}{domainOf(r)}{:else}<span aria-hidden="true">◌</span>{' '}unknown{/if}
-						{/if}
-					{/snippet}
-				</ResponsiveTable>
+			<Card id="busiest" title="Busiest services" testid="busiest-card">
+				{#if topFailed || !top}
+					<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the busiest services. Use Refresh to try again.</p>
+				{:else if !top.collected}
+					<p class="note">Not collected on this server.</p>
+				{:else if busiest.length === 0}
+					<p class="note">No samples yet: nothing ran in the last minute.</p>
+				{:else}
+					<ResponsiveTable caption="Busiest services" hideCaption columns={topColumns} rows={busiest} rowKey={(r: TopRow) => r.service} rowLabel={(r: TopRow) => r.service} empty="">
+						{#snippet cell(r: TopRow, key: string)}
+							{#if key === 'service'}
+								<a href={servicePath(r)}>{r.service}</a>
+							{:else if key === 'status'}
+								{#if r.state}<StateBadge state={r.state} />{:else}<span aria-hidden="true">◌</span>{' '}Unknown{/if}
+							{:else if key === 'cpu'}
+								{#if r.cpu === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.cpu}<span class="sr"> of one core</span>{/if}
+							{:else if r.mem === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.mem}{/if}
+						{/snippet}
+					</ResponsiveTable>
+				{/if}
+				<p class="acts more"><a href="/services">All {services.length} {services.length === 1 ? 'service' : 'services'}</a></p>
 			</Card>
 		{/if}
 
@@ -538,39 +423,65 @@
 			{/if}
 		</Card>
 	</div>
-
-	{#if settingUpList.length}
-		<div class="stack">
-			<Card id="setup" title="Domains setting up" testid="setting-up">
-				<ul class="rows alist" role="list">
-					{#each settingUpList as d (d.name)}
-						<li><span aria-hidden="true">…</span><div>{d.service}: {d.name} is setting up HTTPS. <span class="acts"><a href="/services/{d.service}/domains">Open Domains<span class="sr"> for {d.service}</span></a></span></div></li>
-					{/each}
-				</ul>
-			</Card>
-		</div>
-	{/if}
 {/if}
 
 <style>
 	.alist > li {
 		grid-template-columns: 1.375rem minmax(0, 1fr);
 	}
-	.count {
-		margin: 0 0 0.25rem;
+	/* Four rings from 900 px; below, two columns while each card keeps 10 rem, else one (plan 0017 D6). */
+	.usage {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(max(10rem, calc(50% - 0.375rem)), 1fr));
+		gap: 0.75rem;
+		margin: 0 0 1.125rem;
 	}
-	.alerts-title {
-		margin: 0.75rem 0 0.25rem;
-		font-size: 0.875rem;
+	@media (min-width: 56.25rem) {
+		.usage {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			gap: 1.125rem;
+		}
 	}
-	.count:empty {
+	.facts {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+		margin: 0 0 1.125rem;
+		overflow: hidden;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: 0.875rem;
+	}
+	.facts > div {
+		padding: 0.875rem 1.125rem;
+		margin: 0 -1px -1px 0;
+		border-right: 1px solid var(--line);
+		border-bottom: 1px solid var(--line);
+		min-width: 0;
+	}
+	.facts dt {
+		font-size: 0.8125rem;
+		color: var(--faint);
+	}
+	.facts dd {
 		margin: 0;
+		font-weight: 600;
+		font-size: 1.0625rem;
+		overflow-wrap: anywhere;
+	}
+	.facts dd a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+	}
+	.facts .small {
+		display: block;
+		font-weight: 400;
+		font-size: 0.8125rem;
+	}
+	.more {
+		margin: 0.5rem 0 0;
 	}
 	p {
 		margin: 0 0 0.75rem;
-	}
-	.unknown-note,
-	:global(.kv) + p {
-		margin-top: 0.75rem;
 	}
 </style>
