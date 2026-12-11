@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -217,7 +218,7 @@ func (in ListIn) Validate() error {
 type BackupOut struct {
 	ID          int64  `json:"id"`
 	Kind        string `json:"kind" doc:"scheduled, manual, pre_restore or pre_update (taken before an automatic app update)"`
-	State       string `json:"state" doc:"running, verified, failed or deleted (by retention)"`
+	State       string `json:"state" doc:"running, verified, failed, deleted (by retention) or missing (no longer in the S3 target: removed outside ServerDock, or the target changed)"`
 	DumpBytes   int64  `json:"dump_bytes,omitempty"`
 	StoredBytes int64  `json:"stored_bytes,omitempty"`
 	SHA256      string `json:"sha256,omitempty" doc:"of the compressed dump inside the encrypted object"`
@@ -484,7 +485,7 @@ func (d *Deps) list(ctx context.Context, in ListIn) (ListOut, error) {
 			out.NextRun = t.UTC().Format(timeLayout)
 		}
 	}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, kind, state, COALESCE(dump_bytes, 0), COALESCE(stored_bytes, 0), COALESCE(dump_sha256, ''), COALESCE(error, ''), started_at, COALESCE(finished_at, '')
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, kind, CASE WHEN missing_at IS NOT NULL THEN 'missing' ELSE state END, COALESCE(dump_bytes, 0), COALESCE(stored_bytes, 0), COALESCE(dump_sha256, ''), COALESCE(error, ''), started_at, COALESCE(finished_at, '')
 		FROM backups WHERE service_id = ? ORDER BY id DESC LIMIT 100`, info.ServiceID)
 	if err != nil {
 		return out, err
@@ -552,12 +553,15 @@ func (d *Deps) queueRestore(ctx context.Context, c actions.Call, in RestoreIn) (
 	}
 	var state string
 	var svc sql.NullInt64
-	err = d.DB.R.QueryRowContext(ctx, `SELECT state, service_id FROM backups WHERE id = ?`, in.Backup).Scan(&state, &svc)
+	err = d.DB.R.QueryRowContext(ctx, `SELECT CASE WHEN missing_at IS NOT NULL THEN 'missing' ELSE state END, service_id FROM backups WHERE id = ?`, in.Backup).Scan(&state, &svc)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && svc.Int64 != info.ServiceID) {
 		return QueuedOut{}, actions.NotFound("backup %d is not a backup of %s", in.Backup, in.Service)
 	}
 	if err != nil {
 		return QueuedOut{}, err
+	}
+	if state == "missing" {
+		return QueuedOut{}, actions.Conflict("backup %d is gone from the S3 target (removed outside ServerDock, or the target changed): it cannot be restored", in.Backup)
 	}
 	if state != "verified" {
 		return QueuedOut{}, actions.Conflict("backup %d is %s: only a verified backup can be restored", in.Backup, state)
@@ -680,6 +684,7 @@ func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut,
 	if err != nil {
 		return runOut{Backup: id, State: "failed"}, err
 	}
+	r.checkMissing(ctx, p.Service) // before retention, so it keeps N copies that really exist
 	r.prune(ctx, p.Service)
 	return runOut{Backup: id, State: "verified"}, nil
 }
@@ -927,6 +932,68 @@ func (r *Runner) deleteObject(ctx context.Context, t target, key string) {
 	}
 }
 
+// Bounds of the HEAD pass (plan 0026 C).
+const (
+	maxHeads    = 50
+	headTimeout = 10 * time.Second
+)
+
+// MissingNotice is what a restore says about a copy that is no longer in the bucket.
+const MissingNotice = "This backup is no longer in the S3 target (removed outside ServerDock, or the target changed)."
+
+// checkMissing HEADs the verified copies of a database (newest first, at most 50, 10 s
+// each) and marks one that answers 404 as gone: state = 'deleted' and missing_at in one
+// write, so retention never counts it as a verified copy again. It stops at the first
+// answer that is not a 404 (a network problem or a 403 never marks anything). A copy a
+// running restore uses is skipped. It runs after a successful backup and before prune.
+func (r *Runner) checkMissing(ctx context.Context, service int64) {
+	d := r.d
+	if d.S3Dial == nil {
+		return
+	}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE service_id = ? AND state = 'verified'
+		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running') ORDER BY id DESC LIMIT ?`, service, maxHeads)
+	if err != nil {
+		return
+	}
+	type copyRow struct {
+		id  int64
+		key string
+	}
+	var list []copyRow
+	for rows.Next() {
+		var c copyRow
+		if rows.Scan(&c.id, &c.key) == nil {
+			list = append(list, c)
+		}
+	}
+	rows.Close()
+	if len(list) == 0 {
+		return
+	}
+	t, ok, err := d.loadTarget(ctx)
+	if err != nil || !ok {
+		return
+	}
+	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, d.S3Dial(t.AllowPrivate))
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	for _, c := range list {
+		hctx, cancel := context.WithTimeout(ctx, headTimeout)
+		found, err := s.HeadObject(hctx, c.key)
+		cancel()
+		if err != nil {
+			d.Log.Warn("a backup copy could not be checked in the bucket; the check stops here", "backup", c.id, "err", d.clean(err, t.SecretKey))
+			return
+		}
+		if !found {
+			_, _ = d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted', missing_at = ? WHERE id = ? AND state = 'verified'`, d.Now().UTC().Format(timeLayout), c.id)
+		}
+	}
+}
+
 // prune applies retention after a successful backup (plan 0008 D18): the newest
 // `keep` verified scheduled or manual backups stay; pre-restore and pre-update backups
 // stay 7 days, except the newest pre-update backup of the database, which always stays
@@ -1045,6 +1112,12 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		open = r.openKeyFn
 	}
 	dataKey, err := open(ctx, pp.target, b.key)
+	var se *stream.StatusError
+	if errors.As(err, &se) && se.Status == http.StatusNotFound {
+		_, _ = d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted', missing_at = ? WHERE id = ? AND state = 'verified'`, d.Now().UTC().Format(timeLayout), p.Backup)
+		finish("failed", "nothing was restored: "+MissingNotice)
+		return runOut{Restore: rid, State: "failed"}, errors.New(MissingNotice)
+	}
 	if err != nil {
 		finish("failed", "nothing was restored: "+r.clean(pp, err))
 		return runOut{Restore: rid, State: "failed"}, err

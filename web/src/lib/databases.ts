@@ -44,6 +44,8 @@ export function backupState(s: string): { symbol: string; word: string; tone: 'n
 			return { symbol: '✕', word: 'Failed', tone: 'strong' };
 		case 'deleted':
 			return { symbol: '–', word: 'Deleted (retention)', tone: 'normal' };
+		case 'missing':
+			return { symbol: '⊘', word: 'Gone from the bucket', tone: 'strong' };
 		case 'succeeded':
 			return { symbol: '✓', word: 'Restored', tone: 'normal' };
 	}

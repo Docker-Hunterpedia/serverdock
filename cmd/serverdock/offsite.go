@@ -56,6 +56,7 @@ type offsiteS3 interface {
 	NewUpload(ctx context.Context, key string) (*stream.Upload, error)
 	GetObject(ctx context.Context, key string) (io.ReadCloser, int64, error)
 	DeleteObject(ctx context.Context, key string) error
+	HeadObject(ctx context.Context, key string) (bool, error)
 	Close()
 }
 
@@ -278,6 +279,8 @@ func (m *maintenance) recordAndPrune(ctx context.Context, s3c offsiteS3, info ba
 		}
 	}
 	cur = append([]remoteEntry{e}, cur...)
+	var gone int
+	cur, gone = m.dropMissing(ctx, s3c, cur, scrub)
 
 	var kept, locked int
 	out := cur[:0:0]
@@ -319,10 +322,56 @@ func (m *maintenance) recordAndPrune(ctx context.Context, s3c offsiteS3, info ba
 	if locked > 0 {
 		msg += fmt.Sprintf(" %d older %s kept by the bucket's lock or lifecycle rule.", locked, plural(locked, "copy is", "copies are"))
 	}
+	if gone > 0 {
+		msg += fmt.Sprintf(" %d older %s no longer in the bucket (removed outside ServerDock) and no longer listed.", gone, plural(gone, "copy was", "copies were"))
+	}
 	if forgotten > 0 {
 		msg += fmt.Sprintf(" The S3 target changed: %d %s at the old target %s left there and no longer tracked.", forgotten, plural(forgotten, "copy", "copies"), plural(forgotten, "was", "were"))
 	}
 	return msg, nil
+}
+
+// Bounds of the check for copies that left the bucket (plan 0026 C).
+const (
+	offsiteMaxHeads  = 10
+	offsiteHeadLimit = 10 * time.Second
+)
+
+// dropMissing HEADs the recorded copies (the first entry is the one just uploaded and
+// verified) before it is decided which to keep, newest first, at most offsiteMaxHeads. A
+// copy that answers 404 is dropped from the list, so the newest kept are copies that
+// exist. It stops at the first answer that is not a 404: on an error the list stays as it
+// is. It reports how many were dropped.
+func (m *maintenance) dropMissing(ctx context.Context, s3c offsiteS3, cur []remoteEntry, scrub func(error) string) ([]remoteEntry, int) {
+	gone := map[string]bool{}
+	for i, o := range cur {
+		if i == 0 {
+			continue
+		}
+		if i > offsiteMaxHeads {
+			break
+		}
+		hctx, cancel := context.WithTimeout(ctx, offsiteHeadLimit)
+		found, err := s3c.HeadObject(hctx, o.Key)
+		cancel()
+		if err != nil {
+			m.log.Warn("an off-site state copy could not be checked in the bucket; the check stops here", "err", scrub(err))
+			break
+		}
+		if !found {
+			gone[o.Key] = true
+		}
+	}
+	if len(gone) == 0 {
+		return cur, 0
+	}
+	out := cur[:0:0]
+	for _, o := range cur {
+		if !gone[o.Key] {
+			out = append(out, o)
+		}
+	}
+	return out, len(gone)
 }
 
 // remoteStatus fills Backup.Remote and LocalOnly. Everything is included here; the

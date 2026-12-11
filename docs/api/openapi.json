@@ -1215,7 +1215,7 @@
                   "type": "string"
                 },
                 "state": {
-                  "description": "running, verified, failed or deleted (by retention)",
+                  "description": "running, verified, failed, deleted (by retention) or missing (no longer in the S3 target: removed outside ServerDock, or the target changed)",
                   "type": "string"
                 },
                 "stored_bytes": {
@@ -17827,7 +17827,7 @@
                 ]
               },
               "local_only": {
-                "description": "archives are stored only on this server (no remote target until M6)",
+                "description": "no verified copy in the S3 target: archives are stored only on this server",
                 "type": "boolean"
               },
               "newest": {

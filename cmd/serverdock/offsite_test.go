@@ -657,3 +657,64 @@ func TestDismissKeyLengthIsBounded(t *testing.T) {
 		t.Fatal("a normal key was refused")
 	}
 }
+
+// Plan 0026 C: a recorded copy that left the bucket is dropped from the list BEFORE the
+// newest 7 are chosen, so the 7 kept are copies that exist, and the message says so.
+func TestOffsiteListDropsCopiesThatLeftTheBucket(t *testing.T) {
+	g := newOffRig(t)
+	g.setStrength(strengthStrong)
+	var names []string
+	for range 7 {
+		n := g.archive(200)
+		names = append(names, n)
+		if _, err := g.up(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(g.fake.Objects, "srv1/serverdock-state/"+names[3]) // removed outside ServerDock
+	g.fake.Heads = nil
+	msg, err := g.up(g.archive(200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "1 older copy was no longer in the bucket (removed outside ServerDock) and no longer listed.") {
+		t.Fatalf("%q", msg)
+	}
+	l := g.remote()
+	if len(l) != statebackup.Keep {
+		t.Fatalf("%d listed, want %d", len(l), statebackup.Keep)
+	}
+	for _, e := range l {
+		if e.Name == names[3] {
+			t.Fatal("the missing copy is still listed")
+		}
+		if len(g.fake.Object("srv1/serverdock-state/"+e.Name)) == 0 {
+			t.Fatalf("%s is listed but not in the bucket", e.Name)
+		}
+	}
+	if len(g.fake.Heads) > offsiteMaxHeads {
+		t.Fatalf("%d HEADs", len(g.fake.Heads))
+	}
+}
+
+// An answer that is not a 404 stops the check and drops nothing.
+func TestOffsiteHeadErrorKeepsTheList(t *testing.T) {
+	g := newOffRig(t)
+	g.setStrength(strengthStrong)
+	var names []string
+	for range 3 {
+		n := g.archive(200)
+		names = append(names, n)
+		if _, err := g.up(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(g.fake.Objects, "srv1/serverdock-state/"+names[0])
+	g.fake.HeadStatus = map[string]int{"srv1/serverdock-state/" + names[2]: 500} // asked first (newest)
+	if _, err := g.up(g.archive(200)); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.remote()) != 4 || len(g.fake.Heads) == 0 {
+		t.Fatalf("list %d heads %v", len(g.remote()), g.fake.Heads)
+	}
+}
