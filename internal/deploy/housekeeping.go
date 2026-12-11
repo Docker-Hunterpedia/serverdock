@@ -88,6 +88,7 @@ type Housekeeping struct {
 	// (*jobs.Scheduler's store). Nil: automatic updates are not applied.
 	Backups AutoUpdateBackups
 	Sched   SystemQueue
+	Queue   AutoUpdateQueue
 
 	// Disk, if set, is the disk-use breakdown (housekeeping.disk). A cleanup drops its
 	// cached answer when it ends, whatever the outcome.

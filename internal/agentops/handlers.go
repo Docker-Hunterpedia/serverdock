@@ -403,6 +403,7 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 		ExposedPorts:      capped(info.ExposedPorts, maxImageLists),
 		Volumes:           capped(info.Volumes, maxImageLists),
 		ReservedLabelKeys: capped(info.ReservedLabelKeys, maxReserved),
+		Version:           info.Version,
 	}, nil
 }
 

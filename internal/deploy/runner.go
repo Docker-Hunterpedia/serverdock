@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -119,6 +120,10 @@ type RunnerConfig struct {
 	// hook): the service, the deploy's number, its status, the stage it ended in, the
 	// failure's reason code ("" for none) and whether no retry follows. It must not block.
 	OnFinished func(service int64, number int, status, stage, code string, final bool)
+	// AutoUpdate and AfterAutoUpdate (plan 0021): the hub the outcome of an automatic
+	// update is reported to, and a hook that queues the next one when an update ends.
+	AutoUpdate      *autoupdate.Hub
+	AfterAutoUpdate func(ctx context.Context)
 }
 
 // HostFactsSource is the Docker host's facts: *Engine.
@@ -268,6 +273,9 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	default:
 		return fmt.Errorf("deploy: jobs of kind %q are not supported", j.Kind)
 	}
+	if j.Actor.Kind == string(actions.KindSystem) {
+		return r.runSystemDeploy(ctx, j)
+	}
 	in, _ := json.Marshal(RunDeployIn{Job: j.ID})
 	var deleteService int64
 	if j.Kind == jobs.KindServiceDelete {
@@ -338,6 +346,14 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunRestartIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, c actions.Call, in RunRestartIn) (RunRestartOut, error) {
 			return r.runRestart(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{
+		Name: "jobs.run_auto_update", Summary: "Run a queued automatic update (only the job runner can invoke this, as the system, for a deploy of kind auto_update that the system queued). The policy's approver, repository and state are checked again first.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: AutoUpdateRunReason,
+		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
+			return r.runAutoUpdate(ctx, c, in.Job)
 		},
 	})
 	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{

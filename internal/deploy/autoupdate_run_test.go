@@ -2,8 +2,11 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 type fakeSched struct {
@@ -60,7 +64,7 @@ func newAURun(t *testing.T) *auRun {
 	r := &auRun{auCheck: a, sched: &fakeSched{}, backups: &fakeBackups{failFor: map[int64]error{}}}
 	mustExec(t, a.st, `INSERT INTO users(id, username, scope, created_at) VALUES (1, 'alice', 'admin', 1)`)
 	a.hk.AutoUpdate = &autoupdate.Hub{Now: a.clk.Now, Notify: func(n autoupdate.Notice) { r.mu.Lock(); r.notices = append(r.notices, n); r.mu.Unlock() }}
-	a.hk.Sched, a.hk.Backups = r.sched, r.backups
+	a.hk.Sched, a.hk.Backups, a.hk.Queue = r.sched, r.backups, jobs.NewStore(a.st, nil)
 	a.tags.tags = []string{"1.2.4"}
 	a.ops.digests["acme/api:1.2.4"] = dg("e")
 	old := autoupdate.Settle
@@ -237,16 +241,6 @@ func TestAutoUpdateNotDueOrWindowClosedDoesNothing(t *testing.T) {
 	}
 }
 
-func TestAutoUpdateInFlightElsewhereEndsWithoutRequeue(t *testing.T) {
-	r := newAURun(t)
-	// A second service whose update is running: this run does nothing and queues nothing.
-	mustExec(t, r.st, `UPDATE auto_update_policies SET last_outcome = 'running'`)
-	mustExec(t, r.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (5, 1, 5, 'auto_update', '{}', 'running', 'system', 'system', 'x')`)
-	mustExec(t, r.st, `UPDATE auto_update_policies SET last_deploy_id = 5`)
-	// settleOrFindRunning is step 4's: until then the marker is only read.
-	_ = r
-}
-
 // D9 steps 7 and 9: the backups.
 func TestAutoUpdateBackups(t *testing.T) {
 	t.Run("a database backs itself up first, and is skipped loudly without a target", func(t *testing.T) {
@@ -374,5 +368,233 @@ func TestAutoUpdateRunIsSystemOnly(t *testing.T) {
 	}
 	if _, ok := res.Out.(AutoUpdateRunOut); !ok {
 		t.Fatalf("%T", res.Out)
+	}
+}
+
+func TestAutoUpdateQueuesThePinnedDeployAsTheSystem(t *testing.T) {
+	r := newAURun(t)
+	out := r.run()
+	if len(out.Services) != 1 || out.Services[0].Outcome != "running" {
+		t.Fatalf("%+v", out.Services)
+	}
+	var kind, actor, raw, blob string
+	var jobID int64
+	if err := r.st.R.QueryRow(`SELECT d.kind, d.actor_kind, d.snapshot_json, j.actor_blob, j.id FROM deploys d JOIN jobs j ON j.id = d.job_id WHERE d.kind = 'auto_update'`).
+		Scan(&kind, &actor, &raw, &blob, &jobID); err != nil {
+		t.Fatal(err)
+	}
+	var snap Snapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if actor != "system" || blob != jobs.SystemActorBlob || snap.ImageRef != "acme/api:1.2.4" || snap.PinDigest != dg("e") || snap.FromRef != "acme/api:1.2.3" {
+		t.Fatalf("%s %s %+v", actor, blob, snap)
+	}
+	// The service's desired image changes at commit, never at enqueue.
+	var image string
+	r.st.R.QueryRow(`SELECT image_ref FROM services WHERE id = 1`).Scan(&image)
+	if image != "acme/api:1.2.3" {
+		t.Fatalf("image_ref moved at enqueue: %s", image)
+	}
+	p := r.last()
+	if !p.Running() || p.LastDeploy == 0 || p.LastFrom != "1.2.3" || p.LastTo != "1.2.4" {
+		t.Fatalf("marker %+v", p)
+	}
+	// One in flight: a second run does nothing and queues nothing, however many are due.
+	n := len(r.sched.calls)
+	if again := r.run(); len(again.Services) != 0 || len(r.sched.calls) != n {
+		t.Fatalf("a run while one is in flight: %+v %v", again.Services, r.sched.calls)
+	}
+}
+
+func TestAutoUpdateMarkerNeverStaysRunning(t *testing.T) {
+	r := newAURun(t)
+	r.run()
+	p := r.last()
+	// The deploy ended some other way (the process stopped): the boot pass settles it.
+	mustExec(t, r.st, `UPDATE deploys SET status = 'failed' WHERE id = ?`, p.LastDeploy)
+	if n, err := SettleAutoUpdateMarkers(context.Background(), r.st, r.clk.Now()); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if p := r.last(); p.Running() || p.LastOutcome != "failed" {
+		t.Fatalf("%+v", p)
+	}
+	// A deploy that is still queued or running is left alone.
+	mustExec(t, r.st, `UPDATE auto_update_policies SET last_outcome = 'running'`)
+	mustExec(t, r.st, `UPDATE deploys SET status = 'running' WHERE kind = 'auto_update'`)
+	if n, _ := SettleAutoUpdateMarkers(context.Background(), r.st, r.clk.Now()); n != 0 {
+		t.Fatalf("settled a live update: %d", n)
+	}
+	// A superseded or cancelled deploy settles the marker where it ends.
+	mustExec(t, r.st, `UPDATE deploys SET status = 'superseded' WHERE kind = 'auto_update'`)
+	if p := r.last(); p.LastOutcome != "superseded" {
+		t.Fatalf("trigger: %+v", p)
+	}
+}
+
+func TestSnapshotPinDigestIsValidated(t *testing.T) {
+	base := Snapshot{V: SnapshotVersion, ImageRef: "acme/api:1.2.4", Health: SnapHealth{Kind: "running", TimeoutS: 60, Passes: 3},
+		Strategy: jobs.StrategyBlueGreen, DrainS: 10, StopGraceS: 10, PinDigest: dg("e"), FromRef: "acme/api:1.2.3"}
+	if err := base.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mod := range map[string]func(*Snapshot){
+		"bad digest":       func(s *Snapshot) { s.PinDigest = "sha256:xyz" },
+		"other repository": func(s *Snapshot) { s.FromRef = "evil/api:1.2.3" },
+		"pin without from": func(s *Snapshot) { s.FromRef = "" },
+		"from without pin": func(s *Snapshot) { s.PinDigest = "" },
+		"pin and image id": func(s *Snapshot) { s.ImageID = img(1) },
+	} {
+		s := base
+		mod(&s)
+		if err := s.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	_ = policy.ParseRef
+}
+
+// newAURunner is the part of a Runner the recorder and the run-time guards use.
+func newAURunner(r *auRun) *Runner {
+	hub := r.hk.AutoUpdate
+	return &Runner{cfg: RunnerConfig{DB: r.st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: r.clk.Now, AutoUpdate: hub}}
+}
+
+func TestAutoUpdateRecorderMapsOutcomes(t *testing.T) {
+	type tc struct {
+		name, status, code, appSafe string
+		outcome                     string
+		paused, loud                bool
+		skip                        bool
+	}
+	for _, c := range []tc{
+		{"succeeded", StatusSucceeded, "", AppSafeYes, "succeeded", false, false, false},
+		{"rolled back", StatusFailed, CodeHealthTimeout, AppSafeYes, "rolled_back", true, true, false},
+		{"failed pull", StatusFailed, CodePullFailed, AppSafeYes, "failed", true, true, false},
+		{"app safe unknown", StatusFailed, CodeSwitchFailed, AppSafeUnknown, "rolled_back", true, true, false},
+		{"major version", StatusFailed, CodeMajorVersion, AppSafeYes, "held", false, false, true},
+		{"image mismatch", StatusFailed, CodeImageMismatch, AppSafeYes, "held", false, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newAURun(t)
+			r.run()
+			rn := &run{deploy: r.last().LastDeploy, svc: svcInfo{id: 1, project: "shop", name: "api", deployNumber: 2, hasActive: true},
+				snap: Snapshot{ImageRef: "acme/api:1.2.4", FromRef: "acme/api:1.2.3"}}
+			rr := newAURunner(r)
+			var after int
+			rr.cfg.AfterAutoUpdate = func(context.Context) { after++ }
+			r.mu.Lock()
+			r.notices = nil
+			r.mu.Unlock()
+			rr.recordAutoUpdate(context.Background(), rn, c.status, c.code, c.appSafe, true)
+			p := r.last()
+			if p.LastOutcome != c.outcome || p.Paused() != c.paused || (len(r.loudNotices()) == 1) != c.loud || (p.SkipDigest != "") != c.skip || after != 1 {
+				t.Fatalf("%+v loud=%v after=%d", p, r.loudNotices(), after)
+			}
+			if c.appSafe == AppSafeUnknown && !strings.Contains(r.loudNotices()[0].Detail, "Check the app now") {
+				t.Fatalf("unknown app_safe not said: %q", r.loudNotices()[0].Detail)
+			}
+			// Idempotent: a second recording changes nothing.
+			rr.recordAutoUpdate(context.Background(), rn, StatusFailed, CodePullFailed, AppSafeYes, true)
+			if q := r.last(); q.LastOutcome != c.outcome {
+				t.Fatalf("second record changed %s to %s", c.outcome, q.LastOutcome)
+			}
+		})
+	}
+	// A run that will be retried records nothing.
+	r := newAURun(t)
+	r.run()
+	rr := newAURunner(r)
+	rr.recordAutoUpdate(context.Background(), &run{deploy: r.last().LastDeploy, svc: svcInfo{id: 1}}, StatusFailed, CodePullFailed, AppSafeYes, false)
+	if !r.last().Running() {
+		t.Fatal("a non-final result settled the marker")
+	}
+}
+
+func TestAutoUpdateRunTimeGuards(t *testing.T) {
+	for name, mod := range map[string]func(r *auRun){
+		"turned off":            func(r *auRun) { mustExec(t, r.st, `UPDATE auto_update_policies SET enabled = 0`) },
+		"paused":                func(r *auRun) { mustExec(t, r.st, `UPDATE auto_update_policies SET paused_at = 5`) },
+		"approver gone":         func(r *auRun) { mustExec(t, r.st, `DELETE FROM users`) },
+		"image changed by hand": func(r *auRun) { mustExec(t, r.st, `UPDATE services SET image_ref = 'acme/api:1.9.9'`) },
+		"repository changed":    func(r *auRun) { mustExec(t, r.st, `UPDATE services SET image_ref = 'evil/api:1.2.3'`) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newAURun(t)
+			r.run()
+			mod(r)
+			rr := newAURunner(r)
+			ran := false
+			rr.exec = func(context.Context, actions.Call, int64) (RunDeployOut, error) {
+				ran = true
+				return RunDeployOut{}, nil
+			}
+			var jobID int64
+			r.st.R.QueryRow(`SELECT job_id FROM deploys WHERE kind = 'auto_update'`).Scan(&jobID)
+			_, err := rr.runAutoUpdate(context.Background(), actions.Call{}, jobID)
+			if !errors.Is(err, actions.ErrDenied) || ran {
+				t.Fatalf("err %v ran %v", err, ran)
+			}
+			if p := r.last(); p.Running() {
+				t.Fatalf("marker still running: %+v", p)
+			}
+		})
+	}
+	r := newAURun(t)
+	r.run()
+	rr := newAURunner(r)
+	ran := false
+	rr.exec = func(context.Context, actions.Call, int64) (RunDeployOut, error) {
+		ran = true
+		return RunDeployOut{Status: "succeeded"}, nil
+	}
+	var jobID int64
+	r.st.R.QueryRow(`SELECT job_id FROM deploys WHERE kind = 'auto_update'`).Scan(&jobID)
+	if _, err := rr.runAutoUpdate(context.Background(), actions.Call{}, jobID); err != nil || !ran {
+		t.Fatalf("a valid policy did not run: %v", err)
+	}
+}
+
+// Only an automatic update's deploy runs as the system: the job's columns, its fixed blob
+// and the deploy's kind must all agree, and anything else is refused and audited.
+func TestOnlyAutoUpdateDeploysRunAsSystem(t *testing.T) {
+	h := newHookRig(t)
+	sys := jobs.Actor{Kind: "system", ID: "system", Blob: jobs.SystemActorBlob}
+	st := h.r.cfg.DB
+	mustExec(t, st, `INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	mustExec(t, st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (1, 1, 'web', 'nginx:1.27.3', 'running', 60, 3, 'blue_green', 10, 10, 'x', 'x')`)
+	job := func(id int64, kind string) {
+		mustExec(t, st, `INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+			VALUES (?, 'deploy', 'service:' || ?, 'queued', 'system', 'system', 'system', 'x', '{}', 'x', 60, 'x')`, id, id)
+		mustExec(t, st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, job_id)
+			VALUES (?, 1, ?, ?, '{}', 'queued', 'system', 'system', 'x', ?)`, id, id, kind, id)
+	}
+	job(1, "deploy")
+	job(2, "redeploy")
+	job(3, "auto_update")
+	run := func(id int64, mod func(*jobs.Job)) error {
+		j := jobs.Job{ID: id, Kind: jobs.KindDeploy, Attempt: 1, Actor: sys, Payload: []byte(`{}`)}
+		if mod != nil {
+			mod(&j)
+		}
+		return h.r.Run(context.Background(), j)
+	}
+	for _, id := range []int64{1, 2, 99} {
+		if err := run(id, nil); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("job %d: %v", id, err)
+		}
+	}
+	for name, mod := range map[string]func(*jobs.Job){
+		"another blob": func(j *jobs.Job) { j.Actor.Blob = "x" },
+		"another id":   func(j *jobs.Job) { j.Actor.ID = "other" },
+		"a restart":    func(j *jobs.Job) { j.Kind = jobs.KindRestart },
+	} {
+		if err := run(3, mod); err == nil || h.n() != 0 {
+			t.Errorf("%s: err %v, ran %d", name, err, h.n())
+		}
+	}
+	if h.n() != 0 {
+		t.Fatalf("a refused job ran %d times", h.n())
 	}
 }

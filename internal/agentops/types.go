@@ -104,6 +104,10 @@ type ImageInfo struct {
 	ExposedPorts      []string `json:"exposed_ports"`
 	Volumes           []string `json:"volumes"`
 	ReservedLabelKeys []string `json:"reserved_label_keys"`
+	// Version is the image's org.opencontainers.image.version label (at most 64
+	// bytes): the one label value that leaves the agent, for the auto-update
+	// major-version check.
+	Version string `json:"version,omitempty"`
 }
 
 // CreateArgs is the container_create request: the typed spec (Labels carry the

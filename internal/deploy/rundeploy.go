@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -54,6 +55,8 @@ const (
 	CodeSwitchFailed  = "switch_failed" // the proxy could not switch traffic to the candidate (the old routes were put back)
 	CodeCommitFailed  = "commit_failed" // the commit transaction failed (the old routes were put back)
 	CodeBadSnapshot   = "bad_snapshot"
+	CodeImageMismatch = "image_mismatch" // an automatic update pulled another digest than the one it was checked against
+	CodeMajorVersion  = "major_version"  // an automatic update's image says it is a new major version
 	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
@@ -264,6 +267,20 @@ func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (ou
 			code = f.code
 		}
 		r.cfg.OnFinished(rn.svc.id, rn.svc.deployNumber, status, rn.stage, code, final)
+	}
+	if rn.svc.kind == jobs.KindAutoUpdateDeploy && r.cfg.AutoUpdate != nil && (f == nil || !f.noRecord) {
+		final := f == nil || !f.retry || rn.job.Attempt >= rn.job.MaxAttempts
+		code, appSafe := "", AppSafeYes
+		if f != nil {
+			code = f.code
+			switch {
+			case f.appSafe != "":
+				appSafe = f.appSafe
+			case !rn.svc.hasActive:
+				appSafe = AppSafeUnknown
+			}
+		}
+		r.recordAutoUpdate(ctx, rn, status, code, appSafe, final)
 	}
 	return RunDeployOut{Deploy: rn.svc.deployNumber, Status: status}, ferr
 }
@@ -687,6 +704,17 @@ func (rn *run) pull(ctx context.Context) *failure {
 	if err != nil {
 		return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
 	}
+	if rn.snap.PinDigest != "" {
+		// An automatic update pulls the exact image the policy's check found, by
+		// digest, so a tag that moved since is never what runs (plan 0021 D10).
+		ref, perr := policy.ParseRef(rn.snap.ImageRef)
+		if perr != nil {
+			return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(perr.Error(), 200)}
+		}
+		if pullRef, err = policy.ValidateImageRef(ref.Repository()+"@"+rn.snap.PinDigest, rn.r.cfg.Policy); err != nil {
+			return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
+		}
+	}
 	if rn.snap.ImageID != "" { // redeploy or rollback: the pinned image, if it is still here
 		info, err := rn.r.cfg.Ops.ImageInspect(ctx, rn.snap.ImageID, true)
 		rn.op(ctx, err)
@@ -742,6 +770,9 @@ func (rn *run) pull(ctx context.Context) *failure {
 		return f
 	}
 	rn.imageID, rn.digest = res.ImageID, res.RepoDigest
+	if rn.snap.PinDigest != "" && !strings.HasSuffix(res.RepoDigest, "@"+rn.snap.PinDigest) {
+		return &failure{code: CodeImageMismatch, msg: "the pulled image is not the one the update was checked against; nothing was changed"}
+	}
 	p, _ := rn.r.progressOf(rn.deploy)
 	detail := "pulled"
 	if p.Layers > 0 {
@@ -821,6 +852,13 @@ func (rn *run) check(ctx context.Context) *failure {
 	rep, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys, Volumes: info.Volumes, ExposedPorts: info.ExposedPorts})
 	if err != nil {
 		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+	}
+	if rn.snap.PinDigest != "" {
+		// An update the policy allows is never a new major version, whatever the tag says
+		// (plan 0021 D10): the image's own version label is checked once it is pulled.
+		if from, err := policy.ParseRef(rn.snap.FromRef); err == nil && autoupdate.MajorDiffers(from.Tag, info.Version) {
+			return &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: automatic updates never install one", appSafe: AppSafeYes}
+		}
 	}
 	subnet, err := rn.r.cfg.AppNet.Subnet(ctx)
 	if err != nil {

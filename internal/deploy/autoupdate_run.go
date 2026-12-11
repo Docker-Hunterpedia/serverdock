@@ -167,6 +167,12 @@ func (h *Housekeeping) requeueAutoUpdate(ctx context.Context, allowNow bool) (ti
 	return next, true
 }
 
+// AfterAutoUpdate queues the next automatic update once one has ended: at the earliest due
+// time, which may be now (a service that is due and open waits only for this deploy).
+// It is the one place the job is queued at or before now, and it runs only at the end of
+// a deploy, so it cannot loop.
+func (h *Housekeeping) AfterAutoUpdate(ctx context.Context) { h.requeueAutoUpdate(ctx, true) }
+
 // ---- autoupdate.run ----
 
 type auService struct {
@@ -381,7 +387,7 @@ func (h *Housekeeping) attempt(ctx context.Context, p *autoupdate.Policy) (a Aut
 		_ = deployNumber
 		return done(autoupdate.OutcomeRunning, "the update was queued")
 	case errors.Is(qerr, errAutoUpdateSkip):
-		return skipped(qerr.Error())
+		return skipped(strings.TrimPrefix(qerr.Error(), "skipped: "))
 	default:
 		return skipped("the update could not be queued: " + agent.CleanText(qerr.Error(), 160))
 	}
@@ -391,12 +397,7 @@ var errAutoUpdateSkip = errors.New("skipped")
 
 // approverIsAdmin: the user who turned the policy on still exists and is an admin.
 func (h *Housekeeping) approverIsAdmin(ctx context.Context, p *autoupdate.Policy) bool {
-	if p.SetByKind != string(actions.KindUser) {
-		return false
-	}
-	var one int
-	err := h.DB.R.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = CAST(? AS INTEGER) AND scope = 'admin'`, p.SetByID).Scan(&one)
-	return err == nil
+	return autoupdateApprover(ctx, h.DB.R, p)
 }
 
 // turnOffRepoChanged turns the policy off because the service's image repository is not
@@ -502,12 +503,111 @@ func (h *Housekeeping) backupsBefore(ctx context.Context, svc auService) ([]stri
 
 // settleOrFindRunning is D9 step 1: a policy whose marker says running has a deploy in
 // flight (true: end without queuing anything, the outcome recorder queues the next one
-// when that deploy ends), or one that already ended (settled here first).
+// when that deploy ends), or one that already ended without a result (settled here
+// first, so it cannot block the others).
 func (h *Housekeeping) settleOrFindRunning(ctx context.Context) (bool, error) {
-	return false, nil // step 4
+	if _, err := SettleAutoUpdateMarkers(ctx, h.DB, h.now()); err != nil {
+		return false, err
+	}
+	var n int
+	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM auto_update_policies WHERE last_outcome = 'running'`).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
-// queueAutoUpdateDeploy is D9 step 8 (step 4 of the plan's build order).
+// AutoUpdateQueue queues the update's deploy as the system: *jobs.Scheduler.
+type AutoUpdateQueue interface {
+	EnqueueAutoUpdateDeploy(ctx context.Context, n jobs.NewAutoUpdateDeploy) (jobs.Enqueued, error)
+}
+
+// queueAutoUpdateDeploy is D9 step 8: the one place the system queues a deploy. The
+// snapshot is the service's own settings with the candidate's tag as the image and its
+// digest as the pin; the guards are checked again in the enqueue's transaction.
 func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.Policy, svc auService) (int, error) {
-	return 0, errors.New("not wired yet")
+	if h.Queue == nil {
+		return 0, errors.New("deploys are not available on this server")
+	}
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: h.DB}}
+	cur, err := d.load(ctx, h.DB.R, svc.ref)
+	if err != nil {
+		return 0, err
+	}
+	f, err := loadFrozen(ctx, h.DB.R, cur.id)
+	if err != nil {
+		return 0, err
+	}
+	if err := f.refuseLost(); err != nil {
+		return 0, err
+	}
+	target, err := imageWithTag(cur.imageRef, p.CandidateRef)
+	if err != nil {
+		return 0, err
+	}
+	snap := d.snapshotOf(cur, target, f)
+	snap.PinDigest, snap.FromRef = p.CandidateDigest, cur.imageRef
+	if err := snap.Validate(); err != nil {
+		return 0, fmt.Errorf("the update's settings are not valid: %w", err)
+	}
+	raw, err := snap.Marshal()
+	if err != nil {
+		return 0, err
+	}
+	now := h.now()
+	out, err := h.Queue.EnqueueAutoUpdateDeploy(ctx, jobs.NewAutoUpdateDeploy{
+		ServiceID: cur.id, Snapshot: raw, Settings: snap.Settings(),
+		InTx: func(ctx context.Context, tx *sql.Tx) error {
+			if err := keptCheck(ctx, tx, cur.id, snap.Strategy); err != nil {
+				return err
+			}
+			if _, err := checkFrozen(ctx, tx, cur.id, f, true); err != nil {
+				return err
+			}
+			var image string
+			var active sql.NullInt64
+			if err := tx.QueryRowContext(ctx, `SELECT image_ref, active_deploy_id FROM services WHERE id = ?`, cur.id).Scan(&image, &active); err != nil {
+				return err
+			}
+			if image != cur.imageRef || active.Int64 != p.CandidateBaseDeploy {
+				return fmt.Errorf("%w: %s", errAutoUpdateSkip, detailBaseMoved)
+			}
+			// The policy as it is at this instant: on, not paused, not running, the same
+			// candidate and the same approved repository.
+			now2, err := autoupdate.Load(ctx, tx, cur.id)
+			if err != nil || now2 == nil || !now2.Enabled || now2.Paused() || now2.Running() || now2.CandidateDigest != p.CandidateDigest ||
+				now2.CandidateRef != p.CandidateRef || !autoupdate.SameRepo(now2.ApprovedRepo, cur.imageRef) {
+				return fmt.Errorf("%w: the policy changed while the update was being queued", errAutoUpdateSkip)
+			}
+			return nil
+		},
+		After: func(ctx context.Context, tx *sql.Tx, e jobs.Enqueued) error {
+			_, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET last_outcome = 'running', last_at = ?, last_from = ?, last_to = ?, last_detail = ?, last_deploy_id = ?
+				WHERE service_id = ?`, now.Unix(), tagOfRef(cur.imageRef), tagOfRef(p.CandidateRef), "the update was queued", e.DeployID, cur.id)
+			return err
+		},
+	})
+	switch {
+	case errors.Is(err, jobs.ErrServiceBusy):
+		return 0, fmt.Errorf("%w: %s", errAutoUpdateSkip, detailManual)
+	case errors.Is(err, jobs.ErrServiceDeleting):
+		return 0, fmt.Errorf("%w: the service is being deleted", errAutoUpdateSkip)
+	case err != nil:
+		return 0, err
+	}
+	return out.Number, nil
+}
+
+// imageWithTag is the service's image reference with the candidate's tag in place of
+// its own (same registry and repository, so the approved repository never changes).
+func imageWithTag(current, candidate string) (string, error) {
+	cur, err := policy.ParseRef(current)
+	if err != nil {
+		return "", err
+	}
+	can, err := policy.ParseRef(candidate)
+	if err != nil || can.Tag == "" || !policy.SameRepository(current, candidate) {
+		return "", errors.New("the candidate is not a tag of the service's repository")
+	}
+	_ = cur
+	return candidate, nil
 }
