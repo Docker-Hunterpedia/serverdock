@@ -839,7 +839,7 @@ Have you copied DATA off this server, and do you want to upgrade now? [y/N]
       2. **an update recorded** (`rc.1` → `rc.2` with `serverdock upgrade`) with an admin, an app and a domain;
       3. **the M4a manual real-domain check** (plan 0006's checklist, including idle VmRSS with 0 and 3 domains);
       4. **the VPS bench**: full `bench/run.sh`, `serverdock bench` on the systemd install (**a required row**), the cut-down loaded run with its issuer named; the host facts and the statement "3.8 GiB host, container capped at 1 GiB";
-      5. **release numbers**: S2, S4 (median of ≥ 3), VmHWM as a watch figure, binary (≤ 21.5 MB gzip), SPA;
+      5. **release numbers**: S2, S4 (median of ≥ 3), VmHWM as a watch figure, binary (≤ 22 MB gzip; raised from 21.5 MB by the maintainer on 2026-12-11, see architecture.md, Footprint budget), SPA;
       6. **Y3**;
       7. **the Docker RC item** and the `CONTRIBUTING.md` RC lines;
       8. **screen-reader passes** for M3b's, M4a's and M7a's screens;

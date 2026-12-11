@@ -329,6 +329,7 @@ These are found in this review and not yet covered by plan 0002. Each has a seve
 - **Only sign-in surges are sent out-of-band (accepted by the maintainer 2026-11-27; plan 0002 Revision 1; updated at the Phase 1 integration):** a surge of 50 failed sign-ins in 10 minutes is a ShieldDock episode, sent once through the M8 channels (email, webhook, Telegram). Single sign-ins, failed second factors and back-off events stay in the panel only (Security page, G3 admin notice), so a slow attack is seen only by an admin who opens the panel. Mitigations: the panel domain is optional; the early-use guide recommends IP access over an SSH tunnel, or a firewall allowlist on 443; the G3 back-off; fresh 2FA for dangerous actions.
 - **BuildKit DNS rebinding** between the URL pre-check and BuildKit's own fetch (M5, documented there).
 - **`curl | sh` install**: the script is trusted through HTTPS; the binary it fetches is verified.
+- **go-jose v3 advisories GO-2026-6810 to 6813 in `github.com/go-jose/go-jose/v3@v3.0.5` (maintainer accepted 2026-12-11; expires 2027-03-31):** no fixed version; unreachable from untrusted input (worst case a DoS). CI fails on any other finding. Reasons and re-check triggers: [evidence](security-evidence.md#accepted-govulncheck-findings).
 
 **Added by M3a (plan 0004 step 15; each is a risk we know about and carry, in plain words):**
 
@@ -369,7 +370,6 @@ These are found in this review and not yet covered by plan 0002. Each has a seve
 - **An app domain shows a ServerDock "being set up" page over plain HTTP before its first certificate (QM4a-2)**, never the app over plain HTTP.
 - **ServerDock cannot see a cloud firewall from inside.** A name that is not public always shows "unknown".
 - **An existing IP session keeps read access and non-Sensitive actions until it expires, after the panel domain becomes trusted.** It cannot get fresh 2FA or change credentials on the IP.
-- **Superseded, not an accepted risk any more:** "the old managed certificate can be served for a moment during a switch to an upload" (an upload always wins: a connection policy for the uploaded names never reads certmagic's cache), and "the panel name is outside the restart budget" (reversed in Revision 10; it is budgeted).
 - **A rule, not a risk:** no server sets `trusted_proxies`.
 
 - **Install and release trust (M7a, plan 0009 step 15):** a one-line `install.sh` run trusts the script from GitHub (verify-first avoids it; updates and repairs never run a new script); an install that never upgrades keeps trusting a retired key; a compromised maintainer workstation can sign what it builds (CI cannot); the build image is a trust root; a downgrade or install over `DATA` runs what the operator restored, and an older database removes newer apps' containers; Docker's apt repository stays root-trusted once installed; attestations are optional; IPv6-only hosts need a mirror; Try again on a name paused before any validation can wait up to 70 minutes (M4a Y4, QM7a-11).

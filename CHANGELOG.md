@@ -5,7 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Phase 1 integration fix round
-- **Binary size:** 21.79 MB gzip (linux/amd64 with the panel), down from 22.10 MB, but still about 0.29 MB over the 21.5 MB release ceiling; see [architecture.md](docs/architecture.md) (Footprint budget).
+- **Binary size:** 21.79 MB gzip (linux/amd64 with the panel), down from 22.10 MB. The release ceiling is raised from 21.5 MB to 22 MB gzip (maintainer, 2026-12-11): Phase 1 feature code, 303 KB already cut, no new dependencies; the figure is from a local stdlib build and is to be confirmed with the release container. See [architecture.md](docs/architecture.md) (Footprint budget).
 - **State archives carry an authentication tag** (HMAC with a key derived from the passphrase and kept sealed): an archive forged with the public key alone is refused at restore. Set the backup passphrase again after upgrading from a build of this branch; archives made before have no tag and cannot be restored.
 - **Builds run one at a time.** Builds, backups, restores and housekeeping share one running slot, so a deploy or restart always has a free worker; the build concurrency setting only accepts 1. Each of these jobs is stopped at its time limit.
 - **Signed webhooks pass the panel IP allowlist** on their signature (only `/api/v1/hooks/github` and `/api/v1/hooks/<id>`); `access.set_hooks` (fresh 2FA) makes them pass the allowlist too. The sender address is in the audit row.

@@ -268,6 +268,7 @@ Recorded at the end of M4a (2026-12-02; plan 0006 step 14). Evidence is the test
 - Departure 2 of plan 0006 Revision 11 (the SPA fallback for domain pages, `isDomainRoute`) is for `security` to confirm.
 - The Caddy upgrade checklist in [architecture.md](architecture.md#caddy-upgrade-checklist) must be walked at every Caddy or certmagic bump.
 - Carried: G11, G13 (live logs and MCP), G14 and open items #3 and #7: unchanged.
+- Moved from the threat model's M4a accepted risks: **Superseded, not an accepted risk any more:** "the old managed certificate can be served for a moment during a switch to an upload" (an upload always wins: a connection policy for the uploaded names never reads certmagic's cache), and "the panel name is outside the restart budget" (reversed in Revision 10; it is budgeted).
 
 ## M3a threat-model tests
 
@@ -281,3 +282,28 @@ The tests behind six rows of the [threat model](security.md#threats-and-mitigati
 | A stop-first deploy leaves an app down, or lets traffic reach a stopped or half-started container | Built (M3a step 9): `TestStopFirstGapThenCommit`, `TestFailedStopFirstRestartsTheOldContainer`, `TestCancelAfterStopOldFirstRestartsTheOldContainer`, `TestOldVersionThatDoesNotComeBackIsAppSafeNoAndNeedsAttention`, `TestStopFirstSwitchFailureRestoresThePreviousVersion`, `TestShutdownDuringTheGapRestartsTheOldContainerWithinTheShortBound`, `TestStopFirstUnknownCommitOutcomeTouchesNothingMore`, `TestFailedRevertInTheGapNeverStartsTheOldContainer`, `TestStopFirstKnownCommitFailureRestoresThePreviousVersion`, `TestCancelDuringTheStopStillRestoresThePreviousVersion`, `TestDeleteDuringTheGapSkipsTheRestore`, `TestShutdownRestoreThatRunsOutOfTimeIsUnverifiedNotDown`, `TestReplaceOverrideWritesTheMapBeforeTheLockWait`; integration `TestIntegrationStopFirstGapUnderLoad`, `TestIntegrationFailedStopFirstRestartsOldUnderLoad` (strict: only 2xx or the maintenance 503 with its `Retry-After`, 0 drops, 0 retries, 0 Caddy loads, 10 runs) |
 | A service delete is run by a token, without fresh 2FA, on the wrong target, or removes something that is not the service's | Built (M3a step 9): `TestTokenScopesForServiceActions` (read, write and admin tokens denied against the real `services.delete`), `TestDeleteTokensAreDeniedAndAUserNeedsFresh2FAAndTheExactConfirm`, `TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain`, `TestDeleteRemovesOnlyThisServicesContainersLogsAndRows`, `TestQueuingTheDeleteCancelsQueuedWorkAndFlagsTheRunningDeploy`, `TestRunningDeployPastItsCommitSkipsTheRestOfItsDrain`, `TestDeleteLogDirIsValidated` (including a symlink inside the directory that points outside), `TestDeleteTakesTheRouteAwayFirstAndNeedsItConfirmed`, `TestRevokeDuringADeleteNeverLeavesItHalfDone`, `TestInterruptedDeleteNeedsAttention`, `TestEnqueueDeleteCancelsQueuedFlagsRunningAndRefusesNewWork`; integration `TestDeleteRemovesOnlyLabelledContainers` (a look-alike with another instance label survives) |
 | Deploy logs leak credentials the app printed (a generated admin password, a setup token), or a hostile log attacks the reader | Built (M3a step 11): `TestDeployLogFileIsGzipPrivateAndHoldsHeaderStagesAndTail`, `TestDeployLogDirectoryIsTightenedAndLinksAreRefused`, `TestDeployLogPathsValidateTheirIds`, `TestDeployLogCapHoldsForHugeOutput`, `TestDeployLogReadIsLimitedAgainstAGzipBomb`, `TestDeployLogRetentionKeepsTheLastTenPerService`, `TestDeploysLogOutputIsSanitised`, `TestCleanLogTextRemovesEveryControlAndBidiCharacter`, `TestDeploysLogNeedsWriteScopeAndMCPNeverGetsIt`, `TestDeleteRemovesRealDeployLogs`, the route matrix rows for `deploys.log`; integration `TestDeployLogCapHoldsForAContainerThatLogs50MiB` (real Docker, 50 MiB) and the kill -9 suite on the built binary (modes 0700, 0700, 0600 and the tails of the old container and the candidate) |
+
+## Accepted govulncheck findings
+
+**Maintainer accepted 2026-12-11. Expires 2027-03-31.** Four advisories in `github.com/go-jose/go-jose/v3@v3.0.5` have no fixed version for v3 and are called, in govulncheck's sense, from our build. `security` found the vulnerable code unreachable from untrusted input; the worst case would be a denial of service.
+
+| | |
+|---|---|
+| IDs | GO-2026-6810, GO-2026-6811, GO-2026-6812, GO-2026-6813 |
+| Module | `github.com/go-jose/go-jose/v3@v3.0.5` |
+| Expires | 2027-03-31 |
+| List | `.github/vuln-accepted.json` |
+| Check | `.github/scripts/vulnfilter` (CI `lint-test` and `make vuln`) |
+
+Why the code is unreachable from untrusted input:
+
+- go-jose v3 enters only through `caddytls` → `caddypki` → `smallstep/certificates/authority` (`go.step.sm/crypto/jose`).
+- Caddy's ACME server (`caddypki/acmeserver`) is not linked.
+- acmez, the ACME client, uses the standard library for JWS.
+- Uploaded certificates are parsed with `crypto/x509`.
+- The internal issuer (the hidden `--tls-issuer internal`) has no provisioners and parses no tokens.
+- Moving `go.step.sm/crypto` to v0.92 or later (go-jose v4) breaks smallstep/certificates v0.30.2, so there is no upgrade path today.
+
+How the check keeps the exception narrow: `govulncheck -format json ./...` is piped into the filter, which fails when govulncheck fails or prints nothing, on any called finding whose ID is not listed, when a listed finding is reported for another module@version, when the OSV entry gains a fixed version for go-jose v3, when a listed ID is no longer reported (remove the stale entry), and after the expiry date. Its tests are `TestNewIDFails`, `TestStaleEntryFails`, `TestExpiredListFails`, `TestFixedEventFails` and `TestEmptyStreamFails`, among others.
+
+**Re-check when go-jose v3, smallstep/certificates or caddy releases.**

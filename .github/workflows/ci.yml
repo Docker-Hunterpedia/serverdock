@@ -65,8 +65,10 @@ jobs:
         env:
           SERVERDOCK_SCRIPT_TOOLS: "1"
         run: go test -count=1 -v -run 'TestScriptsAre|TestScriptsPass|TestDockerKey|TestScriptStamped|TestScriptRefusesUnstamped|TestWrapperTemplate|TestWrapperUsesNoTmpfs|TestWrapperVerifies|TestScriptCurl' ./cmd/serverdock
-      - name: bench trigger and CI scope script tests
+      - name: bench trigger and CI scope script tests, and the govulncheck filter (./... skips .github)
         run: |
+          go vet ./.github/scripts/vulnfilter
+          go test -count=1 ./.github/scripts/vulnfilter
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
@@ -75,7 +77,13 @@ jobs:
         # The whole package, so the checker sees every runner, resync, watcher and
         # delete test: any lock taken out of order fails the run (TestMain).
         run: go test -race -tags testhooks -count=1 ./internal/deploy
-      - run: go run golang.org/x/vuln/cmd/govulncheck@"${GOVULNCHECK_VERSION}" ./...
+      - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
+        # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
+        # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
+        # Reasons: docs/security-evidence.md (Accepted govulncheck findings).
+        run: |
+          set -euo pipefail
+          go run golang.org/x/vuln/cmd/govulncheck@"${GOVULNCHECK_VERSION}" -format json ./... | go run ./.github/scripts/vulnfilter
 
   # build/install.sh and the root wrapper run in real Debian and Ubuntu containers (plan 0009 step 7),
   # against a local HTTPS release server with throwaway test keys, a stub systemctl and a stub binary. The
