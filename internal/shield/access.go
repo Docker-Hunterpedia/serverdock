@@ -313,10 +313,15 @@ func HookDelivery(r *http.Request) bool {
 // HooksStrict reports whether webhooks must also pass the allowlist.
 func (a *Access) HooksStrict() bool { return a.hooksStrict.Load() }
 
-// SetHooksStrict turns "webhooks must also pass the allowlist" on or off.
+// SetHooksStrict turns "webhooks must also pass the allowlist" on or off. The change is
+// classified against the stored value under the lock (plan 0018 E1): turning it off
+// weakens, and is always announced loudly (E5).
 func (a *Access) SetHooksStrict(ctx context.Context, on bool) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	stored := a.storedLocked()
+	proposed := stored
+	proposed.HooksStrict = on
+	v := Classify(stored, proposed)
 	if a.st != nil {
 		err := a.st.WriteTx(ctx, func(tx *sql.Tx) error {
 			if !on {
@@ -327,11 +332,40 @@ func (a *Access) SetHooksStrict(ctx context.Context, on bool) error {
 			return err
 		})
 		if err != nil {
+			a.mu.Unlock()
 			return err
 		}
 	}
 	a.hooksStrict.Store(on)
+	a.mu.Unlock()
+	a.afterChange(context.WithoutCancel(ctx), "access.set_hooks", v, false, "hooks_strict", "Webhook deliveries no longer have to come from an allowed address: a signed delivery passes on its signature.")
 	return nil
+}
+
+// storedLocked is the classifier's view of the stored state. The caller holds a.mu.
+func (a *Access) storedLocked() Settings {
+	c := a.cur.Load()
+	return settingsOf(a.state, c != nil && c.unreadable, a.hooksStrict.Load(), a.now())
+}
+
+// afterChange records the verdict of a write that just applied (audit row) and, when it
+// weakens, raises the "protection weakened" alert. quiet is honoured only when the
+// verdict has no unknown reason: a change the classifier could not tell is always loud
+// (E5). It runs after the lock is released, with a verdict computed inside it.
+func (a *Access) afterChange(ctx context.Context, op string, v Verdict, quiet bool, key, title string) {
+	reasons := v.Reasons
+	if reasons == nil {
+		reasons = []string{}
+	}
+	a.auditSystem(ctx, "shield.classified", map[string]any{"op": op, "weakens": v.Weakens, "tightens": v.Tightens, "reasons": reasons})
+	if !v.Weakens || a.episodes == nil || title == "" {
+		return
+	}
+	if quiet && !v.hasUnknown() {
+		a.episodes.EventQuiet(ctx, SourceProtectionWeakened, key, title)
+		return
+	}
+	a.episodes.Event(ctx, SourceProtectionWeakened, key, title)
 }
 
 // noteReverted drops the expired pending list from the store and raises the alert
@@ -339,22 +373,42 @@ func (a *Access) SetHooksStrict(ctx context.Context, on bool) error {
 // this runs once, in its own goroutine, and ends.
 func (a *Access) noteReverted(ctx context.Context, c *compiled) {
 	ctx = context.WithoutCancel(ctx)
-	go func() {
-		a.mu.Lock()
-		if a.cur.Load() == c && len(a.state.Pending) > 0 {
-			a.state.Pending, a.state.Deadline = nil, time.Time{}
-			if err := a.persist(ctx, a.state); err != nil {
-				a.log.Warn("shield: could not drop the expired panel allowlist", "err", err.Error())
-			}
-			nc, _ := compile(a.state)
-			a.publish(nc)
+	go a.revertNow(ctx, c)
+}
+
+// revertNow does the work of noteReverted on the caller's goroutine. Whoever calls it
+// must have won c.reverted's compare-and-swap, so the alert is raised once.
+func (a *Access) revertNow(ctx context.Context, c *compiled) {
+	a.mu.Lock()
+	if a.cur.Load() == c && len(a.state.Pending) > 0 {
+		a.state.Pending, a.state.Deadline = nil, time.Time{}
+		if err := a.persist(ctx, a.state); err != nil {
+			a.log.Warn("shield: could not drop the expired panel allowlist", "err", err.Error())
 		}
-		a.mu.Unlock()
-		a.auditSystem(ctx, "access.reverted", map[string]any{"reason": "not confirmed before the deadline"})
-		if a.episodes != nil {
-			a.episodes.Event(ctx, SourceAllowlistReverted, "", "The new panel allowlist was not confirmed in time, so the previous list is back.")
-		}
-	}()
+		nc, _ := compile(a.state)
+		a.publish(nc)
+	}
+	a.mu.Unlock()
+	a.auditSystem(ctx, "access.reverted", map[string]any{"reason": "not confirmed before the deadline"})
+	if a.episodes != nil {
+		a.episodes.Event(ctx, SourceAllowlistReverted, "", "The new panel allowlist was not confirmed in time, so the previous list is back.")
+	}
+}
+
+// SweepExpired reverts a trial whose deadline passed, when no request has noticed yet
+// (the daily housekeeping run calls it; there is no timer). It uses the same
+// compare-and-swap as a request does, so "allowlist reverted" is raised exactly once
+// whoever sees the deadline first. It reports whether it reverted.
+func (a *Access) SweepExpired(ctx context.Context) bool {
+	c := a.cur.Load()
+	if c == nil || c.unreadable {
+		return false
+	}
+	if _, expired := c.effective(a.now()); !expired || !c.reverted.CompareAndSwap(false, true) {
+		return false
+	}
+	a.revertNow(context.WithoutCancel(ctx), c)
+	return true
 }
 
 // Wrap is the middleware: a denied request gets 403 and nothing else runs.
@@ -421,11 +475,16 @@ func (a *Access) checkResetFile(ctx context.Context) bool {
 	return true
 }
 
-// Reset clears the list (active and pending), with an audit row and an alert.
+// Reset clears the list (active and pending), with an audit row and an alert. It is the
+// console's way back in, so its alert is always loud (E5).
 func (a *Access) Reset(ctx context.Context, how string) error {
 	ctx = context.WithoutCancel(ctx)
 	a.mu.Lock()
 	prev := a.state
+	stored := a.storedLocked()
+	proposed := stored
+	proposed.Allowlist = AllowlistState{}
+	v := Classify(stored, proposed)
 	a.state = AccessState{Active: []AccessEntry{}}
 	if err := a.persist(ctx, a.state); err != nil {
 		a.state = prev
@@ -434,7 +493,11 @@ func (a *Access) Reset(ctx context.Context, how string) error {
 	}
 	a.publish(nil)
 	a.mu.Unlock()
-	a.auditSystem(ctx, "access.reset", map[string]any{"how": how, "entries_cleared": len(prev.Active)})
+	reasons := v.Reasons
+	if reasons == nil {
+		reasons = []string{}
+	}
+	a.auditSystem(ctx, "access.reset", map[string]any{"how": how, "entries_cleared": len(prev.Active), "weakens": v.Weakens, "reasons": reasons})
 	if a.episodes != nil {
 		a.episodes.Event(ctx, SourceAllowlistReset, "", "The panel allowlist was reset from the server's console.")
 	}
@@ -541,7 +604,9 @@ type AccessInEntry struct {
 
 // Propose puts a new list on trial: it applies at once, for AccessWindow, and reverts by
 // itself unless it is confirmed from an address it allows. The requester's own address
-// must be on it.
+// must be on it. The list is compared with the stored ACTIVE list under the lock (E4); a
+// list that admits more raises a quiet "protection weakened" alert, because the trial
+// applies at once.
 func (a *Access) Propose(ctx context.Context, entries []AccessEntry, requester netip.Addr) (time.Time, error) {
 	if !requester.IsValid() {
 		return time.Time{}, ErrPeerUnknown
@@ -557,57 +622,82 @@ func (a *Access) Propose(ctx context.Context, entries []AccessEntry, requester n
 		return time.Time{}, ErrRequesterNotOnList
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	if a.Unreadable() { // read again under the lock: the check above is only a fast refusal
+		a.mu.Unlock()
+		return time.Time{}, ErrStateUnreadable
+	}
+	stored := a.storedLocked()
 	next := a.state
 	next.Active = append([]AccessEntry(nil), a.state.Active...)
 	next.Pending = entries
 	next.Deadline = a.now().Add(AccessWindow).UTC().Truncate(time.Second)
+	v := Classify(stored, settingsOf(next, false, stored.HooksStrict, a.now()))
 	if err := a.persist(ctx, next); err != nil {
+		a.mu.Unlock()
 		return time.Time{}, err
 	}
 	a.state = next
 	nc, _ := compile(next)
 	a.publish(nc)
+	a.mu.Unlock()
+	a.afterChange(context.WithoutCancel(ctx), "access.set", v, true, "allowlist", "A new panel allowlist admits addresses the previous one did not. It is on trial and reverts unless it is confirmed.")
 	return next.Deadline, nil
 }
 
 // Confirm makes the pending list the active one. The requester must be allowed by it.
+// The verdict (the pending list against the active one) goes into the audit row; the
+// alert, if any, was raised when the list was proposed.
 func (a *Access) Confirm(ctx context.Context, requester netip.Addr) ([]AccessEntry, error) {
 	if !requester.IsValid() {
 		return nil, ErrPeerUnknown
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if len(a.state.Pending) == 0 || !a.now().Before(a.state.Deadline) {
+		a.mu.Unlock()
 		return nil, ErrNoPending
 	}
 	c, err := compile(AccessState{Active: a.state.Pending})
 	if err != nil {
+		a.mu.Unlock()
 		return nil, err
 	}
 	if !requester.IsLoopback() && !contains(c.active, requester) {
+		a.mu.Unlock()
 		return nil, ErrConfirmNotAllowed
 	}
+	stored := a.storedLocked()
 	next := AccessState{Active: a.state.Pending}
+	v := Classify(stored, settingsOf(next, false, stored.HooksStrict, a.now()))
 	if err := a.persist(ctx, next); err != nil {
+		a.mu.Unlock()
 		return nil, err
 	}
 	a.state = next
 	a.publish(c)
+	a.mu.Unlock()
+	a.afterChange(context.WithoutCancel(ctx), "access.confirm", v, true, "", "") // no alert: it was raised at access.set
 	return append([]AccessEntry(nil), next.Active...), nil
 }
 
-// Disable turns the allowlist off at once (removing a restriction cannot lock anyone out).
+// Disable turns the allowlist off at once (removing a restriction cannot lock anyone
+// out). It weakens whenever something was enforced, and is always announced loudly,
+// whoever does it and however fresh their code (E5).
 func (a *Access) Disable(ctx context.Context) (int, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	n := len(a.state.Active)
+	stored := a.storedLocked()
+	proposed := stored
+	proposed.Allowlist = AllowlistState{}
+	v := Classify(stored, proposed)
 	next := AccessState{Active: []AccessEntry{}}
 	if err := a.persist(ctx, next); err != nil {
+		a.mu.Unlock()
 		return 0, err
 	}
 	a.state = next
 	a.publish(nil)
+	a.mu.Unlock()
+	a.afterChange(context.WithoutCancel(ctx), "access.disable", v, false, "allowlist", "The panel allowlist was turned off: every address can reach the sign-in page.")
 	return n, nil
 }
 

@@ -50,6 +50,10 @@ const (
 const (
 	DedupeWindow = time.Hour
 	HourlyCap    = 30
+	// LoudReserve is how many of the HourlyCap slots only a loud alert may use: quiet
+	// alerts, the digest and the other quiet messages stop at HourlyCap - LoudReserve,
+	// so a flood of them can never suppress a loud one (plan 0018 E5).
+	LoudReserve = 5
 	// High usage: the 10-minute average at or above 90 % of the service's limit (or of
 	// the host when it has none); cleared below 80 %.
 	HighPct  = 90.0
@@ -77,6 +81,12 @@ type Alert struct {
 	ServiceRef string // "<project>/<service>"
 	Title      string
 	Detail     string
+	// Quiet marks an alert known not to need action at once: it is sent silently.
+	// Handled marks one that healed itself: it is not sent on its own and goes into the
+	// daily digest. Both zero is loud, so a code path that forgets to say never
+	// silences an alert (plan 0018 E5).
+	Quiet   bool
+	Handled bool
 }
 
 // Sender is what delivers: *notify.Store.
@@ -106,6 +116,23 @@ type Engine struct {
 	sent    []time.Time // send times in the last hour (the hourly cap)
 	open    map[string]bool
 	loaded  bool
+
+	afterSendForTest func() // tests: runs between the digest's send and its mark
+
+	stop chan struct{} // closed by Close: a caller waiting on queued work stops waiting
+}
+
+// stopCh is closed when the engine closes. It is made on first use.
+func (e *Engine) stopCh() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stop == nil {
+		e.stop = make(chan struct{})
+		if e.closed {
+			close(e.stop)
+		}
+	}
+	return e.stop
 }
 
 func (e *Engine) now() time.Time {
@@ -122,25 +149,27 @@ func (e *Engine) log() *slog.Logger {
 	return e.Log
 }
 
-// enqueue adds work and starts the worker if it is not running. It never blocks.
-func (e *Engine) enqueue(fn func(context.Context)) {
+// enqueue adds work and starts the worker if it is not running. It never blocks. It
+// reports whether the work was accepted (not after Close, not when the queue is full).
+func (e *Engine) enqueue(fn func(context.Context)) bool {
 	if e == nil {
-		return
+		return false
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
-		return
+		return false
 	}
 	if len(e.queue) >= maxQueue {
 		e.log().Warn("alerts: queue full, an alert fact was dropped")
-		return
+		return false
 	}
 	e.queue = append(e.queue, fn)
 	if !e.running {
 		e.running = true
 		go e.work()
 	}
+	return true
 }
 
 func (e *Engine) work() {
@@ -187,6 +216,9 @@ func (e *Engine) Close() {
 		return
 	}
 	e.mu.Lock()
+	if !e.closed && e.stop != nil {
+		close(e.stop)
+	}
 	e.closed = true
 	if n := len(e.queue); n > 0 {
 		e.log().Warn("alerts: stopping; queued alert facts were dropped", "dropped", n)
@@ -263,8 +295,9 @@ func (e *Engine) resolve(ctx context.Context, key string) {
 	}
 }
 
-// takeSlot applies the hourly cap.
-func (e *Engine) takeSlot(now time.Time) bool {
+// takeSlot applies the hourly cap. A message that is not loud (quiet, handled, the
+// digest) may use at most HourlyCap - LoudReserve of the slots; a loud one may use all.
+func (e *Engine) takeSlot(now time.Time, loud bool) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	cut := now.Add(-time.Hour)
@@ -273,7 +306,11 @@ func (e *Engine) takeSlot(now time.Time) bool {
 		i++
 	}
 	e.sent = e.sent[i:]
-	if len(e.sent) >= HourlyCap {
+	limit := HourlyCap
+	if !loud {
+		limit -= LoudReserve
+	}
+	if len(e.sent) >= limit {
 		return false
 	}
 	e.sent = append(e.sent, now)
@@ -289,18 +326,24 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if a.Service > 0 {
 		svc = a.Service
 	}
+	quiet := 0
+	if a.Quiet {
+		quiet = 1
+	}
 	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT last_sent_at FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			_, err = tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count) VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
-				a.Key, a.Kind, svc, a.Title, a.Detail, now.Unix(), now.Unix())
+			_, err = tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count, quiet) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+				a.Key, a.Kind, svc, a.Title, a.Detail, now.Unix(), now.Unix(), quiet)
 			return err
 		case err != nil:
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE alerts SET kind = ?, service_id = ?, title = ?, detail = ?, last_at = ?, count = count + 1, resolved_at = NULL WHERE key = ?`,
-			a.Kind, svc, a.Title, a.Detail, now.Unix(), a.Key)
+		// A repeat clears digested_at: a handled alert that happens again is in the next
+		// digest.
+		_, err = tx.ExecContext(ctx, `UPDATE alerts SET kind = ?, service_id = ?, title = ?, detail = ?, last_at = ?, count = count + 1, resolved_at = NULL, quiet = ?, digested_at = NULL WHERE key = ?`,
+			a.Kind, svc, a.Title, a.Detail, now.Unix(), quiet, a.Key)
 		return err
 	})
 	if err != nil {
@@ -308,6 +351,10 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		return
 	}
 	e.open[a.Key] = true
+	if a.Handled {
+		e.outcome(ctx, a.Key, SendDigest, nil, nil, 0) // never sent on its own: the daily digest carries it
+		return
+	}
 	if lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
 		e.suppress(ctx, a.Key)
 		return
@@ -321,13 +368,13 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
 		return
 	}
-	if !e.takeSlot(now) {
+	if !e.takeSlot(now, !a.Quiet) {
 		e.suppress(ctx, a.Key)
 		e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
 		return
 	}
-	m := notify.Message{Kind: a.Kind, Title: a.Title, Text: a.Detail, Service: a.ServiceRef, At: now}
+	m := notify.Message{Kind: a.Kind, Title: a.Title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet}
 	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
@@ -350,6 +397,7 @@ const (
 	SendNoChannels = "no_channels"
 	SendFailed     = "failed"
 	SendCapped     = "capped"
+	SendDigest     = "digest" // handled: held for the daily digest
 )
 
 // outcome records the last delivery decision on the alert row (sentAt > 0: the time it
@@ -480,6 +528,12 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 // episode opened), so each episode is recorded and sent once; title and detail are
 // ShieldDock's cleaned, capped text.
 func (e *Engine) ShieldEpisode(episode, title, detail string) {
+	e.ShieldEpisodeWith(episode, title, detail, false, false)
+}
+
+// ShieldEpisodeWith is ShieldEpisode with the episode's urgency: quiet is sent
+// silently, handled goes into the daily digest (plan 0018 E5).
+func (e *Engine) ShieldEpisodeWith(episode, title, detail string, quiet, handled bool) {
 	if e == nil || episode == "" {
 		return
 	}
@@ -491,7 +545,7 @@ func (e *Engine) ShieldEpisode(episode, title, detail string) {
 		if err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM alerts WHERE key = ?`, key).Scan(&n); err == nil && n > 0 {
 			return
 		}
-		e.raise(ctx, Alert{Key: key, Kind: KindShield, Title: title, Detail: detail})
+		e.raise(ctx, Alert{Key: key, Kind: KindShield, Title: title, Detail: detail, Quiet: quiet, Handled: handled})
 	})
 }
 
@@ -702,19 +756,21 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind       string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
-	Service    string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
-	Title      string   `json:"title"`
-	Detail     string   `json:"detail,omitempty"`
-	FirstAt    string   `json:"first_at"`
-	LastAt     string   `json:"last_at"`
-	Count      int      `json:"count" doc:"how many times it happened"`
-	LastSentAt string   `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
-	SendState  string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)"`
-	SentTo     []string `json:"sent_to,omitempty" doc:"the channels that accepted the last send"`
-	SendError  string   `json:"send_error,omitempty" doc:"why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply)"`
-	Suppressed int      `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`
-	ResolvedAt string   `json:"resolved_at,omitempty" doc:"when the condition cleared; absent: still open (or it has no clear condition)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
+	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
+	Title       string   `json:"title"`
+	Detail      string   `json:"detail,omitempty"`
+	FirstAt     string   `json:"first_at"`
+	LastAt      string   `json:"last_at"`
+	Count       int      `json:"count" doc:"how many times it happened"`
+	LastSentAt  string   `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
+	SendState   string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)"`
+	SentTo      []string `json:"sent_to,omitempty" doc:"the channels that accepted the last send"`
+	SendError   string   `json:"send_error,omitempty" doc:"why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply)"`
+	Suppressed  int      `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`
+	ResolvedAt  string   `json:"resolved_at,omitempty" doc:"when the condition cleared; absent: still open (or it has no clear condition)"`
+	NeedsAction bool     `json:"needs_action" doc:"true unless the alert is known not to need action at once (quiet) or healed itself (handled)"`
+	Handled     bool     `json:"handled" doc:"the alert healed itself: it is not sent on its own and goes into the daily digest"`
 }
 
 // RecentOut is the output of alerts.recent.
@@ -736,7 +792,7 @@ func Register(r *actions.Registry, db *store.Store) {
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (RecentOut, error) {
 			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at,
-				COALESCE(a.send_state, ''), COALESCE(a.sent_to, ''), COALESCE(a.send_error, '')
+				COALESCE(a.send_state, ''), COALESCE(a.sent_to, ''), COALESCE(a.send_error, ''), a.quiet
 				FROM alerts a LEFT JOIN services s ON s.id = a.service_id LEFT JOIN projects p ON p.id = s.project_id ORDER BY a.last_at DESC LIMIT 50`)
 			if err != nil {
 				return RecentOut{}, err
@@ -748,9 +804,12 @@ func Register(r *actions.Registry, db *store.Store) {
 				var first, last int64
 				var sent, resolved sql.NullInt64
 				var sentTo string
-				if err := rows.Scan(&a.Kind, &a.Service, &a.Title, &a.Detail, &first, &last, &a.Count, &sent, &a.Suppressed, &resolved, &a.SendState, &sentTo, &a.SendError); err != nil {
+				var quiet int
+				if err := rows.Scan(&a.Kind, &a.Service, &a.Title, &a.Detail, &first, &last, &a.Count, &sent, &a.Suppressed, &resolved, &a.SendState, &sentTo, &a.SendError, &quiet); err != nil {
 					return RecentOut{}, err
 				}
+				a.Handled = a.SendState == SendDigest
+				a.NeedsAction = quiet == 0 && !a.Handled
 				if sentTo != "" {
 					a.SentTo = strings.Split(sentTo, ",")
 				}

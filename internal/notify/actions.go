@@ -2,19 +2,24 @@ package notify
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -38,6 +43,17 @@ type Store struct {
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	Now    func() time.Time
 	Log    *slog.Logger
+	// Announce sends a loud alert to every enabled channel and waits for the result. A
+	// change that weakens alert delivery (removing, disabling or retargeting a channel)
+	// calls it BEFORE it applies, so the channel being changed still gets the message at
+	// its old target (plan 0018 E18). The server sets it to the alert engine's Announce.
+	// Nil: no announcement (tests). Its result is advisory: a failed send never blocks a
+	// change, because a broken channel must stay removable.
+	Announce func(ctx context.Context, title, detail string) bool
+
+	// beforeWrite is a test hook: it runs after the stored row was read and the verdict
+	// was announced, and before the write.
+	beforeWrite func()
 }
 
 func (s *Store) now() time.Time {
@@ -249,14 +265,14 @@ func Register(r *actions.Registry, s *Store) {
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ListOut, error) { return s.list(ctx) },
 	})
 	actions.Register(r, actions.Def[SetIn, SetOut]{
-		Name: "notify.set", Summary: "Add or change a notification channel: a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
+		Name: "notify.set", Summary: "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target:  func(in SetIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in SetIn) (SetOut, error) { return s.set(ctx, in) },
 	})
 	actions.Register(r, actions.Def[NameIn, NameIn]{
-		Name: "notify.delete", Summary: "Remove a notification channel and its sealed secret.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
+		Name: "notify.delete", Summary: "Remove a notification channel and its sealed secret (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target:  func(in NameIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (NameIn, error) { return s.delete(ctx, in) },
 	})
@@ -351,12 +367,47 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		}
 	}
 	now := s.now().Unix()
+	// The stored channel is classified against the new one before anything is written
+	// (plan 0018 E18). A weakening change (the channel was delivering and now is not, or
+	// goes elsewhere) is announced loudly to every enabled channel first, then applied in
+	// a transaction that checks the row is unchanged and classifies again.
+	before, err := s.readChannel(ctx, s.DB.R, in.Name)
+	if err != nil {
+		return SetOut{}, s.dbFail("set", err)
+	}
+	if before.exists && before.kind != in.Kind {
+		return SetOut{}, actions.Conflict("channel %s is a %s channel: delete it to make it a %s one", in.Name, before.kind, in.Kind)
+	}
+	next := storedChannel{exists: true, kind: in.Kind, enabled: !in.Disabled, public: pub}
+	switch {
+	case in.KeepSecret && before.exists && in.Kind == KindWebhook:
+		next.target = before.target // the URL is kept; the public part of a webhook is its host
+	case in.Kind == KindWebhook:
+		next.target = targetHash(in.Kind, pub, in.URL)
+	default:
+		next.target = targetHash(in.Kind, pub, "")
+	}
+	verdict := shield.Classify(delivery(in.Name, before), delivery(in.Name, next))
+	announced := s.announceBefore(ctx, in.Name, verdict)
+	if s.beforeWrite != nil {
+		s.beforeWrite()
+	}
 	var out ChannelOut
-	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		cur, err := s.readChannel(ctx, tx, in.Name)
+		if err != nil {
+			return err
+		}
+		if cur.exists != before.exists || cur.updatedAt != before.updatedAt {
+			return errChangedMeanwhile()
+		}
+		if v := shield.Classify(delivery(in.Name, cur), delivery(in.Name, next)); v.Weakens && !announced {
+			return errChangedMeanwhile() // a weakening nobody was told about is never applied
+		}
 		var id int64
 		var kind, cfg string
-		var cur []byte
-		err := tx.QueryRowContext(ctx, `SELECT id, kind, config_json, secret FROM notify_channels WHERE name = ?`, in.Name).Scan(&id, &kind, &cfg, &cur)
+		var curSecret []byte
+		err = tx.QueryRowContext(ctx, `SELECT id, kind, config_json, secret FROM notify_channels WHERE name = ?`, in.Name).Scan(&id, &kind, &cfg, &curSecret)
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -375,10 +426,10 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		}
 		var secret []byte
 		if in.KeepSecret {
-			if !exists || cur == nil {
+			if !exists || curSecret == nil {
 				return actions.InvalidInput("keep_secret: no secret is stored for channel %s", in.Name)
 			}
-			secret = cur
+			secret = curSecret
 			if in.Kind == KindWebhook {
 				var old Public
 				_ = json.Unmarshal([]byte(cfg), &old)
@@ -418,31 +469,58 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		if errors.As(err, &ue) {
 			return SetOut{}, err
 		}
-		if s.Log != nil {
-			s.Log.Error("notify: set failed", "err", err.Error()) // a database error: no secret in it
-		}
-		return SetOut{}, errors.New("the channel could not be saved")
+		return SetOut{}, s.dbFail("set", err)
 	}
 	return SetOut{Channel: out, Notice: "Saved. Use Send test to check it."}, nil
 }
 
+// dbFail logs a database error (no secret is in it) and returns the fixed user text.
+func (s *Store) dbFail(what string, err error) error {
+	if s.Log != nil {
+		s.Log.Error("notify: "+what+" failed", "err", err.Error())
+	}
+	if what == "delete" {
+		return errors.New("the channel could not be deleted")
+	}
+	return errors.New("the channel could not be saved")
+}
+
 func (s *Store) delete(ctx context.Context, in NameIn) (NameIn, error) {
-	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM notify_channels WHERE name = ?`, in.Name)
+	before, err := s.readChannel(ctx, s.DB.R, in.Name)
+	if err != nil {
+		return NameIn{}, s.dbFail("delete", err)
+	}
+	if !before.exists {
+		return NameIn{}, actions.NotFound("no channel %s", in.Name)
+	}
+	verdict := shield.Classify(delivery(in.Name, before), delivery(in.Name, storedChannel{}))
+	announced := s.announceBefore(ctx, in.Name, verdict)
+	if s.beforeWrite != nil {
+		s.beforeWrite()
+	}
+	err = s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		cur, err := s.readChannel(ctx, tx, in.Name)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		if !cur.exists {
 			return actions.NotFound("no channel %s", in.Name)
 		}
-		return nil
+		if cur.updatedAt != before.updatedAt {
+			return errChangedMeanwhile()
+		}
+		if v := shield.Classify(delivery(in.Name, cur), delivery(in.Name, storedChannel{})); v.Weakens && !announced {
+			return errChangedMeanwhile()
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM notify_channels WHERE name = ?`, in.Name)
+		return err
 	})
 	var ue *actions.UserError
 	switch {
 	case errors.As(err, &ue):
 		return NameIn{}, err
 	case err != nil:
-		return NameIn{}, errors.New("the channel could not be deleted")
+		return NameIn{}, s.dbFail("delete", err)
 	}
 	return in, nil
 }
@@ -473,4 +551,131 @@ func (s *Store) test(ctx context.Context, in NameIn) (TestOut, error) {
 	}
 	out.Delivered = true
 	return out, nil
+}
+
+// ---- delivery is a protected setting (plan 0018 E18) ----
+
+// targetHash is a hash of where a channel sends: the webhook URL, the Telegram chat id,
+// the SMTP host and recipients. A label or a secret that leaves the target as it was
+// gives the same hash. It is never shown; it only lets two states be compared.
+func targetHash(kind string, pub Public, webhookURL string) string {
+	var b strings.Builder
+	b.WriteString(kind)
+	b.WriteByte(0)
+	switch kind {
+	case KindWebhook:
+		b.WriteString(webhookURL)
+	case KindTelegram:
+		b.WriteString(pub.ChatID)
+	case KindEmail:
+		b.WriteString(strings.ToLower(pub.SMTPHost))
+		to := make([]string, len(pub.To))
+		for i, a := range pub.To {
+			to[i] = strings.ToLower(a)
+		}
+		slices.Sort(to)
+		for _, a := range to {
+			b.WriteByte(0)
+			b.WriteString(a)
+		}
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:16])
+}
+
+// unreadableTarget stands for a webhook URL that cannot be opened (the master key
+// changed): it equals no real target, so saving a new URL counts as retargeting.
+const unreadableTarget = "unreadable"
+
+// storedChannel is one channel row as the classifier needs it.
+type storedChannel struct {
+	exists    bool
+	kind      string
+	enabled   bool
+	public    Public
+	target    string
+	updatedAt int64
+}
+
+type queryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// readChannel reads one channel row from q (the read pool, or the write transaction).
+func (s *Store) readChannel(ctx context.Context, q queryer, name string) (storedChannel, error) {
+	var c storedChannel
+	var enabled int
+	var cfg string
+	var ct []byte
+	err := q.QueryRowContext(ctx, `SELECT kind, enabled, config_json, secret, updated_at FROM notify_channels WHERE name = ?`, name).Scan(&c.kind, &enabled, &cfg, &ct, &c.updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storedChannel{}, nil
+	}
+	if err != nil {
+		return storedChannel{}, err
+	}
+	c.exists, c.enabled = true, enabled == 1
+	_ = json.Unmarshal([]byte(cfg), &c.public)
+	url := ""
+	if c.kind == KindWebhook {
+		url = unreadableTarget
+		if ct != nil && s.Box != nil {
+			if pt, err := s.Box.Open(aad(name), ct); err == nil {
+				var sec Secret
+				if json.Unmarshal(pt, &sec) == nil && sec.URL != "" {
+					url = sec.URL
+				}
+			}
+		}
+	}
+	c.target = targetHash(c.kind, c.public, url)
+	return c, nil
+}
+
+// delivery turns one channel's state into the classifier's view (one channel: the
+// others are the same on both sides of a change). The digest switch is not touched by a
+// channel write, so it is on in both.
+func delivery(name string, c storedChannel) shield.Settings {
+	st := shield.DeliveryState{DigestOn: true}
+	if c.exists {
+		st.Channels = []shield.DeliveryChannel{{Name: name, Kind: c.kind, Enabled: c.enabled, Target: c.target}}
+	}
+	return shield.Settings{Delivery: st}
+}
+
+// announceText names what is about to happen, in fixed words (no target, no secret).
+func announceText(name string, v shield.Verdict) (title, detail string) {
+	what := "changed"
+	switch {
+	case slices.Contains(v.Reasons, shield.ReasonChannelRemoved):
+		what = "removed"
+	case slices.Contains(v.Reasons, shield.ReasonChannelDisabled):
+		what = "disabled"
+	case slices.Contains(v.Reasons, shield.ReasonChannelRetargeted):
+		what = "pointed at another destination"
+	}
+	return "Alert channel '" + name + "' is being " + what,
+		"A signed-in admin is changing where ServerDock alerts go: the channel '" + name + "' is being " + what +
+			". This message goes to every enabled channel, including that one at its old destination, before the change applies. If this was not you, sign in, review Settings > Notifications and the audit log, and change your password."
+}
+
+// announceBefore sends the loud pre-change alert when the verdict weakens. It reports
+// whether it announced. A failed send is not an error.
+func (s *Store) announceBefore(ctx context.Context, name string, v shield.Verdict) bool {
+	if !v.Weakens {
+		return false
+	}
+	if s.Announce != nil {
+		title, detail := announceText(name, v)
+		if !s.Announce(ctx, title, detail) && s.Log != nil {
+			s.Log.Warn("notify: the alert about a channel change was not delivered; the change goes ahead")
+		}
+	}
+	return true
+}
+
+// errChangedMeanwhile is the refusal when the stored channel moved between the check
+// and the write.
+func errChangedMeanwhile() error {
+	return actions.Conflict("the channel was changed meanwhile: reload the page and try again")
 }

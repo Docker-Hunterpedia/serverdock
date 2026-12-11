@@ -385,7 +385,7 @@ func validInput(name string) string {
 		return `{"name":"t"}`
 	case "github.complete":
 		return `{"code":"abcdefghij","state":"` + strings.Repeat("a", 48) + `"}`
-	case "access.set": // the panel IP allowlist (plan 0015 D9)
+	case "access.set", "access.check": // the panel IP allowlist (plan 0015 D9)
 		return `{"entries":[{"cidr":"203.0.113.7"}]}`
 	}
 	return `{}`

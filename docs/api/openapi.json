@@ -1,6 +1,79 @@
 {
   "components": {
     "schemas": {
+      "AccessCheckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "description": "the list to check, 1 to 64 entries",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cidr": {
+                  "description": "an IPv4 or IPv6 address, or a range in CIDR form",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "what this range is, for people (at most 64 characters)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cidr"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "AccessCheckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "reasons": {
+            "description": "fixed codes that say why it weakens, empty when it does not",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "people this list would lock out; access.set needs ack_warnings while any exist",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "description": "other_sessions_blocked, recent_signins_blocked, single_family or exact_address_only",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "weakens": {
+            "description": "saving this list would let in an address the active list does not (the classifier, plan 0018 E1)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "weakens",
+          "reasons",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "AccessConfirmInput": {
         "additionalProperties": false,
         "properties": {},
@@ -204,6 +277,10 @@
       "AccessSetInput": {
         "additionalProperties": false,
         "properties": {
+          "ack_warnings": {
+            "description": "save although access.check gave warnings (409 needs_ack until true)",
+            "type": "boolean"
+          },
           "entries": {
             "description": "the new list, 1 to 64 entries",
             "items": {
@@ -427,6 +504,10 @@
                 "first_at": {
                   "type": "string"
                 },
+                "handled": {
+                  "description": "the alert healed itself: it is not sent on its own and goes into the daily digest",
+                  "type": "boolean"
+                },
                 "kind": {
                   "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available",
                   "type": "string"
@@ -437,6 +518,10 @@
                 "last_sent_at": {
                   "description": "when it was last sent on a channel; absent: never sent (no channel, or all failed)",
                   "type": "string"
+                },
+                "needs_action": {
+                  "description": "true unless the alert is known not to need action at once (quiet) or healed itself (handled)",
+                  "type": "boolean"
                 },
                 "resolved_at": {
                   "description": "when the condition cleared; absent: still open (or it has no clear condition)",
@@ -475,7 +560,9 @@
                 "first_at",
                 "last_at",
                 "count",
-                "suppressed"
+                "suppressed",
+                "needs_action",
+                "handled"
               ],
               "type": "object"
             },
@@ -5104,7 +5191,7 @@
             "type": "boolean"
           },
           "task": {
-            "description": "update_check or state_backup",
+            "description": "update_check, state_backup or shield_digest",
             "type": "string"
           }
         },
@@ -13445,15 +13532,22 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "handled": {
+                  "description": "the alert healed itself and goes into the daily digest",
+                  "type": "boolean"
+                },
                 "key": {
                   "type": "string"
+                },
+                "needs_action": {
+                  "type": "boolean"
                 },
                 "opened_at": {
                   "description": "RFC 3339",
                   "type": "string"
                 },
                 "source": {
-                  "description": "host_check, sign_in_surge, allowlist_reverted or allowlist_reset",
+                  "description": "host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened",
                   "type": "string"
                 },
                 "title": {
@@ -13464,11 +13558,20 @@
                 "source",
                 "key",
                 "title",
-                "opened_at"
+                "opened_at",
+                "needs_action",
+                "handled"
               ],
               "type": "object"
             },
             "type": "array"
+          },
+          "alerts_delivered": {
+            "type": "boolean"
+          },
+          "app_protection": {
+            "description": "not_available: ShieldDock does not filter app traffic yet",
+            "type": "string"
           },
           "checks": {
             "items": {
@@ -13516,7 +13619,9 @@
         "required": [
           "checks",
           "access",
-          "alerts"
+          "alerts",
+          "alerts_delivered",
+          "app_protection"
         ],
         "type": "object"
       },
@@ -14686,6 +14791,185 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/actions/access.check": {
+      "post": {
+        "operationId": "access.check",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessCheckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/AccessCheckOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Check a panel IP allowlist before saving it: whether it would let in an address the active list does not, and warnings about other sessions, your recent sign-in addresses, one address family and a list that holds only your single address. Writes nothing.",
+        "tags": [
+          "access"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/access.confirm": {
       "post": {
         "operationId": "access.confirm",
@@ -14806,7 +15090,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -14985,7 +15269,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -15164,7 +15448,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -15343,7 +15627,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -15522,7 +15806,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -15701,7 +15985,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -15883,7 +16167,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -16065,7 +16349,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -16247,7 +16531,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -16429,7 +16713,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -16611,7 +16895,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -16790,7 +17074,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -16969,7 +17253,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -17148,7 +17432,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -17327,7 +17611,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -17506,7 +17790,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -17685,7 +17969,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -17864,7 +18148,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -18043,7 +18327,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -18222,7 +18506,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -18401,7 +18685,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -18580,7 +18864,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -18759,7 +19043,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -18950,7 +19234,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -19129,7 +19413,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -19311,7 +19595,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -19493,7 +19777,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -19675,7 +19959,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -19854,7 +20138,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -20036,7 +20320,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -20218,7 +20502,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -20400,7 +20684,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -20582,7 +20866,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -20764,7 +21048,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -20946,7 +21230,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -21128,7 +21412,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -21310,7 +21594,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -21501,7 +21785,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -21680,7 +21964,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -21862,7 +22146,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -22041,7 +22325,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -22220,7 +22504,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -22402,7 +22686,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -22584,7 +22868,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -22766,7 +23050,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -22948,7 +23232,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -23130,7 +23414,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -23312,7 +23596,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -23494,7 +23778,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -23676,7 +23960,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -23858,7 +24142,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -24040,7 +24324,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -24222,7 +24506,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -24401,7 +24685,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -24583,7 +24867,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -24765,7 +25049,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -24947,7 +25231,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -25129,7 +25413,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -25311,7 +25595,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -25490,7 +25774,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -25669,7 +25953,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -25848,7 +26132,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -26030,7 +26314,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -26212,7 +26496,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -26394,7 +26678,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -26440,19 +26724,16 @@
         "security": [
           {
             "cookieAuth": []
-          },
-          {
-            "bearerAuth": []
           }
         ],
-        "summary": "Turn a daily housekeeping task (update_check, state_backup) on or off.",
+        "summary": "Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
         "tags": [
           "housekeeping"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
-        "x-sd-sensitive": false,
+        "x-sd-sensitive": true,
         "x-sd-session-only": false
       }
     },
@@ -26576,7 +26857,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -26758,7 +27039,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -26940,7 +27221,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -27122,7 +27403,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -27304,7 +27585,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -27486,7 +27767,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -27532,19 +27813,16 @@
         "security": [
           {
             "cookieAuth": []
-          },
-          {
-            "bearerAuth": []
           }
         ],
-        "summary": "Remove a notification channel and its sealed secret.",
+        "summary": "Remove a notification channel and its sealed secret (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot).",
         "tags": [
           "notify"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
-        "x-sd-sensitive": false,
+        "x-sd-sensitive": true,
         "x-sd-session-only": false
       }
     },
@@ -27668,7 +27946,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -27850,7 +28128,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -27896,19 +28174,16 @@
         "security": [
           {
             "cookieAuth": []
-          },
-          {
-            "bearerAuth": []
           }
         ],
-        "summary": "Add or change a notification channel: a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
+        "summary": "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
         "tags": [
           "notify"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
-        "x-sd-sensitive": false,
+        "x-sd-sensitive": true,
         "x-sd-session-only": false
       }
     },
@@ -28032,7 +28307,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -28214,7 +28489,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -28393,7 +28668,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -28572,7 +28847,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -28754,7 +29029,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -28936,7 +29211,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -29118,7 +29393,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -29300,7 +29575,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -29482,7 +29757,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -29673,7 +29948,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -29852,7 +30127,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -30034,7 +30309,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -30216,7 +30491,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -30398,7 +30673,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -30577,7 +30852,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -30759,7 +31034,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -30941,7 +31216,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -31123,7 +31398,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -31305,7 +31580,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -31487,7 +31762,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -31669,7 +31944,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -31851,7 +32126,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -32033,7 +32308,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -32212,7 +32487,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -32394,7 +32669,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -32576,7 +32851,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -32758,7 +33033,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -32937,7 +33212,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -33119,7 +33394,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -33301,7 +33576,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -33480,7 +33755,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -33662,7 +33937,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -33844,7 +34119,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -34026,7 +34301,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -34208,7 +34483,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -34390,7 +34665,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -34572,7 +34847,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -34754,7 +35029,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -34936,7 +35211,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -35115,7 +35390,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -35297,7 +35572,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -35476,7 +35751,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -35655,7 +35930,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -35834,7 +36109,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -36016,7 +36291,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -36198,7 +36473,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -36377,7 +36652,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {
@@ -36559,7 +36834,7 @@
                 }
               }
             },
-            "description": "Error (conflict)."
+            "description": "Error (conflict or needs_ack)."
           },
           "421": {
             "content": {

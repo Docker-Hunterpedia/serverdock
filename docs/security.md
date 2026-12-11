@@ -267,6 +267,8 @@ On the evidence page: [M7a surface (as built, with the tests that pin it)](secur
 
 On the evidence page: [M7b surface (as built, with the tests that pin it)](security-evidence.md#m7b-surface-as-built-with-the-tests-that-pin-it).
 
+ShieldDock threats: [evidence](security-evidence.md#shielddock-weakening-and-delivery-plan-0018).
+
 ## Rules (non-negotiable)
 
 1. **No shell strings.** Use the Docker API and compose-go only. Exec takes argv arrays. Use strict validators for names, image refs, domains, ports, git refs and paths, and fuzz them. *(Built so far: container id, agent id, tail and op-line validation (M1); **M3a adds, in `internal/policy`, `internal/agent` and `internal/agent/dockerapi`, each with a fuzz target whose seeds run in CI:** project and service names (`FuzzName`), image references and registry hosts (`FuzzImageRef`), the same-repository comparison (`FuzzSameRepository`), the health path (`FuzzHealthPath`), public ports, the numeric ranges and the app subnet, the create body down to every leaf (`FuzzCheckCreate`, run in both processes), the agent's request line and the hub's response, progress and event lines (`FuzzParseV1Request`, `FuzzParseAgentLine`, and `FuzzCheckKeys` for exact key matching), Docker's pull and events JSON lines (`FuzzPullLines`, `FuzzEventLines`), the 64-hex container id on every ownership op, and the deploy-log path (an absolute root, a positive id, exactly one level). Not yet fuzzed: the `deploys.log` gzip reader (bounded by a 1 MiB `LimitReader` and tested with a bomb instead).)*
