@@ -42,7 +42,11 @@ export const JS_TRACKS = {
 	// Plan 0017 batch 2 (Overview: rings, facts strip, Busiest services, ShieldDock entries, Server checks and the
 	// exposure row moved to /shield; the Services table, This server, Server checks, ShieldDock and Domains
 	// setting up cards removed): total 249,180 -> 250,162 B, measured +982 B.
-	overviewUsage: 982
+	overviewUsage: 982,
+	// Plan 0018 N-4 (ShieldDock revision 2): the allowlist warnings with "I understand", the state lines, the step-up
+	// prompt on channel and task writes, the digest and protection_weakened words. Total 250,162 -> 251,491 B, measured
+	// +1,329 B (cap 1,500 B); the hard BUDGET (251,500) was raised for it and is not raised again.
+	shieldPhase1: 1_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
