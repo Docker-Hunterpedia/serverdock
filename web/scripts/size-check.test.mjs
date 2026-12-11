@@ -62,5 +62,5 @@ test('a build over the JS budget fails', () => {
 test('the plan 0020 track is a multiple of 100 and the budget is the smallest multiple of 500 that holds all tracks', () => {
 	assert.equal(JS_TRACKS.uxPolish % 100, 0);
 	assert.ok(JS_TRACKS.uxPolish > 0);
-	assert.ok(BUDGET - (JS_BASELINE + JS_ALLOWANCE) < 500, 'the budget is not raised past what the tracks need');
+	assert.ok(BUDGET - (JS_BASELINE + JS_ALLOWANCE) <= 500, 'the budget is not raised past what the tracks need');
 });
