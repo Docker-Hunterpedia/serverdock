@@ -794,7 +794,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
 	notifyStore := newNotifyStore(st, box, docker, version, log)
 	notifych.Register(reg, notifyStore)
-	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine)}
+	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine), Install: installID}
 	// A change that weakens alert delivery is announced loudly first (plan 0018 E18).
 	notifyStore.Announce = alertEngine.Announce
 	maint.announce = alertEngine.Announce
@@ -921,7 +921,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}})
 	builds.engine.Disk = diskUse
 	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
-		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine)}
+		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
 	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Gate: dfGate, HK: dailyHK, Audit: auditLog, Life: ctx, Log: log, Install: installID,

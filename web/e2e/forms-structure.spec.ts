@@ -32,7 +32,7 @@ test('New service: the kind is a radio group, Docker image is checked, later kin
 	}
 	expectNoSkips(await outline(page));
 	await expect(page.getByRole('tab')).toHaveCount(0);
-	await expect(page.getByRole('region')).toHaveCount(0);
+	await expect(page.locator('main').getByRole('region')).toHaveCount(0); // the shell's Appearance section is outside main
 	await expectNoAxeViolations(page, 'New service, restyled');
 });
 

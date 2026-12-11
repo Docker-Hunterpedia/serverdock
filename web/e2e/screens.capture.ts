@@ -263,7 +263,33 @@ const DOCKER_PREVIEW = {
 /** What every view reads through the shell: the status footer. */
 async function mockShell(page: Page) {
 	await mockAction(page, 'system.info', INFO);
+	// Plan 0020: the Overview's Getting started card is hidden unless a view shows it; the service page reads its runtime.
+	await mockAction(page, 'overview.setup', { hidden: true, steps: [] } satisfies Schemas['OverviewSetupOutput']);
+	await mockAction(page, 'services.runtime', RUNTIME);
 }
+
+/** The service page's Running now and Runtime cards: a live container read at the capture clock (plan 0020 D2, D10). */
+const RUNTIME = {
+	service: `${DEMO.project}/api`,
+	sampled_at: iso(0),
+	cpu_pct: 1.4,
+	mem_bytes: 212 * 1048576,
+	mem_limit_bytes: 512 * 1048576,
+	containers: [{ name: `sd-${DEMO.project}-api-d6-a1`, role: 'live', state: 'running', started_at: iso(60 * 192), restart_count: 0 }]
+} satisfies Schemas['ServicesRuntimeOutput'];
+
+/** The Overview capture shows the checklist two steps in. */
+const SETUP = {
+	hidden: false,
+	steps: [
+		{ id: 'first_service', done: true },
+		{ id: 'panel_domain', done: false },
+		{ id: 's3_target', done: false },
+		{ id: 'notification_channel', done: false },
+		{ id: 'backup_passphrase', done: true }
+	],
+	facts: { service: `${DEMO.project}/api`, service_state: 'running' }
+} satisfies Schemas['OverviewSetupOutput'];
 
 const deploy = (number: number, over: Partial<Schemas['DeploysListOutput']['deploys'][number]> = {}): Schemas['DeploysListOutput']['deploys'][number] => ({
 	number,
@@ -699,6 +725,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'metrics.top', TOP);
 			await mockAction(page, 'databases.list', DATABASES);
 			await mockAction(page, 'system.panel_cert', PANEL_CERT);
+			await mockAction(page, 'overview.setup', SETUP);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/`);
 			await expect(page.getByRole('heading', { name: 'Server usage', level: 2 })).toBeAttached();

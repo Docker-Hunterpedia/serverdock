@@ -65,10 +65,10 @@
 		<p class="unknown" role="alert"><span aria-hidden="true">◌</span> <span><b>Status unknown:</b> could not read the {noun} from Docker. Use Refresh to try again. The list is not shown, because an empty list would say there is nothing.</span></p>
 	{:else}
 		<div class="toolbar">
-			<label class="dk-fld">Filter<input type="search" bind:value={q} {placeholder} aria-describedby="{id}-count" /></label>
-			<label class="dk-fld">Show
-				<select bind:value={owner}><option value="all">All</option><option value="sd">ServerDock's</option><option value="foreign">Not ServerDock's</option></select>
-			</label>
+			<div class="dk-fld"><label for="{id}-q">Filter</label><input id="{id}-q" type="search" bind:value={q} {placeholder} aria-describedby="{id}-count" /></div>
+			<div class="dk-fld"><label for="{id}-owner">Show</label>
+				<select id="{id}-owner" bind:value={owner}><option value="all">All</option><option value="sd">ServerDock's</option><option value="foreign">Not ServerDock's</option></select>
+			</div>
 			{@render controls?.()}
 			<p class="count" id="{id}-count" role="status">Showing {Math.min(shown, rows.length)} of {rows.length === all.length ? all.length : `${rows.length} matching`}</p>
 		</div>

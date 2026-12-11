@@ -77,6 +77,9 @@ type Housekeeping struct {
 	Daily func(ctx context.Context)
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
+	// Resolve, if set, closes the alert with that key (a cleanup that worked, an update
+	// check that finds nothing).
+	Resolve func(key string)
 
 	// Disk, if set, is the disk-use breakdown (housekeeping.disk). A cleanup drops its
 	// cached answer when it ends, whatever the outcome.
@@ -222,6 +225,14 @@ func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
 		ok = o.Unrecorded == 0
 	}
 	h.note(ctx, summary, ok)
+	// A run that was skipped (a deploy was busy) did not prove the cleanup works.
+	skipped := false
+	if o, isOut := res.Out.(CleanupOut); isOut {
+		skipped = o.Skipped != ""
+	}
+	if h.Resolve != nil && !skipped {
+		h.Resolve("cleanup_failed")
+	}
 	return summary, nil
 }
 
@@ -251,6 +262,9 @@ func (h *Housekeeping) UpdatesTask(ctx context.Context) (string, error) {
 		msg = "no image updates available"
 	}
 	h.note(ctx, msg, true)
+	if n == 0 && h.Resolve != nil {
+		h.Resolve("update_available")
+	}
 	if n > 0 && h.Notice != nil {
 		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
 			"A newer image is published for: "+strings.Join(names, ", ")+". ServerDock never updates an app by itself: redeploy it when you are ready.")
@@ -506,8 +520,9 @@ func (ps planState) listIncomplete() bool {
 	return false
 }
 
-// markRepair records an image that Docker no longer lists. It writes ONLY the mark (never
-// the managed_images row), only when no job is queued or running (checked inside the
+// markRepair records an image that Docker no longer lists. It writes the mark, and drops
+// the managed_images row when no deploy references the image (a built image whose deploy
+// never ran has no deploy to carry the mark; plan 0026 D). It runs only when no job is queued or running (checked inside the
 // transaction) and only when no deploy of the image was created since the list was read.
 // It reports whether any row changed.
 func (h *Housekeeping) markRepair(ctx context.Context, ps planState, imageID string) (bool, error) {
@@ -529,7 +544,8 @@ func (h *Housekeeping) markRepair(ctx context.Context, ps planState, imageID str
 		}
 		c, _ := res.RowsAffected()
 		changed = c > 0
-		return nil
+		_, err = tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ? AND NOT EXISTS (SELECT 1 FROM deploys WHERE image_id = ?)`, imageID, imageID)
+		return err
 	})
 	return changed, err
 }

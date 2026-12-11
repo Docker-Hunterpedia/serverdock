@@ -27,6 +27,8 @@ type Docker interface {
 	BuildNetworkEnsure(ctx context.Context, name string, labels map[string]string) error
 	VolumeCreate(ctx context.Context, name string, labels map[string]string) (dockerapi.VolumeInfo, error)
 	ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error)
+	// ImageRemove removes an image by id and never forces (a build refused after its load).
+	ImageRemove(ctx context.Context, id string) error
 	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)

@@ -77,6 +77,7 @@ func seedService(t *testing.T, st *store.Store) {
 	exec(t, st, `UPDATE services SET active_deploy_id = 1 WHERE id = 1`)
 }
 
+// An open loud alert is sent once, then as a reminder after 24 hours (plan 0026 B).
 func TestDedupeOnePerKeyPerHour(t *testing.T) {
 	e, f, c, st := rig(t)
 	a := Alert{Key: "disk_low:data", Kind: KindDiskLow, Title: "Disk space low", Detail: "x"}
@@ -90,11 +91,17 @@ func TestDedupeOnePerKeyPerHour(t *testing.T) {
 	c.add(61 * time.Minute)
 	e.Raise(a)
 	e.Wait()
+	if f.count() != 1 {
+		t.Fatalf("after an hour: sent %d, want 1 (still open)", f.count())
+	}
+	c.add(24 * time.Hour)
+	e.Raise(a)
+	e.Wait()
 	if f.count() != 2 {
-		t.Fatalf("after an hour: sent %d, want 2", f.count())
+		t.Fatalf("after a day: sent %d, want 2", f.count())
 	}
 	var count, supp int
-	if err := st.R.QueryRow(`SELECT count, suppressed FROM alerts WHERE key = 'disk_low:data'`).Scan(&count, &supp); err != nil || count != 6 || supp != 4 {
+	if err := st.R.QueryRow(`SELECT count, suppressed FROM alerts WHERE key = 'disk_low:data'`).Scan(&count, &supp); err != nil || count != 7 || supp != 5 {
 		t.Fatalf("count %d suppressed %d %v", count, supp, err)
 	}
 }
@@ -141,6 +148,8 @@ func TestAlertRecordsItsDeliveryOutcome(t *testing.T) {
 		t.Fatalf("failed: %q %q %q %d", s, to, et, at)
 	}
 	f.chans = nil
+	e.Resolve(a.Key) // it healed and came back: a new occurrence, past the 1 h guard
+	e.Wait()
 	c.add(61 * time.Minute)
 	e.Raise(a)
 	e.Wait()

@@ -74,6 +74,17 @@ type Message struct {
 	// silently, the webhook body says needs_action false, and an e-mail subject has no
 	// "action needed" marker. The zero value is loud (plan 0018 E5).
 	Quiet bool
+	// Thread groups the messages of one problem (ThreadID of the alert key); Repeat marks
+	// a reminder of a problem still open. Both are empty/false for a test message.
+	Thread string
+	Repeat bool
+}
+
+// ThreadID is the first 24 hex characters of the SHA-256 of an alert key: a stable id
+// for one problem that carries no names.
+func ThreadID(key string) string {
+	h := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(h[:])[:24]
 }
 
 // Public is the part of a channel that may be shown and recorded.
@@ -401,6 +412,10 @@ type WebhookBody struct {
 	// NeedsAction is false only for a message known not to need action at once (a quiet
 	// alert, the daily digest). Receivers written before it existed ignore it.
 	NeedsAction bool `json:"needs_action" doc:"false for a quiet alert and the daily digest"`
+	// Thread is the same for every message about one problem; Repeat is true for a
+	// reminder of a problem that is still open.
+	Thread string `json:"thread,omitempty" doc:"the same for every message about one problem"`
+	Repeat bool   `json:"repeat,omitempty" doc:"true for a reminder of a problem that is still open"`
 }
 
 // Sign returns the X-ServerDock-Signature value for a body sent at ts (unix seconds):
@@ -434,7 +449,7 @@ func (s *Sender) webhook(ctx context.Context, sec Secret, m Message) error {
 	if at.IsZero() {
 		at = s.now()
 	}
-	body, err := json.Marshal(WebhookBody{Event: ev, Kind: m.Kind, Title: clip(m.Title, 200), Text: clip(m.Text, maxText), Service: m.Service, At: at.UTC().Format(time.RFC3339), NeedsAction: !m.Quiet})
+	body, err := json.Marshal(WebhookBody{Event: ev, Kind: m.Kind, Title: clip(m.Title, 200), Text: clip(m.Text, maxText), Service: m.Service, At: at.UTC().Format(time.RFC3339), NeedsAction: !m.Quiet, Thread: m.Thread, Repeat: m.Repeat})
 	if err != nil {
 		return sendErr("the message could not be encoded")
 	}
@@ -580,6 +595,19 @@ func (s *Sender) email(ctx context.Context, pub Public, sec Secret, m Message) e
 	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(pub.To, ", "))
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subject))
 	fmt.Fprintf(&b, "Date: %s\r\n", at.UTC().Format(time.RFC1123Z))
+	if m.Thread != "" {
+		dom := "serverdock.invalid"
+		if i := strings.LastIndex(pub.From, "@"); i >= 0 {
+			if d := strings.Trim(headerSafe(pub.From[i+1:]), "<> "); d != "" {
+				dom = d
+			}
+		}
+		// In-Reply-To names a root Message-ID that is never sent: the clients thread by
+		// References, so every message of one problem shares the same root reference.
+		root := "<sd-" + m.Thread + "@" + dom + ">"
+		fmt.Fprintf(&b, "Message-ID: <sd-%s-%d@%s>\r\n", m.Thread, at.Unix(), dom)
+		fmt.Fprintf(&b, "In-Reply-To: %s\r\nReferences: %s\r\n", root, root)
+	}
 	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\nAuto-Submitted: auto-generated\r\n\r\n")
 	body := clip(m.Title, 200) + "\n\n" + clip(m.Text, maxText) + "\n"
 	for _, line := range strings.Split(body, "\n") { // the DATA writer does the dot-stuffing

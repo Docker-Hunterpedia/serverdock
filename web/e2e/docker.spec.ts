@@ -94,7 +94,9 @@ test.describe('Docker page', () => {
 		await expectNoAxeViolations(page, 'Docker, prune dialog');
 		const go = d.getByRole('button', { name: 'Remove 2 containers' });
 		await expect(go).toHaveAttribute('aria-disabled', 'true');
-		await go.click();
+		// A disabled-looking button is not clicked (Playwright waits for it to be enabled): Enter in the empty field submits.
+		await d.getByLabel(/^Type prune 2 containers/).press('Enter');
+		await expect(d.getByRole('status').filter({ hasText: 'Type prune 2 containers exactly.' }).first()).toBeAttached();
 		expect(sent).toBeUndefined(); // refused before any request
 		await d.getByLabel(/^Type prune 2 containers/).fill('prune 2 containers');
 		await d.getByLabel(/quirky_hopper/).uncheck();
