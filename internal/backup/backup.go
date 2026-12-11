@@ -95,7 +95,7 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (TargetOut, error) { return d.targetGet(ctx) },
 	})
 	actions.Register(r, actions.Def[TargetSetIn, TargetOut]{
-		Name: "backups.target_set", Summary: "Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited). Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "backups.target_set", Summary: "Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited); allow_private allows LAN and Docker bridge addresses, never loopback (127.0.0.1, localhost) or link-local, which are refused here. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(TargetSetIn) string { return "backup_target" },
 		AuditExtra: func(in TargetSetIn) map[string]any {
 			return map[string]any{"allow_private": in.AllowPrivate, "allow_http": in.AllowHTTP}

@@ -1,7 +1,7 @@
 {
-	"inputs_hash": "fd167481cabe6ceb2b33bdbde6c05fcd92defc47",
-	"captured_at": "2026-12-11T04:52:42Z",
-	"run_id": "48716041739",
+	"inputs_hash": "1e25d52cc554ec5443b69603a50c2ed4533d69c7",
+	"captured_at": "2026-12-11T16:04:05Z",
+	"run_id": "48817865703",
 	"runner_image": "ubuntu26-20261129.15.1",
 	"chromium": "Google Chrome for Testing 159.0.8154.6",
 	"growth": [
@@ -96,6 +96,14 @@
 		{
 			"captured_at": "2026-12-11T04:52:42Z",
 			"bytes_added": 1544832
+		},
+		{
+			"captured_at": "2026-12-11T13:43:50Z",
+			"bytes_added": 646806
+		},
+		{
+			"captured_at": "2026-12-11T16:04:05Z",
+			"bytes_added": 290688
 		}
 	],
 	"entries": [
@@ -108,14 +116,14 @@
 				{
 					"name": "overview-dark-800.webp",
 					"width": 800,
-					"height": 891,
-					"bytes": 42494
+					"height": 1366,
+					"bytes": 43782
 				},
 				{
 					"name": "overview-dark-1600.webp",
 					"width": 1600,
-					"height": 1782,
-					"bytes": 104782
+					"height": 2733,
+					"bytes": 97658
 				}
 			]
 		},
@@ -128,14 +136,14 @@
 				{
 					"name": "overview-light-800.webp",
 					"width": 800,
-					"height": 891,
-					"bytes": 44818
+					"height": 1366,
+					"bytes": 45950
 				},
 				{
 					"name": "overview-light-1600.webp",
 					"width": 1600,
-					"height": 1782,
-					"bytes": 110824
+					"height": 2733,
+					"bytes": 103298
 				}
 			]
 		},
@@ -149,13 +157,13 @@
 					"name": "deploy-live-dark-800.webp",
 					"width": 800,
 					"height": 812,
-					"bytes": 32472
+					"bytes": 32020
 				},
 				{
 					"name": "deploy-live-dark-1600.webp",
 					"width": 1600,
 					"height": 1624,
-					"bytes": 79450
+					"bytes": 78358
 				}
 			]
 		},
@@ -169,13 +177,13 @@
 					"name": "deploy-live-light-800.webp",
 					"width": 800,
 					"height": 812,
-					"bytes": 33844
+					"bytes": 33362
 				},
 				{
 					"name": "deploy-live-light-1600.webp",
 					"width": 1600,
 					"height": 1624,
-					"bytes": 82998
+					"bytes": 81740
 				}
 			]
 		},
@@ -189,13 +197,13 @@
 					"name": "services-dark-800.webp",
 					"width": 800,
 					"height": 594,
-					"bytes": 23984
+					"bytes": 19446
 				},
 				{
 					"name": "services-dark-1600.webp",
 					"width": 1600,
 					"height": 1188,
-					"bytes": 53196
+					"bytes": 44564
 				}
 			]
 		},
@@ -209,13 +217,13 @@
 					"name": "services-light-800.webp",
 					"width": 800,
 					"height": 594,
-					"bytes": 24516
+					"bytes": 20100
 				},
 				{
 					"name": "services-light-1600.webp",
 					"width": 1600,
 					"height": 1188,
-					"bytes": 55182
+					"bytes": 46026
 				}
 			]
 		},
@@ -229,13 +237,13 @@
 					"name": "service-detail-dark-800.webp",
 					"width": 800,
 					"height": 990,
-					"bytes": 46816
+					"bytes": 44218
 				},
 				{
 					"name": "service-detail-dark-1600.webp",
 					"width": 1600,
 					"height": 1980,
-					"bytes": 104636
+					"bytes": 98398
 				}
 			]
 		},
@@ -249,13 +257,13 @@
 					"name": "service-detail-light-800.webp",
 					"width": 800,
 					"height": 990,
-					"bytes": 48594
+					"bytes": 46284
 				},
 				{
 					"name": "service-detail-light-1600.webp",
 					"width": 1600,
 					"height": 1980,
-					"bytes": 108620
+					"bytes": 102290
 				}
 			]
 		},

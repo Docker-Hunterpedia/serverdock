@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-02",
+  "as_of": "2026-12-11",
   "phase": "Phase 1",
   "phase_title": "MVP: Solo on one server",
   "stage": "Pre-release",
@@ -11,13 +11,13 @@
     { "id": "M2", "title": "Auth, first run, SPA shell", "state": "done" },
     { "id": "M3a", "title": "Deploy from image, safely", "state": "done" },
     { "id": "M3b", "title": "Service configuration", "state": "done" },
-    { "id": "M4a", "title": "Domains and automatic HTTPS", "state": "next" },
-    { "id": "M7a", "title": "Install, lifecycle, signed releases", "state": "next" },
-    { "id": "M7b", "title": "State backup and self-update", "state": "next" },
-    { "id": "M5", "title": "Git builds and push-to-deploy", "state": "next" },
-    { "id": "M6", "title": "Compose, databases and backups", "state": "next" },
-    { "id": "M4b", "title": "Passkeys", "state": "next" },
-    { "id": "M8", "title": "Observability and housekeeping", "state": "next" },
-    { "id": "M9", "title": "API, MCP, docs and Phase 1 exit", "state": "next" }
+    { "id": "M4a", "title": "Domains and automatic HTTPS", "state": "built" },
+    { "id": "M7a", "title": "Install, lifecycle, signed releases", "state": "built" },
+    { "id": "M7b", "title": "State backup and self-update", "state": "built" },
+    { "id": "M5", "title": "Git builds and push-to-deploy", "state": "built" },
+    { "id": "M6", "title": "Compose, databases and backups", "state": "built" },
+    { "id": "M4b", "title": "Passkeys", "state": "built" },
+    { "id": "M8", "title": "Observability and housekeeping", "state": "built" },
+    { "id": "M9", "title": "API, MCP, docs and Phase 1 exit", "state": "built" }
   ]
 }

@@ -40,7 +40,7 @@ test.describe('Settings > HTTPS', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/https`);
 		await expect(page.getByRole('heading', { name: 'HTTPS', level: 1 })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Notifications', 'Housekeeping', 'Backups', 'Backups and updates']);
+		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Notifications', 'Housekeeping', 'Database backups', 'Panel backups and updates']);
 		await expect(page.getByText("Let's Encrypt (production)")).toBeVisible();
 		await expect(page.getByText('Read only.')).toBeVisible();
 		await expectNoAxeViolations(page, 'Settings HTTPS');
@@ -232,11 +232,14 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(page.getByRole('button', { name: /apply proxy configuration/ })).toHaveCount(0); // not built
 		await expect(attentionKind(page, 'panel').first()).toContainText("panel.example.com (the panel's own certificate)");
 		await expect(attentionKind(page, 'panel').getByRole('link', { name: 'Open the checklist' })).toBeVisible();
-		await expect(page.getByTestId('setting-up')).toContainText('new.example.com is setting up HTTPS');
 		await expectNoAxeViolations(page, 'Overview, every kind');
 		reqs.reset();
 		await page.clock.runFor(60_000);
 		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]); // a domain setting up sends nothing from the Overview
+		// The Overview has no Domains setting up card; the service's Domains tab says it (plan 0017 D7).
+		await expect(page.getByTestId('setting-up')).toHaveCount(0);
+		await page.goto(`${server.baseURL}/services/shop/api/domains`);
+		await expect(page.locator('[data-row="new.example.com"]:visible')).toContainText('Setting up HTTPS');
 	});
 
 	test('Services list: a Domain column with the primary domain, and "No domain"', async ({ page, server, admin }) => {

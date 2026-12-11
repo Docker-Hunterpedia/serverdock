@@ -38,8 +38,7 @@ test('New service validates, keeps typed input and deploys the test app for real
 		await expect(row).toContainText('#1');
 		await expectNoAxeViolations(page, 'Services, a real running service');
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('server-card').locator('[data-fact="docker"]')).toContainText('1 of 1 service running');
-		await expect(page.getByTestId('services-card').locator(`[data-row="${project}/web"]:visible`)).toContainText('Running');
+		await expect(page.locator('[data-fact="services"]')).toContainText('1 of 1 running');
 		// The real activity.recent: the first deploy is there, a link to its page.
 		await expect(page.getByTestId('activity-card').getByRole('link', { name: 'deploy #1 succeeded' })).toBeVisible();
 		await expect(attentionKind(page, 'service')).toHaveCount(0);

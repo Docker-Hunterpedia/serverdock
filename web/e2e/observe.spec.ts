@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, nextCode, signIn, test } from './fixtures';
 import { mockAction } from './domains-helpers';
 import { seedService } from './seed';
 
@@ -27,6 +27,8 @@ const ALERT = {
 	first_at: '2026-12-10T09:00:00Z',
 	last_at: '2026-12-10T09:30:00Z',
 	count: 3,
+	needs_action: true,
+	handled: false,
 	last_sent_at: '2026-12-10T09:00:00Z',
 	suppressed: 2
 };
@@ -73,15 +75,57 @@ test('notifications: channels, add a webhook, send a test, recent alerts; axe', 
 	await noSideScroll(page);
 });
 
+// Real-host findings B5 / U14: the Sent column says what became of each alert's last send, in sentence case, and a
+// channel says when it was last tried and last delivered.
+test('notifications: the Sent column says what became of each alert, and channels their last send', async ({ page, server, admin }) => {
+	const at = { needs_action: true, handled: false, first_at: '2026-12-11T10:00:00Z', last_at: '2026-12-11T10:53:00Z', count: 1, suppressed: 0 };
+	await mockAction(page, 'notify.list', {
+		channels: [
+			{ ...CH, name: 'tg', kind: 'telegram', settings: { chat_id: '-100123' }, last_attempt_at: '2026-12-11T10:53:00Z', last_sent_at: '2026-12-11T10:53:00Z' },
+			{ ...CH, name: 'ops', last_attempt_at: '2026-12-11T10:40:00Z', last_sent_at: '2026-12-10T08:00:00Z', last_error: 'the webhook answered HTTP 500' },
+			{ ...CH, name: 'spare' }
+		]
+	});
+	await mockAction(page, 'alerts.recent', {
+		alerts: [
+			{ ...at, kind: 'deploy_failed', title: 'Deploy failed: shop/api', send_state: 'sent', last_sent_at: '2026-12-11T10:53:00Z', sent_to: ['tg'], send_error: 'ops: the webhook answered HTTP 500' },
+			{ ...at, kind: 'disk_low', title: 'Disk space low', send_state: 'no_channels' },
+			{ ...at, kind: 'cert_expiring', title: 'Certificate expiring', send_state: 'failed', send_error: 'ops: the webhook answered HTTP 500', last_sent_at: '2026-12-10T08:00:00Z' },
+			{ ...at, kind: 'high_cpu', title: 'High CPU', send_state: 'capped' },
+			{ ...at, kind: 'high_memory', title: 'High memory' }
+		]
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	const recent = page.getByTestId('recent-alerts');
+	const row = (title: string) => recent.locator('[data-row]:visible').filter({ hasText: title });
+	await expect(row('Deploy failed: shop/api')).toContainText('Sent 2026-12-11 10:53 UTC to tg');
+	await expect(row('Deploy failed: shop/api')).toContainText('Not delivered to ops: the webhook answered HTTP 500');
+	await expect(row('Disk space low')).toContainText('Not sent: no channels');
+	await expect(row('Certificate expiring')).toContainText('Failed: ops: the webhook answered HTTP 500');
+	await expect(row('Certificate expiring')).toContainText('Last sent 2026-12-10 08:00 UTC.');
+	await expect(row('High CPU')).toContainText('Not sent: the limit of 30 alerts an hour was reached');
+	await expect(row('High memory')).toContainText('Not sent');
+	await expect(recent.getByText('not sent', { exact: true })).toHaveCount(0); // sentence case only
+	const channels = page.getByTestId('channels');
+	const ch = (name: string) => channels.locator('[data-row]:visible').filter({ hasText: name });
+	await expect(ch('tg')).toContainText('Delivered 2026-12-11 10:53 UTC');
+	await expect(ch('ops')).toContainText('Failed 2026-12-11 10:40 UTC');
+	await expect(ch('ops')).toContainText('Last delivered 2026-12-10 08:00 UTC');
+	await expect(ch('spare')).toContainText('Never');
+	await expectNoAxeViolations(page, 'notifications, delivery outcomes');
+	await noSideScroll(page);
+});
+
 const PREVIEW = {
 	images: [{ id: 'sha256:' + 'a'.repeat(64), refs: ['shop/api:v1'], size: 52428800, created: '2026-11-01T10:00:00Z' }],
 	images_bytes: 52428800,
 	kept: 4,
 	build_cache_bytes: 1048576,
 	build_cache_known: true,
-	summary: '1 old image(s), up to 50 MiB; build cache unused for a day: 1 MiB would be removed.'
+	summary: '1 old image, up to 50 MiB; build cache unused for a day: 1 MiB would be removed.'
 };
-const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'once a day, about an hour after the server starts and then every 24 hours' };
+const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
 
 test('housekeeping: preview, clean up with a typed confirmation, settings; axe', async ({ page, server, admin }) => {
 	let confirm: string | null = null;
@@ -90,7 +134,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 	await mockAction(page, 'cleanup.preview', PREVIEW);
 	await page.route('**/api/v1/actions/cleanup.run', (r) => {
 		confirm = r.request().headers()['sd-confirm'] ?? null;
-		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image(s) removed (up to 50 MiB); build cache: 1 MiB reclaimed.' } }) });
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image removed (up to 50 MiB); build cache: 1 MiB reclaimed.' } }) });
 	});
 	await page.route('**/api/v1/actions/housekeeping.set', (r) => {
 		setBody = r.request().postDataJSON();
@@ -110,7 +154,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 	await expectNoAxeViolations(page, 'housekeeping, confirm dialog');
 	await dlg.getByLabel('Type images to confirm').fill('images');
 	await dlg.getByRole('button', { name: 'Clean up' }).click();
-	await expect(page.getByText('Done: 1 image(s) removed (up to 50 MiB); build cache: 1 MiB reclaimed.')).toBeVisible();
+	await expect(page.getByText('Done: 1 image removed (up to 50 MiB); build cache: 1 MiB reclaimed.')).toBeVisible();
 	expect(confirm).toBe('images');
 	await page.getByLabel('Clean up the disk automatically').uncheck();
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -198,4 +242,51 @@ test('image updates: an available update is said in words; Check now asks again'
 	await card.getByRole('button', { name: 'Check now' }).click();
 	await expect(card.getByText('Checked: Up to date.')).toBeVisible();
 	expect(checks).toBe(1);
+});
+
+// Plan 0018 N-3, N-4: channel writes need a fresh two-factor code; a removal says it first announces itself.
+test('notifications: saving asks for a fresh code, says it may take 10 s, and a 409 reloads; digest and ShieldDock words', async ({ page, server, admin }) => {
+	let sets = 0;
+	const at = { needs_action: false, handled: true, first_at: '2026-12-11T10:00:00Z', last_at: '2026-12-11T10:53:00Z', count: 1, suppressed: 0 };
+	await mockAction(page, 'notify.list', { channels: [CH] });
+	await mockAction(page, 'alerts.recent', { alerts: [{ ...at, kind: 'shield', title: 'ShieldDock: healed', send_state: 'digest' }] });
+	const refusal = (status: number, code: string, message: string) => ({ status, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
+	await page.route('**/api/v1/actions/notify.set', (r) => (++sets === 1 ? r.fulfill(refusal(403, 'mfa_required', 'A fresh code is needed.')) : r.fulfill(refusal(409, 'conflict', 'the channel was changed meanwhile: reload the page and try again'))));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	await expect(page.getByTestId('recent-alerts').getByText('Held for the daily digest').filter({ visible: true }).first()).toBeVisible();
+	await expect(page.getByTestId('recent-alerts').getByText('ShieldDock').filter({ visible: true }).first()).toBeVisible();
+	const table = page.getByTestId('channels');
+	await table.getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first().click();
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText('to change the channel ops');
+	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Confirm' }).click();
+	await expect(page.getByRole('alert')).toContainText('changed meanwhile');
+	await expect(page.getByRole('alert')).toContainText('Nothing was changed.');
+});
+
+test('notifications: deleting a channel asks for a fresh code and says it may take 10 s', async ({ page, server, admin }) => {
+	let deletes = 0;
+	await mockAction(page, 'notify.list', { channels: [CH] });
+	await mockAction(page, 'alerts.recent', { alerts: [] });
+	await page.route('**/api/v1/actions/notify.delete', (r) => {
+		deletes++;
+		return deletes === 1 ? r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.' } }) }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { name: 'ops' } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	const table = page.getByTestId('channels');
+	await table.getByRole('button', { name: 'Delete ops' }).filter({ visible: true }).first().click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Delete ops' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText('to delete the channel ops');
+	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Confirm' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Deleted ops.' })).toBeVisible();
+	await expectNoAxeViolations(page, 'notifications, after a delete');
+	await noSideScroll(page);
 });

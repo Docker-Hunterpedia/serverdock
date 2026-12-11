@@ -84,6 +84,14 @@ func (r *ring) add(p Point) {
 	}
 }
 
+// last returns the newest point.
+func (r *ring) last() (Point, bool) {
+	if r.pts == nil || (r.next == 0 && !r.full) {
+		return Point{}, false
+	}
+	return r.pts[(r.next+len(r.pts)-1)%len(r.pts)].point(), true
+}
+
 // since returns the points newer than t, oldest first.
 func (r *ring) since(t int64) []Point {
 	if r.pts == nil {
@@ -136,6 +144,8 @@ type Config struct {
 	// (the alert checks and the daily housekeeping trigger, plan 0011 D6). It runs on
 	// the collector's goroutine and must not block.
 	OnRollup func(ctx context.Context, avg []Average)
+	// ProcStat is the file the host CPU figure is read from; "" means /proc/stat.
+	ProcStat string
 }
 
 // Collector holds the series.
@@ -151,12 +161,18 @@ type Collector struct {
 	dropped map[int64]bool
 	// pruned is when metrics_10m was last pruned (at most once a day).
 	pruned time.Time
+	// hostPrev and hostCur are the last two /proc/stat readings; hostN counts them (plan 0017 D2).
+	hostPrev, hostCur hostReading
+	hostN             int
 }
 
 // New returns a Collector; call Run to start it.
 func New(cfg Config) *Collector {
 	if cfg.Root == "" {
 		cfg.Root = "/sys/fs/cgroup"
+	}
+	if cfg.ProcStat == "" {
+		cfg.ProcStat = "/proc/stat"
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
@@ -169,6 +185,7 @@ func New(cfg Config) *Collector {
 
 // Run collects every Interval until ctx ends.
 func (c *Collector) Run(ctx context.Context) {
+	c.readHost(c.cfg.Now()) // the first host CPU reading, so the first Tick gives a figure
 	t := time.NewTicker(Interval)
 	defer t.Stop()
 	for {
@@ -184,6 +201,7 @@ func (c *Collector) Run(ctx context.Context) {
 // Tick takes one sample of every target (exported for tests and the bench).
 func (c *Collector) Tick(ctx context.Context) {
 	now := c.cfg.Now()
+	c.readHost(now)
 	var targets []Target
 	if c.cfg.Targets != nil {
 		targets = c.cfg.Targets()
@@ -369,6 +387,20 @@ func (c *Collector) Fine(service int64, since time.Time) ([]Point, bool) {
 		return nil, true
 	}
 	return s.fine.since(since.Unix()), true
+}
+
+// Latest returns the newest sample of each series that is newer than since, under one lock
+// (at most MaxSeries series). A series with no sample that new is left out.
+func (c *Collector) Latest(since time.Time) map[int64]Point {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[int64]Point, len(c.by))
+	for id, s := range c.by {
+		if p, ok := s.fine.last(); ok && p.T > since.Unix() {
+			out[id] = p
+		}
+	}
+	return out
 }
 
 // Coarse returns the service's 10-minute averages newer than since.

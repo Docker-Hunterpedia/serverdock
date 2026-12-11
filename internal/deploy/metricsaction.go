@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -91,6 +93,7 @@ func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	registerMetricsTop(r, d)
 	actions.Register(r, actions.Def[MetricsIn, MetricsOut]{
 		Name: "metrics.service", Summary: "A service's CPU (% of one core) and memory over the last hour, day or 30 days. Unknown samples are null.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
@@ -158,4 +161,96 @@ func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
 			return out, nil
 		},
 	})
+}
+
+// topMax is how many services metrics.top returns.
+const topMax = 5
+
+// TopItem is one service in metrics.top. A figure that was not read is left out, never 0.
+type TopItem struct {
+	Service       string   `json:"service" doc:"<project>/<service>"`
+	CPUPct        *float64 `json:"cpu_pct,omitempty" doc:"CPU as a percentage of one core, one decimal; left out when not read"`
+	MemBytes      *int64   `json:"mem_bytes,omitempty" doc:"memory without the page cache, in bytes; left out when not read"`
+	MemLimitBytes *int64   `json:"mem_limit_bytes,omitempty" doc:"the service's memory limit, in bytes, when it has one"`
+}
+
+// TopOut is the output of metrics.top.
+type TopOut struct {
+	Collected bool      `json:"collected" doc:"false when the collector is off"`
+	Note      string    `json:"note,omitempty"`
+	Items     []TopItem `json:"items" doc:"at most 5 services, by CPU (highest first, unknown last), then memory"`
+}
+
+// registerMetricsTop adds metrics.top (plan 0017 D4): the busiest services in one call, so
+// the Overview does not ask metrics.service once per service.
+func registerMetricsTop(r *actions.Registry, d MetricsDeps) {
+	actions.Register(r, actions.Def[actions.None, TopOut]{
+		Name: "metrics.top", Summary: "The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (TopOut, error) {
+			out := TopOut{Items: []TopItem{}}
+			if d.Collector == nil {
+				out.Note = "Metrics are not collected on this server."
+				return out, nil
+			}
+			out.Collected = true
+			latest := d.Collector.Latest(d.Now().Add(-time.Minute))
+			if len(latest) == 0 {
+				return out, nil
+			}
+			ids := make([]int64, 0, len(latest))
+			for id := range latest {
+				ids = append(ids, id)
+			}
+			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+			args := make([]any, len(ids))
+			for i, id := range ids {
+				args[i] = id
+			}
+			rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name, s.memory_mb FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id IN (`+
+				strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+			if err != nil {
+				return TopOut{}, err
+			}
+			defer rows.Close()
+			var items []TopItem
+			for rows.Next() { // an id with no row is a deleted service: it is skipped before the cap
+				var id int64
+				var project, name string
+				var memMB sql.NullInt64
+				if err := rows.Scan(&id, &project, &name, &memMB); err != nil {
+					return TopOut{}, err
+				}
+				mp := toPoint(latest[id])
+				it := TopItem{Service: project + "/" + name, CPUPct: mp.CPUPct, MemBytes: mp.MemBytes}
+				if memMB.Valid {
+					b := memMB.Int64 << 20
+					it.MemLimitBytes = &b
+				}
+				items = append(items, it)
+			}
+			if err := rows.Err(); err != nil {
+				return TopOut{}, err
+			}
+			sort.Slice(items, func(i, j int) bool { return topLess(items[i], items[j]) })
+			out.Items = items[:min(len(items), topMax)]
+			return out, nil
+		},
+	})
+}
+
+// topLess orders by CPU descending (unknown last), then memory descending (unknown last),
+// then name, so the answer is the same every time.
+func topLess(a, b TopItem) bool {
+	switch {
+	case (a.CPUPct == nil) != (b.CPUPct == nil):
+		return a.CPUPct != nil
+	case a.CPUPct != nil && *a.CPUPct != *b.CPUPct:
+		return *a.CPUPct > *b.CPUPct
+	case (a.MemBytes == nil) != (b.MemBytes == nil):
+		return a.MemBytes != nil
+	case a.MemBytes != nil && *a.MemBytes != *b.MemBytes:
+		return *a.MemBytes > *b.MemBytes
+	}
+	return a.Service < b.Service
 }

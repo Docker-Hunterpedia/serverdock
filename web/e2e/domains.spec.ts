@@ -185,6 +185,25 @@ test.describe('Service > Domains', () => {
 		await expect(page.getByRole('alert').filter({ hasText: /./ })).toHaveCount(0);
 	});
 
+	test('Retry on the Domains tab is the one place to retry: a 44 px button reached by keyboard that sends domains.retry for that name and shows the result', async ({ page, server, admin }) => {
+		seedApi(server);
+		await signIn(page, server, admin);
+		await mockDomains(page, [PAUSED]);
+		let sent = '';
+		await page.route('**/api/v1/actions/domains.retry', (r) => {
+			sent = JSON.parse(r.request().postData() ?? '{}').name;
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { applied: true, domain: dom({ ...PAUSED, state: 'setting_up' }) } }) });
+		});
+		await page.goto(`${server.baseURL}/services/shop/api/domains`);
+		const b = page.locator('[data-row="blog.example.com"]:visible').getByRole('button', { name: 'Try again now for blog.example.com' });
+		expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		await b.focus();
+		await expect(b).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect.poll(() => sent).toBe('blog.example.com');
+		await expect(status(page)).toContainText('Trying again for blog.example.com');
+	});
+
 	test('polling: 5 s then 15 s, one announcement per change, nothing once none is setting up', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);

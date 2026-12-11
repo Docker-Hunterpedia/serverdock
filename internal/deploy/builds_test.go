@@ -34,6 +34,9 @@ func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.Log
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
 	onStage(build.StageBuild)
+	if req.Commit == "" {
+		log.WatchBranch(req.Ref) // as the real builder does
+	}
 	_, _ = log.Write([]byte(f.out))
 	if f.err != nil {
 		return build.Result{}, f.err
@@ -183,6 +186,48 @@ func TestBuildQueuesADeployPinnedToTheImage(t *testing.T) {
 	r := g.fb.reqs[0]
 	if r.Repo.URL != "https://github.com/acme/app.git" || r.Ref != "main" || r.Commit != commit || r.Dockerfile != "Dockerfile" || r.Token != "" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// B8: a manual build (a branch, no commit) records the commit BuildKit resolved the
+// branch to, on the build and on the deploy it queues; a failed build keeps it too.
+func TestManualBuildRecordsTheResolvedCommit(t *testing.T) {
+	g := newBuildRig(t)
+	sess := seedSession(t, g.svcRig, "sess-m")
+	g.createGit("web", nil)
+	sha := strings.Repeat("c", 40)
+	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.fb.res.Commit = sha
+	if err := g.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	b := must[BuildGetOut](g.svcRig, "builds.get", m{"service": "p/web", "number": 1})
+	if b.Build.Commit != sha {
+		t.Fatalf("commit %q", b.Build.Commit)
+	}
+	var snap string
+	if err := g.st.R.QueryRow(`SELECT snapshot_json FROM deploys WHERE number = 1`).Scan(&snap); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := ParseSnapshot(snap); err != nil || s.Commit != sha {
+		t.Fatalf("snapshot %+v %v", s, err)
+	}
+	// A failed build: the commit comes from the log's git source step.
+	g.fb.res.Commit = ""
+	g.fb.err = &build.Failure{Code: build.CodeBuild, Msg: "the build failed"}
+	other := strings.Repeat("d", 40)
+	g.fb.out = "#1 [internal] load git source https://github.com/acme/app.git#main\n#1 0.4 " + other + "\trefs/heads/main\n#1 DONE\n"
+	q, err = callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = g.runJob(q.Job)
+	b = must[BuildGetOut](g.svcRig, "builds.get", m{"service": "p/web", "number": 2})
+	if b.Build.Status != "failed" || b.Build.Commit != other {
+		t.Fatalf("%+v", b.Build)
 	}
 }
 

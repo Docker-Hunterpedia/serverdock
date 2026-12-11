@@ -70,6 +70,10 @@ type Message struct {
 	Service string    // "<project>/<service>", or ""
 	At      time.Time // when it happened
 	Test    bool
+	// Quiet marks a message known not to need action at once: Telegram sends it
+	// silently, the webhook body says needs_action false, and an e-mail subject has no
+	// "action needed" marker. The zero value is loud (plan 0018 E5).
+	Quiet bool
 }
 
 // Public is the part of a channel that may be shown and recorded.
@@ -394,6 +398,9 @@ type WebhookBody struct {
 	Text    string `json:"text"`
 	Service string `json:"service,omitempty"`
 	At      string `json:"at"`
+	// NeedsAction is false only for a message known not to need action at once (a quiet
+	// alert, the daily digest). Receivers written before it existed ignore it.
+	NeedsAction bool `json:"needs_action" doc:"false for a quiet alert and the daily digest"`
 }
 
 // Sign returns the X-ServerDock-Signature value for a body sent at ts (unix seconds):
@@ -427,7 +434,7 @@ func (s *Sender) webhook(ctx context.Context, sec Secret, m Message) error {
 	if at.IsZero() {
 		at = s.now()
 	}
-	body, err := json.Marshal(WebhookBody{Event: ev, Kind: m.Kind, Title: clip(m.Title, 200), Text: clip(m.Text, maxText), Service: m.Service, At: at.UTC().Format(time.RFC3339)})
+	body, err := json.Marshal(WebhookBody{Event: ev, Kind: m.Kind, Title: clip(m.Title, 200), Text: clip(m.Text, maxText), Service: m.Service, At: at.UTC().Format(time.RFC3339), NeedsAction: !m.Quiet})
 	if err != nil {
 		return sendErr("the message could not be encoded")
 	}
@@ -464,7 +471,11 @@ func (s *Sender) telegram(ctx context.Context, pub Public, sec Secret, m Message
 	if n, err := strconv.ParseInt(pub.ChatID, 10, 64); err == nil {
 		chat = n
 	}
-	body, err := json.Marshal(map[string]any{"chat_id": chat, "text": clip(text, 4000), "disable_web_page_preview": true})
+	payload := map[string]any{"chat_id": chat, "text": clip(text, 4000), "disable_web_page_preview": true}
+	if m.Quiet {
+		payload["disable_notification"] = true // delivered without a sound; loud is Telegram's default
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return sendErr("the message could not be encoded")
 	}
@@ -559,7 +570,11 @@ func (s *Sender) email(ctx context.Context, pub Public, sec Secret, m Message) e
 	if at.IsZero() {
 		at = s.now()
 	}
-	subject := "[ServerDock] " + headerSafe(clip(m.Title, 200))
+	tag := "[ServerDock, action needed] "
+	if m.Quiet {
+		tag = "[ServerDock] "
+	}
+	subject := tag + headerSafe(clip(m.Title, 200))
 	var b strings.Builder
 	fmt.Fprintf(&b, "From: %s\r\n", pub.From)
 	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(pub.To, ", "))

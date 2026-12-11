@@ -120,7 +120,10 @@ type DockerInfo struct {
 	Unrecognised bool   `json:"version_unrecognised,omitempty" doc:"the engine's version string was not recognised, so nothing is claimed about it"`
 	Changed      bool   `json:"changed,omitempty" doc:"the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack"`
 	MemTotalMB   int64  `json:"mem_total_mb,omitempty" doc:"the host's memory as Docker reports it, in MB"`
-	NCPU         int    `json:"ncpu,omitempty" doc:"the host's CPUs as Docker reports them"`
+	// Plan 0017 D4: from one short GET /info; both are left out when it fails or the client cannot count.
+	ContainersRunning *int `json:"containers_running,omitempty" doc:"containers running now (all containers on the engine, not only ServerDock's); present together with containers_total or not at all"`
+	ContainersTotal   *int `json:"containers_total,omitempty" doc:"containers that exist on the engine, running or not"`
+	NCPU              int  `json:"ncpu,omitempty" doc:"the host's CPUs as Docker reports them"`
 	// BindsEnabled is false when ServerDock was started with no --bind-root (bind mounts are refused).
 	BindsEnabled *bool    `json:"binds_enabled,omitempty" doc:"whether bind mounts are on: false when ServerDock was started with no --bind-root"`
 	BindWarnings []string `json:"bind_warnings,omitempty" doc:"admin callers only: what the start found wrong about the bind roots: not on a nosuid,nodev mount, other members in ServerDock's group or root's group"`
@@ -195,6 +198,14 @@ func RegisterBuiltins(r *Registry, d Deps) {
 				out.Error = err.Error() // an unreachable Docker is a result, not a failure
 			} else {
 				out.Available, out.Engine, out.API = true, engine, api
+			}
+			// A separate optional interface: a Docker that cannot count just leaves the counts out.
+			if cn, ok := d.Docker.(interface {
+				Counts(ctx context.Context) (running, total int, err error)
+			}); ok && out.Available {
+				if run, total, err := cn.Counts(ctx); err == nil && run <= total {
+					out.ContainersRunning, out.ContainersTotal = &run, &total
+				}
 			}
 			if d.Engine != nil {
 				st, err := d.Engine.Status(ctx, out.Engine)

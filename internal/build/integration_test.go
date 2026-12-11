@@ -76,9 +76,9 @@ func TestRealBuildFromGitHub(t *testing.T) {
 		t.Fatalf("builder not running after a build: %v", err)
 	}
 	time.Sleep(5 * time.Second)
-	ci, err = c.ContainerInspect(ctx, b.name())
-	if err != nil || ci.State.Running {
-		t.Fatalf("the idle builder was not stopped: running=%v %v", ci.State.Running, err)
+	// Stopped and removed (buildkitd exits 1 on SIGTERM; nothing is left as "Exited (1)").
+	if _, err = c.ContainerInspect(ctx, b.name()); !errors.Is(err, dockerapi.ErrNotFound) {
+		t.Fatalf("the idle builder was not stopped and removed: %v", err)
 	}
 	// The cache stays under its cap after the build (prune --keep-storage ran).
 	out, err := exec.Command("docker", "system", "df", "-v").CombinedOutput()

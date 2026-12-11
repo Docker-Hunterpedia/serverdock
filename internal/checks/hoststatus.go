@@ -113,8 +113,8 @@ func DecodeHostStatus(b []byte) (*HostStatus, error) {
 	return &h, nil
 }
 
-// WriteHostStatus writes the file as root: the directory is created root 0755 when it is
-// missing and must be a real, root-owned directory nobody else can write; the file is
+// WriteHostStatus writes the file as root: the directory is created (or set) root 0755 when it is
+// missing or narrower and must be a real, root-owned directory nobody else can write; the file is
 // written to a new temporary file (O_EXCL, O_NOFOLLOW), synced and renamed over the old
 // one, so a reader sees the old file or the new one, never a part.
 func WriteHostStatus(dir string, h *HostStatus) error {
@@ -140,6 +140,14 @@ func WriteHostStatus(dir string, h *HostStatus) error {
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok && sys.Uid != uint32(os.Geteuid()) {
 		return fmt.Errorf("%s is not owned by this user", dir)
+	}
+	// Mkdir's mode is filtered by the umask (serverdock runs under 0077), and an older
+	// run may have left the directory 0700: the service reads the file as another user,
+	// so the directory must be searchable by everyone (0755, still writable only by root).
+	if st.Mode().Perm() != 0o755 {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	tmp := filepath.Join(dir, fmt.Sprintf(".status.%d.tmp", os.Getpid()))
 	_ = os.Remove(tmp)

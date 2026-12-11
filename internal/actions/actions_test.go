@@ -657,3 +657,48 @@ func TestWebhookSenderIPIsAudited(t *testing.T) {
 		t.Fatalf("args %s", args)
 	}
 }
+
+type countingDocker struct {
+	fakeDocker
+	run, total int
+	err        error
+}
+
+func (c countingDocker) Counts(context.Context) (int, int, error) { return c.run, c.total, c.err }
+
+func TestSystemDockerCounts(t *testing.T) {
+	e := newEnv(t)
+	call := func(d interface {
+		Info(ctx context.Context) (engine, api string, err error)
+	}) (DockerInfo, string) {
+		reg := New(e.log, quiet)
+		RegisterBuiltins(reg, Deps{DB: e.st.R, Docker: d})
+		res, err := reg.Invoke(ctx, TokenActor("t", ScopeRead), "system.docker", nil, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(res.Out)
+		return res.Out.(DockerInfo), string(raw)
+	}
+	o, raw := call(countingDocker{run: 7, total: 9})
+	if o.ContainersRunning == nil || *o.ContainersRunning != 7 || *o.ContainersTotal != 9 || !strings.Contains(raw, `"containers_running":7`) {
+		t.Fatalf("%s", raw)
+	}
+	// Zero running is a real value.
+	if _, raw := call(countingDocker{run: 0, total: 2}); !strings.Contains(raw, `"containers_running":0`) {
+		t.Fatalf("%s", raw)
+	}
+	// /info fails: the counts are absent and the rest is unchanged.
+	o, raw = call(countingDocker{err: errors.New("boom /var/run/docker.sock")})
+	if strings.Contains(raw, "containers_") || strings.Contains(raw, "boom") || !o.Available || o.Engine != "25.0.0" {
+		t.Fatalf("%s", raw)
+	}
+	// A client that cannot count leaves them out too.
+	if _, raw := call(fakeDocker{}); strings.Contains(raw, "containers_") {
+		t.Fatalf("%s", raw)
+	}
+	// An impossible answer is not shown.
+	if _, raw := call(countingDocker{run: 5, total: 2}); strings.Contains(raw, "containers_") {
+		t.Fatalf("%s", raw)
+	}
+}

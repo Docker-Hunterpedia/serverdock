@@ -215,6 +215,10 @@ func TestKillBetweenPhaseWritesOfAGoodUpdate(t *testing.T) {
 	if err := MarkDone(dir, d.State); err != nil {
 		t.Fatal(err)
 	}
+	// B9: the done record carries the time it ended, on disk too.
+	if got := phase(t, dir); got.Phase != PhaseDone || got.EndedAt.IsZero() || got.EndedAt.Before(got.StartedAt) {
+		t.Errorf("done without ended_at: %+v", got)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "backups", s.Snapshot)); err == nil {
 		t.Error("the snapshot was not deleted after done")
 	}

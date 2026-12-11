@@ -17,7 +17,7 @@ There are plenty of self-hosted panels, and today an AI can write a new one over
 
 ServerDock is a self-hosted PaaS and server manager built around those details. It runs on a **1 GB VPS beside your apps**.
 
-> **Status: pre-release.** Phase 1 is in progress. Deploying from an image is built and tested; there is no install script yet. The early usable version arrives with milestone M7a. See [what works today](#what-works-today).
+> **Status: pre-release.** Phase 1 is in progress. Every Phase 1 milestone is built and merged, but none beyond M3b is closed: reviews and checks on a real host are still open. Nothing is released yet, so there is nothing to install. The first release, v0.1.0, comes with milestone M7a ([install notes](docs/install.md)). See [what works today](#what-works-today).
 
 Website: [serverdock.oday-bakkour.com](https://serverdock.oday-bakkour.com) (the same docs, rendered, with the benchmark evidence).
 Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/projects/serverdock).
@@ -26,7 +26,7 @@ Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/pr
 
 | | What it means | Evidence |
 |---|---|---|
-| **Light** | The panel, agent and proxy idle at about **54 MB RAM and 0.00% CPU**. Popular panels idle at 0.7–1.2 GB. | CI bench on every change; [research/01](docs/research/01-coolify-dokploy.md), [research/05](docs/research/05-phase0-measurements.md) |
+| **Light** | The panel, agent and proxy idle at about **54 MB RAM and 0.00% CPU** in CI (60 MB on one real amd64 host run, 2026-12-11). Popular panels idle at 0.7–1.2 GB. | CI bench on every change; [research/01](docs/research/01-coolify-dokploy.md), [research/05](docs/research/05-phase0-measurements.md) |
 | **No dropped requests** | Blue-green deploys switch traffic without reloading the proxy. A failing new version never takes traffic. | 0 failed requests and 0 proxy reloads across repeated switches under load |
 | **Crash-safe** | Kill ServerDock at any of 20 deploy stages and it comes back to a correct state: finished, rolled back, or cleaned up. | `kill -9` test at every blue-green and stop-first stage |
 | **Honest** | The UI says `unknown` when it doesn't know, and never reports success before the work is done. Failures come with evidence and a next step. | Rule in [CLAUDE.md](CLAUDE.md); checked in review |
@@ -66,9 +66,11 @@ Built and tested in milestones M1 to M3b:
 - **REST API** with an [OpenAPI document](docs/api/openapi.json), and an audit log of every action.
 - **A web UI** that works on desktop and phone.
 
+Also built and merged, but not closed (reviews and real-host checks are open, and nothing is released): domains with automatic HTTPS, the installer and signed releases, state backup and self-update, git builds and push-to-deploy, Compose, databases with S3 backups, passkeys, metrics, logs and alerts, a read-only MCP endpoint, the Overview with four usage rings, and ShieldDock (host checks, the panel IP allowlist, a check for changes that weaken protection, loud and quiet alerts with a daily digest, and warnings before you lock yourself out). See the [roadmap](docs/roadmap.md) and the [changelog](CHANGELOG.md).
+
 ## What's next
 
-The next steps lead to an **early usable version**: domains with automatic HTTPS (M4a, implemented and in review), then the install script and signed releases (M7a). After that come self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring, and a read-only MCP endpoint for Claude and other AI clients.
+Domains with automatic HTTPS (M4a), the install script and signed releases (M7a), self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint for Claude and other AI clients are all built and merged. What is left is closing them: the reviews, the checks on a real host (a real domain, a real repository, real databases and channels), the benchmark on a fresh 1 GB VPS, and the first signed release.
 
 ![Roadmap phases](docs/diagrams/roadmap-phases.svg)
 

@@ -62,8 +62,9 @@ type State struct {
 	Snapshot  string    `json:"snapshot"` // file name in DATA/backups/
 	StartedAt time.Time `json:"started_at"`
 	JobID     int64     `json:"job_id,omitempty"`
-	// Set by the rollback: when the trial ended and the trial's last audit head (the
-	// writes that were discarded end there; "" when it could not be read).
+	// When the trial ended (set by MarkDone or the rollback), and, after a rollback, the
+	// trial's last audit head (the writes that were discarded end there; "" when it
+	// could not be read).
 	EndedAt   time.Time `json:"ended_at,omitzero"`
 	TrialHead string    `json:"trial_head,omitempty"`
 	TrialRows int64     `json:"trial_rows,omitempty"`
@@ -289,10 +290,13 @@ func Swap(dir string) error {
 	return store.SyncDir(bin)
 }
 
-// MarkDone writes phase done (the candidate, after READY) and deletes the rollback
-// snapshot: only the newest snapshot is ever kept.
+// MarkDone writes phase done with the time it ended (the candidate, after READY) and
+// deletes the rollback snapshot: only the newest snapshot is ever kept.
 func MarkDone(dir string, s *State) error {
 	s.Phase = PhaseDone
+	if s.EndedAt.IsZero() {
+		s.EndedAt = time.Now().UTC()
+	}
 	if err := Write(dir, s); err != nil {
 		return err
 	}

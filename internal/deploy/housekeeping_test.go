@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 )
@@ -138,7 +139,7 @@ func TestCleanupKeepsLiveRollbackAndForeignImages(t *testing.T) {
 	if len(g.ops.removed) != 1 || g.ops.removed[0] != img(1) || !g.ops.pruned {
 		t.Fatalf("removed %v pruned %v", g.ops.removed, g.ops.pruned)
 	}
-	if !strings.Contains(out.Summary, "1 image(s) removed") || !strings.Contains(out.Summary, "1 kept because a container uses them") {
+	if !strings.Contains(out.Summary, "1 image removed") || !strings.Contains(out.Summary, "1 kept because a container uses them") {
 		t.Fatalf("summary %q", out.Summary)
 	}
 	var left int
@@ -197,6 +198,36 @@ func TestUpdateCheckStates(t *testing.T) {
 	}
 }
 
+// B7: after a deploy of another image the stored answer is about the replaced version:
+// the list hides it and a check asks again at once (the one-minute gap does not apply);
+// a version built from git is never asked of a registry.
+func TestUpdateCheckFollowsTheLiveVersion(t *testing.T) {
+	g := newHKRig(t)
+	g.seed()
+	g.deployRow(1, 1, img(1), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 1 WHERE id = 1`)
+	cur := "sha256:" + strings.Repeat("c", 64)
+	g.ops.repoDigs = []string{"shop/api@" + cur}
+	g.ops.digest = cur
+	out, err := callAs[UpdatesOut](g.svcRig, adminActor(), "updates.check", m{"service": "shop/api"})
+	if err != nil || len(out.Services) != 1 || out.Services[0].State != UpdateUpToDate {
+		t.Fatalf("%+v %v", out, err)
+	}
+	old := out.Services[0].ImageRef
+	built := build.ImageTag(1, 3)
+	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (2, 1, 2, 'deploy', '{"image_ref":"`+built+`"}', 'succeeded', 'user', '1', 'x')`)
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	ls, err := callAs[UpdatesOut](g.svcRig, readTok, "updates.list", m{"service": "shop/api"})
+	if err != nil || len(ls.Services) != 0 {
+		t.Fatalf("the answer about %s is still listed: %+v %v", old, ls, err)
+	}
+	g.ops.digest = ""                                                                                // a registry call would now answer nothing useful
+	out, err = callAs[UpdatesOut](g.svcRig, adminActor(), "updates.check", m{"service": "shop/api"}) // same minute
+	if err != nil || len(out.Services) != 1 || out.Services[0].ImageRef != built || out.Services[0].State != UpdateUnknown || !strings.Contains(out.Services[0].Detail, "built from git") {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
 type fakeInvoker struct {
 	mu    sync.Mutex
 	names []string
@@ -248,7 +279,7 @@ func TestDailyTasksHonourTheSettings(t *testing.T) {
 		t.Fatalf("with both off: daily %d names %v", daily, inv.names)
 	}
 	st, _ := callAs[HousekeepingOut](g.svcRig, readTok, "housekeeping.status", m{})
-	if st.AutoCleanup || st.UpdateCheck || !strings.Contains(st.LastRun, "automatic cleanup is off") || !strings.Contains(st.LastRun, "update check is off") || !st.LastRunOK {
+	if st.AutoCleanup || st.UpdateCheck || !strings.Contains(st.LastRun, "Automatic cleanup is off") || !strings.Contains(st.LastRun, "update check is off") || !st.LastRunOK {
 		t.Fatalf("status %+v", st)
 	}
 }
@@ -320,5 +351,27 @@ func TestCleanupRunIsListedAsUnattended(t *testing.T) {
 	}
 	if m := actions.UnlistedUnattendedDestructive(g.reg.List(), string(doc)); len(m) != 0 {
 		t.Fatalf("not listed under Unattended destructive actions: %v", m)
+	}
+}
+
+// The daily run's summary is one readable sentence: no ".;" between parts, a capital
+// first letter and one full stop (a real-host run showed "0 bytes reclaimed.; 0 update(s)").
+func TestDailySummaryIsOneSentence(t *testing.T) {
+	cases := []struct {
+		parts []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"Nothing to remove.", "no image updates available"}, "Nothing to remove; no image updates available."},
+		{[]string{"1 image removed (up to 5 MiB); build cache: 0 bytes reclaimed.", "1 image update available"}, "1 image removed (up to 5 MiB); build cache: 0 bytes reclaimed; 1 image update available."},
+		{[]string{"automatic cleanup is off", "", "update check is off"}, "Automatic cleanup is off; update check is off."},
+	}
+	for _, c := range cases {
+		if got := joinParts(c.parts); got != c.want {
+			t.Errorf("joinParts(%q) = %q, want %q", c.parts, got, c.want)
+		}
+	}
+	if plural(1, "image", "images") != "1 image" || plural(0, "image", "images") != "0 images" || plural(3, "image", "images") != "3 images" {
+		t.Error("plural")
 	}
 }

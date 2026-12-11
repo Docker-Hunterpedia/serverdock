@@ -335,7 +335,7 @@
 					<div class="sw">
 						<label class="chk">
 							<input type="checkbox" role="switch" id="test-switch" checked={testOn} aria-disabled={testApplying ? 'true' : undefined} aria-describedby="test-switch-h" onchange={toggleTest} onclick={(e) => { if (testApplying) e.preventDefault(); }} />
-							<span>Use test certificates <span aria-hidden="true">: {testOn ? 'On' : 'Off'}</span>{#if testApplying} <span>Applying…</span>{/if}</span>
+							<span>Use test certificates<span aria-hidden="true">: {testOn ? 'On' : 'Off'}</span>{#if testApplying}{' '}<span>Applying…</span>{/if}</span>
 						</label>
 					</div>
 					<p class="hint" id="test-switch-h">

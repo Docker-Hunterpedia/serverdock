@@ -43,6 +43,8 @@ The approved mockups are in [docs/design/panel-v2/](design/panel-v2/) (HTML, wit
 - **Borders.** A `--line` border is decoration and never carries meaning. State uses a 2 px `--text` border plus a word (the selected kind, the current stage, an invalid field, a strong badge).
 - **One breakpoint, 900 px.** Below it the sidebar becomes a top bar with a Menu button, two-card rows become one column, and tables become card lists (`ResponsiveTable`: a real `<ul>` of cards, each with a `<dl>`). On a service page the bar shows the service's name (a `<p>`, not a heading) and its state.
 - **No inline styles.** The Content-Security-Policy forbids them; bars are `<meter>`, layout is classes.
+- **Usage rings** (plan 0017, mockup in [docs/design/overview-usage/](design/overview-usage/)). `Ring.svelte` is an inline SVG in presentation attributes (CSP-safe): one image named by a sentence that says the whole reading, with the heading and the numbers beside it as ordinary text. A missing figure is a dashed ring with "◌" and the reason, never 0.
+- **A threshold is a word and a thicker arc.** From 90 % a ring says "▲ High" (hidden from screen readers, because the image label already ends ", high") and draws a 14-unit stroke instead of 9. Colour never carries the level.
 - **Targets.** Every interactive element is at least 44 px (`--target`), and no page scrolls sideways at 320 px.
 - **Code and long names** wrap at spaces, `/`, `:` or `.`, never in the middle of a word.
 - **Fonts and icons.** System fonts only; icons and the logo are inline SVG in `currentColor`.

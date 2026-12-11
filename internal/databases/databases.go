@@ -107,6 +107,8 @@ type Out struct {
 	Timezone   string `json:"timezone"`
 	Keep       int    `json:"keep" doc:"how many scheduled and manual backups are kept"`
 	CreatedAt  string `json:"created_at"`
+	// LastBackupAt is the newest verified backup's finish time; left out when the database has never been backed up.
+	LastBackupAt string `json:"last_backup_at,omitempty" doc:"when the newest verified backup finished (RFC 3339); left out when there is none"`
 }
 
 // ListOut is the output of databases.list.
@@ -262,7 +264,11 @@ func userText(err error) string {
 const timeLayout = "2006-01-02T15:04:05.000Z"
 
 func (d Deps) list(ctx context.Context) (ListOut, error) {
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name, s.name, s.image_ref, x.engine, x.db_name, x.db_user, COALESCE(x.schedule_cron, ''), x.schedule_tz, x.keep, x.created_at
+	last, err := d.lastBackups(ctx)
+	if err != nil {
+		return ListOut{}, err
+	}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT x.service_id, p.name, s.name, s.image_ref, x.engine, x.db_name, x.db_user, COALESCE(x.schedule_cron, ''), x.schedule_tz, x.keep, x.created_at
 		FROM databases x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id ORDER BY p.name, s.name`)
 	if err != nil {
 		return ListOut{}, err
@@ -271,10 +277,12 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 	out := ListOut{Databases: []Out{}}
 	for rows.Next() {
 		var project, name string
+		var id int64
 		var o Out
-		if err := rows.Scan(&project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt); err != nil {
+		if err := rows.Scan(&id, &project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt); err != nil {
 			return ListOut{}, err
 		}
+		o.LastBackupAt = last[id]
 		t := templates[o.Engine]
 		o.Service, o.Host, o.Port, o.PasswordIn = project+"/"+name, name, t.Port, t.PassVar
 		switch o.Engine {
@@ -284,6 +292,29 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 			o.URL = fmt.Sprintf("%s://%s:<password>@%s:%d/%s", t.Scheme, o.User, name, t.Port, o.DBName)
 		}
 		out.Databases = append(out.Databases, o)
+	}
+	return out, rows.Err()
+}
+
+// lastBackupsSQL is one grouped query on the backups_service index (plan 0017 D4): the
+// newest finished verified backup of each database. Failed, running and deleted ones do not count.
+const lastBackupsSQL = `SELECT service_id, MAX(finished_at) FROM backups
+	WHERE service_id IS NOT NULL AND state = 'verified' AND finished_at IS NOT NULL GROUP BY service_id`
+
+func (d Deps) lastBackups(ctx context.Context) (map[int64]string, error) {
+	rows, err := d.DB.R.QueryContext(ctx, lastBackupsSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var at string
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at
 	}
 	return out, rows.Err()
 }

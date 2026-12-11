@@ -37,7 +37,7 @@ type View = { id: string; route: string; viewport: Viewport; title: string; clip
 
 /** The route allowlist: the only views this spec can capture. (auth) routes and settings/ are never in it. */
 export const VIEWS: View[] = [
-	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 900 },
+	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 1380 },
 	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 820 },
 	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 600 },
 	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 1000, scrollTo: 'Deploys' },
@@ -92,9 +92,35 @@ const SERVICES = {
 } satisfies Schemas['ServicesListOutput'];
 
 const GIB = 1024 ** 3;
-/** The demo host for "This server" (plan 0016 step 3): a name that is not this machine's, and round figures. */
-const HOST = { hostname: 'demo-server', mem_total_bytes: 4 * GIB, mem_available_bytes: Math.round(2.1 * GIB), disk_total_bytes: 80 * GIB, disk_free_bytes: 47 * GIB } satisfies Schemas['SystemHostOutput'];
-const DOCKER = { available: true, engine: '29.7.2', api: '1.50', ncpu: 4, mem_total_mb: 4096, binds_enabled: false } satisfies Schemas['SystemDockerOutput'];
+/** The demo host for the usage rings and the header (plan 0017): a name that is not this machine's, and round figures. */
+const HOST = {
+	hostname: 'demo-server',
+	os_name: 'Ubuntu 24.04',
+	sampled_at: DEMO.at,
+	uptime_seconds: 3 * 86400 + 4 * 3600 + 12 * 60,
+	cpu_count: 4,
+	cpu_used_pct: 12.3,
+	cpu_window_ms: 15000,
+	load_avg: [0.24, 0.31, 0.28],
+	mem_total_bytes: 4 * GIB,
+	mem_available_bytes: Math.round(2.1 * GIB),
+	disk_total_bytes: 80 * GIB,
+	disk_free_bytes: 47 * GIB,
+	swap_total_bytes: GIB,
+	swap_free_bytes: Math.round(0.8 * GIB)
+} satisfies Schemas['SystemHostOutput'];
+/** Busiest services, the databases and the panel certificate (plan 0017): demo figures, never the capture host's. */
+const TOP = {
+	collected: true,
+	items: [
+		{ service: `${DEMO.project}/api`, cpu_pct: 1.4, mem_bytes: 412 * 1024 ** 2, mem_limit_bytes: 512 * 1024 ** 2 },
+		{ service: `${DEMO.project}/web`, cpu_pct: 0.6, mem_bytes: 96 * 1024 ** 2 },
+		{ service: `${DEMO.project}/worker`, cpu_pct: 0.3, mem_bytes: 48 * 1024 ** 2 }
+	]
+} satisfies Schemas['MetricsTopOutput'];
+const DATABASES = { databases: [] } satisfies Schemas['DatabasesListOutput'];
+const PANEL_CERT = { fingerprint: 'demo', created: '2026-11-01T00:00:00Z', not_after: '2027-02-11T00:00:00Z', renew_soon: false } satisfies Schemas['SystemPanelCertOutput'];
+const DOCKER = { available: true, engine: '29.7.2', api: '1.50', ncpu: 4, mem_total_mb: 4096, binds_enabled: false, containers_running: 3, containers_total: 3 } satisfies Schemas['SystemDockerOutput'];
 const CHECKS = {
 	checks: [
 		{ id: 'supervised', title: 'ServerDock restarts by itself', detail: 'It runs under a service manager that starts it again if it stops.', docs: 'https://example.test/docs', state: 'ok' },
@@ -119,6 +145,8 @@ const INFO = { version: '0.9.0', uptime_seconds: 3 * 86400, cpu_seconds: 412, go
 const SHIELD = {
 	access: { enabled: false, entries: 0, pending: false, unreadable: false },
 	alerts: [],
+	alerts_delivered: true,
+	app_protection: 'not_available',
 	checks: [
 		{ id: 'ssh-password', title: 'SSH password sign-in', source: 'service', state: 'ok', detail: 'SSH accepts keys only.', docs: 'https://example.test/docs#ssh-password', checked_at: iso(10) },
 		{ id: 'updates', title: 'System updates', source: 'service', state: 'ok', detail: 'No pending updates. Automatic security updates are on.', docs: 'https://example.test/docs#updates', checked_at: iso(10) },
@@ -581,9 +609,13 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'shield.status', SHIELD);
 			await mockAction(page, 'system.maintenance', MAINTENANCE);
 			await mockAction(page, 'panel.status', PANEL);
+			await mockAction(page, 'metrics.top', TOP);
+			await mockAction(page, 'databases.list', DATABASES);
+			await mockAction(page, 'system.panel_cert', PANEL_CERT);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/`);
-			await expect(page.getByTestId('services-card')).toBeVisible();
+			await expect(page.getByRole('heading', { name: 'Server usage', level: 2 })).toBeAttached();
+			await expect(page.getByTestId('busiest-card')).toBeVisible();
 			await expect(page.getByText('demo-server')).toBeVisible();
 			await capture(page, server, secrets, byId('overview'));
 		} finally {

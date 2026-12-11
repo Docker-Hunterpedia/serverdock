@@ -394,17 +394,14 @@ test.describe('Settings > Registries', () => {
 	});
 });
 
-test.describe('Overview: the Server card and its entries', () => {
-	test('Docker 28 or later: the card says so and warns of nothing', async ({ page, server, admin }) => {
+test.describe('Overview: the Docker fact, its entries and the bind warnings on ShieldDock', () => {
+	test('Docker 28 or later: the fact shows the version and nothing warns', async ({ page, server, admin }) => {
 		await mockAction(page, 'system.docker', DOCKER);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const card = page.getByTestId('server-card');
-		await expect(card.locator('[data-fact="docker"]')).toContainText('28.0.1');
-		await expect(card.locator('[data-fact="cpus"]')).toHaveText('2');
-		await expect(card).not.toContainText('1,024'); // Docker's own memory figure is not mixed into the host's (D13)
-		await expect(card).not.toContainText('Docker 28.0 or later.'); // a healthy engine needs no note
-		await expect(page.getByTestId('pre28')).toHaveCount(0);
+		await expect(page.locator('[data-fact="docker"]')).toContainText('28.0.1');
+		await expect(page.locator('main')).not.toContainText('1,024'); // Docker's own memory figure is not mixed into the host's
+		await expect(attentionKind(page, 'engine')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'overview, docker 28');
 	});
 
@@ -418,8 +415,8 @@ test.describe('Overview: the Server card and its entries', () => {
 		});
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByTestId('pre28')).toContainText('older than 28.0');
-		await expect(page.getByTestId('pre28').getByRole('link', { name: /Read about this/ })).toBeVisible();
+		await expect(attentionKind(page, 'engine')).toContainText('Docker 27.5.1 is older than 28');
+		await expect(attentionKind(page, 'engine').getByRole('link', { name: /Read about this/ })).toBeVisible();
 		const entry = attentionKind(page, 'docker');
 		await expect(entry).toContainText('Docker changed from 26.1.0 to 27.5.1 since you last acknowledged it.');
 		await expectNoAxeViolations(page, 'overview, version change');
@@ -572,7 +569,7 @@ test.describe('Review fixes', () => {
 		await expectNoAxeViolations(page, 'delete dialog, detached volume only');
 	});
 
-	test('bind mounts show as off from the start, and the host warnings are on the Overview Server card', async ({ page, server, admin }) => {
+	test('bind mounts show as off from the start, and the host warnings are on the ShieldDock page', async ({ page, server, admin }) => {
 		seedLive(server);
 		await mockAction(page, 'system.docker', { ...DOCKER, binds_enabled: false });
 		await signIn(page, server, admin);
@@ -581,9 +578,9 @@ test.describe('Review fixes', () => {
 		await expect(page.getByRole('button', { name: 'Add bind mount' })).toHaveCount(0);
 		await page.unroute('**/api/v1/actions/system.docker');
 		await mockAction(page, 'system.docker', { ...DOCKER, binds_enabled: true, bind_warnings: ['the bind root /srv/b is on the filesystem mounted at / without nosuid and nodev'] });
-		await page.goto(`${server.baseURL}/`);
+		await page.goto(`${server.baseURL}/shield`);
 		await expect(page.getByTestId('bind-warnings')).toContainText('without nosuid and nodev');
-		await expectNoAxeViolations(page, 'overview, bind warnings');
+		await expectNoAxeViolations(page, 'ShieldDock, bind warnings');
 	});
 
 	test('a mount whose state cannot be checked says unknown', async ({ page, server, admin, allow5xx }) => {
@@ -601,6 +598,7 @@ test.describe('Review fixes', () => {
 
 	test('acknowledging with no services: the entry goes and focus lands on the status', async ({ page, server, admin }) => {
 		await mockChecks(page, 'ok'); // the clock is fine, so the whole section goes with the entry
+		await mockAction(page, 'shield.status', { checks: [], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available' }); // and ShieldDock adds none
 		await mockAction(page, 'system.docker', { ...DOCKER, engine: '28.0.1', changed: true, acknowledged: '27.5.1' });
 		await mockAction(page, 'system.docker_ack', { acknowledged: '28.0.1' });
 		await signIn(page, server, admin);

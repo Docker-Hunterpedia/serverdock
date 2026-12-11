@@ -14,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -131,12 +132,37 @@ func (h *Housekeeping) note(ctx context.Context, part string, ok bool) {
 	h.mu.Lock()
 	h.parts = append(h.parts, part)
 	h.ok = h.ok && ok
-	lr := lastRun{At: h.now().Unix(), Summary: strings.Join(h.parts, "; "), OK: h.ok}
+	lr := lastRun{At: h.now().Unix(), Summary: joinParts(h.parts), OK: h.ok}
 	h.mu.Unlock()
 	b, _ := json.Marshal(lr)
 	if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error { return h.metaSet(ctx, tx, metaLastRun, string(b)) }); err != nil {
 		h.log().Warn("housekeeping: the daily run's outcome was not recorded", "err", err.Error())
 	}
+}
+
+// joinParts makes one sentence of the daily run's parts: each part's own full stop is
+// dropped, the parts are joined with "; ", and the whole starts with a capital and
+// ends with one full stop ("Nothing to remove; no image updates available.").
+func joinParts(parts []string) string {
+	var kept []string
+	for _, p := range parts {
+		if p = strings.TrimRight(strings.TrimSpace(p), "."); p != "" {
+			kept = append(kept, p)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	s := strings.Join(kept, "; ")
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// plural is "1 image" or "3 images".
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // CertificatesTask opens a daily run: the certificate expiry check and the pruning of
@@ -196,7 +222,10 @@ func (h *Housekeeping) UpdatesTask(ctx context.Context) (string, error) {
 			names = append(names, u.Service)
 		}
 	}
-	msg := fmt.Sprintf("%d update(s) available", n)
+	msg := plural(n, "image update", "image updates") + " available"
+	if n == 0 {
+		msg = "no image updates available"
+	}
 	h.note(ctx, msg, true)
 	if n > 0 && h.Notice != nil {
 		h.Notice("update_available", "update_available", fmt.Sprintf("Image updates available (%d)", n),
@@ -328,7 +357,11 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 	if err != nil {
 		return out, err
 	}
-	s := fmt.Sprintf("%d old image(s), up to %s", len(out.Images), sizeText(out.ImagesBytes))
+	if len(out.Images) == 0 && out.BuildCacheKnown && out.BuildCacheBytes == 0 {
+		out.Summary = "Nothing to remove."
+		return out, nil
+	}
+	s := fmt.Sprintf("%s, up to %s", plural(len(out.Images), "old image", "old images"), sizeText(out.ImagesBytes))
 	if out.BuildCacheKnown {
 		s += fmt.Sprintf("; build cache unused for a day: %s", sizeText(out.BuildCacheBytes))
 	} else {
@@ -373,7 +406,11 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	if bc, err := h.Ops.BuildCache(ctx, true, BuildCacheUnusedH); err == nil {
 		out.BuildCacheBytes, out.BuildCacheKnown = bc.Reclaimed, true
 	}
-	s := fmt.Sprintf("%d image(s) removed (up to %s)", removed, sizeText(freed))
+	if removed == 0 && inUse == 0 && out.Skipped == "" && out.BuildCacheKnown && out.BuildCacheBytes == 0 {
+		out.Summary = "Nothing to remove."
+		return out, nil
+	}
+	s := fmt.Sprintf("%s removed (up to %s)", plural(removed, "image", "images"), sizeText(freed))
 	if inUse > 0 {
 		s += fmt.Sprintf(", %d kept because a container uses them", inUse)
 	}
@@ -440,10 +477,14 @@ type updTarget struct {
 	ref, svc, imageID string
 	repoDigest        string
 	checkedAt         sql.NullInt64
+	checkedRef        sql.NullString // the reference the stored answer is about
 }
 
+// liveRefSQL is the reference of a service's live version (d: its active deploy).
+const liveRefSQL = `COALESCE(json_extract(d.snapshot_json, '$.image_ref'), s.image_ref)`
+
 func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTarget, error) {
-	q := `SELECT s.id, p.name || '/' || s.name, COALESCE(json_extract(d.snapshot_json, '$.image_ref'), s.image_ref), COALESCE(d.image_id, ''), COALESCE(d.repo_digest, ''), u.checked_at
+	q := `SELECT s.id, p.name || '/' || s.name, ` + liveRefSQL + `, COALESCE(d.image_id, ''), COALESCE(d.repo_digest, ''), u.checked_at, u.image_ref
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
 		LEFT JOIN image_updates u ON u.service_id = s.id`
 	args := []any{}
@@ -460,7 +501,7 @@ func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTar
 	var out []updTarget
 	for rows.Next() {
 		var t updTarget
-		if err := rows.Scan(&t.id, &t.svc, &t.ref, &t.imageID, &t.repoDigest, &t.checkedAt); err != nil {
+		if err := rows.Scan(&t.id, &t.svc, &t.ref, &t.imageID, &t.repoDigest, &t.checkedAt, &t.checkedRef); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -472,6 +513,9 @@ func (h *Housekeeping) updateTargets(ctx context.Context, only string) ([]updTar
 func (h *Housekeeping) checkOne(ctx context.Context, t updTarget) (state, remote, detail string) {
 	if strings.Contains(t.ref, "@") {
 		return UpdatePinned, "", "the reference names a digest, so it never changes"
+	}
+	if strings.HasPrefix(t.ref, build.ImageHost+"/") {
+		return UpdateUnknown, "", "this version was built from git on this server, so there is no registry to ask: a push or Build now builds a newer one"
 	}
 	if _, err := policy.ParseRef(t.ref); err != nil {
 		return UpdateUnknown, "", "the image reference is not valid"
@@ -531,8 +575,8 @@ func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesO
 	}
 	now := h.now()
 	for _, t := range ts {
-		if t.checkedAt.Valid && now.Sub(time.Unix(t.checkedAt.Int64, 0)) < UpdateCheckMinGap {
-			continue // checked a moment ago: the stored answer stands
+		if t.checkedAt.Valid && t.checkedRef.String == t.ref && now.Sub(time.Unix(t.checkedAt.Int64, 0)) < UpdateCheckMinGap {
+			continue // this version was checked a moment ago: the stored answer stands
 		}
 		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		state, remote, detail := h.checkOne(cctx, t)
@@ -558,12 +602,15 @@ func (h *Housekeeping) checkUpdates(ctx context.Context, in UpdatesIn) (UpdatesO
 }
 
 func (h *Housekeeping) listUpdates(ctx context.Context, only string) (UpdatesOut, error) {
+	// Only an answer about the live version: after a deploy of another image the stored
+	// one is about the replaced version, and it is not shown until the next check.
 	q := `SELECT p.name || '/' || s.name, u.image_ref, u.state, u.checked_at, u.detail FROM image_updates u
-		JOIN services s ON s.id = u.service_id JOIN projects p ON p.id = s.project_id`
+		JOIN services s ON s.id = u.service_id JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE u.image_ref = ` + liveRefSQL
 	args := []any{}
 	if only != "" {
 		pn, sn, _ := splitRef(only)
-		q += ` WHERE p.name = ? AND s.name = ?`
+		q += ` AND p.name = ? AND s.name = ?`
 		args = append(args, pn, sn)
 	}
 	rows, err := h.DB.R.QueryContext(ctx, q+` ORDER BY p.name, s.name`, args...)
@@ -607,7 +654,7 @@ func (HousekeepingSetIn) Validate() error { return nil }
 
 func (h *Housekeeping) status(ctx context.Context) HousekeepingOut {
 	out := HousekeepingOut{AutoCleanup: h.flag(ctx, metaAutoCleanup), UpdateCheck: h.flag(ctx, metaUpdateCheck),
-		Schedule: "once a day, about an hour after the server starts and then every 24 hours"}
+		Schedule: "Once a day, about an hour after the server starts and then every 24 hours"}
 	if v, ok := h.metaGet(ctx, metaLastRun); ok {
 		var lr lastRun
 		if json.Unmarshal([]byte(v), &lr) == nil && lr.At > 0 {

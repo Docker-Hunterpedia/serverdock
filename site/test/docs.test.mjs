@@ -145,13 +145,14 @@ test('status.json: the milestone order is the order roadmap.md gives', () => {
 	assert.equal(status.early_usable, order[order.length - 1 - m[2].match(/M\d[ab]?/g).length]);
 });
 
-test('status.json: "done" is a prefix of the order, and roadmap.md says each done milestone is built and no next one is', () => {
+test('status.json: "done" is a prefix of the order, and roadmap.md says each done milestone is built and no open one is', () => {
 	const states = status.milestones.map((x) => x.state);
-	assert.deepEqual(states, [...states].sort((a, b) => (a === b ? 0 : a === 'done' ? -1 : 1)), 'done milestones must come first');
+	const rank = { done: 0, built: 1, next: 2 };
+	assert.deepEqual(states, [...states].sort((a, b) => rank[a] - rank[b]), 'states must run done, built, next');
 	for (const m of status.milestones) {
 		const built = new RegExp(`\\bbuilt in ${m.id}\\b`, 'i').test(roadmap);
 		if (m.state === 'done') assert.ok(built, `roadmap.md never says "built in ${m.id}", but status.json lists it as done`);
-		else assert.ok(!built, `roadmap.md says "built in ${m.id}", but status.json lists it as next`);
+		else assert.ok(!built, `roadmap.md says "built in ${m.id}", but status.json lists it as ${m.state}`);
 	}
 });
 
@@ -162,7 +163,7 @@ test('status.json: the stage matches the README and the install script is not cl
 	assert.match(roadmap, /- \[ \] Install script/);
 	assert.match(status.as_of, /^\d{4}-\d{2}-\d{2}$/);
 	assert.equal(status.source, 'docs/roadmap.md');
-	for (const m of status.milestones) assert.ok(m.title.length > 0 && ['done', 'next'].includes(m.state));
+	for (const m of status.milestones) assert.ok(m.title.length > 0 && ['done', 'built', 'next'].includes(m.state));
 });
 
 // ---- symlinks are refused (security review of step 3) ---------------------------------------------

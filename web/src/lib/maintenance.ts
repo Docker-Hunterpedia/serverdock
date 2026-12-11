@@ -11,7 +11,7 @@ export type SetPassphraseResult = Schemas['StateSetPassphraseOutput'];
 export const getMaintenance = (signal?: AbortSignal) => runAction<Maintenance>('system.maintenance', {}, signal);
 export const setPassphrase = (passphrase: string, acceptWeak: boolean) =>
 	withStepUp(() => runAction<SetPassphraseResult>('state.set_passphrase', acceptWeak ? { passphrase, accept_weak: true } : { passphrase }));
-export const setTask = (task: 'update_check' | 'state_backup', on: boolean) => runAction<{ task: string; on: boolean }>('housekeeping.set_task', { task, on });
+export const setTask = (task: 'update_check' | 'state_backup', on: boolean) => withStepUp(() => runAction<{ task: string; on: boolean }>('housekeeping.set_task', { task, on }));
 export const runNow = () => runAction<{ job_id: number }>('housekeeping.run_now', {});
 export const checkUpdate = () => runAction<Schemas['SystemUpdateCheckOutput']>('system.update_check', {});
 export const startUpdate = (version: string) => withStepUp(() => runAction<{ job_id: number }>('system.update', version ? { version } : {}));

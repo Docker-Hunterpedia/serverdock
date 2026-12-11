@@ -1,6 +1,6 @@
 # 05 — Phase 0 measurements
 
-Status: **CI done; VPS run deferred.** The full CI bench passed every gate on 2026-11-20. No 1 GB VPS is available yet, so the maintainer deferred the real-VPS run to the Phase 1 exit (which already requires a fresh 1 GB VPS). Phase 0 exits on the CI numbers.
+Status: **CI done; VPS run deferred.** The full CI bench passed every gate on 2026-11-20. No 1 GB VPS is available yet, so the maintainer deferred the real-VPS run to the Phase 1 exit (which already requires a fresh 1 GB VPS). Phase 0 exits on the CI numbers. A first real-host run (amd64, 2026-12-11) is recorded [below](#real-host-amd64-2026-12-11); it is not a 1 GB VPS result.
 
 Written by the implementer agent (AI), 2026-11-20, from plan 0001 steps 1-7. Not confirmed by the maintainer.
 
@@ -46,6 +46,20 @@ Reading: anonymous memory (RssAnon) is only 7–11 MB in every scenario. The res
 ## Real 1 GB VPS: deferred to the Phase 1 exit
 
 Decided by the maintainer on 2026-11-20: no 1 GB VPS is available yet. CI already runs every scenario in a container capped at 1 GB and 1 CPU on a real Linux kernel, which is the closest stand-in we have. The full bench (`bench/run.sh`, 3 runs, 2 min warm-up, 5 min idle) runs on a fresh 1 GB VPS as part of the Phase 1 exit, and its numbers get published there. A VPS result over budget reopens ADR 0004 and ADR 0008.
+
+## Real host, amd64 (2026-12-11)
+
+A full bench run (`bench/run.sh`, measurement path `direct`, all gates pass) on a real amd64 host on 2026-12-11. The result file is [bench/results/2026-12-11-realhost-amd64.md](../../bench/results/2026-12-11-realhost-amd64.md). **What is not recorded:** the host's RAM size and distribution, and the commit of the build; the result file has neither. **One run per scenario, not three**, so each figure is that run's median over 31 samples, not a median of three medians. This is not shown as a 1 GB VPS result, because the host's size is not recorded.
+
+**Plan 0017 batch 1 A/B on the same host (2026-12-11, `bench/run.sh`, RUNS=3, 2 vCPU):** S2 60.4 MB (main) and 60.6 MB (branch), tripwire 80; S4 51.2 MB (main) and 50.4 MB (branch), idle CPU 0.01 % on both. **S4 is over its 50 MB tripwire on this host on main as well**, so the overshoot is the baseline, not the change: about 40 MB of S4's RSS is file-backed (`RssFile`, the mapped binary and libraries) and anonymous memory is about 10 to 11 MB on both builds. CI S4 (the gating figure) stays at 46.7 to 48.1 MB. **Written reason, kept until a 1 GB VPS run:** the tripwire is judged on the CI median; a real host with more page cache keeps more of the binary resident. The binary grew by 17.6 KB gzip.
+
+| Measurement | VmRSS median (MB) | VmHWM max (MB) | Idle CPU | Gate | Result |
+|---|---|---|---|---|---|
+| S2 live watcher, real amd64 host | **60.1** | 63.3 | 0.01% | tripwire 80 MB, ceiling 210 MB (200 plus 5%), CPU limit 1.2% | **pass** (60.1 of the 80 MB tripwire) |
+| S4 remote node, real amd64 host | **48.8** | 51.7 | 0.01% | tripwire 50 MB, ceiling 105 MB (100 plus 5%), CPU limit 0.7% | **pass**, 1.2 MB under the 50 MB tripwire |
+| Binary, real amd64 host bench build | gzip -9 **21.9 MB** (21.87 MB; 59.7 MB raw) | | | 40 MB (the bench gate) | pass |
+
+Reading: both figures are higher than the CI runs of 2026-11-28 (S2 54.0 MB, S4 46.5 MB, [below](#m3a-release-measurements-step-15)) by 6.1 and 2.3 MB. Most of the memory is file-backed pages of the binary (RssFile 46.1 MB in S2, 39.6 MB in S4; RssAnon 14.0 and 9.2 MB). Likely causes, not isolated by a run: the binary has grown with Phase 1 (20.0 MB gzip then, 21.9 MB now) and the host differs from the CI container. S4 is within 1.2 MB of its tripwire: **any further growth of the remote node needs a written reason** (ADR 0011). The CI bench stays the release gate. The 1 GB VPS run described under "Real 1 GB VPS" above is still to do.
 
 ## ADR 0004 verdict: provisional
 

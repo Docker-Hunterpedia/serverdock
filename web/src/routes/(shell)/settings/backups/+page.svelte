@@ -136,12 +136,12 @@
 </script>
 
 <svelte:head>
-	<title>Backups · Settings · ServerDock</title>
+	<title>Database backups · Settings · ServerDock</title>
 </svelte:head>
 
 <div class="head">
 	<div>
-		<PageHeading>Settings</PageHeading>
+		<PageHeading>Database backups</PageHeading>
 	</div>
 </div>
 
@@ -150,7 +150,7 @@
 <div class="stack">
 	<Card id="target" title="S3 target for backups">
 		<p>Database backups are compressed, encrypted on this server with a key sealed by the master key, uploaded to this bucket, then downloaded again and checked. Keep a copy of the master key off this server: without it no backup can be opened. <a href={DATABASES_DOCS_URL}>How backups work</a></p>
-		{#if target?.configured && target.updated_at}<p class="small">Saved {absolute(target.updated_at)} UTC.</p>{/if}
+		{#if target?.configured && target.updated_at}<p class="small">Saved {absolute(target.updated_at)}.</p>{/if}
 		<form onsubmit={save} novalidate>
 			<Field id="bt-endpoint" label="Endpoint" bind:value={endpoint} error={errors.endpoint} hint="The S3 service's address, for example https://s3.eu-central-1.amazonaws.com or your MinIO address." autocomplete="off" />
 			<Field id="bt-region" label="Region" bind:value={region} error={errors.region} autocomplete="off" />

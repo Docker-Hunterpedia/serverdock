@@ -190,6 +190,22 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		})
 	})
 	req.Token = ""
+	if b.commit == "" {
+		// A manual build names a branch: keep the commit BuildKit resolved it to (also
+		// when the build then failed), so the builds table shows what was built.
+		sha := res.Commit
+		if sha == "" {
+			sha = log.Commit()
+		}
+		if build.ValidCommit(sha) == nil {
+			b.commit = sha
+			wctx := context.WithoutCancel(ctx)
+			_ = e.DB.WriteTx(wctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(wctx, `UPDATE builds SET commit_sha = ? WHERE id = ? AND commit_sha IS NULL`, sha, b.id)
+				return err
+			})
+		}
+	}
 	if err != nil {
 		var bf *build.Failure
 		if errors.As(err, &bf) {

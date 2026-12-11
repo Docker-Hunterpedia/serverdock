@@ -15,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
@@ -121,6 +122,7 @@ func statusDatabase(dir string, since time.Time) (checks.StatusDB, error) {
 	if err := rows.Err(); err != nil {
 		return checks.StatusDB{}, err
 	}
+	out.Shield = statusShield(ctx, q)
 	if !since.IsZero() {
 		ts := jobs.FormatTime(since)
 		if err := one(`SELECT COUNT(*) FROM jobs WHERE enqueued_at >= ? OR started_at >= ? OR finished_at >= ?`, &out.JobsSince, ts, ts, ts); err != nil {
@@ -128,6 +130,32 @@ func statusDatabase(dir string, since time.Time) (checks.StatusDB, error) {
 		}
 	}
 	return out, nil
+}
+
+// statusShield reads ShieldDock's three meta rows through the read-only database: no
+// server, no lock and no write (plan 0018 N-3). A row that cannot be read leaves the
+// allowlist "unreadable", as the server treats it.
+func statusShield(ctx context.Context, q *sql.DB) checks.ShieldDB {
+	get := func(key string) (val string, found bool, err error) {
+		err = q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&val)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		return val, err == nil, err
+	}
+	access, haveAccess, aerr := get(shield.MetaPanelAccess)
+	hooks, _, _ := get(shield.MetaHooksStrict)
+	eps, _, _ := get(shield.MetaEpisodes)
+	sum := shield.Summarize(access, haveAccess, aerr != nil, hooks, eps, time.Now())
+	out := checks.ShieldDB{Allowlist: sum.Allowlist, Entries: sum.Entries, Pending: sum.Pending, HooksStrict: sum.HooksStrict, ResetCommand: shield.ResetCommand}
+	if !sum.Deadline.IsZero() {
+		out.Deadline = sum.Deadline.UTC().Format(time.RFC3339)
+	}
+	for _, e := range sum.Episodes {
+		needs, handled := e.Urgency()
+		out.Episodes = append(out.Episodes, checks.ShieldEpisode{Source: e.Source, Title: e.Title, OpenedAt: e.OpenedAt.UTC().Format(time.RFC3339), NeedsAction: needs, Handled: handled})
+	}
+	return out
 }
 
 // statusLifecycle reads DATA/lifecycle.json without ever changing it (readLifecycle, the
