@@ -146,7 +146,14 @@ func (r *Reboot) kernel(fsys FS, now time.Time) {
 	if !re.MatchString(run) {
 		return
 	}
-	names, err := fsys.ReadDir(BootDir)
+	var names []string
+	if p, ok := fsys.(interface {
+		ReadDirPrefix(name, prefix string) ([]string, error)
+	}); ok {
+		names, err = p.ReadDirPrefix(BootDir, "vmlinuz-") // only the kernel names are kept
+	} else {
+		names, err = fsys.ReadDir(BootDir)
+	}
 	if err != nil {
 		return
 	}

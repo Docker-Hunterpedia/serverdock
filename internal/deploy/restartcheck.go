@@ -94,20 +94,45 @@ func (rw *RestartWatch) liveServices(ctx context.Context) ([]liveService, error)
 	return out, rows.Err()
 }
 
-func (rw *RestartWatch) busy(ctx context.Context, service int64) bool {
-	var n int
-	err := rw.d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('running', 'queued')`, fmt.Sprintf("service:%d", service)).Scan(&n)
-	return err != nil || n > 0 // a failed look counts as busy: nothing is claimed
+// busySet lists the services that have a queued or running job, in one query (a failed look
+// returns ok=false: nothing is claimed then).
+func (rw *RestartWatch) busySet(ctx context.Context, list []liveService) (busy map[string]bool, ok bool) {
+	if len(list) == 0 {
+		return nil, true
+	}
+	args := make([]any, len(list))
+	marks := make([]byte, 0, 2*len(list))
+	for i, l := range list {
+		args[i] = fmt.Sprintf("service:%d", l.id)
+		if i > 0 {
+			marks = append(marks, ',')
+		}
+		marks = append(marks, '?')
+	}
+	rows, err := rw.d.DB.R.QueryContext(ctx, `SELECT DISTINCT lock_key FROM jobs WHERE state IN ('running', 'queued') AND lock_key IN (`+string(marks)+`)`, args...)
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	busy = map[string]bool{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, false
+		}
+		busy[k] = true
+	}
+	return busy, rows.Err() == nil
 }
 
 // stateOf is the state the control plane derives for a live service (svcDeps.state's rules).
-func (rw *RestartWatch) stateOf(l liveService) string {
+func (rw *RestartWatch) stateOf(l liveService, snap []Container) string {
 	rt := rw.d.Routes
 	if rt == nil || !rt.Ready() || rt.State().Unknown(l.id) {
 		return ServiceUnknown
 	}
 	seen := false
-	for _, c := range rt.State().snapshot() {
+	for _, c := range snap {
 		if c.Service != l.id || c.Deploy != l.deploy {
 			continue
 		}
@@ -182,6 +207,11 @@ func (rw *RestartWatch) check(ctx context.Context, started time.Time) (RestartCh
 		return rep, err
 	}
 	deadline := started.Add(restartCheckDeadline)
+	busy, busyOK := rw.busySet(ctx, list)
+	var snap []Container // one copy of the state map for the whole check
+	if rw.d.Routes != nil {
+		snap = rw.d.Routes.State().snapshot()
+	}
 	for i, l := range list {
 		switch {
 		case i >= restartCheckMax:
@@ -190,12 +220,12 @@ func (rw *RestartWatch) check(ctx context.Context, started time.Time) (RestartCh
 		case !rw.d.Now().Before(deadline):
 			rep.NotChecked = append(rep.NotChecked, ServiceWhy{l.ref, whyTime})
 			continue
-		case rw.busy(ctx, l.id):
+		case !busyOK || busy[fmt.Sprintf("service:%d", l.id)]:
 			rep.NotChecked = append(rep.NotChecked, ServiceWhy{l.ref, whyBusy})
 			continue
 		}
 		rep.Checked++
-		st := rw.stateOf(l)
+		st := rw.stateOf(l, snap)
 		if st == ServiceUnknown {
 			// Nothing was looked at: not a failure, and never counted as checked.
 			rep.Checked--

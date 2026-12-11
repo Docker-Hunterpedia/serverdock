@@ -56,7 +56,7 @@ It shows that the service is running, that the installed program is the running 
 
 ## 6. If "Restart needed" shows
 
-Run `sudo reboot` (or use your provider's console). Your apps stop for a minute or two. After the boot, Docker starts the containers that have a restart policy, ServerDock starts the rest, records "Server restarted", and checks every service two minutes later.
+Run `sudo reboot` (or use your provider's console). Your apps stop, usually for a minute or two. After the boot, Docker starts the containers that have a restart policy, ServerDock starts the rest, records "Server restarted", and checks every service two minutes later.
 
 ## 7. Confirm the services are healthy
 

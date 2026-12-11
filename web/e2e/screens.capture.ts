@@ -45,6 +45,7 @@ export const VIEWS: View[] = [
 	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 560 },
 	{ id: 'docker-containers', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the Docker page, Containers tab', clipHeight: 900 },
 	{ id: 'docker-prune', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the stopped-containers clean-up preview', clipHeight: 900 },
+	{ id: 'shield-restart', route: '(shell)/shield', viewport: 'desktop', title: 'ShieldDock with Restart needed in the Warning state', clipHeight: 760, scrollTo: 'Host checks' },
 	{ id: 'phone-deploy', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'phone', title: 'the live deploy page on a phone', clipHeight: 560, scrollTo: 'Stages' }
 ];
 
@@ -157,6 +158,30 @@ const SHIELD = {
 		{ id: 'open-ports', title: 'Open ports', source: 'service', state: 'ok', detail: "Only the expected TCP ports listen on public addresses (SSH, 80, 443 and ServerDock's own).", docs: 'https://example.test/docs#open-ports', checked_at: iso(10) },
 		{ id: 'firewall', title: 'Firewall', source: 'doctor', state: 'ok', detail: 'ufw is active.', docs: 'https://example.test/docs#firewall', checked_at: iso(10) }
 	]
+} satisfies Schemas['ShieldStatusOutput'];
+// The allowlist is off, as on a new install (documentation addresses only).
+const ACCESS = {
+	active: [],
+	allowed_now: true,
+	allowed_pending: false,
+	behind_cdn: false,
+	hooks_strict: false,
+	loopback: false,
+	max_entries: 100,
+	pending: [],
+	reset_command: 'sudo -u serverdock serverdock access reset --data /var/lib/serverdock',
+	unreadable: false,
+	window_seconds: 600,
+	your_address: '203.0.113.7'
+} satisfies Schemas['AccessGetOutput'];
+// The same card after updates were installed: Restart needed is in the Warning state.
+const SHIELD_RESTART = {
+	...SHIELD,
+	checks: SHIELD.checks.map((c) =>
+		c.id === 'restart-needed'
+			? { ...c, state: 'warning', detail: 'Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more. Restart when it suits you: your apps stop, usually for a minute or two, then Docker and ServerDock start them again and ServerDock checks them.' }
+			: c
+	)
 } satisfies Schemas['ShieldStatusOutput'];
 // Backups and updates with nothing to say: a passphrase set, a recent archive, no newer release.
 const MAINTENANCE = {
@@ -680,6 +705,28 @@ test.describe('desktop views', () => {
 			await expect(page.getByTestId('busiest-card')).toBeVisible();
 			await expect(page.getByText('demo-server')).toBeVisible();
 			await capture(page, server, secrets, byId('overview'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	test('shield-restart', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await mockShell(page);
+			await mockAction(page, 'services.list', SERVICES);
+			await mockAction(page, 'system.docker', DOCKER);
+			await mockAction(page, 'system.checks', CHECKS);
+			await mockAction(page, 'system.exposure', EXPOSURE);
+			await mockAction(page, 'shield.status', SHIELD_RESTART);
+			await mockAction(page, 'access.get', ACCESS);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/shield`);
+			const row = page.locator('li[data-shield-check="restart-needed"]');
+			await expect(row).toHaveAttribute('data-state', 'warning');
+			await expect(row.locator('.st')).toHaveText('Warning');
+			await capture(page, server, secrets, byId('shield-restart'));
 		} finally {
 			await server.stop();
 		}

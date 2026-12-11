@@ -190,7 +190,7 @@ func (h *HostChecks) updatesCheck() HostCheck {
 }
 
 // restartEnding closes every warning text of the restart-needed row.
-const restartEnding = " Restart when it suits you: your apps stop for a minute or two, then Docker and ServerDock start them again and ServerDock checks them."
+const restartEnding = " Restart when it suits you: your apps stop, usually for a minute or two, then Docker and ServerDock start them again and ServerDock checks them."
 
 // restartCheck words the restart-needed row (plan 0023 D2). Unknown is never "ok".
 func restartCheck(r checks.Reboot) HostCheck {

@@ -105,7 +105,7 @@ type Reboot struct {
 
 | State | `state` | `detail` (server-written, fixed words plus cleaned names) |
 |---|---|---|
-| On, list read | `warning` | "Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more. Restart when it suits you: your apps stop for a minute or two, then Docker and ServerDock start them again and ServerDock checks them." The list shows at most 5 names, then "and N more" (N counts the names beyond the 5 shown, plus `More`). |
+| On, list read | `warning` | "Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more. Restart when it suits you: your apps stop, usually for a minute or two, then Docker and ServerDock start them again and ServerDock checks them." The list shows at most 5 names, then "and N more" (N counts the names beyond the 5 shown, plus `More`). |
 | On, no list | `warning` | "Updates were installed that need a restart of the server to finish (the list of packages could not be read). Restart when it suits you: …" (the same ending as above) |
 | On, kernel only (signal B) | `warning` | "Restart needed: a newer kernel, 6.8.0-52-generic, is installed, but the server still runs 6.8.0-51-generic. Restart when it suits you: …" (the same ending). When the flag is also on, the flag text comes first and this sentence follows it: "A newer kernel, 6.8.0-52-generic, is installed (running 6.8.0-51-generic)." |
 | Off, Ubuntu | `ok` | "No restart is needed: no installed package asked for one, and the running kernel is the newest installed." When signal B could not be read, the clause after the comma is left out. |
@@ -272,7 +272,7 @@ This is a user guide in the voice of `docs/guides/first-deploy.md`, with short s
    - optional: to upgrade Docker separately, `sudo apt-mark hold docker-ce docker-ce-cli containerd.io`, and later `sudo apt-mark unhold …`. Do not leave it held: Docker's security fixes come through these packages.
    - The guide ends this section with a dated source line: "Sources: Docker's live-restore and restart-policy docs, and the docker-ce and containerd.io packaging, as of 2026-12-11 (research note 07)."
 5. **Check ServerDock:** `sudo serverdock status` (the service is running, the installed program is the running one, and the Host line). Then check the panel: Overview, Needs attention, Recent activity.
-6. **If "Restart needed" shows:** `sudo reboot` (or your provider's console). Your apps stop for a minute or two. After the boot, Docker starts containers with a restart policy, ServerDock starts the rest, records "Server restarted", and checks every service two minutes later.
+6. **If "Restart needed" shows:** `sudo reboot` (or your provider's console). Your apps stop, usually for a minute or two. After the boot, Docker starts containers with a restart policy, ServerDock starts the rest, records "Server restarted", and checks every service two minutes later.
 7. **Confirm the services are healthy:** the restart check's message, the Services list (every service Running, never Unknown), and each service's page for anything marked. What to do when one did not come back: open its logs, then Restart or Roll back.
 8. **Troubleshooting:**
    - "Restart needed" says "Not checked on this system": what that means (not Ubuntu or Debian, a container install, or the flag cannot be read), and how to check yourself: `ls /run/reboot-required`;

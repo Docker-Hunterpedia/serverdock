@@ -3,6 +3,7 @@ package checks
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -327,5 +328,25 @@ func TestRebootReplacedKernelFile(t *testing.T) {
 	}
 	if r := RebootRequiredAt(mk(boot.Add(3*24*time.Hour), "garbage"), false, now); r.Replaced || r.State != TriOff {
 		t.Fatalf("no uptime means no claim: %+v", r)
+	}
+}
+
+func TestOSFSReadDirPrefix(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir+"/boot", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 150; i++ {
+		_ = os.WriteFile(fmt.Sprintf("%s/boot/other-%03d", dir, i), nil, 0o644)
+	}
+	for _, n := range []string{"vmlinuz-6.8.0-52-generic", "vmlinuz-6.8.0-51-generic", "initrd.img-6.8.0-51-generic"} {
+		_ = os.WriteFile(dir+"/boot/"+n, nil, 0o644)
+	}
+	got, err := OSFS{Root: dir}.ReadDirPrefix("/boot", "vmlinuz-")
+	if err != nil || len(got) != 2 || got[0] != "vmlinuz-6.8.0-51-generic" || got[1] != "vmlinuz-6.8.0-52-generic" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := (OSFS{Root: dir}).ReadDirPrefix("/nope", "v"); err == nil {
+		t.Fatal("a missing directory is an error")
 	}
 }

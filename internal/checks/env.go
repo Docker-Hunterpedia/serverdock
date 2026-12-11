@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -241,6 +242,34 @@ func (o OSFS) ReadDir(name string) ([]string, error) {
 	for i, e := range ents {
 		out[i] = e.Name()
 	}
+	return out, nil
+}
+
+// ReadDirPrefix reads a directory in chunks of 64 entries and keeps only the names that
+// start with prefix, so a big directory is never held whole (at most maxDirEntries are looked at).
+func (o OSFS) ReadDirPrefix(name, prefix string) ([]string, error) {
+	f, err := os.Open(o.path(name))
+	if err != nil {
+		return nil, unwrapPathError(err)
+	}
+	defer f.Close()
+	var out []string
+	for seen := 0; seen < maxDirEntries; {
+		ents, err := f.ReadDir(64)
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), prefix) {
+				out = append(out, e.Name())
+			}
+		}
+		seen += len(ents)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, unwrapPathError(err)
+		}
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

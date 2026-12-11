@@ -46,6 +46,7 @@
 		type SystemChecks,
 		type Service
 	} from '../../lib/services';
+	import { GUIDE_TEXT, withCommands } from '../../lib/shield';
 	import { collapseRuns } from '../../lib/labels';
 	import { absolute } from '../../lib/time';
 	import { getShield, type ShieldStatus } from '../../lib/shield';
@@ -360,8 +361,8 @@
 										{#if isPausedName(d) && retryAvailable(d)}<button type="button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
 									</div>
 								{:else}
-									{e.text}
-									{#if e.href}<div class="acts"><a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">How to restart safely (opens GitHub)</a>{/if}</div>{/if}
+									{#if e.warning}<span class="sr">Warning: </span>{/if}{#each withCommands(e.text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}
+									{#if e.href}<div class="acts"><a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: Restart needed</span></a>{/if}</div>{/if}
 								{/if}
 							</div>
 						</li>
