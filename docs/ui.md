@@ -23,6 +23,7 @@ The wireframes show the target product across all phases (e.g. Overview shows 3 
 | 11 | First run | Setup token → admin + 2FA → server checks → connect GitHub → first deploy |
 | 12 | Updates | ServerDock update (channel, release notes, signature, safe handover); Docker engine versions; app updates with policy and safe steps |
 | 13 | Settings | General (timezone, builds, cache), users, security & tokens (expiry, key backup), backup storage, notifications, update policy, privacy (no telemetry), danger zone (backup, restore, uninstall) |
+| 14 | Docker | Everything Docker runs here, ServerDock's or not (Containers, Images, Volumes, Networks); read-only, with clean-up previews that need a typed confirmation and fresh 2FA (plan 0022; mockups in `docs/design/docker-page/`) |
 
 Gap-check features shown in the wireframes: local-folder source, registry login, volumes, web + worker processes, MongoDB/ClickHouse (New service); Docker resources view, disk cleanup preview, Cloudflare Tunnel, security checks (Servers); vulnerability scan and project export (Service detail); tunnel exposure (Domains); disk alert (Overview).
 

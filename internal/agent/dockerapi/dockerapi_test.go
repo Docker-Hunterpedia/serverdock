@@ -434,7 +434,8 @@ func TestExportedMethodsUseTheHelpers(t *testing.T) {
 	}
 	// readVersion and readInfo are the two readers behind Info, DataRoot and Facts; each goes through c.call.
 	// logs is the reader behind LogsFollow and LogsSince (c.call, then c.stream).
-	helpers := map[string]bool{"call": true, "stream": true, "streamWith": true, "upload": true, "negotiate": true, "readVersion": true, "readInfo": true, "execCreate": true, "logs": true}
+	helpers := map[string]bool{"call": true, "stream": true, "streamWith": true, "upload": true, "negotiate": true, "readVersion": true, "readInfo": true, "execCreate": true, "logs": true,
+		"streamList": true, "inspectBody": true}
 	// Exported methods that delegate to another checked method.
 	delegates := map[string]string{"Logs": "LogsFollow", "ContainerPorts": "ContainerList", "Events": "EventsOpen", "ImagePull": "ImagePullAuth"}
 	var checked []string

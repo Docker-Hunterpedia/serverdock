@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -210,6 +211,10 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
 	deploy.RegisterLogActions(reg, &deploy.LiveLogs{DB: st})
+	dv := dockerview.New(dockerview.Deps{DB: st})
+	dockerview.Register(reg, dv)
+	dockerview.RegisterReads(reg, dv)
+	dockerview.RegisterPrune(reg, dv)
 }
 
 // ---- helpers --------------------------------------------------------------------------------

@@ -3128,6 +3128,837 @@
         ],
         "type": "object"
       },
+      "DockerInventoryInput": {
+        "additionalProperties": false,
+        "properties": {
+          "fresh": {
+            "description": "skip the cached answer when it is older than 10 seconds",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "DockerInventoryOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "cleanup": {
+            "additionalProperties": false,
+            "properties": {
+              "containers": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "images": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "networks": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "volumes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "containers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "compose_project": {
+                  "type": "string"
+                },
+                "compose_service": {
+                  "type": "string"
+                },
+                "created": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "managed": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "description": "the services of a ServerDock object (at most 3)",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "project": {
+                            "type": "string"
+                          },
+                          "service": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "project",
+                          "service"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "more": {
+                      "description": "services beyond the links",
+                      "type": "integer"
+                    },
+                    "project": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ports": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ip": {
+                        "type": "string"
+                      },
+                      "private": {
+                        "type": "integer"
+                      },
+                      "public": {
+                        "type": "integer"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "public",
+                      "private",
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "ports_more": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "image",
+                "state",
+                "status",
+                "created",
+                "ports",
+                "managed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "containers_info": {
+            "additionalProperties": false,
+            "properties": {
+              "failed": {
+                "description": "this list could not be read: unknown, never empty",
+                "type": "boolean"
+              },
+              "total": {
+                "description": "how many Docker listed",
+                "type": "integer"
+              },
+              "truncated": {
+                "description": "the page keeps the newest only",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "total"
+            ],
+            "type": "object"
+          },
+          "images": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "created": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "managed": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "description": "the services of a ServerDock object (at most 3)",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "project": {
+                            "type": "string"
+                          },
+                          "service": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "project",
+                          "service"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "more": {
+                      "description": "services beyond the links",
+                      "type": "integer"
+                    },
+                    "project": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "type": "object"
+                },
+                "shared_size": {
+                  "description": "bytes shared with other images; absent when Docker does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "tags_more": {
+                  "type": "integer"
+                },
+                "used_by": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "known": {
+                      "type": "boolean"
+                    },
+                    "more": {
+                      "type": "integer"
+                    },
+                    "names": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "known",
+                    "names"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "tags",
+                "size",
+                "created",
+                "used_by",
+                "managed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "images_info": {
+            "additionalProperties": false,
+            "properties": {
+              "failed": {
+                "description": "this list could not be read: unknown, never empty",
+                "type": "boolean"
+              },
+              "total": {
+                "description": "how many Docker listed",
+                "type": "integer"
+              },
+              "truncated": {
+                "description": "the page keeps the newest only",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "total"
+            ],
+            "type": "object"
+          },
+          "networks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "driver": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "internal": {
+                  "type": "boolean"
+                },
+                "managed": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "description": "the services of a ServerDock object (at most 3)",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "project": {
+                            "type": "string"
+                          },
+                          "service": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "project",
+                          "service"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "more": {
+                      "description": "services beyond the links",
+                      "type": "integer"
+                    },
+                    "project": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "used_by": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "known": {
+                      "type": "boolean"
+                    },
+                    "more": {
+                      "type": "integer"
+                    },
+                    "names": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "known",
+                    "names"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "driver",
+                "used_by",
+                "managed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "networks_info": {
+            "additionalProperties": false,
+            "properties": {
+              "failed": {
+                "description": "this list could not be read: unknown, never empty",
+                "type": "boolean"
+              },
+              "total": {
+                "description": "how many Docker listed",
+                "type": "integer"
+              },
+              "truncated": {
+                "description": "the page keeps the newest only",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "total"
+            ],
+            "type": "object"
+          },
+          "sampled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "volumes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "anonymous": {
+                  "type": "boolean"
+                },
+                "driver": {
+                  "type": "string"
+                },
+                "managed": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "description": "the services of a ServerDock object (at most 3)",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "project": {
+                            "type": "string"
+                          },
+                          "service": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "project",
+                          "service"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "more": {
+                      "description": "services beyond the links",
+                      "type": "integer"
+                    },
+                    "project": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "not_offered": {
+                  "description": "why prune never offers this volume (another driver, or no creation time)",
+                  "type": "string"
+                },
+                "used_by": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "known": {
+                      "type": "boolean"
+                    },
+                    "more": {
+                      "type": "integer"
+                    },
+                    "names": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "known",
+                    "names"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "driver",
+                "used_by",
+                "managed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "volumes_info": {
+            "additionalProperties": false,
+            "properties": {
+              "failed": {
+                "description": "this list could not be read: unknown, never empty",
+                "type": "boolean"
+              },
+              "total": {
+                "description": "how many Docker listed",
+                "type": "integer"
+              },
+              "truncated": {
+                "description": "the page keeps the newest only",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "total"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "sampled_at",
+          "containers",
+          "images",
+          "volumes",
+          "networks",
+          "containers_info",
+          "images_info",
+          "volumes_info",
+          "networks_info",
+          "cleanup"
+        ],
+        "type": "object"
+      },
+      "DockerPruneInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cutoff": {
+            "description": "build_cache only: the preview's cutoff",
+            "type": "string"
+          },
+          "items": {
+            "description": "1 to 200 items (volumes: 1 to 20), from docker.prune_preview",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "fingerprint": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "fingerprint"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "items"
+        ],
+        "type": "object"
+      },
+      "DockerPruneOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "freed_estimate": {
+            "description": "the previewed sizes of what was removed (an estimate)",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "freed_wording": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "not_tried": {
+            "type": "integer"
+          },
+          "outcomes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "removed": {
+            "description": "removed or already gone",
+            "type": "integer"
+          },
+          "space_reclaimed": {
+            "description": "build cache only: the bytes Docker says it freed",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stopped": {
+            "description": "why the loop stopped before the end",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "unknown": {
+            "description": "items whose outcome is not known (the agent or Docker stopped answering)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "outcomes",
+          "removed",
+          "kept",
+          "not_tried",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "DockerPrunePreviewInput": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "DockerPrunePreviewOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "build_cache": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "type": "integer"
+              },
+              "cutoff": {
+                "description": "records last used before this time; the prune sends it back",
+                "format": "date-time",
+                "type": "string"
+              },
+              "entries": {
+                "type": "integer"
+              },
+              "newest": {
+                "type": "string"
+              },
+              "oldest": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "entries",
+              "bytes",
+              "cutoff"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "bytes_estimate": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bytes_wording": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "description": "the creation time; for an image the SHA-256 of its sorted tag list",
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "preselect": {
+                  "type": "boolean"
+                },
+                "pull_again": {
+                  "description": "a tagged image that was pulled from a registry, so it can be pulled again",
+                  "type": "boolean"
+                },
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "fingerprint",
+                "label",
+                "preselect"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "listed": {
+            "description": "Docker's own list was cut: only the first Listed objects were looked at, so Total is at least that many",
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "sampled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "total": {
+            "description": "candidates found; Items holds the first 200",
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "users_checked": {
+            "description": "the container list was cut, so each candidate's users were read one by one",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "sampled_at",
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "DockerVolumeSizesInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "DockerVolumeSizesOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "sampled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "volumes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "size_known": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "size_known"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sampled_at",
+          "volumes"
+        ],
+        "type": "object"
+      },
       "DomainsAddInput": {
         "additionalProperties": false,
         "properties": {
@@ -24219,6 +25050,740 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/docker.inventory": {
+      "post": {
+        "operationId": "docker.inventory",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DockerInventoryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DockerInventoryOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
+        "tags": [
+          "docker"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/docker.prune": {
+      "post": {
+        "operationId": "docker.prune",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DockerPruneInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DockerPruneOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+        "tags": [
+          "docker"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/docker.prune_preview": {
+      "post": {
+        "operationId": "docker.prune_preview",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DockerPrunePreviewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DockerPrunePreviewOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What a prune of one kind (containers, images, volumes, networks or build_cache) would remove: only objects ServerDock did not create and nothing uses, at most 200, each with the fingerprint docker.prune re-checks. Read fresh from Docker, never from the inventory cache; one read per kind at a time and an answer under 10 seconds old is returned as is. Changes nothing. Admin only.",
+        "tags": [
+          "docker"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/docker.volume_sizes": {
+      "post": {
+        "operationId": "docker.volume_sizes",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DockerVolumeSizesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DockerVolumeSizesOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The size of each Docker volume, from one /system/df?type=volume (Docker measures every local volume, which can take minutes on large ones). A volume Docker does not size is size_known false, never 0. Kept for 60 seconds; shares a one-slot gate with housekeeping.disk so two volume walks never run at once. Admin only.",
+        "tags": [
+          "docker"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

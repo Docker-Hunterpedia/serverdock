@@ -358,7 +358,7 @@ test.describe('Disk use', () => {
 		await expect(groups.nth(0)).toContainText('2.0 GiB');
 		await expect(groups.nth(1)).toContainText("ServerDock's own data, kept");
 		await expect(groups.nth(2)).toContainText("Not ServerDock's: shown only");
-		await expect(groups.nth(2)).toContainText('ServerDock never removes these.');
+		await expect(groups.nth(2)).toContainText("ServerDock's cleanup never removes these.");
 		await expect(drow(page, 'data')).toContainText('Includes state backups, 41 MiB');
 		await expect(drow(page, 'other_images')).toContainText('about 4.8 GiB');
 		await expect(drow(page, 'other_images')).toContainText('about 2.1 GiB not used by any container');

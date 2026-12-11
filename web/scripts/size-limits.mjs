@@ -11,7 +11,12 @@
 // 251,500 + 9,000. The maintainer first approved +3,000 B for plan 0019, then approved
 // the measured raise in writing (2026-12-11). The per-track allowance below
 // still gates every change.
-export const BUDGET = 260_500;
+//
+// Raised again for the Docker page (plan 0022, step 7): the page, its four tabs, the prune dialogs and the shared
+// lib chunk, measured +14,239 B (rounded up to 14,300 B), 7,100 B over the +7,000 B the plan first set; approved by
+// the maintainer (2026-12-11). BUDGET is the smallest multiple of 500 at or above 251,500 + 9,000 + 14,300 = 274,800; the merged build measures 274,546 B
+// (both tracks), measured on the merged build.
+export const BUDGET = 275_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -52,7 +57,9 @@ export const JS_TRACKS = {
 	shieldPhase1: 1_300,
 	// Plan 0019 batch 3 (versions kept and disk use): total 251,430 -> 260,157 B, measured +8,948 B, rounded up to
 	// 8,800 B. Approved by the maintainer 2026-12-11 (first cap +3,000 B).
-	versionsAndDisk: 9_000
+	versionsAndDisk: 9_000,
+	// Plan 0022 (the Docker page): measured +14,239 B, rounded up to 14,300 B. Approved by the maintainer 2026-12-11.
+	dockerPage: 14_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

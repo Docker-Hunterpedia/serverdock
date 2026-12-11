@@ -4,6 +4,12 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### The Docker page (plan 0022, ADR 0025)
+- **A new Docker page** lists every container, image, volume and network on the server, ServerDock's or not, read-only, with "Managed by", "Used by" and a clean-up bar. A list Docker could not give is "Status unknown", never an empty table. Sizes of volumes are read only on request.
+- **Clean-up of what ServerDock did not create** (`docker.prune`, destructive): a preview shows exactly what would go; you tick it, type a confirmation (`prune 3 containers`, a volume's name, `prune build cache`) and give a fresh two-factor code. Volumes start unticked (20 at a time at most). The agent checks each item again and removes nothing that is running, used, or ServerDock's; nothing is forced. API tokens, MCP and webhooks can never run it, and it is never unattended.
+- New actions `docker.inventory`, `docker.volume_sizes`, `docker.prune_preview` (admin reads) and `docker.prune`; four local-only agent ops. One removal runs at a time: "Clean up now" and removing versions answer 409 while another runs, and the daily cleanup waits and records "skipped: a removal was running".
+- **JS budget** raised (measured +14.2 KB for this page, approved by the maintainer 2026-12-11). No new dependency, goroutine or timer.
+
 ### UX polish before v0.1.0 (plan 0020)
 - **Breaking (API):** `system.maintenance` `update_rolled_back` is now severity `info` (it was `warning`); `backup.local_only` now means "no verified off-site copy for the current target" rather than always true; `attention[].dismiss_key` is new, and dismissed notices are left out of `attention`.
 - **State backups now go to the backup S3 target automatically** when one is saved: uploaded, downloaded again and checked, 7 copies kept (ADR 0023). A switch on Settings > Backups and updates turns this off (on by default; turning it off needs a fresh two-factor code). Each copy holds everything needed to rebuild the server, including the master key and every secret, encrypted with the backup passphrase. Copies wait until the passphrase is set again if it was set before this version or accepted as weak. The guide `docs/guides/restore-from-s3.md` restores from one.

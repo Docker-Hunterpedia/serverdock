@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -902,12 +903,22 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// run daily as tasks of M7b's housekeeping job (no timer of its own), and live logs
 	// and log search (nothing collected in the background).
 	// The disk-use breakdown (plan 0019 Part B): lazy, nothing runs unless a page asks.
+	dfGate := &deploy.DFGate{} // one volume walk at a time: housekeeping.disk and docker.volume_sizes
 	diskUse := deploy.NewDiskUse(deploy.DiskUseDeps{DB: st, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{}),
-		DockerRoot: docker.DataRoot, Usage: opsClient.DiskUsage})
+		DockerRoot: docker.DataRoot, Usage: func(ctx context.Context) (agentops.DiskUsageResult, error) {
+			return deploy.Gated(ctx, dfGate, opsClient.DiskUsage)
+		}})
 	builds.engine.Disk = diskUse
 	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Daily: dailyHook(alertEngine, routes, st, domStore, log), Notice: noticeHook(alertEngine)}
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
+	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
+	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Gate: dfGate, HK: dailyHK, Audit: auditLog, Life: ctx, Log: log, Install: installID,
+		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
+	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
+	dockerview.Register(reg, dockerView)
+	dockerview.RegisterReads(reg, dockerView)
+	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
 	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService}
 	deploy.RegisterLogActions(reg, liveLogs)

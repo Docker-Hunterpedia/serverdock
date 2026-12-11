@@ -55,6 +55,11 @@ const (
 	OpImageDistribution = "image_distribution"
 	// Plan 0019: the disk-use read of Housekeeping (one /system/df). Local-only.
 	OpDiskUsage = "disk_usage"
+	// Plan 0022: the Docker page. Local-only: they read Docker widely or change it.
+	OpDockerInventory    = "docker_inventory"
+	OpDockerVolumeSizes  = "docker_volume_sizes"
+	OpDockerPrunePreview = "docker_prune_preview"
+	OpDockerRemove       = "docker_remove_foreign"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -126,6 +131,15 @@ var opSpecs = []OpSpec{
 	// Plan 0019 D8: at most 2,000 images at about 200 bytes each plus fixed aggregates fit
 	// in 1 MiB. Docker measures every volume, so the call may take up to a minute.
 	{Name: OpDiskUsage, MaxResult: 1 << 20, Timeout: diskUsageOpTimeout},
+	// Plan 0022 D4: four streamed lists (each bounded at 30 s by the Docker client). The
+	// worst case at the caps is measured (SD_MEASURE) to fit.
+	{Name: OpDockerInventory, MaxResult: 4 << 20, Timeout: 2 * time.Minute},
+	// One /system/df?type=volume (its own 2 minute deadline) plus margin.
+	{Name: OpDockerVolumeSizes, MaxResult: 512 << 10, Timeout: 150 * time.Second},
+	// The stopped containers with sizes, the build cache records, or the per-item user reads.
+	{Name: OpDockerPrunePreview, MaxResult: 4 << 20, Timeout: 150 * time.Second},
+	// One object per call: its inspect and filtered list, and a volume removal of up to 5 min.
+	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
 }
 
 const (

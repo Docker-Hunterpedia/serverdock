@@ -837,6 +837,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/docker.inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
+        post: operations["docker.inventory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/docker.prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
+        post: operations["docker.prune"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/docker.prune_preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a prune of one kind (containers, images, volumes, networks or build_cache) would remove: only objects ServerDock did not create and nothing uses, at most 200, each with the fingerprint docker.prune re-checks. Read fresh from Docker, never from the inventory cache; one read per kind at a time and an answer under 10 seconds old is returned as is. Changes nothing. Admin only. */
+        post: operations["docker.prune_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/docker.volume_sizes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The size of each Docker volume, from one /system/df?type=volume (Docker measures every local volume, which can take minutes on large ones). A volume Docker does not size is size_known false, never 0. Kept for 60 seconds; shares a one-slot gate with housekeeping.disk so two volume walks never run at once. Admin only. */
+        post: operations["docker.volume_sizes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/domains.add": {
         parameters: {
             query?: never;
@@ -3413,6 +3481,236 @@ export interface components {
             /** @description the log (at most 1 MiB), cleaned of control and bidirectional characters; show it as plain text */
             text?: string;
             truncated?: boolean;
+        };
+        DockerInventoryInput: {
+            /** @description skip the cached answer when it is older than 10 seconds */
+            fresh?: boolean;
+        };
+        DockerInventoryOutput: {
+            cleanup: {
+                containers?: number | null;
+                images?: number | null;
+                networks?: number | null;
+                volumes?: number | null;
+            };
+            containers: {
+                compose_project?: string;
+                compose_service?: string;
+                /** Format: date-time */
+                created: string;
+                id: string;
+                image: string;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                name: string;
+                ports: {
+                    ip?: string;
+                    private: number;
+                    public: number;
+                    type: string;
+                }[];
+                ports_more?: number;
+                state: string;
+                status: string;
+            }[];
+            containers_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+            images: {
+                /** Format: date-time */
+                created: string;
+                id: string;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                /** @description bytes shared with other images; absent when Docker does not say */
+                shared_size?: number | null;
+                size: number;
+                tags: string[];
+                tags_more?: number;
+                used_by: {
+                    known: boolean;
+                    more?: number;
+                    names: string[];
+                };
+            }[];
+            images_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+            networks: {
+                driver: string;
+                id: string;
+                internal?: boolean;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                name: string;
+                scope?: string;
+                used_by: {
+                    known: boolean;
+                    more?: number;
+                    names: string[];
+                };
+            }[];
+            networks_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+            /** Format: date-time */
+            sampled_at: string;
+            volumes: {
+                anonymous?: boolean;
+                driver: string;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                name: string;
+                /** @description why prune never offers this volume (another driver, or no creation time) */
+                not_offered?: string;
+                used_by: {
+                    known: boolean;
+                    more?: number;
+                    names: string[];
+                };
+            }[];
+            volumes_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+        };
+        DockerPruneInput: {
+            /** @description build_cache only: the preview's cutoff */
+            cutoff?: string;
+            /** @description 1 to 200 items (volumes: 1 to 20), from docker.prune_preview */
+            items: {
+                fingerprint: string;
+                ref: string;
+            }[];
+            kind: string;
+        };
+        DockerPruneOutput: {
+            /** @description the previewed sizes of what was removed (an estimate) */
+            freed_estimate?: number | null;
+            freed_wording?: string;
+            kept: number;
+            kind: string;
+            not_tried: number;
+            outcomes: {
+                reason?: string;
+                ref: string;
+                status: string;
+            }[];
+            /** @description removed or already gone */
+            removed: number;
+            /** @description build cache only: the bytes Docker says it freed */
+            space_reclaimed?: number | null;
+            /** @description why the loop stopped before the end */
+            stopped?: string;
+            summary: string;
+            /** @description items whose outcome is not known (the agent or Docker stopped answering) */
+            unknown?: number;
+        };
+        DockerPrunePreviewInput: {
+            kind: string;
+        };
+        DockerPrunePreviewOutput: {
+            build_cache?: {
+                bytes: number;
+                /**
+                 * Format: date-time
+                 * @description records last used before this time; the prune sends it back
+                 */
+                cutoff: string;
+                entries: number;
+                newest?: string;
+                oldest?: string;
+            } | null;
+            bytes_estimate?: number | null;
+            bytes_wording?: string;
+            items: {
+                bytes?: number | null;
+                detail?: string;
+                /** @description the creation time; for an image the SHA-256 of its sorted tag list */
+                fingerprint: string;
+                label: string;
+                preselect: boolean;
+                /** @description a tagged image that was pulled from a registry, so it can be pulled again */
+                pull_again?: boolean;
+                ref: string;
+            }[];
+            kind: string;
+            /** @description Docker's own list was cut: only the first Listed objects were looked at, so Total is at least that many */
+            listed?: number;
+            note?: string;
+            /** Format: date-time */
+            sampled_at: string;
+            /** @description candidates found; Items holds the first 200 */
+            total: number;
+            truncated?: boolean;
+            /** @description the container list was cut, so each candidate's users were read one by one */
+            users_checked?: boolean;
+        };
+        DockerVolumeSizesInput: Record<string, never>;
+        DockerVolumeSizesOutput: {
+            /** Format: date-time */
+            sampled_at: string;
+            truncated?: boolean;
+            volumes: {
+                name: string;
+                size?: number;
+                size_known: boolean;
+            }[];
         };
         DomainsAddInput: {
             /** @description the domain name; Unicode names are converted */
@@ -12957,6 +13255,476 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DeploysLogOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.inventory": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerInventoryInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerInventoryOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.prune": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerPruneInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerPruneOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.prune_preview": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerPrunePreviewInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerPrunePreviewOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.volume_sizes": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerVolumeSizesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerVolumeSizesOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -24,6 +24,7 @@
 	const onOverview = $derived(path === '/');
 	const onServices = $derived(path.startsWith('/services') || path.startsWith('/compose'));
 	const onDatabases = $derived(path.startsWith('/databases'));
+	const onDocker = $derived(path.startsWith('/docker'));
 	const onSettings = $derived(path.startsWith('/settings'));
 	const onShield = $derived(path.startsWith('/shield'));
 
@@ -154,6 +155,7 @@
 			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
 			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="services" />Services</a></li>
 			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" />Databases</a></li>
+			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" />Docker</a></li>
 			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" />ShieldDock</a></li>
 			<li>
 				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>

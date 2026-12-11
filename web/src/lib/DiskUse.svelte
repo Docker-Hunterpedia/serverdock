@@ -206,7 +206,7 @@
 
 		<section class="group" aria-labelledby="g-foreign-{uid}">
 			<div class="gh"><h3 id="g-foreign-{uid}"><span class="k s-other" aria-hidden="true"></span>Not ServerDock's: shown only</h3><span class="sub">{subtotal(foreignItems)}</span></div>
-			<p class="gnote"><b>ServerDock never removes these.</b> To check one yourself, run the command on its line.</p>
+			<p class="gnote"><b>ServerDock's cleanup never removes these.</b> To look at them, open the <a href="/docker">Docker page</a>; to check one yourself, run the command on its line.</p>
 			<ul class="rows">
 				{#each foreign as l (l.spec.key)}{@render row(l)}{/each}
 				{#if other}
