@@ -41,7 +41,5 @@
 		margin: 0.1875rem 0;
 		font: 500 0.8125rem var(--mono);
 		color: var(--text);
-		/* one line: "51 MB RAM · 0.4% CPU" fits the sidebar */
-		white-space: nowrap;
 	}
 </style>
