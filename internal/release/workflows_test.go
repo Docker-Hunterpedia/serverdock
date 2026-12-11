@@ -445,16 +445,15 @@ func TestReleaseSignersFileIsCommittedAndWellFormed(t *testing.T) {
 	}
 }
 
-// RELEASING.md carries the points the reviews asked for: the PIV secrets are changed before the key is made,
-// the PIN never goes on a command line, bench.txt is on the checklist, and the CI cost table says that its
-// figures are estimates until they are measured.
+// RELEASING.md carries the points the reviews asked for: the next key is made encrypted and kept off the Mac
+// (ADR 0017, revised 2026-12-11), the passphrase never goes on a command line, bench.txt is on the checklist,
+// and the CI cost table says that its figures are estimates until they are measured.
 func TestReleasingRunbookKeepsTheReviewedPoints(t *testing.T) {
 	r := repoFile(t, "RELEASING.md")
 	for _, want := range []string{
-		"change-pin", "change-puk", "change-management-key --generate --protect",
+		"-aes-256-cbc", "delete it from the Mac", "offline and not on the Mac",
 		"never typed on a command line and never put in a script",
 		"examples to check against the versions of the tools",
-		"need a certificate",
 		"upload `bench.txt` (from the step 16 VPS run) to the draft before publishing",
 		"## CI cost",
 		"estimate, not measured yet",
@@ -466,8 +465,5 @@ func TestReleasingRunbookKeepsTheReviewedPoints(t *testing.T) {
 		if !strings.Contains(r, want) {
 			t.Errorf("RELEASING.md lacks %q", want)
 		}
-	}
-	if strings.Contains(r, "\n```sh\nyubico-piv-tool -a generate") && strings.Index(r, "change-pin") > strings.Index(r, "yubico-piv-tool -a generate") {
-		t.Error("the PIN, PUK and management key must be changed before the key is generated")
 	}
 }

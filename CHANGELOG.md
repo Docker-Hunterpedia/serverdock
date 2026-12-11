@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Release keys
+- **The real release public keys are committed** (`internal/release/keys/current.pem` and `next.pem`), so the build, `make release-manifest` and verification no longer fail closed on placeholders. Key ids: `current` `0c1792caeeda08e1` (Mac Secure Enclave), `next` `abaefd7f0b492a7c` (a passphrase-encrypted key file kept offline; no YubiKey, ADR 0017 revised 2026-12-11). They are published in the README, `SECURITY.md` and on the website.
+
 ### Overview: server usage at a glance (plan 0017)
 - **The Overview now opens with four usage rings** (CPU, memory, disk and swap; each says "Unknown" when it could not be read), then a facts strip, Needs attention, the busiest services and recent activity. CPU is the average over the collector's existing 15 s tick, so there is no new timer. ShieldDock problems and a pre-28 Docker engine appear in Needs attention and link to the ShieldDock page; the server checks list moved there.
 - New read data: `system.host` usage fields and `metrics.top` (the five busiest services). No new dependency.
