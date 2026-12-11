@@ -51,6 +51,8 @@ Decided by the maintainer on 2026-11-20: no 1 GB VPS is available yet. CI alread
 
 A full bench run (`bench/run.sh`, measurement path `direct`, all gates pass) on a real amd64 host on 2026-12-11. The result file is [bench/results/2026-12-11-realhost-amd64.md](../../bench/results/2026-12-11-realhost-amd64.md). **What is not recorded:** the host's RAM size and distribution, and the commit of the build; the result file has neither. **One run per scenario, not three**, so each figure is that run's median over 31 samples, not a median of three medians. This is not shown as a 1 GB VPS result, because the host's size is not recorded.
 
+**Plan 0017 batch 1 A/B on the same host (2026-12-11, `bench/run.sh`, RUNS=3, 2 vCPU):** S2 60.4 MB (main) and 60.6 MB (branch), tripwire 80; S4 51.2 MB (main) and 50.4 MB (branch), idle CPU 0.01 % on both. **S4 is over its 50 MB tripwire on this host on main as well**, so the overshoot is the baseline, not the change: about 40 MB of S4's RSS is file-backed (`RssFile`, the mapped binary and libraries) and anonymous memory is about 10 to 11 MB on both builds. CI S4 (the gating figure) stays at 46.7 to 48.1 MB. **Written reason, kept until a 1 GB VPS run:** the tripwire is judged on the CI median; a real host with more page cache keeps more of the binary resident. The binary grew by 17.6 KB gzip.
+
 | Measurement | VmRSS median (MB) | VmHWM max (MB) | Idle CPU | Gate | Result |
 |---|---|---|---|---|---|
 | S2 live watcher, real amd64 host | **60.1** | 63.3 | 0.01% | tripwire 80 MB, ceiling 210 MB (200 plus 5%), CPU limit 1.2% | **pass** (60.1 of the 80 MB tripwire) |
