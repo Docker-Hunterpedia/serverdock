@@ -157,4 +157,76 @@ test.describe('Backups and updates', () => {
 		await expect(page.getByRole('button', { name: /Update to/ })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Backups and updates, update running');
 	});
+
+	// ---- Plan 0020 D9 and D7: off-site copies, the switch, Show dismissed notices ----
+	const REMOTE = {
+		enabled: true,
+		target_configured: true,
+		copies: 3,
+		newest: '2026-12-10T03:00:00Z',
+		kept_by_bucket_count: 2,
+		passphrase_strength: 'strong',
+		location: 's3://backups-web1/serverdock-state/',
+		last_error: 'the bucket answered 403',
+		items: [{ name: 'state-20261210T030000.000Z.sdstate', size: 1572864, uploaded_at: '2026-12-10T03:00:00Z', key_fp: 'a1b2c3d4e5f6a7b8' }]
+	};
+
+	test('the Off-site copies section: location, count, key for each copy, last problem, the guide link; "stored only here" is gone', async ({ page, server, admin }) => {
+		await mockAction(page, 'system.maintenance', maintenance({ backup: { local_only: false, key_fp: 'a1b2c3d4e5f6a7b8', remote: REMOTE }, attention: [] }));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await expect(page.getByTestId('local-only')).toHaveCount(0);
+		const off = page.getByTestId('offsite');
+		await expect(off).toContainText('s3://backups-web1/serverdock-state/');
+		await expect(off).toContainText(/Copy to S3\s*On/);
+		await expect(off).toContainText('2 older copies are kept by the bucket');
+		await expect(off).toContainText('the bucket answered 403');
+		await expect(page.getByTestId('remote-copies')).toContainText('a1b2c3d4e5f6a7b8');
+		await expect(page.getByTestId('passphrase-state')).toContainText('key a1b2c3d4e5f6a7b8');
+		await expect(page.getByText('everything needed to rebuild this server, including its master key and every secret')).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Restore from S3 (opens GitHub)' })).toHaveAttribute('href', /restore-from-s3\.md/);
+		await noScroll(page);
+		await expectNoAxeViolations(page, 'Backups and updates, off-site copies');
+	});
+
+	test('a read token sees no location or last problem (the server leaves them out): the page shows what it has', async ({ page, server, admin }) => {
+		await mockAction(page, 'system.maintenance', maintenance({ backup: { local_only: false, remote: { ...REMOTE, location: undefined, last_error: undefined, items: undefined } }, attention: [] }));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await expect(page.getByTestId('offsite')).not.toContainText('s3://');
+		await expect(page.getByTestId('offsite')).toContainText(/Copies\s*3/);
+	});
+
+	test('turning off-site copies off asks for a fresh code and sends state_backup_upload', async ({ page, server, admin }) => {
+		await mockAction(page, 'system.maintenance', maintenance({ backup: { local_only: false, remote: REMOTE }, attention: [] }));
+		const sent: unknown[] = [];
+		let n = 0;
+		await page.route('**/api/v1/actions/housekeeping.set_task', (r) => {
+			sent.push(r.request().postDataJSON());
+			if (n++ === 0) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.' } }) });
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { task: 'state_backup_upload', on: false } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.getByRole('button', { name: 'Turn off-site copies off' }).click();
+		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+		await step.getByRole('button', { name: 'Confirm' }).click();
+		await expect(page.locator('div[role=status].status')).toContainText('Off-site copies are off.');
+		expect(sent.at(-1)).toEqual({ task: 'state_backup_upload', on: false });
+	});
+
+	test('Show dismissed notices sends clear and says so', async ({ page, server, admin }) => {
+		await mockAction(page, 'system.maintenance', maintenance({ attention: [] }));
+		const sent: unknown[] = [];
+		await page.route('**/api/v1/actions/attention.dismiss', (r) => {
+			sent.push(r.request().postDataJSON());
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { dismissed: 0 } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.getByRole('button', { name: 'Show dismissed notices' }).click();
+		await expect(page.getByRole('status')).toContainText('shown again');
+		expect(sent).toEqual([{ clear: true }]);
+	});
 });

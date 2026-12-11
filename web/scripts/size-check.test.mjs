@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE } from './size-limits.mjs';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, JS_TRACKS } from './size-limits.mjs';
 
 const script = new URL('./size-check.mjs', import.meta.url).pathname;
 
@@ -57,4 +57,10 @@ test('a build over the JS budget fails', () => {
 	const r = run(BUDGET + 1000, CSS_BASELINE);
 	assert.equal(r.code, 1, r.out);
 	assert.match(r.out, /over the budget/);
+});
+
+test('the plan 0020 track is a multiple of 100 and the budget is the smallest multiple of 500 that holds all tracks', () => {
+	assert.equal(JS_TRACKS.uxPolish % 100, 0);
+	assert.ok(JS_TRACKS.uxPolish > 0);
+	assert.ok(BUDGET - (JS_BASELINE + JS_ALLOWANCE) <= 500, 'the budget is not raised past what the tracks need');
 });

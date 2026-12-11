@@ -64,11 +64,22 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 
 Your app is live at `https://app.example.com`.
 
+## How Compose files are applied
+
+ServerDock does not run `docker compose`. It reads the Compose file with its own reader and makes each Compose service an ordinary ServerDock service in one project, with its own deploys, containers and routes. The containers are named `sd-<project>-<service>-d<deploy id>-a<try>`.
+
+- `docker compose -p <project> ps` finds nothing, because Docker Compose never created these containers.
+- Running `docker compose up` by hand would start a second copy of every service that ServerDock does not manage.
+- To see everything a project runs, use `docker ps --filter 'name=^sd-<project>-'` (the service page's Runtime card has it ready to copy).
+
+The rules the reader enforces are in [ADR 0014](../decisions/0014-compose.md).
+
 ## Next steps
 
 - **Roll back:** every deploy is a snapshot; **Roll back to #N** runs an earlier one again.
 - **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the read-only [MCP endpoint](mcp.md).
 - **Updating ServerDock:** `sudo serverdock upgrade`.
+- **Restoring ServerDock itself:** state backups are copied to your S3 target; see [Restore from S3](restore-from-s3.md).
 - **Lost access:** `sudo serverdock admin reset` on the server, with the service stopped.
 
 Something unclear or wrong in this guide? Open an issue on GitHub.

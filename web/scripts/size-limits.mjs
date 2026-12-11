@@ -16,7 +16,14 @@
 // lib chunk, measured +14,239 B (rounded up to 14,300 B), 7,100 B over the +7,000 B the plan first set; approved by
 // the maintainer (2026-12-11). BUDGET is the smallest multiple of 500 at or above 251,500 + 9,000 + 14,300 = 274,800; the merged build measures 274,546 B
 // (both tracks), measured on the merged build.
-export const BUDGET = 282_000;
+//
+// Raised again for plan 0020 (UX polish before v0.1.0): the services list with its filter, chips and collapsible
+// projects, the theme switch, the service page's Running now and Runtime cards with Copy, the schedule presets, the
+// New database route, Dismiss for notices, the Getting started card and the Settings off-site section, measured
+// +10,109 B on the merged build of plan 0022 (274,546 B -> 284,655 B), rounded up to 10,200 B. That is 3,200 B over the
+// +7,000 B the plan approved (its estimate was +6.0 KB), so it needs the maintainer's written approval before it
+// merges. BUDGET is the smallest multiple of 500 at or above 275,000 + 10,200 = 285,200.
+export const BUDGET = 285_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -60,10 +67,13 @@ export const JS_TRACKS = {
 	versionsAndDisk: 9_000,
 	// Plan 0022 (the Docker page): measured +14,239 B, rounded up to 14,300 B. Approved by the maintainer 2026-12-11.
 	dockerPage: 14_300,
-	// Plan 0020 (UX polish before v0.1.0): interim cap while the steps land; measured and set in step 9.
-	uxPolish: 7_000
+	// Plan 0020 (UX polish before v0.1.0): measured +10,109 B, rounded up to 10,200 B. The plan's cap was +7,000 B; the
+	// extra 3,200 B awaits the maintainer's approval (see the BUDGET comment above).
+	uxPolish: 10_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
 export const CSS_BASELINE = 12_567;
-export const CSS_ALLOWANCE = 8 * 1000;
+// Plan 0020 (the dark tokens repeated under [data-theme], the services list, Runtime, Getting started): measured 20,580 B
+// on the merged build, 13 B over 12,567 + 8,000; raised by 100 B. Needs the maintainer's approval with the JS raise.
+export const CSS_ALLOWANCE = 8_100;

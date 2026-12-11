@@ -12,7 +12,7 @@
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, setStepUpHandler, signedOutReason } from '../../../../lib/api';
-	import { MIN_PASSPHRASE, checkUpdate, getMaintenance, jobWords, releasePage, runNow, setPassphrase, setTask, sizeText, startUpdate, type Maintenance } from '../../../../lib/maintenance';
+	import { MIN_PASSPHRASE, checkUpdate, getMaintenance, jobWords, releasePage, runNow, setPassphrase, setTask, showDismissed, sizeText, startUpdate, type Maintenance } from '../../../../lib/maintenance';
 	import { mutationMessage, sentence } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
@@ -137,6 +137,24 @@
 			? run('Queuing a backup…', async () => (await runNow(), 'Queued. The archive is listed here once it is written and verified; use Refresh in a minute.'), 'The backup was not queued: ')
 			: stop('Set a passphrase first: without one no archive can be made.', [{ id: 'b-pass', text: 'Backup passphrase' }]);
 
+	const SECRET_RESTORE_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/restore-from-s3.md';
+	const toggleOffsite = () =>
+		run('Saving…', async () => {
+			if (!m?.backup.remote) return undefined;
+			const on = !m.backup.remote.enabled;
+			stepWhy = 'to change off-site copies of state backups';
+			await setTask('state_backup_upload', on);
+			await load();
+			return on ? 'Off-site copies are on. The next state backup is copied to the S3 target.' : 'Off-site copies are off. State backups stay on this server only.';
+		}, 'Nothing was changed: ');
+	const showAgain = () =>
+		run('Saving…', async () => {
+			await showDismissed();
+			await load();
+			return 'Dismissed notices and the Getting started checklist are shown again on the Overview.';
+		}, 'Nothing was changed: ');
+	const strengthWords = (s: string) => (s === 'strong' ? 'Strong enough for off-site copies' : s === 'weak' ? 'Weak: off-site copies wait for a stronger passphrase' : 'Not checked: set it again so ServerDock can check it');
+
 	const toggle = (task: 'state_backup' | 'update_check') =>
 		run('Saving…', async () => {
 			if (!m) return undefined;
@@ -190,12 +208,16 @@
 				<button type="button" onclick={() => load(true)}>Refresh</button>
 			{/snippet}
 			<p class="txt">Every day ServerDock backs up its database, keys and certificates into one encrypted archive. Your apps' own data (volumes) is not in it.</p>
-			<p class="txt local" data-testid="local-only">
-				<span aria-hidden="true">◇</span> <strong>Stored only on this server</strong>, in <code>{m.backup.directory}</code>. If this server's disk is lost, so are they: copy them off it by hand.
-			</p>
+			{#if m.backup.local_only}
+				<p class="txt local" data-testid="local-only">
+					<span aria-hidden="true">◇</span> <strong>Stored only on this server</strong>, in <code>{m.backup.directory}</code>. If this server's disk is lost, so are they: copy them off it by hand.
+				</p>
+			{:else}
+				<p class="txt" data-testid="has-remote">Archives are written to <code>{m.backup.directory}</code> and copied to your S3 target.</p>
+			{/if}
 			<dl class="kv">
 				<dt>Passphrase</dt>
-				<dd data-testid="passphrase-state">{#if m.backup.passphrase_set}<span aria-hidden="true">●</span> Set{:else}<span aria-hidden="true">▲</span> Not set: no state backup exists{/if}</dd>
+				<dd data-testid="passphrase-state">{#if m.backup.passphrase_set}<span aria-hidden="true">●</span> Set{#if m.backup.key_fp}{' · key '}<code>{m.backup.key_fp}</code>{/if}{:else}<span aria-hidden="true">▲</span> Not set: no state backup exists{/if}</dd>
 				<dt>Daily backup</dt>
 				<dd>{m.backup.daily_on ? 'On' : 'Off'}{#if m.backup.daily_on && m.backup.next_run}{' '}(next run {absolute(m.backup.next_run)}){/if}</dd>
 				<dt>Newest archive</dt>
@@ -207,6 +229,30 @@
 				<button type="button" onclick={backupNow} aria-disabled={busy || !m.backup.passphrase_set ? 'true' : undefined}>Back up now</button>
 				<button type="button" onclick={() => toggle('state_backup')} aria-disabled={busy ? 'true' : undefined}>Turn the daily backup {m.backup.daily_on ? 'off' : 'on'}</button>
 			</div>
+			{#if m.backup.remote}
+				{@const r = m.backup.remote}
+				<h3>Off-site copies</h3>
+				<p class="txt">Each copy holds everything needed to rebuild this server, including its master key and every secret, encrypted with your backup passphrase. Anyone who can read the bucket and knows the passphrase can open it.</p>
+				<dl class="kv" data-testid="offsite">
+					<dt>Copy to S3</dt>
+					<dd>{r.enabled ? 'On' : 'Off'}{#if !r.target_configured}{' · '}no S3 target is saved. <a href="/settings/backups">Set one in Database backups</a>{/if}</dd>
+					<dt>Passphrase</dt>
+					<dd>{strengthWords(r.passphrase_strength)}</dd>
+					{#if r.location}<dt>Location</dt><dd><code>{r.location}</code></dd>{/if}
+					<dt>Copies</dt>
+					<dd>{r.copies}{#if r.newest}{', newest '}{absolute(r.newest)}{/if}{#if r.kept_by_bucket_count > 0}{' · '}{r.kept_by_bucket_count} older {r.kept_by_bucket_count === 1 ? 'copy is' : 'copies are'} kept by the bucket's lock or lifecycle rule{/if}</dd>
+					{#if r.last_error}<dt>Last problem</dt><dd><span aria-hidden="true">▲</span> {r.last_error}</dd>{/if}
+				</dl>
+				{#if r.items?.length}
+					<ul class="rows act" role="list" data-testid="remote-copies">
+						{#each r.items as c (c.name)}<li><code>{c.name}</code> <small>{absolute(c.uploaded_at)}, {sizeText(c.size)}{#if c.key_fp}{', needs the passphrase of key '}<code>{c.key_fp}</code>{/if}{#if c.kept_by_bucket}{', kept by the bucket'}{/if}</small></li>{/each}
+					</ul>
+				{/if}
+				<div class="acts">
+					<button type="button" onclick={toggleOffsite} aria-disabled={busy ? 'true' : undefined}>Turn off-site copies {r.enabled ? 'off' : 'on'}</button>
+				</div>
+				<p class="txt"><a href={SECRET_RESTORE_URL} target="_blank" rel="noopener noreferrer">Restore from S3 (opens GitHub)</a></p>
+			{/if}
 			{#if m.backup.archives.length}
 				<h3>Archives on this server</h3>
 				<ul class="rows act" role="list" data-testid="archives">
@@ -233,6 +279,11 @@
 				{/if}
 				<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{m.backup.passphrase_set ? 'Change passphrase' : 'Set passphrase'}</button></div>
 			</form>
+		</Card>
+
+		<Card id="notices" title="Notices">
+			<p class="txt">A notice you dismissed on the Overview stays hidden in every browser, and so does the Getting started checklist.</p>
+			<div class="acts"><button type="button" onclick={showAgain} aria-disabled={busy ? 'true' : undefined}>Show dismissed notices</button></div>
 		</Card>
 
 		<Card id="updates" title="Updates">
