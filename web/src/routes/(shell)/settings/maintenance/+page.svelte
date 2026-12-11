@@ -10,7 +10,8 @@
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import { ApiError, Cancelled, signedOutReason } from '../../../../lib/api';
+	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
+	import { ApiError, Cancelled, setStepUpHandler, signedOutReason } from '../../../../lib/api';
 	import { MIN_PASSPHRASE, checkUpdate, getMaintenance, jobWords, releasePage, runNow, setPassphrase, setTask, sizeText, startUpdate, type Maintenance } from '../../../../lib/maintenance';
 	import { mutationMessage, sentence } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
@@ -21,6 +22,7 @@
 	let status = $state('');
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let busy = $state(false);
 	let pass = $state('');
@@ -51,8 +53,14 @@
 			await fail(e, 'Could not load this page. ');
 		}
 	}
-	onMount(() => void load());
-	onDestroy(() => ctrl?.abort());
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask());
+		void load();
+	});
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
 
 	function say(s: string) {
 		error = null;
@@ -70,7 +78,8 @@
 		if (e instanceof Cancelled) return say('Nothing was changed: the two-factor check was cancelled.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-		await stop(prefix + mutationMessage(e));
+		if (e.status === 409) await load();
+		await stop(prefix + mutationMessage(e) + (e.status === 409 ? ' Reloaded.' : ''));
 	}
 	/** Runs one action with the page busy; the result sentence comes from ok, a refusal goes to the alert. */
 	async function run(start: string, f: () => Promise<string | undefined>, prefix: string) {
@@ -162,6 +171,7 @@
 
 <Alerts {error} {links} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
+<StepUpDialog bind:this={stepUp} />
 
 {#if !m}
 	{#if !error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => load()}>Try again</button></div>{/if}

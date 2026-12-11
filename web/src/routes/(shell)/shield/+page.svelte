@@ -14,6 +14,7 @@
 	import { checkState as serverState } from '../../../lib/labels';
 	import {
 		DOCS,
+		checkAccess,
 		checkState,
 		clock,
 		confirmAccess,
@@ -27,9 +28,11 @@
 		setAccess,
 		setHooksStrict,
 		sourceText,
+		stateLines,
 		withCommands,
 		type AccessEntry,
 		type AccessGet,
+		type Warning,
 		type ShieldStatus
 	} from '../../../lib/shield';
 
@@ -49,6 +52,8 @@
 	let editing = $state(false);
 	let text = $state('');
 	let fieldError = $state('');
+	let warnings: Warning[] = $state([]);
+	let ack = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let stepWhy = '';
@@ -141,6 +146,7 @@
 		text = entriesText(access?.active.length ? access.active : []);
 		if (!text && access?.your_address && !access.loopback) text = `${access.your_address} my address`;
 		fieldError = '';
+		warnings = [];
 		editing = true;
 		void tick().then(() => document.getElementById('allow-list')?.focus());
 	}
@@ -151,8 +157,17 @@
 		void say(`Added your address, ${access.your_address}.`);
 	}
 
+	/** Shows what the proposed list would do to other people before anything is saved; focus goes to the list. */
+	async function warn(w: Warning[]) {
+		warnings = w;
+		ack = false;
+		await tick();
+		document.getElementById('warn-h')?.focus();
+	}
+
 	async function save() {
 		if (busy) return;
+		if (warnings.length && !ack) return stop('Tick "I understand" first.', [{ id: 'warn-ack', text: 'I understand' }]);
 		const parsed = parseEntries(text);
 		if (parsed.error) {
 			fieldError = parsed.error;
@@ -163,13 +178,23 @@
 		stepWhy = 'to change who can reach the panel';
 		stepVerb = 'Put on trial';
 		try {
-			const out = await withStepUp(() => setAccess(parsed.entries));
+			if (!warnings.length) {
+				const c = await checkAccess(parsed.entries);
+				if (c.warnings.length) return await warn(c.warnings);
+			}
+			const out = await withStepUp(() => setAccess(parsed.entries, ack));
 			editing = false;
+			warnings = [];
 			await load(false);
 			await say(`The new list is on trial until ${clock(out.deadline)}. Keep it before then, from an address on the list, or the previous list comes back by itself.`);
 			await tick();
 			document.getElementById('keep')?.focus();
 		} catch (e) {
+			// The warnings changed since the check: nothing was saved; the next Save checks again.
+			if (e instanceof ApiError && e.code === 'needs_ack') {
+				warnings = [];
+				return stop('The warnings changed. Nothing was saved: save again to see them.');
+			}
 			await fail(e);
 		} finally {
 			busy = false;
@@ -264,6 +289,12 @@
 	<p class="note">Loading ShieldDock…</p>
 {:else}
 	<div class="stack">
+		<Card id="state" title="State" testid="shield-state">
+			<ul class="plain" role="list">
+				{#each stateLines(shield) as l, i (i)}<li><span aria-hidden="true">{l.symbol}</span> {l.text}</li>{/each}
+			</ul>
+		</Card>
+
 		<Card id="host" title="Host checks" testid="host-checks">
 			<ul class="rows" role="list">
 				{#each shield.checks as c (c.id)}
@@ -389,6 +420,7 @@
 						id="allow-list"
 						rows="5"
 						bind:value={text}
+						oninput={() => (warnings = [])}
 						autocomplete="off"
 						autocapitalize="none"
 						spellcheck="false"
@@ -397,10 +429,19 @@
 					></textarea>
 					{#if fieldError}<p id="allow-list-error" class="error"><span aria-hidden="true">▲</span> {fieldError}</p>{/if}
 				</div>
+				<div aria-live="polite" data-testid="warnings">
+					{#if warnings.length}
+						<div class="trial">
+							<h3 id="warn-h" tabindex="-1">This list could lock people out. Nothing is saved yet.</h3>
+							<ul class="plain" role="list">{#each warnings as w (w.code)}<li><span aria-hidden="true">▲</span> {w.text}</li>{/each}</ul>
+							<label class="chk"><input type="checkbox" id="warn-ack" bind:checked={ack} /> I understand</label>
+						</div>
+					{/if}
+				</div>
 				<p class="acts">
-					<button type="button" class="primary" onclick={save} aria-disabled={busy ? 'true' : undefined}>Put on trial for {Math.round(access.window_seconds / 60)} minutes</button>
+					<button type="button" class="primary" onclick={save} aria-disabled={busy || (warnings.length && !ack) ? 'true' : undefined}>{warnings.length ? 'Save anyway' : `Put on trial for ${Math.round(access.window_seconds / 60)} minutes`}</button>
 					{#if access.your_address && !access.loopback && !access.behind_cdn}<button type="button" onclick={addMine}>Add my address</button>{/if}
-					<button type="button" onclick={() => (editing = false)}>Cancel</button>
+					<button type="button" onclick={() => ((editing = false), (warnings = []))}>Cancel</button>
 				</p>
 			{:else if !access.behind_cdn && !access.unreadable}
 				<p class="acts">
@@ -449,6 +490,20 @@
 		list-style: none;
 		margin: 0 0 0.5rem;
 		padding: 0;
+	}
+	h3:focus {
+		outline: none;
+	}
+	.chk {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+	}
+	.chk input {
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
 	}
 	textarea {
 		display: block;

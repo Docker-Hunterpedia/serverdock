@@ -598,7 +598,7 @@ test.describe('Review fixes', () => {
 
 	test('acknowledging with no services: the entry goes and focus lands on the status', async ({ page, server, admin }) => {
 		await mockChecks(page, 'ok'); // the clock is fine, so the whole section goes with the entry
-		await mockAction(page, 'shield.status', { checks: [], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [] }); // and ShieldDock adds none
+		await mockAction(page, 'shield.status', { checks: [], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available' }); // and ShieldDock adds none
 		await mockAction(page, 'system.docker', { ...DOCKER, engine: '28.0.1', changed: true, acknowledged: '27.5.1' });
 		await mockAction(page, 'system.docker_ack', { acknowledged: '28.0.1' });
 		await signIn(page, server, admin);
