@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
@@ -316,29 +318,69 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		return
 	}
 	if len(chans) == 0 {
-		return // recorded and shown in the panel; nothing to send to
+		e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
+		return
 	}
 	if !e.takeSlot(now) {
 		e.suppress(ctx, a.Key)
+		e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
 		return
 	}
 	m := notify.Message{Kind: a.Kind, Title: a.Title, Text: a.Detail, Service: a.ServiceRef, At: now}
-	delivered := false
+	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
-			delivered = true
+			sentTo = append(sentTo, c.Name)
 		} else {
+			failures = append(failures, c.Name+": "+err.Error())                                                            // names and a fixed text
 			e.log().Warn("alerts: a notification was not delivered", "channel", c.Name, "kind", a.Kind, "err", err.Error()) // a fixed text
 		}
 	}
-	if !delivered {
-		return // the next occurrence tries again
+	if len(sentTo) == 0 {
+		e.outcome(ctx, a.Key, SendFailed, nil, failures, 0) // the next occurrence tries again
+		return
 	}
-	_ = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE alerts SET last_sent_at = ? WHERE key = ?`, now.Unix(), a.Key)
+	e.outcome(ctx, a.Key, SendSent, sentTo, failures, now.Unix())
+}
+
+// Send states (alerts.send_state): what became of the alert's last delivery.
+const (
+	SendSent       = "sent"
+	SendNoChannels = "no_channels"
+	SendFailed     = "failed"
+	SendCapped     = "capped"
+)
+
+// outcome records the last delivery decision on the alert row (sentAt > 0: the time it
+// was sent; 0 keeps last_sent_at). It is one write per raised alert, never on a timer.
+func (e *Engine) outcome(ctx context.Context, key, state string, sentTo, failures []string, sentAt int64) {
+	var to, errText any
+	if len(sentTo) > 0 {
+		to = strings.Join(sentTo, ",")
+	}
+	if len(failures) > 0 {
+		errText = clipText(strings.Join(failures, "; "), 500)
+	}
+	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE alerts SET send_state = ?, sent_to = ?, send_error = ?, last_sent_at = CASE WHEN ? > 0 THEN ? ELSE last_sent_at END WHERE key = ?`,
+			state, to, errText, sentAt, sentAt, key)
 		return err
 	})
+	if err != nil {
+		e.log().Warn("alerts: the outcome of a send was not recorded", "err", err.Error())
+	}
+}
+
+// clipText cuts s to at most n bytes on a character boundary.
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func (e *Engine) suppress(ctx context.Context, key string) {
@@ -660,16 +702,19 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind       string `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
-	Service    string `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
-	Title      string `json:"title"`
-	Detail     string `json:"detail,omitempty"`
-	FirstAt    string `json:"first_at"`
-	LastAt     string `json:"last_at"`
-	Count      int    `json:"count" doc:"how many times it happened"`
-	LastSentAt string `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
-	Suppressed int    `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`
-	ResolvedAt string `json:"resolved_at,omitempty" doc:"when the condition cleared; absent: still open (or it has no clear condition)"`
+	Kind       string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
+	Service    string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
+	Title      string   `json:"title"`
+	Detail     string   `json:"detail,omitempty"`
+	FirstAt    string   `json:"first_at"`
+	LastAt     string   `json:"last_at"`
+	Count      int      `json:"count" doc:"how many times it happened"`
+	LastSentAt string   `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
+	SendState  string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) or capped (the hourly cap held it back); absent: not known (an alert from before this was recorded)"`
+	SentTo     []string `json:"sent_to,omitempty" doc:"the channels that accepted the last send"`
+	SendError  string   `json:"send_error,omitempty" doc:"why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply)"`
+	Suppressed int      `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`
+	ResolvedAt string   `json:"resolved_at,omitempty" doc:"when the condition cleared; absent: still open (or it has no clear condition)"`
 }
 
 // RecentOut is the output of alerts.recent.
@@ -690,7 +735,8 @@ func Register(r *actions.Registry, db *store.Store) {
 		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (RecentOut, error) {
-			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at
+			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at,
+				COALESCE(a.send_state, ''), COALESCE(a.sent_to, ''), COALESCE(a.send_error, '')
 				FROM alerts a LEFT JOIN services s ON s.id = a.service_id LEFT JOIN projects p ON p.id = s.project_id ORDER BY a.last_at DESC LIMIT 50`)
 			if err != nil {
 				return RecentOut{}, err
@@ -701,8 +747,12 @@ func Register(r *actions.Registry, db *store.Store) {
 				var a AlertOut
 				var first, last int64
 				var sent, resolved sql.NullInt64
-				if err := rows.Scan(&a.Kind, &a.Service, &a.Title, &a.Detail, &first, &last, &a.Count, &sent, &a.Suppressed, &resolved); err != nil {
+				var sentTo string
+				if err := rows.Scan(&a.Kind, &a.Service, &a.Title, &a.Detail, &first, &last, &a.Count, &sent, &a.Suppressed, &resolved, &a.SendState, &sentTo, &a.SendError); err != nil {
 					return RecentOut{}, err
+				}
+				if sentTo != "" {
+					a.SentTo = strings.Split(sentTo, ",")
 				}
 				a.FirstAt, a.LastAt = time.Unix(first, 0).UTC().Format(time.RFC3339), time.Unix(last, 0).UTC().Format(time.RFC3339)
 				a.LastSentAt, a.ResolvedAt = unixText(sent), unixText(resolved)

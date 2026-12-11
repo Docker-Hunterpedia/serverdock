@@ -472,7 +472,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited). Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited); allow_private allows LAN and Docker bridge addresses, never loopback (127.0.0.1, localhost) or link-local, which are refused here. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["backups.target_set"];
         delete?: never;
         options?: never;
@@ -2440,6 +2440,12 @@ export interface components {
                 last_sent_at?: string;
                 /** @description when the condition cleared; absent: still open (or it has no clear condition) */
                 resolved_at?: string;
+                /** @description why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply) */
+                send_error?: string;
+                /** @description what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) or capped (the hourly cap held it back); absent: not known (an alert from before this was recorded) */
+                send_state?: string;
+                /** @description the channels that accepted the last send */
+                sent_to?: string[];
                 /** @description <project>/<service>, when the alert is about one service */
                 service?: string;
                 /** @description occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all */
@@ -2702,7 +2708,7 @@ export interface components {
             access_key: string;
             /** @description allow a plain-http endpoint (only for a local or LAN test service: the keys and backups would cross the network unencrypted at the transport level) */
             allow_http?: boolean;
-            /** @description allow the endpoint to resolve to a private or this host's own address (a LAN MinIO); audited */
+            /** @description allow the endpoint to resolve to a private address (a MinIO on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited */
             allow_private?: boolean;
             bucket: string;
             /** @description https://host[:port] of the S3 service (for example https://s3.eu-central-1.amazonaws.com or a MinIO address) */
@@ -3996,8 +4002,11 @@ export interface components {
                 has_secret: boolean;
                 /** @description webhook, telegram or email */
                 kind: string;
-                /** @description why the last send failed (a fixed text) */
+                /** @description when a send (an alert or a test) was last tried, whatever the outcome */
+                last_attempt_at?: string;
+                /** @description why the last send failed (a fixed text); absent when the last send succeeded */
                 last_error?: string;
+                /** @description when a send last succeeded */
                 last_sent_at?: string;
                 name: string;
                 /** @description the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients */
@@ -4062,8 +4071,11 @@ export interface components {
                 has_secret: boolean;
                 /** @description webhook, telegram or email */
                 kind: string;
-                /** @description why the last send failed (a fixed text) */
+                /** @description when a send (an alert or a test) was last tried, whatever the outcome */
+                last_attempt_at?: string;
+                /** @description why the last send failed (a fixed text); absent when the last send succeeded */
                 last_error?: string;
+                /** @description when a send last succeeded */
                 last_sent_at?: string;
                 name: string;
                 /** @description the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients */

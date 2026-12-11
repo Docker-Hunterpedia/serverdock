@@ -91,16 +91,16 @@ func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
 	return out, rows.Err()
 }
 
-// Record stores the outcome of a send on a channel: the time on success, the fixed
-// error text on failure.
+// Record stores the outcome of a send on a channel: the time it was tried, the time on
+// success, the fixed error text on failure.
 func (s *Store) Record(ctx context.Context, id int64, sendErr error) {
 	now := s.now().Unix()
 	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var e error
 		if sendErr == nil {
-			_, e = tx.ExecContext(ctx, `UPDATE notify_channels SET last_sent_at = ?, last_error = NULL WHERE id = ?`, now, id)
+			_, e = tx.ExecContext(ctx, `UPDATE notify_channels SET last_attempt_at = ?, last_sent_at = ?, last_error = NULL WHERE id = ?`, now, now, id)
 		} else {
-			_, e = tx.ExecContext(ctx, `UPDATE notify_channels SET last_error = ? WHERE id = ?`, clip(sendErr.Error(), 300), id)
+			_, e = tx.ExecContext(ctx, `UPDATE notify_channels SET last_attempt_at = ?, last_error = ? WHERE id = ?`, now, clip(sendErr.Error(), 300), id)
 		}
 		return e
 	})
@@ -126,14 +126,15 @@ func (s *Store) SendTo(ctx context.Context, c Channel, m Message) error {
 
 // ChannelOut is one channel as notify.list shows it. Never a secret.
 type ChannelOut struct {
-	Name       string `json:"name"`
-	Kind       string `json:"kind" doc:"webhook, telegram or email"`
-	Enabled    bool   `json:"enabled"`
-	Public     Public `json:"settings" doc:"the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients"`
-	HasSecret  bool   `json:"has_secret" doc:"whether the secret part is stored (the URL and signing key, the bot token, or the SMTP password); it is never returned"`
-	LastSentAt string `json:"last_sent_at,omitempty"`
-	LastError  string `json:"last_error,omitempty" doc:"why the last send failed (a fixed text)"`
-	UpdatedAt  string `json:"updated_at"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind" doc:"webhook, telegram or email"`
+	Enabled       bool   `json:"enabled"`
+	Public        Public `json:"settings" doc:"the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients"`
+	HasSecret     bool   `json:"has_secret" doc:"whether the secret part is stored (the URL and signing key, the bot token, or the SMTP password); it is never returned"`
+	LastAttemptAt string `json:"last_attempt_at,omitempty" doc:"when a send (an alert or a test) was last tried, whatever the outcome"`
+	LastSentAt    string `json:"last_sent_at,omitempty" doc:"when a send last succeeded"`
+	LastError     string `json:"last_error,omitempty" doc:"why the last send failed (a fixed text); absent when the last send succeeded"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // ListOut is the output of notify.list.
@@ -275,7 +276,7 @@ func fmtUnix(v sql.NullInt64) string {
 }
 
 func (s *Store) list(ctx context.Context) (ListOut, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_sent_at, last_error, updated_at FROM notify_channels ORDER BY name`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_attempt_at, last_sent_at, last_error, updated_at FROM notify_channels ORDER BY name`)
 	if err != nil {
 		return ListOut{}, err
 	}
@@ -285,13 +286,13 @@ func (s *Store) list(ctx context.Context) (ListOut, error) {
 		var c ChannelOut
 		var cfg string
 		var enabled, has int
-		var sent, upd sql.NullInt64
+		var tried, sent, upd sql.NullInt64
 		var lastErr sql.NullString
-		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &sent, &lastErr, &upd); err != nil {
+		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &tried, &sent, &lastErr, &upd); err != nil {
 			return ListOut{}, err
 		}
 		_ = json.Unmarshal([]byte(cfg), &c.Public)
-		c.Enabled, c.HasSecret, c.LastSentAt, c.LastError, c.UpdatedAt = enabled == 1, has == 1, fmtUnix(sent), lastErr.String, fmtUnix(upd)
+		c.Enabled, c.HasSecret, c.LastAttemptAt, c.LastSentAt, c.LastError, c.UpdatedAt = enabled == 1, has == 1, fmtUnix(tried), fmtUnix(sent), lastErr.String, fmtUnix(upd)
 		out.Channels = append(out.Channels, c)
 	}
 	return out, rows.Err()

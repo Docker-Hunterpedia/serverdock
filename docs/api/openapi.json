@@ -442,6 +442,21 @@
                   "description": "when the condition cleared; absent: still open (or it has no clear condition)",
                   "type": "string"
                 },
+                "send_error": {
+                  "description": "why channels refused the last send: \u003cchannel\u003e: \u003cfixed text\u003e, separated by ; (never a URL, token or server reply)",
+                  "type": "string"
+                },
+                "send_state": {
+                  "description": "what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) or capped (the hourly cap held it back); absent: not known (an alert from before this was recorded)",
+                  "type": "string"
+                },
+                "sent_to": {
+                  "description": "the channels that accepted the last send",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "service": {
                   "description": "\u003cproject\u003e/\u003cservice\u003e, when the alert is about one service",
                   "type": "string"
@@ -1361,7 +1376,7 @@
             "type": "boolean"
           },
           "allow_private": {
-            "description": "allow the endpoint to resolve to a private or this host's own address (a LAN MinIO); audited",
+            "description": "allow the endpoint to resolve to a private address (a MinIO on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited",
             "type": "boolean"
           },
           "bucket": {
@@ -5423,11 +5438,16 @@
                   "description": "webhook, telegram or email",
                   "type": "string"
                 },
+                "last_attempt_at": {
+                  "description": "when a send (an alert or a test) was last tried, whatever the outcome",
+                  "type": "string"
+                },
                 "last_error": {
-                  "description": "why the last send failed (a fixed text)",
+                  "description": "why the last send failed (a fixed text); absent when the last send succeeded",
                   "type": "string"
                 },
                 "last_sent_at": {
+                  "description": "when a send last succeeded",
                   "type": "string"
                 },
                 "name": {
@@ -5580,11 +5600,16 @@
                 "description": "webhook, telegram or email",
                 "type": "string"
               },
+              "last_attempt_at": {
+                "description": "when a send (an alert or a test) was last tried, whatever the outcome",
+                "type": "string"
+              },
               "last_error": {
-                "description": "why the last send failed (a fixed text)",
+                "description": "why the last send failed (a fixed text); absent when the last send succeeded",
                 "type": "string"
               },
               "last_sent_at": {
+                "description": "when a send last succeeded",
                 "type": "string"
               },
               "name": {
@@ -19544,7 +19569,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited). Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited); allow_private allows LAN and Docker bridge addresses, never loopback (127.0.0.1, localhost) or link-local, which are refused here. Needs fresh two-factor confirmation; API tokens are always denied.",
         "tags": [
           "backups"
         ],

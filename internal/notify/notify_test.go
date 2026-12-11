@@ -372,6 +372,29 @@ func TestChannelSecretsNeverLeave(t *testing.T) {
 	if err != nil || !to.(TestOut).Delivered || hits != 1 {
 		t.Fatalf("test: %+v %v hits %d", to, err, hits)
 	}
+	// B5: the list says when each channel was last tried and last succeeded; a failed
+	// send keeps the last success and records the try and the fixed reason.
+	ls, _ := g.call(t, "notify.list", map[string]any{})
+	for _, c := range ls.(ListOut).Channels {
+		switch c.Name {
+		case "ops":
+			if c.LastAttemptAt == "" || c.LastSentAt != c.LastAttemptAt || c.LastError != "" {
+				t.Fatalf("after a delivered test: %+v", c)
+			}
+		case "tg":
+			if c.LastAttemptAt != "" || c.LastSentAt != "" {
+				t.Fatalf("an untried channel has times: %+v", c)
+			}
+		}
+	}
+	g.st.W.Exec(`UPDATE notify_channels SET last_sent_at = last_sent_at - 60, last_attempt_at = last_attempt_at - 60 WHERE name = 'ops'`)
+	g.ns.Record(context.Background(), 1, sendErr("the webhook answered HTTP 500"))
+	ls, _ = g.call(t, "notify.list", map[string]any{})
+	for _, c := range ls.(ListOut).Channels {
+		if c.Name == "ops" && (c.LastSentAt == "" || c.LastAttemptAt == c.LastSentAt || c.LastError != "the webhook answered HTTP 500") {
+			t.Fatalf("after a failed send: %+v", c)
+		}
+	}
 	// keep_secret changes the public part only.
 	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "chat_id": "@alerts_room", "keep_secret": true}); err != nil {
 		t.Fatal(err)
