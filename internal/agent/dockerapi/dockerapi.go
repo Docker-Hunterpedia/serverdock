@@ -332,10 +332,12 @@ type versionFacts struct{ Version, APIVersion string }
 
 // infoFacts is what /info gives that ServerDock keeps.
 type infoFacts struct {
-	MemTotal      int64
-	NCPU          int
-	DockerRootDir string // cleaned, for display (HostFacts)
-	rawRoot       string // as Docker sent it: the path itself, for the bind rules
+	MemTotal          int64
+	NCPU              int
+	Containers        int // all containers, running or not
+	ContainersRunning int
+	DockerRootDir     string // cleaned, for display (HostFacts)
+	rawRoot           string // as Docker sent it: the path itself, for the bind rules
 }
 
 // readInfo reads /info: memory, CPUs and the data root.
@@ -352,9 +354,20 @@ func (c *Client) readInfo(ctx context.Context) (infoFacts, error) {
 		return infoFacts{}, fmt.Errorf("dockerapi: info: %w", err)
 	}
 	i.MemTotal, i.NCPU = max(i.MemTotal, 0), max(i.NCPU, 0)
+	i.Containers, i.ContainersRunning = max(i.Containers, 0), max(i.ContainersRunning, 0)
 	i.rawRoot = i.DockerRootDir
 	i.DockerRootDir = agent.CleanText(i.DockerRootDir, 512)
 	return i, nil
+}
+
+// Counts returns how many containers exist and how many run, from one short GET /info
+// (plan 0017 D4). Only system.docker calls it, on a page load.
+func (c *Client) Counts(ctx context.Context) (running, total int, err error) {
+	i, err := c.readInfo(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	return i.ContainersRunning, i.Containers, nil
 }
 
 // Stop stops a container, giving it graceSeconds before the daemon kills it.

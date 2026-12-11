@@ -48,8 +48,8 @@ test('a build over the CSS baseline allowance fails', () => {
 	assert.match(r.out, /css size: over the baseline allowance/);
 });
 
-test('a build over the 250 KB JS budget fails', () => {
-	const r = run(251 * 1000, CSS_BASELINE);
+test('a build over the JS budget fails', () => {
+	const r = run(252 * 1000, CSS_BASELINE);
 	assert.equal(r.code, 1, r.out);
 	assert.match(r.out, /over the budget/);
 });

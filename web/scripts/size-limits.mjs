@@ -3,7 +3,12 @@
 // Sizes are the total gzip of everything under build/_app/immutable (each file compressed on its
 // own, CSS summed per file); 1 KB = 1000 bytes like the bench.
 // Raising one needs a written reason in the plan or an ADR, and a `footprint` review.
-export const BUDGET = 250 * 1000; // the hard JS budget (plan 0003); never raised
+// The hard JS budget (plan 0003), 250 KB, raised once to 251.5 KB (maintainer, 2026-12-11; plan 0017 batch 2):
+// the Overview's rings, facts strip and Busiest services, with the Server checks list moved onto the ShieldDock
+// page, measured +982 B and took the total to 250,162 B. 251.5 KB is the smallest round figure that fits it plus
+// at most 1.5 KB of room for ShieldDock revision 2 (plan 0018, N-4). The per-track allowance below still gates
+// every change, and trimming comes first: the plan's removed cards were already counted in the measurement.
+export const BUDGET = 251_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -30,7 +35,18 @@ export const JS_TRACKS = {
 	// Phase 1 integration: the src/lib modules three or more routes share now ship as one chunk
 	// (vite.config.ts) instead of about 40 small ones, measured -9.2 KB. Kept as a credit so the
 	// allowance follows the build and stays below the hard budget.
-	sharedLibChunk: -9_200
+	sharedLibChunk: -9_200,
+	// Real-host fixes (B5/U14 alert delivery, B8 commit links, U1-U16 screen fixes): total went
+	// 247.6 -> 249.1 KB, measured +1.5 KB; the allowance had 1.0 KB headroom, so this adds 0.6 KB.
+	realHostFixes: 600,
+	// Plan 0017 batch 2 (Overview: rings, facts strip, Busiest services, ShieldDock entries, Server checks and the
+	// exposure row moved to /shield; the Services table, This server, Server checks, ShieldDock and Domains
+	// setting up cards removed): total 249,180 -> 250,162 B, measured +982 B.
+	overviewUsage: 982,
+	// Plan 0018 N-4 (ShieldDock revision 2): the allowlist warnings with "I understand", the state lines, the step-up
+	// prompt on channel and task writes, the digest and protection_weakened words. Total 250,162 -> 251,487 B, measured
+	// +1,325 B (cap 1,500 B); the hard BUDGET (251,500) was raised for it and is not raised again.
+	shieldPhase1: 1_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

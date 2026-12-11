@@ -7,8 +7,9 @@ import { expect, test } from './fixtures';
 const EXTRA = ['desktop', 'phone', 'phone-320'];
 type Milestone = { id: string; title: string; state: string };
 const status = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/status.json'), 'utf8')) as { stage: string; phase: string; as_of: string; early_usable: string; install_script: string; milestones: Milestone[] };
-const notDone = status.milestones.filter((m) => m.state !== 'done');
-const nextCut = notDone.findIndex((m) => m.id === status.early_usable) + 1; // Next runs up to and including the early usable milestone
+// Done, Built (not closed) and Next, by state; a column with no milestone is left out (src/lib/status.ts).
+const COLUMNS = [['done', 'Done'], ['built', 'Built, not closed'], ['next', 'Next']] as const;
+const columns = COLUMNS.map(([state, title]) => [title, status.milestones.filter((m) => m.state === state)] as const).filter(([, items]) => items.length > 0);
 const DEMO = 'Demo data: the states are staged with seeded rows and mocked API responses.';
 
 test.describe('redesigned pages', () => {
@@ -33,7 +34,7 @@ test.describe('redesigned pages', () => {
 
 	test('Features: section order, the Safety and recovery cards, and planned work grouped by phase with nothing that looks available', async ({ page }) => {
 		await page.goto('/features/');
-		expect(await page.locator('main h2').allTextContents()).toEqual(['Works today (M1 to M3b)', 'Safety and recovery', 'Planned', 'Built with AI, led by a human', 'What’s next']);
+		expect(await page.locator('main h2').allTextContents()).toEqual(['Works today (M1 to M3b)', 'Safety and recovery', 'Built, not closed', 'Planned', 'Built with AI, led by a human', 'What’s next']);
 		const safety = page.locator('section[aria-labelledby="safety"]');
 		await expect(safety.locator('ul.card-grid > li.card')).toHaveCount(6);
 		for (const c of await safety.locator('li.card').all()) await expect(c.locator('h3')).toHaveCount(1);
@@ -55,26 +56,25 @@ test.describe('redesigned pages', () => {
 		await expect(page.locator('main')).not.toContainText(/\b(install script is available|available now|download now)\b/i);
 	});
 
-	test('Features: the pre-release wording is on the page, and What’s next lists the not-done milestones in order', async ({ page }) => {
+	test('Features: the pre-release wording is on the page, and What’s next lists the built, not closed milestones in order', async ({ page }) => {
 		await page.goto('/features/');
 		await expect(page.locator('.page-head .lead')).toContainText('ServerDock is pre-release.');
 		await expect(page.locator('.page-head .lead')).toContainText('Nothing planned is shown as available.');
 		const got = await page.locator('section[aria-labelledby="next-title"] ol.milestones li').evaluateAll((lis) => lis.map((l) => l.textContent!.replace(/\s+/g, ' ').trim()));
-		expect(got).toEqual(notDone.map((m) => `${m.id} ${m.title}`));
+		expect(got).toEqual(status.milestones.filter((m) => m.state === 'built').map((m) => `${m.id} ${m.title}`));
 	});
 
-	test('Roadmap: the facts come from status.json, three cards hold every milestone once, and the early usable one is marked', async ({ page }) => {
+	test('Roadmap: the facts come from status.json, the cards hold every milestone once, and the early usable one is marked', async ({ page }) => {
 		await page.goto('/roadmap/');
 		const facts = page.locator('section[aria-labelledby="status"] dl.facts');
 		await expect(facts.locator('dt')).toHaveText(['Stage', 'Phase', 'Install script', 'As of']);
 		await expect(facts.locator('dd').nth(0)).toHaveText(status.stage);
 		await expect(facts.locator('dd').nth(1)).toContainText(status.phase);
-		await expect(facts.locator('dd').nth(2)).toContainText(`${status.install_script[0].toUpperCase()}${status.install_script.slice(1)}. The early usable version arrives with ${status.early_usable}.`);
+		await expect(facts.locator('dd').nth(2)).toContainText(`${status.install_script[0].toUpperCase()}${status.install_script.slice(1)}. The installer and signed releases are built (milestone ${status.early_usable}), but no release is published, so there is nothing to install.`);
 		await expect(facts.locator('dd time')).toHaveAttribute('datetime', status.as_of);
 		const cards = page.locator('ol.road > li.road-card');
-		await expect(cards).toHaveCount(3);
-		const done = status.milestones.filter((m) => m.state === 'done');
-		const want = [['Done', done], ['Next', notDone.slice(0, nextCut)], ['Later', notDone.slice(nextCut)]] as const;
+		await expect(cards).toHaveCount(columns.length);
+		const want = columns;
 		for (let i = 0; i < want.length; i++) {
 			const [title, items] = want[i];
 			await expect(cards.nth(i).locator('h3')).toContainText(title);

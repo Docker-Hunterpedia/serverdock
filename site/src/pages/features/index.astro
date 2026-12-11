@@ -3,7 +3,7 @@ import Base from '../../layouts/Base.astro';
 import Screen from '../../components/Screen.astro';
 import Stages from '../../components/Stages.astro';
 import { getScreen } from '../../lib/screens';
-import { DONE, NEXT } from '../../lib/status';
+import { BUILT, DONE } from '../../lib/status';
 import { REPO } from '../../config';
 import stageList from '../../data/stages.json';
 
@@ -50,20 +50,31 @@ const safety = [
 	['REST API', 'With an OpenAPI document and an audit log of every action.'],
 ];
 
+// Built and merged, not closed: each one names what is still open (docs/roadmap.md, CHANGELOG.md). Nothing here is released.
+const built: { id: string; title: string; text: string; open: string }[] = [
+	{ id: 'M4a', title: 'Domains and automatic HTTPS', text: 'Explicit domain names served by the embedded Caddy proxy, bring-your-own certificates, clear diagnostics, and a panel domain. TLS problems never take a running app down.', open: 'The check on a real domain has not been done.' },
+	{ id: 'M7a', title: 'Install, lifecycle and signed releases', text: 'An install script with pre-flight checks, start, stop, status, uninstall and a diagnostics bundle, and a release process with signed manifests.', open: 'No release is published, so nothing can be installed yet.' },
+	{ id: 'M7b', title: 'State backup and self-update', text: 'An encrypted daily backup of ServerDock’s own state (kept on the server), a restore you can rehearse, and a self-update that rolls back by itself when the new version fails.', open: 'Not reviewed yet, and a recorded update, rollback and restore on a real host is still to do.' },
+	{ id: 'M5', title: 'Git builds and push-to-deploy', text: 'Builds from a Dockerfile in a Git repository with memory, CPU and process caps, live build logs, GitHub push-to-deploy with commit statuses, and a signed generic webhook.', open: 'Push, build, deploy and status on a real repository is not verified end to end.' },
+	{ id: 'M6', title: 'Compose, databases and backups', text: 'Policy-checked Compose stacks, one-click PostgreSQL, MySQL and Redis, and encrypted, verified S3 backups with a typed-confirmation restore.', open: 'Not run against real databases and a real S3 target yet.' },
+	{ id: 'M4b', title: 'Passkeys', text: 'Sign in with a passkey on the panel domain. Your password, authenticator app and recovery codes keep working.', open: 'A sign-in on a real domain and the reviews are still to do.' },
+	{ id: 'M8', title: 'Observability and housekeeping', text: 'Per-service CPU and memory, live logs and log search, alerts by webhook, Telegram or e-mail, automatic clean-up of old images, and an “update available” notice for app images.', open: 'Sends to real channels and the reviews are still to do.' },
+	{ id: 'M9', title: 'API, MCP and docs', text: 'A read-only MCP endpoint for AI clients with read-scoped tokens and redacted output, and a first-deploy guide.', open: 'Trying it from a real AI client is still to do, and the Phase 1 exit checks are open.' },
+	{ id: 'Overview', title: 'Server usage on the Overview', text: 'Four usage rings (CPU, memory, disk and swap) that say unknown when a value cannot be read, a facts strip, what needs attention, the busiest services and recent activity.', open: 'Reviews and the screen-reader pass are still to do, and its screenshots on this site are not refreshed yet.' },
+	{ id: 'ShieldDock', title: 'ShieldDock host checks and alerts', text: 'Checks for SSH password sign-in, system updates, open ports and the firewall, and a panel IP allowlist with a 5-minute trial that reverts by itself. Changes that weaken protection are checked and audited; alerts are loud or quiet, with a daily digest for handled ones; warnings appear before you lock yourself out; and `serverdock status` shows the state. Changing notification channels needs a signed-in session with a fresh code.', open: 'Reviews and the screen-reader pass are still to do.' },
+];
+
 // Planned work, by phase, from docs/features.md and docs/roadmap.md. Nothing here is built.
 const planned: { phase: string; id: string; items: string[] }[] = [
 	{
-		phase: 'Phase 1: still to come',
+		phase: 'Phase 1: what is left',
 		id: 'phase-1',
 		items: [
-			'Domains with automatic HTTPS and clear diagnostics (M4a)',
-			'Install script, lifecycle commands and signed releases (M7a), which makes the early usable version',
-			'Self-update with rollback, and a backup of ServerDock’s own state (M7b)',
-			'Builds from a Git repository and push-to-deploy from GitHub (M5)',
-			'Compose, one-click databases and scheduled backups (M6)',
-			'Passkeys for the panel (M4b)',
-			'Metrics, log search, alerts and automatic disk clean-up (M8)',
-			'A read-only MCP endpoint for AI clients, and the finished docs (M9)',
+			'The first signed release, published',
+			'The full benchmark on a fresh 1 GB VPS',
+			'A first app live on HTTPS in under 5 minutes on a fresh server',
+			'Security and accessibility reviews of everything above',
+			'Two weeks of use on our own apps, updated only through self-update',
 		],
 	},
 	{
@@ -101,10 +112,10 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 ];
 ---
 
-<Base title="Features" description={`What ServerDock does today (milestones ${doneRange}) and what is planned, by phase. Pre-release: there is no install script yet.`} path="/features/">
+<Base title="Features" description={`What ServerDock does today (milestones ${doneRange}), what is built but not closed, and what is planned, by phase. Pre-release: nothing is published to install yet.`} path="/features/">
 	<div class="page-head">
 		<h1>Features</h1>
-		<p class="lead">ServerDock is pre-release. This page lists what is built and tested today, then what is planned. Nothing planned is shown as available.</p>
+		<p class="lead">ServerDock is pre-release. This page lists what is built and tested today, then what is built but not closed, then what is planned. Nothing planned is shown as available.</p>
 	</div>
 
 	<section class="section" aria-labelledby="today-title">
@@ -148,6 +159,16 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		</header>
 		<ul class="card-grid" role="list">
 			{safety.map(([name, text]) => <li class="card"><h3>{name}</h3><p>{text}</p></li>)}
+		</ul>
+	</section>
+
+	<section class="section" aria-labelledby="built-title">
+		<header class="section-head">
+			<h2 id="built-title">Built, not closed</h2>
+			<p class="section-lead">These are merged and tested, but not closed: each still has a review or a check on a real host open, named below. None is released, and none has a screenshot here yet.</p>
+		</header>
+		<ul class="card-grid" role="list">
+			{built.map((b) => <li class="card"><h3>{b.title}</h3><p>{b.text}</p><p><b>Still open:</b> {b.open}</p></li>)}
 		</ul>
 	</section>
 
@@ -195,11 +216,11 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 	<section class="section" aria-labelledby="next-title">
 		<header class="section-head">
 			<h2 id="next-title">What&#8217;s next</h2>
-			<p class="section-lead">The next steps lead to the early usable version. After that come self-update, git builds, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint.</p>
+			<p class="section-lead">Every Phase 1 milestone is built. What is left is closing them: the reviews, the checks on a real host, the 1 GB VPS benchmark and the first signed release.</p>
 		</header>
 		<div class="card card--list">
 			<ol class="milestones milestones--cols" role="list">
-				{NEXT.map((m) => <li><b>{m.id}</b> <span>{m.title}</span></li>)}
+				{BUILT.map((m) => <li><b>{m.id}</b> <span>{m.title}</span></li>)}
 			</ol>
 		</div>
 		<a class="link-strong" href="/roadmap/#status">See the project status</a>

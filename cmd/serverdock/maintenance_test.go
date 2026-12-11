@@ -97,7 +97,9 @@ func TestHousekeepingJobBacksUpAndChecksForUpdates(t *testing.T) {
 		t.Fatalf("next run %v %v", at, ok)
 	}
 	// Turning the update check off works through the action.
-	if _, err := a.reg.Invoke(context.Background(), admin(), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{}); err != nil {
+	// (housekeeping.set_task needs a fresh two-factor code since plan 0018.)
+	fresh := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	if _, err := a.reg.Invoke(context.Background(), fresh, "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if on, _ := housekeeping.Enabled(context.Background(), a.db.R, housekeeping.TaskUpdateCheck); on {

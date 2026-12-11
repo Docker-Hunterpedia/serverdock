@@ -11,7 +11,7 @@
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute } from '../../../lib/time';
 	import { runAction } from '../../../lib/api';
-	import { DOCS_URL, breakable, appAddress, deployStatusInfo, listServices, loadErrorMessage, memoryText, oomWhen, servicePath, type DeleteResult, type Service } from '../../../lib/services';
+	import { DOCS_URL, imageParts, appAddress, deployStatusInfo, listServices, loadErrorMessage, memoryText, oomWhen, servicePath, type DeleteResult, type Service } from '../../../lib/services';
 
 	// Loaded on navigation and by Refresh; nothing else: no polling and no timers.
 	let services: Service[] | undefined = $state();
@@ -107,6 +107,9 @@
 		return [...by.entries()];
 	});
 
+	/** A digest's hex in a table cell: its first 12 characters (the cell's title has the whole reference). */
+	const shortPart = (p: string) => (/^[0-9a-f]{32,}$/.test(p) ? p.slice(0, 12) + '…' : p);
+
 	const columns = [
 		{ key: 'name', label: 'Name' },
 		{ key: 'state', label: 'State' },
@@ -170,6 +173,7 @@
 	{#each groups as [project, rows] (project)}
 		<div class="stack">
 			<Card id="project-{project}" srTitle="Project" title={project} landmark={false}>
+			<div class="svc">
 			<ResponsiveTable
 				hideCaption
 				caption="Services in {project}"
@@ -187,33 +191,53 @@
 					{:else if key === 'domain'}
 						{@const ds = r.domains ?? []}
 						{#if ds.length === 0}
-							No domain
+							<span class="tnw">No domain</span>
 						{:else}
 							{@const p = ds.find((x) => x.primary) ?? ds[0]}
-							<code>{p.unicode || p.name}</code> <DomainState domain={p} />{#if ds.length > 1}<span class="more"> and {ds.length - 1} more</span>{/if}
+							<code>{p.unicode || p.name}</code> <DomainState domain={p} />{#if ds.length > 1}{' '}<span class="more">and {ds.length - 1} more</span>{/if}
 							{#if p.state === 'needs_action' && p.message}<span class="more">: {splitHeading(p.message.heading).word}</span>{/if}
 						{/if}
 					{:else if key === 'image'}
-						<code>{#each breakable(r.image_ref) as part, i (i)}{part}<wbr />{/each}</code>
+						<code class="img" title={r.image_ref}><span aria-hidden="true">{#each imageParts(r.image_ref) as part, i (i)}{shortPart(part)}<wbr />{/each}</span><span class="sr">{r.image_ref}</span></code>
 					{:else if key === 'memory'}
 						{memoryText(r.memory_mb)}
 						{#if r.last_oom_at}<span class="small warn"><span aria-hidden="true">▲</span> ran out of memory {oomWhen(r)}</span>{/if}
 					{:else if key === 'live'}
 						{r.active_deploy ? `#${r.active_deploy}` : 'None yet'}
 					{:else if key === 'address'}
-						{#if r.public_port}<code>{appAddress(r.public_port)}</code>{:else}Not exposed{/if}
+						{#if r.public_port}<code class="tnw">{appAddress(r.public_port)}</code>{:else}Not exposed{/if}
 					{:else if key === 'last'}
 						{#if r.last_deploy}
 							{@const st = deployStatusInfo(r.last_deploy.status)}
-							#{r.last_deploy.number} <span class="nw"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>,
-							{r.last_deploy.finished_at ? `finished ${absolute(r.last_deploy.finished_at)}` : `${r.last_deploy.status === 'queued' ? 'queued' : 'started'} ${absolute(r.last_deploy.created_at)}`}
+							#{r.last_deploy.number} <span class="nw"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>
+							<span class="small">{r.last_deploy.finished_at ? `Finished ${absolute(r.last_deploy.finished_at)}` : `${r.last_deploy.status === 'queued' ? 'Queued' : 'Started'} ${absolute(r.last_deploy.created_at)}`}</span>
 						{:else}
 							Never deployed
 						{/if}
 					{/if}
 				{/snippet}
 			</ResponsiveTable>
+			</div>
 			</Card>
 		</div>
 	{/each}
 {/if}
+
+<style>
+	/* Headers and short values stay on one line; an image reference wraps only after a "/" or before its tag, a
+	   digest shows its first 12 characters (the full reference is the title), and anything still too long for the
+	   column ends in an ellipsis. Where the
+	   table still does not fit, it scrolls inside its own box. */
+	.svc :global(thead th),
+	.svc :global(td .tnw) {
+		white-space: nowrap;
+	}
+	.img {
+		display: inline-block;
+		max-width: 16rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		vertical-align: top;
+		font-size: 0.8125rem;
+	}
+</style>

@@ -54,6 +54,27 @@ type StatusDB struct {
 	Domains      int
 	PanelDomain  string
 	JobsSince    int // jobs queued, started or finished at or after the `since` time asked for
+	Shield       ShieldDB
+}
+
+// ShieldDB is ShieldDock's stored state as the read-only look found it (plan 0018 N-3).
+type ShieldDB struct {
+	Allowlist    string // off, active, trial or unreadable
+	Entries      int    // the active list
+	Pending      int    // the list on trial
+	Deadline     string // RFC 3339, while a list is on trial
+	HooksStrict  bool
+	Episodes     []ShieldEpisode
+	ResetCommand string
+}
+
+// ShieldEpisode is an open ShieldDock alert as `status` lists it.
+type ShieldEpisode struct {
+	Source      string `json:"source"`
+	Title       string `json:"title"`
+	OpenedAt    string `json:"opened_at"`
+	NeedsAction bool   `json:"needs_action"`
+	Handled     bool   `json:"handled"`
 }
 
 // PendingEvent is an event in DATA/lifecycle.json that no start has recorded yet.
@@ -303,7 +324,70 @@ type StatusReport struct {
 	DB      DatabaseView   `json:"database"`
 	Jobs    JobsView       `json:"jobs"`
 	Events  []PendingEvent `json:"pending_events"`
+	Shield  ShieldView     `json:"shield"`
 	Notes   []string       `json:"notes"`
+}
+
+// maxStatusEpisodes caps the open alerts `status` lists.
+const maxStatusEpisodes = 10
+
+// ShieldView is ShieldDock's part of the report: the panel allowlist, "webhooks must also
+// pass the allowlist", the open alerts and the command that clears the list.
+type ShieldView struct {
+	Known        bool            `json:"known"` // false when the database could not be read
+	Allowlist    string          `json:"allowlist,omitempty" doc:"off, active, trial or unreadable"`
+	Entries      int             `json:"entries"`
+	Pending      int             `json:"pending_entries"`
+	Deadline     string          `json:"deadline,omitempty"`
+	HooksStrict  bool            `json:"hooks_strict"`
+	Alerts       []ShieldEpisode `json:"alerts"`
+	ResetCommand string          `json:"reset_command,omitempty"`
+	Meaning      string          `json:"meaning"`
+}
+
+// terminalSafe replaces the characters that could move a terminal's cursor or change its
+// title (C0, C1, ESC and DEL become "?") and then cleans the text.
+func terminalSafe(s string, max int) string {
+	return clean(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return '?'
+		}
+		return r
+	}, s), max)
+}
+
+func shieldView(db StatusDB, known bool, unclean bool) ShieldView {
+	v := ShieldView{Alerts: []ShieldEpisode{}}
+	switch {
+	case unclean:
+		v.Meaning = "Not known: " + uncleanText
+		return v
+	case !known:
+		v.Meaning = "Not known: the database could not be read."
+		return v
+	}
+	s := db.Shield
+	v.Known, v.Allowlist, v.Entries, v.Pending, v.Deadline, v.HooksStrict = true, terminalSafe(s.Allowlist, 12), s.Entries, s.Pending, terminalSafe(s.Deadline, 40), s.HooksStrict
+	for i, e := range s.Episodes {
+		if i >= maxStatusEpisodes {
+			break
+		}
+		v.Alerts = append(v.Alerts, ShieldEpisode{Source: terminalSafe(e.Source, 40), Title: terminalSafe(e.Title, 160), OpenedAt: terminalSafe(e.OpenedAt, 40), NeedsAction: e.NeedsAction, Handled: e.Handled})
+	}
+	switch s.Allowlist {
+	case "active":
+		v.Meaning = fmt.Sprintf("Panel allowlist on: %d entries.", s.Entries)
+	case "trial":
+		v.Meaning = fmt.Sprintf("Panel allowlist on trial until %s: a new list of %d entries applies now and reverts unless it is kept.", v.Deadline, s.Pending)
+	case "unreadable":
+		v.Meaning = "Panel allowlist unreadable: only an SSH tunnel reaches the panel."
+	default:
+		v.Meaning = "Panel allowlist off: every address can reach the sign-in page."
+	}
+	if s.Allowlist != "off" {
+		v.ResetCommand = terminalSafe(s.ResetCommand, 120)
+	}
+	return v
 }
 
 // Status builds the report. It never changes anything.
@@ -359,6 +443,7 @@ func Status(ctx context.Context, env Env) *StatusReport {
 		}
 	}
 
+	rep.Shield = shieldView(db, dbOK, db.Unclean)
 	rep.Jobs = JobsView{List: []JobInfo{}}
 	if db.Unclean {
 		rep.Jobs.Meaning = "Not known: " + uncleanText
@@ -522,6 +607,32 @@ func (s *StatusReport) WriteText(w io.Writer) {
 	fmt.Fprintf(w, "Jobs:      %s\n", s.Jobs.Meaning)
 	for _, j := range s.Jobs.List {
 		fmt.Fprintf(w, "           job %d (%s), started %s\n", j.ID, j.Kind, orWord(j.StartedAt))
+	}
+
+	sh := s.Shield
+	fmt.Fprintf(w, "ShieldDock: %s\n", sh.Meaning)
+	if sh.Known {
+		hooks := "a signed webhook delivery passes on its signature"
+		if sh.HooksStrict {
+			hooks = "webhook deliveries must also come from an allowed address"
+		}
+		fmt.Fprintf(w, "           Webhooks: %s.\n", hooks)
+		if len(sh.Alerts) == 0 {
+			fmt.Fprintln(w, "           Alerts: none open.")
+		}
+		for _, a := range sh.Alerts {
+			word := "needs action"
+			switch {
+			case a.Handled:
+				word = "handled"
+			case !a.NeedsAction:
+				word = "quiet"
+			}
+			fmt.Fprintf(w, "           Alert (%s, %s): %s\n", word, a.Source, a.Title)
+		}
+		if sh.ResetCommand != "" {
+			fmt.Fprintf(w, "           To clear the list from this server: %s\n", sh.ResetCommand)
+		}
 	}
 
 	if len(s.Events) == 0 {

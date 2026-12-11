@@ -37,6 +37,32 @@ func TestParseRepoURL(t *testing.T) {
 	}
 }
 
+// B3: a repository URL without .git is fetched as git (BuildKit needs the suffix),
+// while Repo.URL keeps what the user typed.
+func TestGitContextAddsDotGit(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/crccheck/docker-hello-world":  "https://github.com/crccheck/docker-hello-world.git#main",
+		"https://github.com/crccheck/docker-hello-world/": "https://github.com/crccheck/docker-hello-world.git#main",
+		"https://github.com/acme/app.git":                 "https://github.com/acme/app.git#main",
+		"https://gitlab.example.com:8443/g/sub/r":         "https://gitlab.example.com:8443/g/sub/r.git#main",
+	} {
+		repo, err := ParseRepoURL(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if repo.URL != in {
+			t.Errorf("%s: display URL changed to %s", in, repo.URL)
+		}
+		r := Request{Repo: repo, Ref: "main", Dockerfile: "Dockerfile", Tag: ImageTag(7, 3)}
+		if got := r.gitContext(); got != want {
+			t.Errorf("%s: context %s, want %s", in, got, want)
+		}
+		if _, err := r.Argv(); err != nil {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+}
+
 func TestBranchAndPathRules(t *testing.T) {
 	for _, b := range []string{"main", "release/1.2", "feat_x-y"} {
 		if ValidBranch(b) != nil {
@@ -165,6 +191,9 @@ type fakeDocker struct {
 	logsSince   time.Time
 	startedAt   time.Time // State.StartedAt
 	blockBuild  chan struct{}
+	dieOnBuild  bool // the build stops the container (buildkitd killed)
+	oomKilled   bool // State.OOMKilled
+	exitCode    int  // State.ExitCode
 }
 
 const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -177,7 +206,7 @@ func (f *fakeDocker) ContainerInspect(ctx context.Context, n string) (dockerapi.
 		return dockerapi.ContainerInfo{}, dockerapi.ErrNotFound
 	}
 	return dockerapi.ContainerInfo{ID: fakeBuilderID, ImageID: f.imageID, Labels: map[string]string{LabelBuilder: "inst", LabelBuilderConfig: f.config},
-		State: dockerapi.ContainerState{Running: f.running, StartedAt: f.startedAt}}, nil
+		State: dockerapi.ContainerState{Running: f.running, StartedAt: f.startedAt, OOMKilled: f.oomKilled, ExitCode: f.exitCode}}, nil
 }
 func (f *fakeDocker) BuilderCreate(ctx context.Context, s dockerapi.BuilderSpec) (string, error) {
 	f.mu.Lock()
@@ -267,6 +296,11 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		}
 	}
 	_, _ = io.WriteString(stderr, f.buildOut)
+	if f.dieOnBuild {
+		f.mu.Lock()
+		f.running = false
+		f.mu.Unlock()
+	}
 	if f.buildCode == 0 {
 		if _, err := io.WriteString(stdout, f.tar); err != nil {
 			return -1, err
@@ -366,14 +400,15 @@ func TestBuildRunsAndLoads(t *testing.T) {
 			}
 		}
 	}
-	// The idle stop is armed after the build and stops the container.
+	// The idle stop is armed after the build, stops the container and removes it
+	// (B10: buildkitd exits 1 on SIGTERM, so a stopped one reads as "Exited (1)").
 	if !b.IdleArmed() {
 		t.Fatal("idle stop not armed")
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		f.mu.Lock()
-		stopped := f.stops == 1 && !f.running
+		stopped := f.stops == 1 && !f.running && f.removes == 1 && !f.exists
 		f.mu.Unlock()
 		if stopped && !b.IdleArmed() {
 			break
@@ -382,6 +417,26 @@ func TestBuildRunsAndLoads(t *testing.T) {
 			t.Fatal("the idle builder was not stopped")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// B10: at start a builder left by an earlier process is removed: stopped first when
+// it runs, removed as is when an older version left it "Exited (1)".
+func TestSweepRemovesTheLeftBuilder(t *testing.T) {
+	f := &fakeDocker{exists: true, running: true, exitCode: 1}
+	newTestBuilder(f, netpolicy.Policy{}).Sweep(context.Background())
+	if f.stops != 1 || f.removes != 1 || f.exists {
+		t.Fatalf("running: stops %d removes %d exists %v", f.stops, f.removes, f.exists)
+	}
+	f = &fakeDocker{exists: true, exitCode: 1}
+	newTestBuilder(f, netpolicy.Policy{}).Sweep(context.Background())
+	if f.stops != 0 || f.removes != 1 || f.exists {
+		t.Fatalf("exited: stops %d removes %d exists %v", f.stops, f.removes, f.exists)
+	}
+	f = &fakeDocker{}
+	newTestBuilder(f, netpolicy.Policy{}).Sweep(context.Background())
+	if f.stops != 0 || f.removes != 0 {
+		t.Fatal("acted with no builder")
 	}
 }
 
@@ -416,6 +471,37 @@ func TestPrecheckRefusesBlockedAnswers(t *testing.T) {
 	}
 }
 
+// B8: the commit a branch build used is read from BuildKit's git source step only;
+// the same shape printed by a later step (a RUN line) is never taken.
+func TestBranchBuildLearnsItsCommit(t *testing.T) {
+	sha, fake := strings.Repeat("a", 40), strings.Repeat("e", 40)
+	out := "#1 [internal] load git source https://github.com/acme/app.git#main\n" +
+		"#1 2.411 " + fake + "\trefs/heads/other\n" +
+		"#1 2.411 " + sha + "\trefs/heads/main\n" +
+		"#1 1.844 " + sha + "\n#1 DONE 5.2s\n" +
+		"#4 [2/2] RUN echo\n#4 0.2 " + fake + "\trefs/heads/main\n"
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), buildOut: out}
+	res, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if err != nil || res.Commit != sha {
+		t.Fatalf("%+v %v", res, err)
+	}
+	// A RUN step that prints the shape before any git source step is ignored.
+	log := NewLogBuffer(nil)
+	log.WatchBranch("main")
+	_, _ = log.Write([]byte("#4 0.2 " + fake + "\trefs/heads/main\n"))
+	if log.Commit() != "" {
+		t.Fatal("a line outside the git source step was taken")
+	}
+	// A known commit is reported as is, and the log is not consulted.
+	r := req(t)
+	r.Commit = strings.Repeat("b", 40)
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), buildOut: out}
+	res, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), r, NewLogBuffer(nil), nil)
+	if err != nil || res.Commit != r.Commit {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
 func TestOverCapBuildIsReportedAsOutOfMemory(t *testing.T) {
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1,
 		buildOut: "#5 [2/2] RUN python -c 'x=bytearray(4<<30)'\n#5 ERROR: process \"/bin/sh -c ...\" did not complete successfully: exit code: 137\n"}
@@ -427,6 +513,30 @@ func TestOverCapBuildIsReportedAsOutOfMemory(t *testing.T) {
 	}
 	f2 := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile: open Dockerfile: no such file\n"}
 	_, err = newTestBuilder(f2, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if !errors.As(err, &bf) || bf.Code != CodeBuild || !strings.Contains(bf.Msg, "no such file") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// B2: the kernel OOM-killed buildkitd itself; buildctl only reports the dropped
+// connection. The container's state turns that into the out-of-memory reason.
+func TestBuilderKilledByOOMIsReportedAsOutOfMemory(t *testing.T) {
+	rpc := "error: failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF\n"
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: rpc, dieOnBuild: true, oomKilled: true, exitCode: 137}
+	_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeOOM || !strings.Contains(bf.Msg, "1024 MB") || !strings.Contains(bf.Msg, "Settings › Builds") {
+		t.Fatalf("%v", err)
+	}
+	// Stopped without an OOM kill: an honest "stopped unexpectedly", not out of memory.
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: rpc, dieOnBuild: true, exitCode: 255}
+	_, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if !errors.As(err, &bf) || bf.Code != CodeBuild || !strings.Contains(bf.Msg, "stopped unexpectedly") || !strings.Contains(bf.Msg, "255") {
+		t.Fatalf("%v", err)
+	}
+	// Still running with OOMKilled left over: the log decides, as before.
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile: open Dockerfile: no such file\n", oomKilled: true}
+	_, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
 	if !errors.As(err, &bf) || bf.Code != CodeBuild || !strings.Contains(bf.Msg, "no such file") {
 		t.Fatalf("%v", err)
 	}

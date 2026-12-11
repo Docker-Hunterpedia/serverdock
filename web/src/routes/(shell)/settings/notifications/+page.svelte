@@ -4,7 +4,7 @@
 	// encrypted and never shown again: Edit keeps them unless new ones are typed.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
@@ -12,6 +12,7 @@
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { loadErrorMessage } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 	import { ALERT_WORDS, KIND_WORDS, channelTarget, type AlertRow, type Channel, type ChannelSet, type TestResult } from '../../../../lib/observe';
@@ -24,6 +25,8 @@
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	let stepWhy = '';
 	let ctrl: AbortController | undefined;
 
 	let mode = $state<'closed' | 'add' | 'edit'>('closed');
@@ -66,8 +69,24 @@
 			if (msg !== undefined) loadError = msg;
 		}
 	}
-	onMount(() => void load());
-	onDestroy(() => ctrl?.abort());
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Confirm'));
+		void load();
+	});
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
+	// A change that weakens alerts is announced first to every channel, which can take about 10 seconds.
+	const WAIT = ' If this weakens alerts, ServerDock first tells every channel, which can take about 10 seconds.';
+	/** What a refused channel write says (Cancelled and 409 "changed meanwhile" included); undefined when the page went to Signed-out. */
+	async function refused(err: unknown): Promise<string | undefined> {
+		if (!(err instanceof ApiError)) throw err;
+		if (err.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(err.code)}`));
+		if (err.code === 'network') return `Could not reach the server. The channel may or may not have been changed: use Refresh to check.`;
+		if (err.status === 409) void load();
+		return `${err.message} Nothing was changed.`;
+	}
 
 	const LABELS: Record<string, string> = {
 		name: 'Name',
@@ -175,9 +194,10 @@
 		busy = true;
 		alert = null;
 		links = [];
-		status = 'Saving…';
+		status = 'Saving…' + (mode === 'edit' ? WAIT : '');
+		stepWhy = `to ${mode === 'add' ? 'add' : 'change'} the channel ${input.name}`;
 		try {
-			const out = await runAction<{ channel: Channel; notice?: string }>('notify.set', input);
+			const out = await withStepUp(() => runAction<{ channel: Channel; notice?: string }>('notify.set', input));
 			const was = mode;
 			url = signingKey = botToken = password = '';
 			mode = 'closed';
@@ -187,16 +207,8 @@
 			alerts?.focusStatus();
 		} catch (err) {
 			status = '';
-			if (!(err instanceof ApiError)) throw err;
-			if (err.status === 401) {
-				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
-				return;
-			}
-			if (err.code === 'network') {
-				await fail('Could not reach the server. The channel may or may not have been saved: use Refresh to check before trying again.', {});
-				return;
-			}
-			await fail(`${err.message} Nothing was saved.`, {});
+			const m = await refused(err);
+			if (m !== undefined) await fail(m, {});
 		} finally {
 			busy = false;
 		}
@@ -244,22 +256,44 @@
 			status = `Cancelled. ${c.name} was not deleted.`;
 			return;
 		}
+		status = `Deleting ${c.name}…${WAIT}`;
+		stepWhy = `to delete the channel ${c.name}`;
 		try {
-			await runAction('notify.delete', { name: c.name });
+			await withStepUp(() => runAction('notify.delete', { name: c.name }));
 			channels = (channels ?? []).filter((x) => x.name !== c.name);
 			status = `Deleted ${c.name}.`;
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			if (!(err instanceof ApiError)) throw err;
-			if (err.status === 401) {
-				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
+			status = '';
+			if (err instanceof Cancelled) {
+				status = `Cancelled. ${c.name} was not deleted.`;
 				return;
 			}
-			alert = err.code === 'network' ? 'Could not reach the server. The channel may or may not have been deleted: use Refresh to check.' : `Not deleted: ${err.message}`;
+			const m = await refused(err);
+			if (m === undefined) return;
+			alert = m;
 			await tick();
 			alerts?.focus();
 		}
+	}
+
+	/** What became of an alert's last send, in words (the Sent column). */
+	function delivery(a: AlertRow): { text: string; failed: boolean; earlier?: string } {
+		const earlier = a.last_sent_at ? `Last sent ${absolute(a.last_sent_at)}.` : undefined;
+		switch (a.send_state) {
+			case 'sent':
+				return { text: `Sent ${absolute(a.last_sent_at)}${a.sent_to?.length ? ` to ${a.sent_to.join(', ')}` : ''}`, failed: false, earlier: a.send_error ? `Not delivered to ${a.send_error}` : undefined };
+			case 'no_channels':
+				return { text: 'Not sent: no channels', failed: false, earlier };
+			case 'failed':
+				return { text: `Failed: ${a.send_error || 'every channel refused it'}`, failed: true, earlier };
+			case 'digest':
+				return { text: 'Held for the daily digest', failed: false, earlier };
+			case 'capped':
+				return { text: 'Not sent: the limit of 30 alerts an hour was reached', failed: false, earlier };
+		}
+		return { text: a.last_sent_at ? `Sent ${absolute(a.last_sent_at)}` : 'Not sent', failed: false };
 	}
 
 	const channelColumns = [
@@ -290,6 +324,7 @@
 
 <Alerts error={alert} {links} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
+<StepUpDialog bind:this={stepUp} />
 
 {#if loadError}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the notification settings. {loadError}</p>
@@ -322,7 +357,10 @@
 						{:else if c.last_error}<Badge symbol="▲" word="Last send failed" tone="strong" />
 						{:else}<Badge symbol="●" word="On" />{/if}
 						{#if c.last_error}<span class="small">{c.last_error}</span>{/if}
-					{:else if key === 'last'}{c.last_sent_at ? absolute(c.last_sent_at) : 'never'}
+					{:else if key === 'last'}
+						{#if c.last_error && c.last_attempt_at}Failed {absolute(c.last_attempt_at)}<span class="small">{c.last_sent_at ? `Last delivered ${absolute(c.last_sent_at)}` : 'Never delivered'}</span>
+						{:else if c.last_sent_at}Delivered {absolute(c.last_sent_at)}
+						{:else}Never{/if}
 					{:else if key === 'actions'}
 						<span class="acts">
 							<button type="button" onclick={() => test(c)} aria-disabled={testing ? 'true' : undefined}>{testing === c.name ? 'Sending…' : 'Send test'}<span class="sr"> to {c.name}</span></button>
@@ -396,7 +434,9 @@
 					{:else if key === 'kind'}{ALERT_WORDS[a.kind] ?? a.kind}
 					{:else if key === 'when'}{absolute(a.last_at)}
 					{:else if key === 'count'}{a.count}
-					{:else if key === 'sent'}{a.last_sent_at ? absolute(a.last_sent_at) : 'not sent'}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
+					{:else if key === 'sent'}
+						{@const d = delivery(a)}
+						<span class="wrap">{#if d.failed}<span aria-hidden="true">▲</span>{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
 					{:else if key === 'state'}
 						{#if a.resolved_at}<Badge symbol="●" word="Cleared" />{:else}<Badge symbol="▲" word="Open" tone="strong" />{/if}
 					{/if}

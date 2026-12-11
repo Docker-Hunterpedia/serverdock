@@ -540,3 +540,65 @@ func TestSignedWebhooksPassTheAllowlist(t *testing.T) {
 		t.Error("a delivery passed on a server without the hook routes")
 	}
 }
+
+// A request and the daily housekeeping sweep both see an expired trial: "reverted" is
+// raised exactly once, whichever gets there first (the shared compare-and-swap).
+func TestSweepAndRequestRaiseRevertedOnce(t *testing.T) {
+	for round := range 10 {
+		r := newRig(t)
+		if _, err := r.acc.Propose(context.Background(), entries(t, r.clk.now(), "198.51.100.0/24"), netip.MustParseAddr("198.51.100.5")); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.add(AccessWindow + time.Second)
+		var wg sync.WaitGroup
+		var swept sync.Map
+		for i := range 8 {
+			wg.Add(2)
+			go func() { defer wg.Done(); r.acc.Allowed(req("p.example", "203.0.113.7")) }()
+			go func() {
+				defer wg.Done()
+				if r.acc.SweepExpired(context.Background()) {
+					swept.Store(i, true)
+				}
+			}()
+		}
+		wg.Wait()
+		waitFor(t, func() bool { return countAction(r.aud.actions(), "access.reverted") >= 1 })
+		time.Sleep(30 * time.Millisecond)
+		if n := countAction(r.aud.actions(), "access.reverted"); n != 1 {
+			t.Fatalf("round %d: reverted %d times", round, n)
+		}
+		if n := countAction(r.aud.actions(), "shield.alert_opened"); n != 1 {
+			t.Fatalf("round %d: alert opened %d times", round, n)
+		}
+		n := 0
+		swept.Range(func(_, _ any) bool { n++; return true })
+		if n > 1 {
+			t.Fatalf("round %d: %d sweeps reported a revert", round, n)
+		}
+		if r.acc.SweepExpired(context.Background()) {
+			t.Fatal("a second sweep reverted again")
+		}
+	}
+}
+
+// With nothing for a request to notice, the sweep alone reverts the trial and drops it
+// from the store.
+func TestSweepRevertsWithoutARequest(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.acc.Propose(context.Background(), entries(t, r.clk.now(), "198.51.100.0/24"), netip.MustParseAddr("198.51.100.5")); err != nil {
+		t.Fatal(err)
+	}
+	if r.acc.SweepExpired(context.Background()) {
+		t.Fatal("swept before the deadline")
+	}
+	r.clk.add(AccessWindow + time.Second)
+	if !r.acc.SweepExpired(context.Background()) {
+		t.Fatal("did not sweep")
+	}
+	var n int
+	_ = r.st.R.QueryRow(`SELECT count(*) FROM meta WHERE key = ?`, MetaPanelAccess).Scan(&n)
+	if n != 0 || len(r.eps.Open()) != 1 || r.eps.Open()[0].Source != SourceAllowlistReverted {
+		t.Fatalf("stored %d, episodes %+v", n, r.eps.Open())
+	}
+}

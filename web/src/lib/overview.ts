@@ -1,5 +1,5 @@
-// The Overview's view models (plan 0016 D9 to D13, D16, D18): what needs attention (computed once), the
-// "This server" facts with their unknown rules, the services table's rows and the Recent activity labels.
+// The Overview's view models (plan 0016 D9, D10, D15 to D17; plan 0017 D4 to D7): what needs attention (computed once),
+// the usage rings, the header and the facts with their unknown rules, Busiest services and the Recent activity labels.
 // Pure functions, no I/O: every string from the server is rendered as text by the page.
 import { runAction } from './api';
 import type { components } from './api-types';
@@ -7,7 +7,9 @@ import { domainPath, splitHeading, type Domain, type DomainList, type PanelStatu
 import { checkState, byLabel, deployWord, kindLabel, reasonLabel, statusWord } from './labels';
 import { attentionLinkText, attentionSymbol, type Maintenance } from './maintenance';
 export { checkState };
-import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
+import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, DOCKER_N13_URL, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
+import type { Database } from './databases';
+import type { ShieldStatus } from './shield';
 
 type Schemas = components['schemas'];
 export type SystemHost = Schemas['SystemHostOutput'];
@@ -19,19 +21,21 @@ export const getActivity = (signal?: AbortSignal) => runAction<Schemas['Activity
 // ---- times ------------------------------------------------------------------------------------------
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "10:04 UTC", or "8 Dec, 10:04 UTC" when it is not from today (UTC days, like every time in the panel). Never "3 hours ago". */
+/** "10:04 UTC", or "8 Dec, 10:04 UTC" when it is not from today ("8 Dec 2025, 10:04 UTC" from another year) (UTC days, like every time in the panel). Never "3 hours ago". */
 export function clockText(iso: string, now: Date = new Date()): string {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return 'unknown time';
 	const hm = d.toISOString().slice(11, 16) + ' UTC';
-	return d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10) ? hm : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${hm}`;
+	if (d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)) return hm;
+	const year = d.getUTCFullYear() === now.getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`;
+	return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${hm}`;
 }
 
 // ---- Needs attention (D10) ----------------------------------------------------------------------------
 
 export type Entry = {
 	key: string;
-	kind: 'service' | 'docker' | 'check' | 'exposure' | 'domain' | 'proxy' | 'panel' | 'maintenance';
+	kind: 'service' | 'docker' | 'engine' | 'check' | 'shield' | 'exposure' | 'domain' | 'proxy' | 'panel' | 'maintenance';
 	symbol: string;
 	text: string;
 	service?: Service;
@@ -40,6 +44,8 @@ export type Entry = {
 	href?: string;
 	hrefText?: string;
 	replace?: boolean;
+	/** The link leaves the panel (opens in a new tab). */
+	external?: boolean;
 };
 
 const rank = (d: Domain) => (d.state === 'expired' ? 0 : d.code === 'byo_expiring' && d.state === 'needs_action' ? 1 : d.state === 'needs_action' ? 2 : d.state === 'paused' ? 3 : 4);
@@ -78,11 +84,13 @@ export type AttentionInput = {
 	panel?: PanelStatus;
 	/** State backups and the self-update (plan 0010): the server words each item. */
 	maintenance?: Maintenance;
+	/** ShieldDock's checks and open alerts (plan 0017 D7). */
+	shield?: ShieldStatus;
 };
 
 /**
  * Everything that needs attention, in one list (the card shows it if and only if it is not empty; Refresh's status
- * counts it). The clock is never here (it stays in Server checks), and neither is "a courtesy check could not be read":
+ * counts it). The clock is never here (it stays in Server checks on ShieldDock), and neither is "a courtesy check could not be read":
  * that is said in the card of the thing that failed.
  */
 export function attentionEntries(i: AttentionInput): Entry[] {
@@ -93,10 +101,20 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	}
 	for (const c of attentionChecks(i.checks)) {
 		const w = checkState(c.state);
-		out.push({ key: `check:${c.id}`, kind: 'check', symbol: w.symbol, text: `${w.word}: ${c.title}.`, check: c });
+		out.push({ key: `check:${c.id}`, kind: 'check', symbol: w.symbol, text: `${w.word}: ${c.title}.`, check: c, href: `/shield#check-${c.id}`, hrefText: 'See the check on ShieldDock' });
 	}
+	if (i.docker?.pre_28) {
+		out.push({ key: 'pre28', kind: 'engine', symbol: '◆', text: `Docker${i.docker.engine ? ` ${i.docker.engine}` : ''} is older than 28: other machines on your network may reach app ports directly.`, href: DOCKER_N13_URL, hrefText: 'Read about this (opens GitHub)', external: true });
+	}
+	for (const c of i.shield?.checks ?? []) {
+		if (c.state !== 'warning' && c.state !== 'problem') continue;
+		const w = checkState(c.state);
+		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, text: `${w.word}: ${c.title}.`, href: '/shield', hrefText: 'Open ShieldDock' });
+	}
+	const open = i.shield?.alerts.filter((a) => a.needs_action).length ?? 0;
+	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', symbol: '▲', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
 	if ((i.exposed ?? 0) > 0) {
-		out.push({ key: 'exposure', kind: 'exposure', symbol: '▲', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '#exposure-row', hrefText: 'See the Server checks row' });
+		out.push({ key: 'exposure', kind: 'exposure', symbol: '▲', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '/shield#exposure-row', hrefText: 'See the exposure row on ShieldDock' });
 	}
 	out.push(...domainEntries(i.domains));
 	const proxy = i.domains?.config_error || i.domains?.boot_error || '';
@@ -110,73 +128,155 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	return out;
 }
 
-// ---- Server checks (D11, D12) -------------------------------------------------------------------------
+// ---- Server usage: the rings, the header and the facts strip (plan 0017 D4 to D6) ---------------------
 
+/** From this share of a ring's total, it says "High" in words and draws a thicker arc (never colour alone). */
+export const HIGH = 90;
+const GIB = 1024 ** 3;
+const gib = (n: number) => (n / GIB).toFixed(1);
+const num = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n);
+const pair = (a: number | null | undefined, b: number | null | undefined): a is number => num(a) && num(b) && a > 0 && b >= 0 && b <= a;
 
-// ---- This server (D13) --------------------------------------------------------------------------------
+export type Ring = {
+	key: string;
+	/** The heading. */
+	name: string;
+	/** The image's label: the whole reading in one sentence, ending ", high" at High. */
+	label: string;
+	/** Rounded percent of the total, or undefined when unknown or not applicable (no swap). */
+	pct?: number;
+	high: boolean;
+	unknown: boolean;
+	value: string;
+	note: string;
+	note2?: string;
+};
 
-export type Fact = { key: string; label: string; text: string; unknown?: boolean; why?: string; meter?: { value: number; max: number } };
+const ringOf = (key: string, name: string, title: string, raw: number | undefined, value: string, note: string, why: string, window = ''): Ring => {
+	if (raw === undefined) return { key, name, label: `${title}: unknown`, high: false, unknown: true, value, note: why };
+	const pct = Math.round(raw);
+	const high = pct >= HIGH;
+	return { key, name, label: `${title}: ${pct} percent used${window}${high ? ', high' : ''}`, pct, high, unknown: false, value, note };
+};
 
-const unknownFact = (key: string, label: string, why: string): Fact => ({ key, label, text: 'Unknown', unknown: true, why: why || undefined });
-const pair = (a: number | null | undefined, b: number | null | undefined) => typeof a === 'number' && typeof b === 'number' && a > 0 && b >= 0 && b <= a;
+/** The four rings. A field that is absent is unknown, never 0; `host` is undefined when system.host failed. */
+export function ringsOf(host: SystemHost | undefined): Ring[] {
+	const h: Partial<SystemHost> = host ?? {};
+	const failed = 'Could not read the host details.';
+	const win = num(h.cpu_window_ms) ? Math.round(h.cpu_window_ms / 1000) : 0;
+	const cpuOk = num(h.cpu_used_pct) && win > 0;
+	const load = h.load_avg?.length === 3 && h.load_avg.every(num) ? h.load_avg.map((x) => x.toFixed(2)).join(' · ') : '';
+	const cores = num(h.cpu_count) && h.cpu_count > 0 ? `${h.cpu_count} ${h.cpu_count === 1 ? 'core' : 'cores'}` : '';
+	const cpu = ringOf('cpu', 'CPU', 'CPU', cpuOk ? h.cpu_used_pct! : undefined, cores, load ? `Load ${load}` : '', host ? 'Not measured yet (ready 15 s after start) or could not be read.' : failed, `, average over ${win} s`);
+	if (cpuOk) cpu.note2 = `average over ${win} s`;
 
-/**
- * The facts of the This server card. A field that cannot be read says "◌ Unknown" and why (one fixed sentence), never
- * "0": a missing, unpaired or impossible figure is unknown.
- * `host` is undefined when system.host failed; `docker` when system.docker failed.
- */
-export function serverFacts(host: SystemHost | undefined, hostFailed: boolean, docker: DockerInfo | undefined, services: Service[] | undefined): Fact[] {
+	const usage = (key: string, name: string, title: string, total: number | null | undefined, free: number | null | undefined, rest: string, why: string): Ring => {
+		const ok = pair(total, free);
+		const used = ok ? total! - free! : 0;
+		return ringOf(key, name, title, ok ? (used / total!) * 100 : undefined, ok ? `${gib(used)} of ${gib(total!)} GiB` : '', ok ? rest.replace('#', gib(free!)) : '', host ? why : failed);
+	};
+	const memory = usage('memory', 'Memory', 'Memory', h.mem_total_bytes, h.mem_available_bytes, '# GiB available', 'This system does not report its memory to ServerDock.');
+	const dring = usage('disk', 'Disk', "Disk holding ServerDock's data", h.disk_total_bytes, h.disk_free_bytes, '# GiB free', "The size of the disk holding ServerDock's data could not be read.");
+	const swap = h.swap_total_bytes === 0 ? { key: 'swap', name: 'Swap', label: 'Swap: no swap set up', high: false, unknown: false, value: '', note: 'No swap set up' } : usage('swap', 'Swap', 'Swap', h.swap_total_bytes, h.swap_free_bytes, '', 'This system does not report its swap to ServerDock.');
+	return [cpu, memory, dring, swap];
+}
+
+/** "3 d 4 h" (long: "3 days 4 h"), "5 h 12 min", "7 min", "under a minute". */
+export function uptimeText(sec: number, long = false): string {
+	const m = Math.floor(sec / 60);
+	const d = Math.floor(m / 1440);
+	const h = Math.floor((m % 1440) / 60);
+	if (d > 0) return `${d} ${long ? (d === 1 ? 'day' : 'days') : 'd'} ${h} h`;
+	return h > 0 ? `${h} h ${m % 60} min` : `${m} min`;
+}
+
+/** "11 Mar", with the year when it is not the current one (UTC days, like every time in the panel). */
+export function dateText(iso: string, now: Date): string {
+	const d = new Date(iso);
+	return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${d.getUTCFullYear() === now.getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`}`;
+}
+
+/** A piece of a fact's second line: plain text, or a time that keeps its full value in <time datetime>. */
+export type Part = string | { iso: string; text: string };
+export type Fact = { key: string; label: string; href: string; text: string; unknown?: boolean; sub: Part[] };
+
+export type FactInput = {
+	services?: Service[];
+	databases?: Database[];
+	docker?: DockerInfo;
+	panel?: PanelStatus;
+	/** The certificate end date of the panel's own self-signed certificate (system.panel_cert), when there is no panel domain. */
+	panelCertEnd?: string;
+	host?: SystemHost;
+	now: Date;
+};
+
+const unknown = (key: string, label: string, href: string): Fact => ({ key, label, href, text: '◌ Unknown', unknown: true, sub: [] });
+
+/** The five facts. An unknown one says "◌ Unknown"; nothing is ever shown as 0 when it is not known. */
+export function factsOf(i: FactInput): Fact[] {
 	const out: Fact[] = [];
-	const hostWhy = ''; // when system.host failed, the card's note says so once
-	if (host?.hostname) out.push({ key: 'host', label: 'Host', text: host.hostname });
-	else out.push(unknownFact('host', 'Host', hostFailed ? hostWhy : "The host's name is not available here (ServerDock may be running in a container, where it cannot see it)."));
-
-	if (host && pair(host.mem_total_bytes, host.mem_available_bytes)) {
-		const total = host.mem_total_bytes!;
-		const used = total - host.mem_available_bytes!;
-		out.push({ key: 'memory', label: 'Memory', text: `${formatBytes(used)} of ${formatBytes(total)} used`, meter: { value: used, max: total } });
-	} else out.push(unknownFact('memory', 'Memory', hostFailed ? hostWhy : 'This system does not report its memory to ServerDock.'));
-
-	if (host && pair(host.disk_total_bytes, host.disk_free_bytes)) {
-		const total = host.disk_total_bytes!;
-		const used = total - host.disk_free_bytes!;
-		out.push({ key: 'disk', label: 'Disk', text: `${Math.round((used / total) * 100)}% used (${formatBytes(host.disk_free_bytes!)} free)`, meter: { value: used, max: total } });
-	} else out.push(unknownFact('disk', 'Disk', hostFailed ? hostWhy : "The size of the disk holding ServerDock's data could not be read."));
-
-	const list = services ?? [];
+	const list = i.services ?? [];
 	const running = list.filter((s) => s.state === 'running').length;
-	const fleet = list.length ? `${running} of ${list.length} ${list.length === 1 ? 'service' : 'services'} running` : 'no services yet';
-	if (docker?.engine) out.push({ key: 'docker', label: 'Docker', text: `${docker.engine} · ${fleet}` });
-	else out.push({ ...unknownFact('docker', 'Docker', 'Docker did not answer, so its version is not known right now. Use Refresh to ask again.'), text: `Unknown · ${fleet}` });
+	const others = new Map<string, number>();
+	for (const s of list) if (s.state !== 'running') others.set(stateInfo(s.state).word.toLowerCase(), (others.get(stateInfo(s.state).word.toLowerCase()) ?? 0) + 1);
+	out.push({ key: 'services', label: 'Services', href: '/services', text: list.length ? `${running} of ${list.length} running` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
 
-	if (docker?.ncpu) out.push({ key: 'cpus', label: 'CPUs', text: String(docker.ncpu) });
-	else out.push(unknownFact('cpus', 'CPUs', 'Docker did not answer, so the number of CPUs is not known right now.'));
+	if (!i.databases) out.push(unknown('databases', 'Databases', '/databases'));
+	else {
+		const dbs = i.databases;
+		const last = dbs.map((d) => d.last_backup_at).filter((t): t is string => !!t).sort().pop();
+		const never = dbs.filter((d) => !d.last_backup_at).length;
+		const sub: Part[] = last ? ['Last backup ', { iso: last, text: clockText(last, i.now).replace(/ UTC$/, '') }] : [];
+		if (dbs.length && never) sub.push(`${last ? ' · ' : ''}${never} never backed up`);
+		out.push({ key: 'databases', label: 'Databases', href: '/databases', text: dbs.length ? String(dbs.length) : 'None yet', sub });
+	}
+
+	if (!i.docker?.engine) out.push(unknown('docker', 'Docker', ''));
+	else {
+		const r = i.docker.containers_running;
+		const t = i.docker.containers_total;
+		const sub = num(r) && num(t) ? [r === t ? `${t} ${t === 1 ? 'container' : 'containers'}` : `${r} of ${t} running`] : [];
+		out.push({ key: 'docker', label: 'Docker', href: '', text: i.docker.engine, sub });
+	}
+
+	const p = i.panel;
+	if (!p) out.push(unknown('panel', 'Panel', '/settings/panel'));
+	else {
+		const end = p.domain ? p.not_after : i.panelCertEnd;
+		out.push({ key: 'panel', label: 'Panel', href: '/settings/panel', text: !p.domain ? 'HTTPS · self-signed' : p.trusted ? 'HTTPS' : 'HTTPS · setting up', sub: end ? ['Cert until ', { iso: end, text: dateText(end, i.now) }] : [] });
+	}
+
+	const up = i.host?.uptime_seconds;
+	if (!num(up) || up < 0) out.push(unknown('uptime', 'Uptime', ''));
+	else {
+		const since = new Date(i.now.getTime() - up * 1000).toISOString();
+		out.push({ key: 'uptime', label: 'Uptime', href: '', text: uptimeText(up), sub: ['Since ', { iso: since, text: clockText(since, i.now).replace(/ UTC$/, '').replace(', ', ' ') }] });
+	}
 	return out;
 }
 
-// ---- Services table (D18) ----------------------------------------------------------------------------
-
-/** "#127 · 1.27" from the live deploy's number and image tag; "#127" when the image is not known; "—" with no live deploy. */
-export function liveVersion(s: Service): string {
-	if (s.active_deploy == null) return '—';
-	const l = s.last_deploy;
-	const ref = l && l.number === s.active_deploy ? l.image_ref : undefined;
-	if (!ref) return `#${s.active_deploy}`;
-	const last = ref.split('/').pop() ?? ref;
-	const at = last.indexOf('@');
-	const tag = last.includes(':') ? last.slice(last.lastIndexOf(':') + 1) : at >= 0 ? last.slice(0, at) : last;
-	return `#${s.active_deploy} · ${tag.length > 24 ? tag.slice(0, 24) + '…' : tag}`;
+/** "srv · Ubuntu 24.04 · up 3 days 4 h · updated 12:23 UTC": the parts that are known. `updated` carries its <time>. */
+export function subtitleOf(host: SystemHost | undefined): { lead: string; at?: { iso: string; text: string } } {
+	if (!host?.sampled_at) return { lead: '' };
+	const lead = [host.hostname, host.os_name, num(host.uptime_seconds) && host.uptime_seconds >= 0 ? `up ${uptimeText(host.uptime_seconds, true)}` : ''].filter(Boolean).join(' · ');
+	return { lead, at: { iso: host.sampled_at, text: clockText(host.sampled_at, new Date(host.sampled_at)) } };
 }
 
-/** The services whose name, state word or domain contains the filter text (case-insensitive). */
-export function filterServices(list: Service[], q: string, domainOf: (s: Service) => string): Service[] {
-	const t = q.trim().toLowerCase();
-	if (!t) return list;
-	return list.filter((s) => [s.service, stateInfo(s.state).word, domainOf(s)].some((x) => x.toLowerCase().includes(t)));
-}
+// ---- Busiest services (D4, D5) -------------------------------------------------------------------------
 
-/** What the filter's live region says (empty text clears the filter). */
-export const shownText = (shown: number, total: number) => (shown === total ? `All ${total} ${total === 1 ? 'service' : 'services'} shown` : `${shown} of ${total} services shown`);
+export type Top = Schemas['MetricsTopOutput'];
+export const getTop = (signal?: AbortSignal) => runAction<Top>('metrics.top', {}, signal);
+export type TopRow = { service: string; project: string; name: string; cpu: string; mem: string; state?: Service['state'] };
+
+/** The rows of the card; an absent figure is "◌" and a hidden-text suffix says what the CPU share is of. */
+export function topRows(top: Top | undefined, services: Service[]): TopRow[] {
+	return (top?.items ?? []).slice(0, 5).map((t) => {
+		const [project = '', name = ''] = t.service.split('/');
+		const mem = num(t.mem_bytes) ? (num(t.mem_limit_bytes) && t.mem_limit_bytes > 0 ? `${formatBytes(t.mem_bytes)} of ${formatBytes(t.mem_limit_bytes)}` : formatBytes(t.mem_bytes)) : '◌';
+		return { service: t.service, project, name, cpu: num(t.cpu_pct) ? `${t.cpu_pct.toFixed(1)} %` : '◌', mem, state: services.find((s) => s.service === t.service)?.state };
+	});
+}
 
 // ---- Recent activity (D15 to D17) ---------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, realMaintenance, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, nextCode, realMaintenance, signIn, test } from './fixtures';
 import { attentionKind, mockAction, mockExposure, mockServices } from './seed';
 
 // Plan 0010 (M7b): Settings > Backups and updates, and the Overview's needs-attention items for state backups and
@@ -50,10 +50,10 @@ test.describe('Backups and updates', () => {
 		await realMaintenance(page);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/maintenance`);
-		await expect(page.getByRole('heading', { name: 'Backups and updates', level: 1 })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Panel backups and updates', level: 1 })).toBeVisible();
 		await expect(page.getByTestId('passphrase-state')).toContainText('Not set: no state backup exists');
 		await expect(page.getByTestId('local-only')).toContainText('Stored only on this server');
-		await expect(page.getByRole('link', { name: 'Backups and updates' })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('link', { name: 'Panel backups and updates' })).toHaveAttribute('aria-current', 'page');
 		await expect(page.getByTestId('current')).toContainText('ServerDock');
 		await expect(page.getByTestId('latest')).toContainText('Not checked yet');
 		await noScroll(page);
@@ -127,6 +127,26 @@ test.describe('Backups and updates', () => {
 		await expect(items.nth(2).getByRole('link', { name: 'Open Updates' })).toHaveAttribute('href', '/settings/maintenance#updates');
 		for (const li of await items.all()) await expect(li.locator('span[aria-hidden="true"]').first()).toHaveText(/^[▲◇]$/);
 		await expectNoAxeViolations(page, 'Overview, maintenance items');
+	});
+
+	test('turning a daily task on or off asks for a fresh code (plan 0018 N-3), and a 409 reloads the page', async ({ page, server, admin }) => {
+		let n = 0;
+		const refusal = (status: number, code: string, message: string) => ({ status, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
+		await mockAction(page, 'system.maintenance', maintenance());
+		await page.route('**/api/v1/actions/housekeeping.set_task', (r) => {
+			n++;
+			if (n === 1) return r.fulfill(refusal(403, 'mfa_required', 'A fresh code is needed.'));
+			return r.fulfill(refusal(409, 'conflict', 'the task was changed meanwhile: reload the page and try again'));
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.getByRole('button', { name: 'Turn the daily backup off' }).click();
+		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+		await step.getByRole('button', { name: 'Confirm' }).click();
+		await expect(page.getByRole('alert')).toContainText('changed meanwhile');
+		await expect(page.getByRole('alert')).toContainText('Reloaded.');
+		await expectNoAxeViolations(page, 'Backups and updates, task refused');
 	});
 
 	test('an update job in progress hides Update now and says so', async ({ page, server, admin }) => {

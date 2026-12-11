@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"sync"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -96,14 +99,88 @@ func TestDedupeOnePerKeyPerHour(t *testing.T) {
 	}
 }
 
+// B5: each alert records what became of its last send: sent (to which channels, when),
+// no channels, failed (with the channels' fixed reasons) or held back by the hourly cap;
+// alerts.recent returns it. A deduplicated occurrence leaves the outcome as it was.
+func TestAlertRecordsItsDeliveryOutcome(t *testing.T) {
+	e, f, c, st := rig(t)
+	state := func(key string) (st8, to, errText string, sent int64) {
+		t.Helper()
+		var s, tt, et *string
+		var at *int64
+		if err := st.R.QueryRow(`SELECT send_state, sent_to, send_error, last_sent_at FROM alerts WHERE key = ?`, key).Scan(&s, &tt, &et, &at); err != nil {
+			t.Fatal(err)
+		}
+		deref := func(p *string) string {
+			if p == nil {
+				return ""
+			}
+			return *p
+		}
+		if at != nil {
+			sent = *at
+		}
+		return deref(s), deref(tt), deref(et), sent
+	}
+	a := Alert{Key: "disk_low:data", Kind: KindDiskLow, Title: "Disk space low"}
+	e.Raise(a)
+	e.Wait()
+	if s, to, et, at := state(a.Key); s != SendSent || to != "ops" || et != "" || at != c.Now().Unix() {
+		t.Fatalf("sent: %q %q %q %d", s, to, et, at)
+	}
+	e.Raise(a) // deduplicated: the outcome stands
+	e.Wait()
+	if s, _, _, _ := state(a.Key); s != SendSent {
+		t.Fatalf("dedupe changed the outcome to %q", s)
+	}
+	f.fail = true
+	b := Alert{Key: "cert:x", Kind: KindCertExpiring, Title: "Certificate expiring"}
+	e.Raise(b)
+	e.Wait()
+	if s, to, et, at := state(b.Key); s != SendFailed || to != "" || et != "ops: down" || at != 0 {
+		t.Fatalf("failed: %q %q %q %d", s, to, et, at)
+	}
+	f.chans = nil
+	c.add(61 * time.Minute)
+	e.Raise(a)
+	e.Wait()
+	if s, to, _, at := state(a.Key); s != SendNoChannels || to != "" || at == 0 {
+		t.Fatalf("no channels: %q %q %d (the earlier send time stays)", s, to, at)
+	}
+	al, err := audit.New(st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(al, slog.New(slog.DiscardHandler))
+	Register(reg, st)
+	res, err := reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeRead, time.Now().Add(time.Hour)), "alerts.recent", []byte(`{}`), actions.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]AlertOut{}
+	for _, r := range res.Out.(RecentOut).Alerts {
+		got[r.Title] = r
+	}
+	if r := got["Disk space low"]; r.SendState != SendNoChannels || r.LastSentAt == "" || len(r.SentTo) != 0 {
+		t.Fatalf("recent: %+v", r)
+	}
+	if r := got["Certificate expiring"]; r.SendState != SendFailed || r.SendError != "ops: down" {
+		t.Fatalf("recent: %+v", r)
+	}
+}
+
 func TestHourlyCapSuppressesTheRest(t *testing.T) {
-	e, f, _, _ := rig(t)
+	e, f, _, st := rig(t)
 	for i := 0; i < HourlyCap+10; i++ {
 		e.Raise(Alert{Key: fmt.Sprintf("k:%d", i), Kind: KindDiskLow, Title: "t"})
 	}
 	e.Wait()
 	if f.count() != HourlyCap {
 		t.Fatalf("sent %d, want %d", f.count(), HourlyCap)
+	}
+	var capped int
+	if err := st.R.QueryRow(`SELECT count(*) FROM alerts WHERE send_state = 'capped' AND last_sent_at IS NULL`).Scan(&capped); err != nil || capped != 10 {
+		t.Fatalf("capped %d %v", capped, err)
 	}
 }
 

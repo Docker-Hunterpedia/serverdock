@@ -426,7 +426,9 @@ export const attentionKind = (page: Page, kind: string) => page.getByTestId('nee
 // ---- the Overview's host and activity cards (plan 0016 steps 3 to 5) ----------------------
 
 /** The system.host answer: every field optional, exactly as the server leaves out what it cannot read. */
-export const mockHost = (page: Page, host: { hostname?: string; mem_total_bytes?: number; mem_available_bytes?: number; disk_total_bytes?: number; disk_free_bytes?: number } = {}) => mockAction(page, 'system.host', host);
+export const mockHost = (page: Page, host: Record<string, unknown> = {}) => mockAction(page, 'system.host', host);
+/** The metrics.top answer (plan 0017 D4). */
+export const mockTop = (page: Page, items: { service: string; cpu_pct?: number; mem_bytes?: number; mem_limit_bytes?: number }[], collected = true) => mockAction(page, 'metrics.top', { collected, items });
 
 export type ActivityFixture = { kind: string; at: string; result?: string; by?: string; subject?: string; count?: number; number?: number; deploy_kind?: string; status?: string; active_number?: number; reason_code?: string };
 /** The activity.recent answer, newest first as the server sends it. */

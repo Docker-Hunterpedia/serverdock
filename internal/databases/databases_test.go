@@ -3,8 +3,10 @@ package databases
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -147,5 +149,65 @@ func TestCreatePolicyAndValidation(t *testing.T) {
 	i, err := LookupRef(context.Background(), g.st.R, "p/db")
 	if err != nil || i.Engine != Postgres || i.DBName != "app" || i.User != "app" || i.TZ != "UTC" || i.Keep != 7 {
 		t.Fatalf("%+v %v", i, err)
+	}
+}
+
+func TestListLastBackupAt(t *testing.T) {
+	g := newRig(t)
+	for _, n := range []string{"a", "b"} {
+		if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": n, "engine": Postgres}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ida int64
+	g.st.R.QueryRow(`SELECT service_id FROM databases x JOIN services s ON s.id = x.service_id WHERE s.name = 'a'`).Scan(&ida)
+	n := 0
+	ins := func(state, fin string) {
+		n++
+		var f any
+		if fin != "" {
+			f = fin
+		}
+		if err := g.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO backups (service_id, service_ref, engine, kind, state, object_key, started_at, finished_at) VALUES (?, 'shop/a', 'postgres', 'manual', ?, ?, '2026-12-01T00:00:00.000Z', ?)`,
+				ida, state, fmt.Sprintf("k%d", n), f)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ins("verified", "2026-12-08T10:04:00.000Z")
+	ins("verified", "2026-12-05T10:04:00.000Z")
+	ins("failed", "2026-12-10T10:04:00.000Z") // newer, but failed
+	ins("running", "")
+	ins("deleted", "2026-12-11T10:04:00.000Z")
+	out, err := g.call(actions.TokenActor("r", actions.ScopeRead), "databases.list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(out)
+	dbs := out.(ListOut).Databases
+	if len(dbs) != 2 || dbs[0].LastBackupAt != "2026-12-08T10:04:00.000Z" || dbs[1].LastBackupAt != "" {
+		t.Fatalf("%s", raw)
+	}
+	if strings.Count(string(raw), "last_backup_at") != 1 {
+		t.Fatalf("a database with no backup must have no key: %s", raw)
+	}
+	// The one grouped query uses the backups_service index.
+	rows, err := g.st.R.Query(`EXPLAIN QUERY PLAN ` + lastBackupsSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan string
+	for rows.Next() {
+		var a, b, c int
+		var d string
+		rows.Scan(&a, &b, &c, &d)
+		plan += d + "\n"
+	}
+	t.Logf("plan: %s", plan)
+	if !strings.Contains(plan, "backups_service") {
+		t.Fatalf("the query does not use backups_service:\n%s", plan)
 	}
 }

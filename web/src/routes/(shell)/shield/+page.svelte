@@ -10,9 +10,11 @@
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, setStepUpHandler, signedOutReason, withStepUp } from '../../../lib/api';
-	import { mutationMessage } from '../../../lib/services';
+	import { SEC6_DOCS_URL, DOCKER_N13_URL, getChecks, getDocker, getExposure, mutationMessage, withCommands as serverCommands, type DockerInfo, type Exposure, type SystemChecks } from '../../../lib/services';
+	import { checkState as serverState } from '../../../lib/labels';
 	import {
 		DOCS,
+		checkAccess,
 		checkState,
 		clock,
 		confirmAccess,
@@ -26,14 +28,22 @@
 		setAccess,
 		setHooksStrict,
 		sourceText,
+		stateLines,
 		withCommands,
 		type AccessEntry,
 		type AccessGet,
+		type Warning,
 		type ShieldStatus
 	} from '../../../lib/shield';
 
 	let shield: ShieldStatus | undefined = $state();
 	let access: AccessGet | undefined = $state();
+	let checks: SystemChecks | undefined = $state();
+	let exposure: Exposure | undefined = $state();
+	let docker: DockerInfo | undefined = $state();
+	let checksFailed = $state(false);
+	let exposureFailed = $state(false);
+	let exposureOpen = $state(false);
 	let loadFailed = $state(false);
 	let error: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
@@ -42,6 +52,8 @@
 	let editing = $state(false);
 	let text = $state('');
 	let fieldError = $state('');
+	let warnings: Warning[] = $state([]);
+	let ack = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let stepWhy = '';
@@ -82,10 +94,25 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const [s, a] = await Promise.all([getShield(c.signal), getAccess(c.signal)]);
+			// The server checks are a courtesy read: a failure marks only their own part (as on the Overview before).
+			const soft = <T,>(p: Promise<T>) =>
+				p.then(
+					(x) => ({ ok: true as const, x }),
+					(e) => {
+						if (e instanceof DOMException && e.name === 'AbortError') throw e;
+						return { ok: false as const, x: undefined };
+					}
+				);
+			const [s, a, chk, exp, dock] = await Promise.all([getShield(c.signal), getAccess(c.signal), soft(getChecks(c.signal)), soft(getExposure(c.signal)), soft(getDocker(c.signal))]);
 			if (c !== ctrl) return;
 			shield = s;
 			access = a;
+			checks = chk.x;
+			checksFailed = !chk.ok;
+			exposure = exp.x;
+			exposureFailed = !exp.ok;
+			docker = dock.x;
+			void openAnchor();
 			loadFailed = false;
 			if (announce) await say('Updated.');
 		} catch (e) {
@@ -97,6 +124,20 @@
 		}
 	}
 
+	/** /shield#exposure-row opens the details; any #check-<id> or #exposure-row scrolls to its row (the page builds after its data arrives). */
+	async function openAnchor() {
+		await tick();
+		const id = location.hash.slice(1);
+		if (id === 'exposure-row') exposureOpen = true;
+		if (id.startsWith('check-') || id === 'exposure-row') {
+			await tick();
+			document.getElementById(id)?.scrollIntoView({ block: 'center' });
+		}
+	}
+	const exposed = $derived(exposure?.containers.length ?? 0);
+	const shownContainers = $derived((exposure?.containers ?? []).slice(0, 10));
+	const portText = (c: { ports: { host_port: number; proto: string }[]; ports_truncated?: boolean }) =>
+		[...new Set(c.ports.map((p) => `${p.host_port}/${p.proto}`))].join(', ') + (c.ports_truncated ? ', …' : '');
 	const pending = $derived(!!access && access.pending.length > 0);
 	const enabled = $derived(!!access && access.active.length > 0);
 	const minutesLeft = $derived(Math.ceil(secondsLeft(access?.deadline) / 60));
@@ -105,6 +146,7 @@
 		text = entriesText(access?.active.length ? access.active : []);
 		if (!text && access?.your_address && !access.loopback) text = `${access.your_address} my address`;
 		fieldError = '';
+		warnings = [];
 		editing = true;
 		void tick().then(() => document.getElementById('allow-list')?.focus());
 	}
@@ -115,8 +157,17 @@
 		void say(`Added your address, ${access.your_address}.`);
 	}
 
+	/** Shows what the proposed list would do to other people before anything is saved; focus goes to the list. */
+	async function warn(w: Warning[]) {
+		warnings = w;
+		ack = false;
+		await tick();
+		document.getElementById('warn-h')?.focus();
+	}
+
 	async function save() {
 		if (busy) return;
+		if (warnings.length && !ack) return stop('Tick "I understand" first.');
 		const parsed = parseEntries(text);
 		if (parsed.error) {
 			fieldError = parsed.error;
@@ -127,13 +178,24 @@
 		stepWhy = 'to change who can reach the panel';
 		stepVerb = 'Put on trial';
 		try {
-			const out = await withStepUp(() => setAccess(parsed.entries));
+			if (!warnings.length) {
+				const c = await checkAccess(parsed.entries);
+				if (c.warnings.length) return await warn(c.warnings);
+			}
+			const out = await withStepUp(() => setAccess(parsed.entries, warnings.length > 0 && ack));
 			editing = false;
+			warnings = [];
 			await load(false);
 			await say(`The new list is on trial until ${clock(out.deadline)}. Keep it before then, from an address on the list, or the previous list comes back by itself.`);
 			await tick();
 			document.getElementById('keep')?.focus();
 		} catch (e) {
+			// The warnings changed since the check: nothing was saved; the next Save checks again.
+			if (e instanceof ApiError && e.code === 'needs_ack') {
+				warnings = [];
+				ack = false;
+				return stop('The warnings changed. Nothing was saved: save again.');
+			}
 			await fail(e);
 		} finally {
 			busy = false;
@@ -220,7 +282,7 @@
 
 <Alerts {error} {links} {status} bind:this={alerts} />
 
-{#snippet cmdText(t: string)}{#each withCommands(t) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}{/snippet}
+{#snippet cmdText(t: string, split: typeof withCommands)}{#each split(t) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}{/snippet}
 
 {#if loadFailed && !shield}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load ShieldDock. Use Refresh to try again.</p>
@@ -228,6 +290,12 @@
 	<p class="note">Loading ShieldDock…</p>
 {:else}
 	<div class="stack">
+		<Card id="state" title="State" testid="shield-state">
+			<ul class="plain" role="list">
+				{#each stateLines(shield) as l, i (i)}<li><span aria-hidden="true">{l.symbol}</span> {l.text}</li>{/each}
+			</ul>
+		</Card>
+
 		<Card id="host" title="Host checks" testid="host-checks">
 			<ul class="rows" role="list">
 				{#each shield.checks as c (c.id)}
@@ -236,13 +304,72 @@
 						<span aria-hidden="true">{w.symbol}</span>
 						<span>
 							{c.title}
-							<span class="small">{@render cmdText(c.detail)}</span>
+							<span class="small">{@render cmdText(c.detail, withCommands)}</span>
 							<span class="small">{sourceText(c)}.{#if safeDocs(c.docs)}{' '}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}</span>
 						</span>
 						<span class="st">{w.word}</span>
 					</li>
 				{/each}
 			</ul>
+			<h3 id="server-checks-title">ServerDock's own checks</h3>
+			<div data-testid="checks-card" role="group" aria-labelledby="server-checks-title">
+				{#if checksFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>{/if}
+				<ul class="rows" role="list">
+					{#each checks?.checks ?? [] as c (c.id)}
+						{@const w = serverState(c.state)}
+						<li id="check-{c.id}" data-check={c.id}>
+							<span aria-hidden="true">{w.symbol}</span>
+							<span>{c.title}<span class="small">{@render cmdText(c.detail, serverCommands)}</span></span>
+							<span class="st">{w.word}</span>
+						</li>
+					{/each}
+					{#if exposed > 0}
+						<li id="exposure-row" data-testid="exposure-row">
+							<span aria-hidden="true">▲</span>
+							<span>Other containers publish ports<span class="small">{exposed} {exposed === 1 ? 'container' : 'containers'} outside ServerDock</span></span>
+							<span class="st">Warning</span>
+							<details bind:open={exposureOpen}>
+								<summary>What it means that other containers publish ports</summary>
+								<p>
+									{exposed}
+									{exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address:
+									{#each shownContainers as c, i (c.name)}{i > 0 ? ', ' : ''}{c.name} ({portText(c)}){/each}{#if exposed > shownContainers.length || exposure?.truncated}, and more{/if}.
+									A service there that uses HTTPS could receive your panel sign-in cookie.
+								</p>
+								<p class="acts"><a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></p>
+							</details>
+						</li>
+					{:else if exposureFailed}
+						<li id="exposure-row" data-testid="exposure-row">
+							<span aria-hidden="true">◌</span>
+							<span>Other containers publish ports<span class="small">Could not check which other containers publish ports on this server.</span></span>
+							<span class="st">Unknown</span>
+						</li>
+					{:else if exposure}
+						<li id="exposure-row" data-testid="exposure-row">
+							<span aria-hidden="true">●</span>
+							<span>Other containers publish ports<span class="small">No other container publishes a port on this server's address.</span></span>
+							<span class="st">OK</span>
+						</li>
+					{/if}
+				</ul>
+				{#if docker?.engine}
+					{#if docker.binds_enabled && docker.bind_warnings?.length}
+						<div class="unknown-note" data-testid="bind-warnings">
+							<p><span aria-hidden="true">▲</span> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>
+							<ul>{#each docker.bind_warnings as w, i (i)}<li>{w}</li>{/each}</ul>
+						</div>
+					{/if}
+					{#if docker.pre_28}
+						<p class="unknown-note" data-testid="pre28">
+							<span aria-hidden="true">▲</span> This Docker engine is older than 28.0. On engines before 28.0 with iptables, other machines on your network may be able to reach container ports that are not published. ServerDock has not checked your firewall. Docker 28 and later close this by default.
+							<span class="acts"><a href={DOCKER_N13_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></span>
+						</p>
+					{:else if docker.version_unrecognised}
+						<p class="small"><span aria-hidden="true">◌</span> ServerDock does not recognise this version string, so it says nothing about it.</p>
+					{/if}
+				{/if}
+			</div>
 			<p class="small more">Some checks need root. Run <code>sudo serverdock doctor</code> on the server, then use Refresh. ServerDock never changes the host from here.</p>
 		</Card>
 
@@ -294,6 +421,7 @@
 						id="allow-list"
 						rows="5"
 						bind:value={text}
+						oninput={() => ((warnings = []), (ack = false))}
 						autocomplete="off"
 						autocapitalize="none"
 						spellcheck="false"
@@ -302,10 +430,19 @@
 					></textarea>
 					{#if fieldError}<p id="allow-list-error" class="error"><span aria-hidden="true">▲</span> {fieldError}</p>{/if}
 				</div>
+				<div data-testid="warnings">
+					{#if warnings.length}
+						<div class="trial">
+							<h3 id="warn-h" tabindex="-1">This list could lock people out. Nothing is saved yet.</h3>
+							<ul class="plain" role="list">{#each warnings as w (w.code)}<li><span aria-hidden="true">▲</span> {w.text}</li>{/each}</ul>
+							<label class="chk"><input type="checkbox" id="warn-ack" bind:checked={ack} /> I understand</label>
+						</div>
+					{/if}
+				</div>
 				<p class="acts">
-					<button type="button" class="primary" onclick={save} aria-disabled={busy ? 'true' : undefined}>Put on trial for {Math.round(access.window_seconds / 60)} minutes</button>
+					<button type="button" class="primary" onclick={save} aria-disabled={busy || (warnings.length && !ack) ? 'true' : undefined} aria-describedby={warnings.length ? 'warn-h' : undefined}>{warnings.length ? 'Save anyway' : `Put on trial for ${Math.round(access.window_seconds / 60)} minutes`}</button>
 					{#if access.your_address && !access.loopback && !access.behind_cdn}<button type="button" onclick={addMine}>Add my address</button>{/if}
-					<button type="button" onclick={() => (editing = false)}>Cancel</button>
+					<button type="button" onclick={() => ((editing = false), (warnings = []))}>Cancel</button>
 				</p>
 			{:else if !access.behind_cdn && !access.unreadable}
 				<p class="acts">
@@ -319,15 +456,12 @@
 				<dt>Webhooks must also pass the allowlist</dt>
 				<dd data-testid="hooks-strict">{access.hooks_strict ? 'On' : 'Off'}</dd>
 			</dl>
-			<p class="small" id="hooks-hint">Signed webhooks (GitHub, generic) are accepted from any address because their signature is checked. Turn this on to require the allowlist for them too.{#if !enabled && !pending} It has no effect while the allowlist is off.{/if}</p>
+			<p class="small" id="hooks-hint">Signed webhooks (GitHub, generic) are accepted from any address because their signature is checked. Turn this on to require the allowlist for them too.{#if !enabled && !pending}{' '}It has no effect while the allowlist is off.{/if}</p>
 			<p class="acts"><button type="button" onclick={toggleHooks} aria-disabled={busy ? 'true' : undefined} aria-describedby="hooks-hint" data-testid="hooks-toggle">{access.hooks_strict ? 'Turn off for webhooks' : 'Turn on for webhooks'}</button></p>
 
-			<details class="reset">
-				<summary>Locked out? Reset the list from the server</summary>
-				<p>Over SSH on the server, run:</p>
-				<p><code data-testid="reset-command">{access.reset_command}</code></p>
-				<p class="small">Apps keep running: the server does not need stopping. An SSH tunnel to the panel (loopback) is never blocked either.</p>
-			</details>
+			<h3 id="reset-title">Locked out? Reset the list from the server</h3>
+			<p>Over SSH on the server, run <code data-testid="reset-command">{access.reset_command || 'sudo serverdock access reset'}</code>.</p>
+			<p class="small">Apps keep running: the server does not need stopping. An SSH tunnel to the panel (loopback) is never blocked either.</p>
 			<p class="small more"><a href={DOCS + '#panel-ip-allowlist'} target="_blank" rel="noopener noreferrer">Read about the panel IP allowlist (opens GitHub)</a></p>
 		</Card>
 	</div>
@@ -358,6 +492,26 @@
 		margin: 0 0 0.5rem;
 		padding: 0;
 	}
+	.trial h3 {
+		margin-top: 0;
+	}
+	.plain li {
+		margin: 0.25rem 0;
+	}
+	h3:focus {
+		outline: none;
+	}
+	.chk {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+	}
+	.chk input {
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+	}
 	textarea {
 		display: block;
 		width: 100%;
@@ -374,20 +528,7 @@
 	textarea[aria-invalid='true'] {
 		border: 2px solid var(--text);
 	}
-	.reset {
-		margin-top: 1rem;
-	}
-	.reset summary {
-		cursor: pointer;
-		font-weight: 600;
-		min-height: var(--target);
-		display: flex;
-		align-items: center;
-	}
-	.reset p {
-		margin: 0.5rem 0;
-	}
-	.reset code {
+	[data-testid='reset-command'] {
 		word-break: normal;
 		overflow-wrap: anywhere;
 	}

@@ -57,6 +57,12 @@ type maintenance struct {
 	boot update.Decision
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
 	daily *deploy.Housekeeping
+	// shieldDigest is ShieldDock's daily task (plan 0018 N-2): sweep an expired trial and
+	// quiet episodes, then send the digest of handled alerts. Nil: no task.
+	shieldDigest func(ctx context.Context) (string, error)
+	// announce sends the loud alert that goes before a change to how alerts are
+	// delivered (the digest switch). Nil in tests.
+	announce housekeeping.Announcer
 	// box seals the state archives' MAC key.
 	box *secretbox.Box
 }
@@ -128,6 +134,9 @@ func (m *maintenance) tasks() []housekeeping.Task {
 			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
 			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
 			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask})
+	}
+	if m.shieldDigest != nil {
+		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})
 	}
 	return t
 }
@@ -422,8 +431,11 @@ func (m *maintenance) status(ctx context.Context) (housekeeping.MaintenanceOut, 
 	}
 	if s, err := update.LatestArchived(m.data); err == nil && s != nil {
 		l := &housekeeping.UpdateLastOut{From: s.From, To: s.To, At: s.StartedAt, AuditID: s.AuditID, Outcome: "succeeded"}
+		if !s.EndedAt.IsZero() {
+			l.At = s.EndedAt // an update archived before MarkDone recorded it keeps its start
+		}
 		if s.Phase == update.PhaseRolledBack {
-			l.Outcome, l.At = "rolled_back", s.EndedAt
+			l.Outcome = "rolled_back"
 		}
 		u.Last = l
 	}
@@ -482,7 +494,7 @@ func (m *maintenance) register(reg *actions.Registry) {
 		Status:        m.status,
 		SetPassphrase: m.setPassphrase,
 		SetTask: func(ctx context.Context, task string, on bool) error {
-			return housekeeping.SetEnabled(ctx, m.st.W, task, on)
+			return housekeeping.SetTask(ctx, m.st, task, on, m.announce)
 		},
 		RunNow: func(ctx context.Context) (int64, error) {
 			id, _, err := m.sched.EnqueueSystem(ctx, jobs.KindHousekeeping, m.now())

@@ -372,6 +372,29 @@ func TestChannelSecretsNeverLeave(t *testing.T) {
 	if err != nil || !to.(TestOut).Delivered || hits != 1 {
 		t.Fatalf("test: %+v %v hits %d", to, err, hits)
 	}
+	// B5: the list says when each channel was last tried and last succeeded; a failed
+	// send keeps the last success and records the try and the fixed reason.
+	ls, _ := g.call(t, "notify.list", map[string]any{})
+	for _, c := range ls.(ListOut).Channels {
+		switch c.Name {
+		case "ops":
+			if c.LastAttemptAt == "" || c.LastSentAt != c.LastAttemptAt || c.LastError != "" {
+				t.Fatalf("after a delivered test: %+v", c)
+			}
+		case "tg":
+			if c.LastAttemptAt != "" || c.LastSentAt != "" {
+				t.Fatalf("an untried channel has times: %+v", c)
+			}
+		}
+	}
+	g.st.W.Exec(`UPDATE notify_channels SET last_sent_at = last_sent_at - 60, last_attempt_at = last_attempt_at - 60 WHERE name = 'ops'`)
+	g.ns.Record(context.Background(), 1, sendErr("the webhook answered HTTP 500"))
+	ls, _ = g.call(t, "notify.list", map[string]any{})
+	for _, c := range ls.(ListOut).Channels {
+		if c.Name == "ops" && (c.LastSentAt == "" || c.LastAttemptAt == c.LastSentAt || c.LastError != "the webhook answered HTTP 500") {
+			t.Fatalf("after a failed send: %+v", c)
+		}
+	}
 	// keep_secret changes the public part only.
 	if _, err := g.call(t, "notify.set", map[string]any{"name": "tg", "kind": "telegram", "chat_id": "@alerts_room", "keep_secret": true}); err != nil {
 		t.Fatal(err)
@@ -417,5 +440,89 @@ func TestChannelSecretsNeverLeave(t *testing.T) {
 	}
 	if _, err := g.call(t, "notify.test", map[string]any{"name": "ops"}); err == nil {
 		t.Fatal("a deleted channel was tested")
+	}
+}
+
+// ---- urgency (plan 0018 E5): the zero value is loud ----
+
+func TestTelegramSilentOnlyWhenQuiet(t *testing.T) {
+	var body []byte
+	s, _ := tlsSender(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+	}))
+	s.telegramBase = "https://example.com"
+	send := func(m Message) map[string]any {
+		t.Helper()
+		if err := s.Send(context.Background(), KindTelegram, Public{ChatID: "42"}, Secret{BotToken: sentinelToken}, m); err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if _, has := send(Message{})["disable_notification"]; has {
+		t.Fatal("a plain Message{} went out silently: the zero value must be loud")
+	}
+	if got := send(Message{Quiet: true})["disable_notification"]; got != true {
+		t.Fatalf("a quiet message: disable_notification = %v", got)
+	}
+}
+
+func TestWebhookBodyHasNeedsAction(t *testing.T) {
+	var body []byte
+	s, _ := tlsSender(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { body, _ = io.ReadAll(r.Body) }))
+	sec := Secret{URL: "https://example.com" + sentinelPath, SigningKey: sentinelKey}
+	needs := func(m Message) bool {
+		t.Helper()
+		if err := s.Send(context.Background(), KindWebhook, Public{}, sec, m); err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(body, &raw); err != nil {
+			t.Fatal(err)
+		}
+		v, ok := raw["needs_action"].(bool)
+		if !ok {
+			t.Fatalf("no needs_action in %s", body)
+		}
+		return v
+	}
+	if !needs(Message{Title: "t"}) {
+		t.Fatal("a plain message must say needs_action true")
+	}
+	if needs(Message{Title: "t", Quiet: true}) {
+		t.Fatal("a quiet message must say needs_action false")
+	}
+}
+
+func TestEmailSubjectMarksAction(t *testing.T) {
+	subject := func(m Message) string {
+		t.Helper()
+		f, pool := newFakeSMTP(t, true)
+		addr := f.ln.Addr().String()
+		s := &Sender{roots: pool, dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}}
+		pub := Public{SMTPHost: "example.com", SMTPPort: 587, From: "sd@example.com", To: []string{"ops@example.com"}}
+		if err := s.Send(context.Background(), KindEmail, pub, Secret{}, m); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, l := range strings.Split(f.data, "\n") {
+			if strings.HasPrefix(l, "Subject:") {
+				return strings.TrimSpace(l)
+			}
+		}
+		t.Fatalf("no subject in %q", f.data)
+		return ""
+	}
+	if got := subject(Message{Title: "Disk low"}); !strings.Contains(got, "[ServerDock, action needed] Disk low") {
+		t.Fatalf("loud subject %q", got)
+	}
+	if got := subject(Message{Title: "Digest", Quiet: true}); strings.Contains(got, "action needed") || !strings.Contains(got, "[ServerDock] Digest") {
+		t.Fatalf("quiet subject %q", got)
 	}
 }

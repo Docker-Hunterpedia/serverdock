@@ -23,7 +23,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	disk_low: 'Disk space low',
 	cert_expiring: 'Certificate expiring',
 	cleanup_failed: 'Cleanup failed',
-	update_available: 'Update available'
+	update_available: 'Update available',
+	shield: 'ShieldDock'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */

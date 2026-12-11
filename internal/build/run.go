@@ -24,6 +24,7 @@ const (
 type Result struct {
 	Tag     string
 	ImageID string
+	Commit  string // the commit built: the request's, or the one BuildKit resolved the branch to ("" when unknown)
 }
 
 // LoadMargin is how long the image load may go on after buildctl ends: the load has
@@ -64,6 +65,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 
 	onStage(StageBuild)
+	if req.Commit == "" {
+		log.WatchBranch(req.Ref)
+	}
 	log.Line("== building " + req.Repo.URL + " (" + refText(req) + ")")
 	eid, err := b.cfg.Docker.ExecCreate(bctx, id, argv, req.Env())
 	if err != nil {
@@ -115,6 +119,12 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		if bctx.Err() != nil {
 			return Result{}, b.ctxFailure(bctx, bctx.Err())
 		}
+		// buildctl only sees its connection to buildkitd drop ("rpc error: code =
+		// Unavailable ... EOF") when the kernel killed the BuildKit container itself:
+		// the container's state says why.
+		if f := b.builderStopped(ctx, id, set); f != nil {
+			return Result{}, f
+		}
 		if err != nil {
 			return Result{}, &Failure{Code: CodeBuild, Msg: "the build stream broke: " + log.Redact(agent.CleanText(err.Error(), 200))}
 		}
@@ -146,7 +156,11 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	b.prune(context.WithoutCancel(ctx), id, set, log)
 	log.Line("== built " + req.Tag)
-	return Result{Tag: req.Tag, ImageID: info.ID}, nil
+	commit := req.Commit
+	if commit == "" {
+		commit = log.Commit()
+	}
+	return Result{Tag: req.Tag, ImageID: info.ID, Commit: commit}, nil
 }
 
 var errBuildTimeout = errors.New("build: the build ran past its time budget")
@@ -171,6 +185,25 @@ func (b *Builder) ctxFailure(ctx context.Context, err error) error {
 		return f
 	}
 	return &Failure{Code: CodeBuild, Msg: agent.CleanText(err.Error(), 200)}
+}
+
+// builderStopped returns the failure when the BuildKit container is no longer running
+// after a failed build (nil while it still runs): out of memory when Docker saw the
+// kernel's OOM kill (or the exit code says SIGKILL), otherwise an unexpected stop.
+func (b *Builder) builderStopped(ctx context.Context, id string, set Settings) *Failure {
+	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	info, err := b.cfg.Docker.ContainerInspect(ictx, id)
+	if err != nil || info.State.Running {
+		return nil
+	}
+	switch {
+	case info.State.OOMKilled:
+		return &Failure{Code: CodeOOM, Msg: fmt.Sprintf("the build ran out of memory: the kernel stopped the BuildKit container at its %d MB limit (raise it in Settings › Builds). The server itself was not affected.", set.MemoryMB)}
+	case info.State.ExitCode == 137:
+		return &Failure{Code: CodeOOM, Msg: fmt.Sprintf("the BuildKit container was killed during the build (exit code 137), most likely out of memory at its %d MB limit (raise it in Settings › Builds). The server itself was not affected.", set.MemoryMB)}
+	}
+	return &Failure{Code: CodeBuild, Msg: fmt.Sprintf("the build container stopped unexpectedly during the build (exit code %d); the next build starts it again", info.State.ExitCode)}
 }
 
 // classify explains a failed buildctl from its output: out of memory (a RUN step

@@ -125,15 +125,30 @@ const (
 	CodeSourceGone = "source_gone"
 )
 
-// Sweep stops a BuildKit container left running by an earlier process (its idle timer
-// died with it). Called once at start; one inspect when there is none.
+// Sweep stops and removes a BuildKit container left by an earlier process (its idle
+// timer died with it, or an older version only stopped it). Called once at start; one
+// inspect when there is none.
 func (b *Builder) Sweep(ctx context.Context) {
 	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
-	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance || !info.State.Running {
+	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance {
 		return
 	}
-	if err := b.cfg.Docker.Stop(ctx, info.ID, 10); err != nil {
-		b.cfg.Log.Warn("the BuildKit container left running could not be stopped", "err", agent.CleanText(err.Error(), 200))
+	b.retire(ctx, info)
+}
+
+// retire stops the BuildKit container gracefully and removes it (the cache is in its
+// own volume, which stays; the next build creates the container again). buildkitd
+// exits with code 1 on SIGTERM, so a container that was only stopped would show as
+// "Exited (1)" in docker ps as if it had failed; removed, nothing is left to misread.
+func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) {
+	if info.State.Running {
+		if err := b.cfg.Docker.Stop(ctx, info.ID, 10); err != nil {
+			b.cfg.Log.Warn("the idle BuildKit container could not be stopped", "err", agent.CleanText(err.Error(), 200))
+			return
+		}
+	}
+	if err := b.cfg.Docker.BuilderRemove(ctx, info.ID); err != nil {
+		b.cfg.Log.Warn("the stopped BuildKit container could not be removed (the next build reuses it)", "err", agent.CleanText(err.Error(), 200))
 	}
 }
 
@@ -182,12 +197,10 @@ func (b *Builder) stopIdle() {
 	defer cancel()
 	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
 	b.id = ""
-	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance || !info.State.Running {
+	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance {
 		return
 	}
-	if err := b.cfg.Docker.Stop(ctx, info.ID, 10); err != nil {
-		b.cfg.Log.Warn("the idle BuildKit container could not be stopped", "err", agent.CleanText(err.Error(), 200))
-	}
+	b.retire(ctx, info)
 }
 
 // IdleArmed reports whether the idle stop is armed (tests and the footprint check).

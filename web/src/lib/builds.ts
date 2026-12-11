@@ -37,6 +37,13 @@ export const stageWord = (s: string | undefined) => (s && Object.hasOwn(STAGES, 
 /** The short commit id; a build that never got to fetch one has none, which is said, not shown as empty. */
 export const shortCommit = (c: string | undefined) => (c ? c.slice(0, 7) : undefined);
 
+/** The commit's page on GitHub when the repository is on github.com, else undefined. */
+export function commitURL(repoURL: string | undefined, commit: string | undefined): string | undefined {
+	if (!repoURL || !commit || !/^[0-9a-f]{40}$/.test(commit)) return undefined;
+	const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(repoURL);
+	return m ? `https://github.com/${m[1]}/${m[2]}/commit/${commit}` : undefined;
+}
+
 /** The cpu setting in whole CPUs, "1" or "0.25". */
 export const cpusText = (milli: number) => String(milli / 1000);
 /** The CPU field's text in thousandths: undefined when it is not a number between 0.25 and 16 with at most 3 decimals. */

@@ -19,7 +19,7 @@
 	{#if status.state === 'ok'}
 		<p class="figures">
 			{#if status.rssMB === null}RAM <span aria-hidden="true">◌</span> unknown{:else}{status.rssMB.toFixed(0)} MB RAM{/if} ·
-			{#if status.cpuPercent === null}CPU <span aria-hidden="true">◌</span> measuring{:else}{status.cpuPercent.toFixed(1)}% CPU{/if}
+			{#if status.cpuPercent === null}CPU <span aria-hidden="true">—</span><span class="sr">not measured yet</span>{:else}{status.cpuPercent.toFixed(1)}% CPU{/if}
 		</p>
 		<p class="version">{status.version}</p>
 	{:else}
@@ -41,6 +41,5 @@
 		margin: 0.1875rem 0;
 		font: 500 0.8125rem var(--mono);
 		color: var(--text);
-		overflow-wrap: anywhere;
 	}
 </style>

@@ -1,5 +1,5 @@
 {
-	"asOf": "2026-11-29",
+	"asOf": "2026-12-11",
 	"tableA": [
 		{
 			"id": "idle-ram",
@@ -41,17 +41,56 @@
 			"date": "2026-11-28"
 		},
 		{
+			"id": "idle-ram-realhost",
+			"label": "Real host: S2 live watcher, idle RAM",
+			"value": "60.1 MB",
+			"match_label": "S2 live watcher, real amd64 host",
+			"match_value": "60.1",
+			"environment": "A real amd64 host, full bench run, one run (31 samples), direct measurement. Host RAM size and commit not recorded, so not shown as a 1 GB VPS result. Tripwire 80 MB: passes. About 6 MB above the CI run",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "real-host-amd64-2026-12-11",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#real-host-amd64-2026-12-11",
+			"commit": null,
+			"date": "2026-12-11"
+		},
+		{
+			"id": "idle-ram-s4-realhost",
+			"label": "Real host: S4 remote node, idle RAM",
+			"value": "48.8 MB",
+			"match_label": "S4 remote node, real amd64 host",
+			"match_value": "48.8",
+			"environment": "A real amd64 host, full bench run, one run (31 samples), direct measurement. Host RAM size and commit not recorded, so not shown as a 1 GB VPS result. Tripwire 50 MB: passes with 1.2 MB to spare",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "real-host-amd64-2026-12-11",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#real-host-amd64-2026-12-11",
+			"commit": null,
+			"date": "2026-12-11"
+		},
+		{
+			"id": "idle-cpu-realhost",
+			"label": "Real host: S2 live watcher, idle CPU",
+			"value": "0.01%",
+			"match_label": "S2 live watcher, real amd64 host",
+			"match_value": "0.01%",
+			"environment": "A real amd64 host, full bench run, one run (31 samples), direct measurement. Host RAM size and commit not recorded, so not shown as a 1 GB VPS result. CPU limit 1.2%: passes",
+			"source_path": "docs/research/05-phase0-measurements.md",
+			"source_anchor": "real-host-amd64-2026-12-11",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#real-host-amd64-2026-12-11",
+			"commit": null,
+			"date": "2026-12-11"
+		},
+		{
 			"id": "binary-size",
 			"label": "Binary size, gzip -9 (amd64)",
-			"value": "20.0 MB",
-			"match_label": "Binary, gzip -9 (amd64)",
-			"match_value": "20.0 MB",
+			"value": "21.9 MB",
+			"match_label": "Binary, real amd64 host bench build",
+			"match_value": "21.9 MB",
 			"source_path": "docs/research/05-phase0-measurements.md",
-			"source_anchor": "size",
-			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#size",
-			"environment": "Local cloud container, amd64. Not the CI gate",
+			"source_anchor": "real-host-amd64-2026-12-11",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#real-host-amd64-2026-12-11",
+			"environment": "Measured in the real-host bench run of 2026-12-11 (59.7 MB raw). Gate 40 MB; the release ceiling is 22 MB. Was 20.0 MB at M3a (2026-11-27)",
 			"commit": null,
-			"date": "2026-11-27"
+			"date": "2026-12-11"
 		},
 		{
 			"id": "spa-js",
@@ -62,7 +101,7 @@
 			"source_path": "docs/research/05-phase0-measurements.md",
 			"source_anchor": "size",
 			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#size",
-			"environment": "Local cloud container. Not the CI gate",
+			"environment": "Local cloud container. Not the CI gate. Measured at M3a; the panel has grown since, so this is not the current figure. The hard budget is 250 KB",
 			"commit": null,
 			"date": "2026-11-27"
 		},
@@ -163,8 +202,8 @@
 	"notMeasured": [
 		{
 			"id": "vps",
-			"label": "Idle RAM on a real 1 GB VPS",
-			"why": "No 1 GB VPS is available yet. The CI numbers above come from a container capped at 1 GB and 1 CPU on a real Linux kernel."
+			"label": "Idle RAM on a fresh 1 GB VPS",
+			"why": "One real-host run exists (above), but its RAM size is not recorded. The full bench on a fresh 1 GB VPS is part of the Phase 1 exit. The CI numbers come from a container capped at 1 GB and 1 CPU on a real Linux kernel."
 		},
 		{
 			"id": "arm64",

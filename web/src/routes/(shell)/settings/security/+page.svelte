@@ -31,6 +31,7 @@
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { panelStatus, type PanelStatus } from '../../../../lib/domains';
 	import { MCP_DOCS_URL } from '../../../../lib/services';
+	import { clockText } from '../../../../lib/overview';
 
 	let info: SessionInfo | undefined = $state();
 	let sessions: SessionRow[] = $state([]);
@@ -126,9 +127,15 @@
 	}
 
 	// ---- sessions ---------------------------------------------------------------
+	/** "Chrome on macOS" from a browser's user agent; anything else (curl/8.7.1) as it is. The full text is the cell's title. */
+	function deviceName(ua: string): string {
+		const b = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+		const os = /iPhone|iPad|Android|Windows|Mac OS X|Linux/.exec(ua)?.[0];
+		return b ? b + (os ? ` on ${os === 'Mac OS X' ? 'macOS' : os}` : '') : ua || 'Unknown device';
+	}
 	async function revokeSession(s: SessionRow, index: number) {
 		begin();
-		const device = s.user_agent || 'an unknown device';
+		const device = s.user_agent ? deviceName(s.user_agent) : 'an unknown device';
 		const ok = await confirm!.ask(
 			s.current
 				? { title: 'Sign out this device?', lines: [`This is the session you are using (${device}, ${s.ip_key}). You will be signed out and taken to the sign-in page.`], confirm: 'Sign out this device' }
@@ -455,14 +462,14 @@
 			empty="No sessions."
 		>
 			{#snippet cell(s, key)}
-				{#if key === 'device'}{s.user_agent || 'Unknown device'}
+				{#if key === 'device'}<span title={s.user_agent}>{deviceName(s.user_agent)}</span>
 				{:else if key === 'ip'}{s.ip_key}
-				{:else if key === 'since'}{absolute(s.created_at)}
-				{:else if key === 'seen'}{absolute(s.last_seen_at)}
+				{:else if key === 'since'}<time class="nw" datetime={s.created_at} title={absolute(s.created_at)}>{clockText(s.created_at)}</time>
+				{:else if key === 'seen'}<time class="nw" datetime={s.last_seen_at} title={absolute(s.last_seen_at)}>{clockText(s.last_seen_at)}</time>
 				{:else if key === 'state'}<span aria-hidden="true">●</span> {s.current ? 'This device' : 'Active'}
 				{:else}
 					<button type="button" class="row-action" onclick={() => revokeSession(s, sessions.indexOf(s))}>
-						{#if s.current}Sign out this device{:else}Sign out<span class="sr"> session from {s.ip_key}, {s.user_agent || 'unknown device'}</span>{/if}
+						{#if s.current}Sign out this device{:else}Sign out<span class="sr"> session from {s.ip_key}, {deviceName(s.user_agent)}</span>{/if}
 					</button>
 				{/if}
 			{/snippet}

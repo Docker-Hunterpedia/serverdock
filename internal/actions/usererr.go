@@ -29,6 +29,9 @@ var (
 type UserError struct {
 	Kind error
 	Msg  string
+	// Code, when set, is the machine-readable error code the REST layer answers with
+	// instead of the kind's default (for example "needs_ack" on a 409).
+	Code string
 }
 
 func (e *UserError) Error() string        { return e.Msg }
@@ -48,6 +51,12 @@ func NotFound(format string, a ...any) error {
 // Conflict is a 409 with a message for the caller.
 func Conflict(format string, a ...any) error {
 	return &UserError{Kind: ErrConflict, Msg: fmt.Sprintf(format, a...)}
+}
+
+// ConflictCode is Conflict with its own error code (still a 409). The code is a fixed
+// word the SPA acts on.
+func ConflictCode(code, format string, a ...any) error {
+	return &UserError{Kind: ErrConflict, Msg: fmt.Sprintf(format, a...), Code: code}
 }
 
 // RateLimited is a 429 with a message for the caller.

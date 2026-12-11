@@ -151,3 +151,38 @@ func (emptyFS) Readlink(string) (string, error)              { return "", fs.Err
 func (emptyFS) EvalSymlinks(string) (string, error)          { return "", fs.ErrNotExist }
 func (emptyFS) FreeSpace(string) (uint64, uint64, error)     { return 0, 0, fs.ErrNotExist }
 func (emptyFS) DiskSize(string) (uint64, uint64, error)      { return 0, 0, fs.ErrNotExist }
+
+// shield.status says per open alert whether it needs action: a quiet one and a handled
+// one (a trial that reverted by itself) do not; everything else does. It also says
+// whether any channel would carry an alert, and that app protection is not available.
+func TestStatusUrgencyAndDelivery(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	d := Deps{Episodes: r.eps, Access: r.acc, Surge: &Surge{}, Now: r.clk.now}
+	for range SurgeThreshold {
+		d.SignInFailed(ctx)
+	}
+	r.eps.Event(ctx, SourceAllowlistReverted, "", "reverted")
+	r.eps.Event(ctx, SourceAllowlistReset, "", "reset")
+	out := status(ctx, d)
+	if out.AlertsDelivered || out.AppProtection != "not_available" {
+		t.Fatalf("%+v", out)
+	}
+	got := map[string]StatusAlert{}
+	for _, a := range out.Alerts {
+		got[a.Source] = a
+	}
+	if a := got[SourceSignInSurge]; a.NeedsAction || a.Handled {
+		t.Errorf("surge: %+v", a)
+	}
+	if a := got[SourceAllowlistReverted]; a.NeedsAction || !a.Handled {
+		t.Errorf("reverted: %+v", a)
+	}
+	if a := got[SourceAllowlistReset]; !a.NeedsAction || a.Handled {
+		t.Errorf("reset: %+v", a)
+	}
+	d.AlertsDelivered = func(context.Context) bool { return true }
+	if !status(ctx, d).AlertsDelivered {
+		t.Error("alerts_delivered did not follow the hook")
+	}
+}

@@ -790,6 +790,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	notifyStore := newNotifyStore(st, box, docker, version, log)
 	notifych.Register(reg, notifyStore)
 	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine)}
+	// A change that weakens alert delivery is announced loudly first (plan 0018 E18).
+	notifyStore.Announce = alertEngine.Announce
+	maint.announce = alertEngine.Announce
 	alerts.Register(reg, st)
 	defer alertEngine.Close()
 	var domainCheck deploy.DomainChecker // domains.check needs the embedded proxy: it asks the :80 handler's answer
@@ -797,7 +800,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		domainCheck = domainChecker(cfg, st, docker)
 	}
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: cfg.Data, Supervised: cfg.supervised})
-	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{})})
+	// system.host reads the host CPU figure from the metrics collector, which is built
+	// below (plan 0017 D2); the closure reads the variable when asked, never earlier.
+	var collector *metrics.Collector
+	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{}),
+		HostCPU: func() (float64, time.Duration, bool) {
+			if collector == nil {
+				return 0, 0, false
+			}
+			return collector.HostCPU()
+		}})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
 	builds.engine.Jobs = sched
 	// builds.sweep(schedCtx) (a Docker stop of a BuildKit container left running) waits for
@@ -806,6 +818,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
 	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
 	shield.Register(reg, shieldDeps)
+	// The daily digest (plan 0018 N-2) rides the housekeeping job: no timer of its own.
+	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,
@@ -878,7 +892,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.daily = dailyHK
 	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService}
 	deploy.RegisterLogActions(reg, liveLogs)
-	collector := metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
+	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: rollupHook(alertEngine, engine, cfg.Data)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the

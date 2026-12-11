@@ -89,3 +89,26 @@ export const reasonLabel = (code: string | undefined) => own(REASONS, code);
 export const byLabel = (by: string | undefined) => own(BY, by);
 export const statusWord = (s: string | undefined) => own(STATUS, s);
 export const deployWord = (k: string | undefined) => own(DEPLOY, k);
+
+/** The Overview shows at most this many Recent activity lines. */
+export const ACTIVITY_LINES = 10;
+
+/**
+ * Recent activity with runs collapsed (plan 0016 D16; a real host showed a dozen "Signed in" lines in a row): items
+ * next to each other that are the same event (kind, subject, who and result; never a deploy, each has its own page)
+ * become one line that keeps the newest item and says how many there were (`n`) and when the oldest was (`from`).
+ * At most `max` lines; newest first, as the server sends them.
+ */
+export function collapseRuns<T extends { kind: string; at: string; subject?: string; by?: string; result?: string }>(items: T[], max = ACTIVITY_LINES) {
+	const out: (T & { n: number; from: string; run: string })[] = [];
+	for (const it of items) {
+		const run = it.kind === 'deploy' ? '' : [it.kind, it.subject, it.by, it.result].join('\u0000');
+		const last = out[out.length - 1];
+		if (run && last?.run === run) {
+			last.n++;
+			last.from = it.at;
+		} else if (out.length < max) out.push({ ...it, n: 1, from: it.at, run });
+		else break;
+	}
+	return out;
+}

@@ -39,7 +39,9 @@ type PanelStatusOut struct {
 	State   string           `json:"state,omitempty" doc:"the certificate state of the panel domain"`
 	Code    string           `json:"code,omitempty"`
 	Message *domains.Message `json:"message,omitempty"`
-	Trusted bool             `json:"trusted" doc:"the certificate is trusted by this server's system roots"`
+	// NotAfter is the end date of the panel domain's certificate, as the domain list gives it.
+	NotAfter string `json:"not_after,omitempty" doc:"when the panel domain's certificate ends (RFC 3339); left out when the proxy does not know the date or no panel domain is set"`
+	Trusted  bool   `json:"trusted" doc:"the certificate is trusted by this server's system roots"`
 	// TrustedForRedirects: the IP address redirects to the domain and sign-in on the IP
 	// address is refused (D14).
 	TrustedForRedirects bool          `json:"trusted_for_redirects"`
@@ -138,7 +140,7 @@ func (d *svcDeps) panelStatus(ctx context.Context) (PanelStatusOut, error) {
 			out.Unicode = n.Unicode
 		}
 		if o, err := d.domainOuts(ctx, []domainstore.Domain{e.Row}); err == nil && len(o) == 1 {
-			out.State, out.Code, out.Message = o[0].State, o[0].Code, o[0].Message
+			out.State, out.Code, out.Message, out.NotAfter = o[0].State, o[0].Code, o[0].Message, o[0].NotAfter
 		}
 	}
 	if st := d.Routes.ChecklistState(ctx); st != "" {

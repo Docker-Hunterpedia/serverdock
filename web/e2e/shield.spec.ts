@@ -1,5 +1,5 @@
 import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
-import { mockAction, mockExposure, mockServices } from './seed';
+import { attentionKind, mockAction, mockExposure, mockServices } from './seed';
 
 // ShieldDock (plan 0015 P1-4): the Overview card and the ShieldDock page. The card's states are
 // mocked; the allowlist flow runs against the real server, over loopback (which the list never
@@ -17,45 +17,53 @@ const STATUS = {
 		{ ...check('firewall', 'ok', 'Firewall', 'ufw is active.', 'doctor'), checked_at: '2026-12-10T08:00:00Z' }
 	],
 	access: { enabled: true, entries: 2, pending: false, unreadable: false },
-	alerts: [{ source: 'sign_in_surge', key: '', title: 'Many failed sign-ins: 50 or more in 10 minutes.', opened_at: '2026-12-10T08:30:00Z' }]
+	alerts_delivered: true,
+	app_protection: 'not_available',
+	alerts: [{ source: 'sign_in_surge', key: '', title: 'Many failed sign-ins: 50 or more in 10 minutes.', opened_at: '2026-12-10T08:30:00Z', needs_action: true, handled: false }]
 };
 
 test.describe('ShieldDock', () => {
-	test('Overview card: every state is a word and a symbol, the source and the docs link are said', async ({ page, server, admin }) => {
+	test('ShieldDock page: every state is a word and a symbol, the source and the docs link are said; the Overview lists the problems', async ({ page, server, admin }) => {
 		await mockServices(page, []);
 		await mockExposure(page, []);
 		await mockAction(page, 'shield.status', STATUS);
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/`);
-		const card = page.getByTestId('shield-card');
-		await expect(card.getByRole('heading', { name: 'ShieldDock', level: 2 })).toBeVisible();
-		const rows = card.locator('li[data-shield-check]');
-		await expect(rows).toHaveCount(5);
+		await page.goto(`${server.baseURL}/shield`);
+		const card = page.getByTestId('host-checks');
+		await expect(card.getByRole('heading', { name: 'Host checks', level: 2 })).toBeVisible();
+		await expect(card.locator('li[data-shield-check]')).toHaveCount(4);
 		await expect(card.locator('li[data-shield-check="ssh-password"] .st')).toHaveText('Warning');
 		await expect(card.locator('li[data-shield-check="ssh-password"] span[aria-hidden="true"]').first()).toHaveText('▲');
 		await expect(card.locator('li[data-shield-check="open-ports"] .st')).toHaveText('Unknown');
 		await expect(card.locator('li[data-shield-check="open-ports"] span[aria-hidden="true"]').first()).toHaveText('◌');
 		await expect(card.locator('li[data-shield-check="firewall"]')).toContainText('From sudo serverdock doctor, 2026-12-10 08:00 UTC.');
 		await expect(card.locator('li[data-shield-check="updates"]')).toContainText('Read by ServerDock just now.');
-		await expect(card.locator('li[data-shield-check="access"]')).toContainText('On: 2 address ranges may reach the panel.');
 		const link = card.getByRole('link', { name: 'Read about ssh password sign-in (opens GitHub)' });
 		await expect(link).toHaveAttribute('href', `${DOCS}#ssh-password`);
 		await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-		await expect(card.getByTestId('shield-alerts')).toContainText('Many failed sign-ins');
-		await expect(card.getByRole('link', { name: 'Open ShieldDock' })).toHaveAttribute('href', '/shield');
-		await expectNoAxeViolations(page, 'Overview, ShieldDock card');
+		await expect(page.getByTestId('access-state')).toBeVisible();
+		await expectNoAxeViolations(page, 'ShieldDock, host checks');
+		// The Overview has no ShieldDock card: a warning and the open alerts are Needs attention entries.
+		await page.goto(`${server.baseURL}/`);
+		await expect(page.getByTestId('shield-card')).toHaveCount(0);
+		const entries = attentionKind(page, 'shield');
+		await expect(entries).toHaveCount(2);
+		await expect(entries.first()).toContainText('Warning: SSH password sign-in.');
+		await expect(entries.last()).toContainText('1 open ShieldDock alert.');
+		await expect(entries.first().getByRole('link', { name: 'Open ShieldDock' })).toHaveAttribute('href', '/shield');
 	});
 
-	test('Overview card: a failed read says unknown, never OK', async ({ page, server, admin, allow5xx }) => {
+	test('a failed ShieldDock read says unknown on the page, and adds no Needs attention entry', async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		await mockServices(page, []);
 		await mockExposure(page, []);
 		await page.route('**/api/v1/actions/shield.status', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'x' } }) }));
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		const card = page.getByTestId('shield-card');
-		await expect(card).toContainText("Status unknown: could not read ShieldDock's checks.");
-		await expect(card.locator('li[data-shield-check]')).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: 'CPU', level: 3 })).toBeVisible();
+		await expect(attentionKind(page, 'shield')).toHaveCount(0);
+		await page.goto(`${server.baseURL}/shield`);
+		await expect(page.getByText('Status unknown: could not load ShieldDock.')).toBeVisible();
 	});
 
 	test('allowlist: put on trial, keep, turn off, with step-up and no idle requests', async ({ page, server, admin }) => {
@@ -146,6 +154,89 @@ test.describe('ShieldDock', () => {
 		expect(audited).toHaveLength(2);
 	});
 
+	test('state lines: every state is a glyph and a word, and no line says protection works when it does not', async ({ page, server, admin }) => {
+		await mockAction(page, 'shield.status', { ...STATUS, access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts_delivered: false, alerts: [{ ...STATUS.alerts[0], needs_action: false, handled: true, source: 'protection_weakened', title: 'A channel was removed' }] });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield`);
+		const lines = page.getByTestId('shield-state').locator('li');
+		await expect(lines).toHaveText([
+			/Off: every address can reach the sign-in page\./,
+			/Alerts show here only: no notification channel is set up\./,
+			/App protection: not available yet; ShieldDock does not filter app traffic\./,
+			/Protection weakened: A channel was removed \(handled\)/
+		]);
+		await expect(lines.first().locator('[aria-hidden="true"]')).toHaveText('○');
+		for (const [access, want] of [
+			[{ enabled: true, entries: 1, pending: true, unreadable: false, deadline: '2026-12-10T14:05:00Z' }, 'On trial until 2026-12-10 14:05 UTC: reverts unless kept.'],
+			[{ enabled: false, entries: 0, pending: false, unreadable: true }, 'Unreadable: only an SSH tunnel reaches the panel.']
+		] as const) {
+			await mockAction(page, 'shield.status', { ...STATUS, access, alerts: [] });
+			await page.getByRole('button', { name: 'Refresh' }).click();
+			await expect(lines.first()).toContainText(want);
+		}
+		await expectNoAxeViolations(page, 'ShieldDock, state lines');
+	});
+
+	test('allowlist warnings: shown before saving, focus on them, Save anyway needs "I understand" and sends ack_warnings', async ({ page, server, admin }) => {
+		const warnings = [
+			{ code: 'other_sessions_blocked', text: '2 other signed-in sessions come from addresses this list blocks.' },
+			{ code: 'single_family', text: 'You came over IPv6 and the list has no IPv6 entry.' }
+		];
+		const sent: Record<string, unknown>[] = [];
+		await mockAction(page, 'access.check', { weakens: false, reasons: [], warnings });
+		await page.route('**/api/v1/actions/access.set', (r) => {
+			const body = r.request().postDataJSON();
+			sent.push(body);
+			if (!body.ack_warnings) return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'needs_ack', message: 'this list has 2 warning(s)' } }) });
+			return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { deadline: '2026-12-10T14:05:00Z', pending: [], window_seconds: 300 } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield`);
+		const access = page.getByTestId('panel-access');
+		await access.getByRole('button', { name: 'Set up an allowlist' }).click();
+		await page.getByLabel('Allowed addresses').fill('198.51.100.0/24 office');
+		await access.getByRole('button', { name: /Put on trial/ }).click();
+		const region = page.getByTestId('warnings');
+		await expect(region.getByRole('heading', { name: /Nothing is saved yet/ })).toBeFocused();
+		await expect(region.locator('li')).toHaveCount(2);
+		expect(sent).toEqual([]); // the check came first; nothing was saved
+		const save = access.getByRole('button', { name: 'Save anyway' });
+		await expect(save).toHaveAttribute('aria-disabled', 'true');
+		const box = await region.locator('label.chk').boundingBox();
+		expect(box!.height).toBeGreaterThanOrEqual(44);
+		await expectNoAxeViolations(page, 'ShieldDock, allowlist warnings');
+		await save.click({ force: true }); // not acknowledged: refused with a message, nothing sent
+		await expect(page.getByRole('alert')).toContainText('Tick "I understand"');
+		expect(sent).toEqual([]);
+		await region.getByLabel('I understand').check();
+		await expect(save).not.toHaveAttribute('aria-disabled', 'true');
+		await save.click();
+		await expect(page.getByRole('status').first()).toContainText('The new list is on trial until');
+		expect(sent).toEqual([{ entries: [{ cidr: '198.51.100.0/24', label: 'office' }], ack_warnings: true }]);
+	});
+
+	test('allowlist warnings: a 409 needs_ack from the save saves nothing and the next Save shows the warnings; editing the list clears them', async ({ page, server, admin }) => {
+		let checks = 0;
+		await page.route('**/api/v1/actions/access.check', (r) => {
+			checks++;
+			const warnings = checks === 1 ? [] : [{ code: 'exact_address_only', text: 'You are on the list only through one address.' }];
+			return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { weakens: false, reasons: [], warnings } }) });
+		});
+		await page.route('**/api/v1/actions/access.set', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'needs_ack', message: 'this list has 1 warning(s)' } }) }));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield`);
+		const access = page.getByTestId('panel-access');
+		await access.getByRole('button', { name: 'Set up an allowlist' }).click();
+		await page.getByLabel('Allowed addresses').fill('198.51.100.7');
+		await access.getByRole('button', { name: /Put on trial/ }).click();
+		await expect(page.getByRole('alert')).toContainText('The warnings changed. Nothing was saved');
+		await access.getByRole('button', { name: /Put on trial/ }).click();
+		await expect(page.getByTestId('warnings').getByRole('heading', { name: /Nothing is saved yet/ })).toBeFocused();
+		await expect(page.getByTestId('warnings')).toContainText('only through one address');
+		await page.getByLabel('Allowed addresses').fill('198.51.100.0/24');
+		await expect(page.getByTestId('warnings').locator('li')).toHaveCount(0);
+	});
+
 	test('allowlist: behind Cloudflare the page explains and offers no set-up; the reset command is shown', async ({ page, server, admin }) => {
 		await mockAction(page, 'access.get', {
 			active: [],
@@ -165,7 +256,7 @@ test.describe('ShieldDock', () => {
 		const access = page.getByTestId('panel-access');
 		await expect(access.getByTestId('your-address')).toContainText("ServerDock sees Cloudflare's address, not yours");
 		await expect(access.getByRole('button', { name: 'Set up an allowlist' })).toHaveCount(0);
-		await access.getByText('Locked out? Reset the list from the server').click();
+		await expect(access.getByRole('heading', { name: 'Locked out? Reset the list from the server', level: 3 })).toBeVisible();
 		await expect(access.getByTestId('reset-command')).toHaveText('sudo -u serverdock serverdock access reset --data /var/lib/serverdock');
 		await expectNoAxeViolations(page, 'ShieldDock, behind Cloudflare');
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

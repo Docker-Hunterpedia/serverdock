@@ -155,7 +155,6 @@
 	<title>Housekeeping · ServerDock</title>
 </svelte:head>
 
-
 <PageHeading>Housekeeping</PageHeading>
 <p class="note">Keeps the disk from filling up and tells you when a newer image of an app is published. ServerDock never updates an app by itself.</p>
 
@@ -201,7 +200,7 @@
 				<p>
 					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || (preview.images.length === 0 && !(preview.build_cache_bytes > 0)) ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
 				</p>
-				<p id="cleanup-why" class="hint">Needs a fresh two-factor code and typing images. Every cleanup is recorded in the audit log.</p>
+				<p id="cleanup-why" class="hint">You'll confirm with a fresh two-factor code and by typing the word images. Every cleanup is recorded in the audit log.</p>
 			{/if}
 		</Card>
 

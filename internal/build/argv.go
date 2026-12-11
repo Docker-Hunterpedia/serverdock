@@ -69,14 +69,14 @@ func (r Request) Validate() error {
 	return nil
 }
 
-// gitContext is BuildKit's git context: URL#ref[:subdir]. The ref is the commit when
+// gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
 // known, so the exact pushed commit is built.
 func (r Request) gitContext() string {
 	ref := r.Ref
 	if r.Commit != "" {
 		ref = r.Commit
 	}
-	s := r.Repo.URL + "#" + ref
+	s := r.Repo.FetchURL() + "#" + ref
 	if d := strings.TrimSuffix(r.ContextDir, "/"); d != "" {
 		s += ":" + d
 	}

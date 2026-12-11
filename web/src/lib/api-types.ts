@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/actions/access.check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a panel IP allowlist before saving it: whether it would let in an address the active list does not, and warnings about other sessions, your recent sign-in addresses, one address family and a list that holds only your single address. Writes nothing. */
+        post: operations["access.check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/access.confirm": {
         parameters: {
             query?: never;
@@ -472,7 +489,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited). Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited); allow_private allows LAN and Docker bridge addresses, never loopback (127.0.0.1, localhost) or link-local, which are refused here. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["backups.target_set"];
         delete?: never;
         options?: never;
@@ -1101,7 +1118,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a daily housekeeping task (update_check, state_backup) on or off. */
+        /** Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot. */
         post: operations["housekeeping.set_task"];
         delete?: never;
         options?: never;
@@ -1177,6 +1194,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/metrics.top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out. */
+        post: operations["metrics.top"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/notify.delete": {
         parameters: {
             query?: never;
@@ -1186,7 +1220,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a notification channel and its sealed secret. */
+        /** Remove a notification channel and its sealed secret (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot). */
         post: operations["notify.delete"];
         delete?: never;
         options?: never;
@@ -1220,7 +1254,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add or change a notification channel: a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned. */
+        /** Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned. */
         post: operations["notify.set"];
         delete?: never;
         options?: never;
@@ -1815,7 +1849,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The host's name, memory and the disk holding ServerDock's data, for the Overview. Any field that cannot be read is left out. Kept for 30 seconds. */
+        /** The host's name, system, uptime, CPU use, load, memory, swap and the disk holding ServerDock's data, for the Overview. Any field that cannot be read is left out, never shown as 0. Kept for 5 seconds. */
         post: operations["system.host"];
         delete?: never;
         options?: never;
@@ -2286,6 +2320,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccessCheckInput: {
+            /** @description the list to check, 1 to 64 entries */
+            entries: {
+                /** @description an IPv4 or IPv6 address, or a range in CIDR form */
+                cidr: string;
+                /** @description what this range is, for people (at most 64 characters) */
+                label?: string;
+            }[];
+        };
+        AccessCheckOutput: {
+            /** @description fixed codes that say why it weakens, empty when it does not */
+            reasons: string[];
+            /** @description people this list would lock out; access.set needs ack_warnings while any exist */
+            warnings: {
+                /** @description other_sessions_blocked, recent_signins_blocked, single_family or exact_address_only */
+                code: string;
+                text: string;
+            }[];
+            /** @description saving this list would let in an address the active list does not (the classifier, plan 0018 E1) */
+            weakens: boolean;
+        };
         AccessConfirmInput: Record<string, never>;
         AccessConfirmOutput: {
             active: {
@@ -2353,6 +2408,8 @@ export interface components {
             hooks_strict: boolean;
         };
         AccessSetInput: {
+            /** @description save although access.check gave warnings (409 needs_ack until true) */
+            ack_warnings?: boolean;
             /** @description the new list, 1 to 64 entries */
             entries: {
                 /** @description an IPv4 or IPv6 address, or a range in CIDR form */
@@ -2433,13 +2490,23 @@ export interface components {
                 count: number;
                 detail?: string;
                 first_at: string;
+                /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
+                handled: boolean;
                 /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
                 last_sent_at?: string;
+                /** @description true unless the alert is known not to need action at once (quiet) or healed itself (handled) */
+                needs_action: boolean;
                 /** @description when the condition cleared; absent: still open (or it has no clear condition) */
                 resolved_at?: string;
+                /** @description why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply) */
+                send_error?: string;
+                /** @description what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded) */
+                send_state?: string;
+                /** @description the channels that accepted the last send */
+                sent_to?: string[];
                 /** @description <project>/<service>, when the alert is about one service */
                 service?: string;
                 /** @description occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all */
@@ -2702,7 +2769,7 @@ export interface components {
             access_key: string;
             /** @description allow a plain-http endpoint (only for a local or LAN test service: the keys and backups would cross the network unencrypted at the transport level) */
             allow_http?: boolean;
-            /** @description allow the endpoint to resolve to a private or this host's own address (a LAN MinIO); audited */
+            /** @description allow the endpoint to resolve to a private address (a MinIO on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited */
             allow_private?: boolean;
             bucket: string;
             /** @description https://host[:port] of the S3 service (for example https://s3.eu-central-1.amazonaws.com or a MinIO address) */
@@ -3038,6 +3105,8 @@ export interface components {
                 image: string;
                 /** @description how many scheduled and manual backups are kept */
                 keep: number;
+                /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
+                last_backup_at?: string;
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
@@ -3065,6 +3134,8 @@ export interface components {
                 image: string;
                 /** @description how many scheduled and manual backups are kept */
                 keep: number;
+                /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
+                last_backup_at?: string;
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
@@ -3899,7 +3970,7 @@ export interface components {
         };
         HousekeepingSetTaskInput: {
             on: boolean;
-            /** @description update_check or state_backup */
+            /** @description update_check, state_backup or shield_digest */
             task: string;
         };
         HousekeepingSetTaskOutput: {
@@ -3982,6 +4053,23 @@ export interface components {
             /** @description 15 for 1h, 60 for 24h, 600 for 30d */
             step_s: number;
         };
+        MetricsTopInput: Record<string, never>;
+        MetricsTopOutput: {
+            /** @description false when the collector is off */
+            collected: boolean;
+            /** @description at most 5 services, by CPU (highest first, unknown last), then memory */
+            items: {
+                /** @description CPU as a percentage of one core, one decimal; left out when not read */
+                cpu_pct?: number | null;
+                /** @description memory without the page cache, in bytes; left out when not read */
+                mem_bytes?: number | null;
+                /** @description the service's memory limit, in bytes, when it has one */
+                mem_limit_bytes?: number | null;
+                /** @description <project>/<service> */
+                service: string;
+            }[];
+            note?: string;
+        };
         NotifyDeleteInput: {
             name: string;
         };
@@ -3996,8 +4084,11 @@ export interface components {
                 has_secret: boolean;
                 /** @description webhook, telegram or email */
                 kind: string;
-                /** @description why the last send failed (a fixed text) */
+                /** @description when a send (an alert or a test) was last tried, whatever the outcome */
+                last_attempt_at?: string;
+                /** @description why the last send failed (a fixed text); absent when the last send succeeded */
                 last_error?: string;
+                /** @description when a send last succeeded */
                 last_sent_at?: string;
                 name: string;
                 /** @description the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients */
@@ -4062,8 +4153,11 @@ export interface components {
                 has_secret: boolean;
                 /** @description webhook, telegram or email */
                 kind: string;
-                /** @description why the last send failed (a fixed text) */
+                /** @description when a send (an alert or a test) was last tried, whatever the outcome */
+                last_attempt_at?: string;
+                /** @description why the last send failed (a fixed text); absent when the last send succeeded */
                 last_error?: string;
+                /** @description when a send last succeeded */
                 last_sent_at?: string;
                 name: string;
                 /** @description the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients */
@@ -4146,6 +4240,8 @@ export interface components {
             } | null;
             /** @description this server has no system CA certificates, so trust cannot be confirmed */
             no_roots?: boolean;
+            /** @description when the panel domain's certificate ends (RFC 3339); left out when the proxy does not know the date or no panel domain is set */
+            not_after?: string;
             /** @description the certificate state of the panel domain */
             state?: string;
             /** @description the certificate is trusted by this server's system roots */
@@ -6570,13 +6666,19 @@ export interface components {
                 unreadable: boolean;
             };
             alerts: {
+                /** @description the alert healed itself and goes into the daily digest */
+                handled: boolean;
                 key: string;
+                needs_action: boolean;
                 /** @description RFC 3339 */
                 opened_at: string;
-                /** @description host_check, sign_in_surge, allowlist_reverted or allowlist_reset */
+                /** @description host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened */
                 source: string;
                 title: string;
             }[];
+            alerts_delivered: boolean;
+            /** @description not_available: ShieldDock does not filter app traffic yet */
+            app_protection: string;
             checks: {
                 /** @description RFC 3339, only when source is doctor */
                 checked_at?: string;
@@ -6633,6 +6735,10 @@ export interface components {
             binds_enabled?: boolean | null;
             /** @description the engine's version differs from the acknowledged one; acknowledge it with system.docker_ack */
             changed?: boolean;
+            /** @description containers running now (all containers on the engine, not only ServerDock's); present together with containers_total or not at all */
+            containers_running?: number | null;
+            /** @description containers that exist on the engine, running or not */
+            containers_total?: number | null;
             engine?: string;
             error?: string;
             /** @description the host's memory as Docker reports it, in MB */
@@ -6662,16 +6768,37 @@ export interface components {
         };
         SystemHostInput: Record<string, never>;
         SystemHostOutput: {
+            /** @description online CPUs (/sys/devices/system/cpu/online) */
+            cpu_count?: number | null;
+            /** @description share of all CPUs in use, 0 to 100 with one decimal, averaged over cpu_window_ms; present together with cpu_window_ms or not at all; absent for the first 15 seconds after start */
+            cpu_used_pct?: number | null;
+            /** @description how long the cpu_used_pct average covers, in milliseconds (about 15000) */
+            cpu_window_ms?: number | null;
             /** @description bytes an unprivileged writer may use on that file system */
             disk_free_bytes?: number | null;
             /** @description size of the file system holding ServerDock's data, in bytes; present together with disk_free_bytes or not at all */
             disk_total_bytes?: number | null;
             /** @description the host's name, cleaned and at most 64 characters; left out when ServerDock runs in a container (the name there is the container's id) */
             hostname?: string;
+            /** @description the 1, 5 and 15 minute load averages */
+            load_avg?: number[] | null;
             /** @description memory that can be used without swapping (MemAvailable), in bytes */
             mem_available_bytes?: number | null;
             /** @description memory in the host, in bytes; present together with mem_available_bytes or not at all */
             mem_total_bytes?: number | null;
+            /** @description the distribution's PRETTY_NAME (else NAME), cleaned and at most 64 characters; left out when ServerDock runs in a container */
+            os_name?: string;
+            /**
+             * Format: date-time
+             * @description when this answer was read (it is kept for 5 seconds); the UI's updated and since times use it
+             */
+            sampled_at: string;
+            /** @description swap not in use, in bytes (never more than the total) */
+            swap_free_bytes?: number | null;
+            /** @description swap in the host, in bytes; 0 means no swap is set up; present together with swap_free_bytes or not at all */
+            swap_total_bytes?: number | null;
+            /** @description seconds since the host started (/proc/uptime) */
+            uptime_seconds?: number | null;
         };
         SystemInfoInput: Record<string, never>;
         SystemInfoOutput: {
@@ -6898,6 +7025,123 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "access.check": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessCheckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["AccessCheckOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "access.confirm": {
         parameters: {
             query?: never;
@@ -6968,7 +7212,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7085,7 +7329,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7202,7 +7446,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7319,7 +7563,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7436,7 +7680,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7553,7 +7797,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7670,7 +7914,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7787,7 +8031,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7904,7 +8148,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8021,7 +8265,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8138,7 +8382,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8255,7 +8499,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8372,7 +8616,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8489,7 +8733,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8606,7 +8850,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8723,7 +8967,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8840,7 +9084,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8957,7 +9201,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9074,7 +9318,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9191,7 +9435,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9308,7 +9552,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9425,7 +9669,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9542,7 +9786,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9661,7 +9905,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9778,7 +10022,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9895,7 +10139,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10012,7 +10256,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10129,7 +10373,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10246,7 +10490,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10363,7 +10607,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10480,7 +10724,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10597,7 +10841,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10714,7 +10958,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10831,7 +11075,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10948,7 +11192,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11065,7 +11309,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11182,7 +11426,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11301,7 +11545,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11418,7 +11662,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11535,7 +11779,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11652,7 +11896,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11769,7 +12013,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11886,7 +12130,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12003,7 +12247,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12120,7 +12364,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12237,7 +12481,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12354,7 +12598,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12471,7 +12715,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12588,7 +12832,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12705,7 +12949,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12822,7 +13066,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12939,7 +13183,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13056,7 +13300,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13173,7 +13417,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13290,7 +13534,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13407,7 +13651,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13524,7 +13768,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13641,7 +13885,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13758,7 +14002,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13875,7 +14119,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13992,7 +14236,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14109,7 +14353,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14226,7 +14470,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14343,7 +14587,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14460,7 +14704,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14577,7 +14821,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14694,7 +14938,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14811,7 +15055,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14928,7 +15172,124 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "metrics.top": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricsTopInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MetricsTopOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15045,7 +15406,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15162,7 +15523,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15279,7 +15640,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15396,7 +15757,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15513,7 +15874,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15630,7 +15991,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15747,7 +16108,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15864,7 +16225,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15981,7 +16342,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16098,7 +16459,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16215,7 +16576,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16332,7 +16693,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16451,7 +16812,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16568,7 +16929,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16685,7 +17046,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16802,7 +17163,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16919,7 +17280,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17036,7 +17397,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17153,7 +17514,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17270,7 +17631,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17387,7 +17748,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17504,7 +17865,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17621,7 +17982,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17738,7 +18099,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17855,7 +18216,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17972,7 +18333,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18089,7 +18450,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18206,7 +18567,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18323,7 +18684,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18440,7 +18801,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18557,7 +18918,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18674,7 +19035,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18791,7 +19152,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18908,7 +19269,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19025,7 +19386,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19142,7 +19503,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19259,7 +19620,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19376,7 +19737,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19493,7 +19854,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19610,7 +19971,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19727,7 +20088,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19844,7 +20205,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19961,7 +20322,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20078,7 +20439,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20195,7 +20556,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20312,7 +20673,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20429,7 +20790,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20546,7 +20907,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20663,7 +21024,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20780,7 +21141,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20897,7 +21258,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Error (conflict). */
+            /** @description Error (conflict or needs_ack). */
             409: {
                 headers: {
                     [name: string]: unknown;

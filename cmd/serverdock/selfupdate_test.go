@@ -403,7 +403,7 @@ func TestSelfCheckFailureMeansNoSwap(t *testing.T) {
 		t.Errorf("update.json written: %+v", s)
 	}
 	// Writes are open again: a mutate action runs.
-	if _, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Time{}), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":true}`), actions.Options{}); err != nil {
+	if _, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":true}`), actions.Options{}); err != nil {
 		t.Fatalf("writes still closed: %v", err)
 	}
 }
