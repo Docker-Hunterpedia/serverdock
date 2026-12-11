@@ -205,7 +205,7 @@ func (i DismissIn) Validate() error {
 var dismissKeyRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z_]{1,40}(:[A-Za-z0-9._:+-]{1,80})*$`) })
 
 // ValidDismissKey reports whether k looks like a notice key.
-func ValidDismissKey(k string) bool { return dismissKeyRe().MatchString(k) }
+func ValidDismissKey(k string) bool { return len(k) <= 200 && dismissKeyRe().MatchString(k) }
 
 // DismissOut is the result of attention.dismiss.
 type DismissOut struct {

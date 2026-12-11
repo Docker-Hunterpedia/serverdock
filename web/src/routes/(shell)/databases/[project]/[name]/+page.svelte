@@ -212,11 +212,13 @@
 				{#each PRESETS as p (p.id)}
 					<label class="opt"><input type="radio" name="when" value={p.id} bind:group={choice} /> <span>{p.label}{#if p.hint}<span class="oh">{' '}({p.hint})</span>{/if}</span></label>
 				{/each}
-				<label class="opt"><input type="radio" name="when" value="custom" bind:group={choice} /> <span>Custom (cron)</span></label>
+				<label class="opt"><input type="radio" name="when" value="custom" bind:group={choice} aria-controls="sch-custom" /> <span>Custom (cron)</span></label>
 			</fieldset>
+			<div id="sch-custom">
 			{#if choice === 'custom'}
 				<Field id="sch-cron" label="Custom schedule (cron)" bind:value={cron} error={schedErrors.cron} hint="Five fields, for example 30 3 * * * for 03:30 every day, or @daily." autocomplete="off" />
 			{/if}
+			</div>
 			<Field id="sch-tz" label="Timezone" bind:value={tz} hint="The times above are in this timezone: an IANA name, for example UTC or Europe/Berlin." autocomplete="off" />
 			<Field id="sch-keep" label="Backups to keep" bind:value={keep} error={schedErrors.keep} inputmode="numeric" hint="Scheduled and manual backups beyond this number are deleted from the bucket after each backup." />
 			{#if list?.next_run}<p>Next scheduled backup: {absolute(list.next_run)}.</p>{/if}

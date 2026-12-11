@@ -526,3 +526,56 @@ func TestEmailSubjectMarksAction(t *testing.T) {
 		t.Fatalf("quiet subject %q", got)
 	}
 }
+
+// Plan 0026 B: thread and repeat fields.
+func TestWebhookCarriesThreadAndRepeat(t *testing.T) {
+	var body []byte
+	s, _ := tlsSender(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { body, _ = io.ReadAll(r.Body) }))
+	sec := Secret{URL: "https://example.com" + sentinelPath, SigningKey: sentinelKey}
+	get := func(m Message) map[string]any {
+		t.Helper()
+		if err := s.Send(context.Background(), KindWebhook, Public{}, sec, m); err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(body, &raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	a := get(Message{Title: "t", Thread: ThreadID("disk_low:data"), Repeat: true})
+	b := get(Message{Title: "t", Thread: ThreadID("high_cpu:1")})
+	if a["thread"] == "" || a["thread"] == b["thread"] || a["repeat"] != true {
+		t.Fatalf("thread/repeat: %v %v", a, b)
+	}
+	if _, ok := b["repeat"]; ok {
+		t.Fatalf("repeat should be omitted when false: %v", b)
+	}
+	if a["thread"] != ThreadID("disk_low:data") || len(ThreadID("x")) != 24 {
+		t.Fatal("thread is not the hash of the key")
+	}
+}
+
+func TestEmailThreadHeaders(t *testing.T) {
+	f, pool := newFakeSMTP(t, true)
+	addr := f.ln.Addr().String()
+	s := &Sender{roots: pool, dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	pub := Public{SMTPHost: "example.com", SMTPPort: 587, From: "sd@mail.example.com", To: []string{"ops@example.com"}}
+	th := ThreadID("disk_low:secret-volume-name")
+	if err := s.Send(context.Background(), KindEmail, pub, Secret{}, Message{Title: "Disk low", Thread: th}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	head := strings.SplitN(f.data, "\r\n\r\n", 2)[0]
+	if !strings.Contains(head, "References: <sd-"+th+"@mail.example.com>") ||
+		!strings.Contains(head, "In-Reply-To: <sd-"+th+"@mail.example.com>") ||
+		!strings.Contains(head, "Message-ID: <sd-"+th+"-") {
+		t.Fatalf("headers: %q", head)
+	}
+	if strings.Contains(head, "secret-volume-name") || strings.Contains(head, "disk_low") {
+		t.Fatalf("the key leaked into the headers: %q", head)
+	}
+}

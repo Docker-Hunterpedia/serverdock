@@ -20,6 +20,7 @@ export type StackCheck = Schemas['ComposeCheckOutput'];
 export type StackDeploy = Schemas['ComposeDeployOutput'];
 
 export const DATABASES_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/plans/0008-m6-compose-databases-backups.md';
+export const COMPOSE_APPLIED_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md#how-compose-files-are-applied';
 export const COMPOSE_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/decisions/0014-compose.md';
 
 export const listDatabases = (signal?: AbortSignal) => runAction<{ databases: Database[] }>('databases.list', {}, signal).then((r) => r.databases);

@@ -35,9 +35,9 @@
 	footnote="State is Docker's own status text. Containers ServerDock manages link to their service; ServerDock never offers them for clean-up here."
 >
 	{#snippet controls()}
-		<label class="dk-fld">State
-			<select bind:value={st}><option value="any">Any</option><option value="running">Running</option><option value="stopped">Stopped</option></select>
-		</label>
+		<div class="dk-fld"><label for="containers-state">State</label>
+			<select id="containers-state" bind:value={st}><option value="any">Any</option><option value="running">Running</option><option value="stopped">Stopped</option></select>
+		</div>
 	{/snippet}
 	{#snippet cell(c, key)}
 		{#if key === 'name'}

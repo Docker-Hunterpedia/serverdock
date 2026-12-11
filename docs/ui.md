@@ -49,3 +49,14 @@ The approved mockups are in [docs/design/panel-v2/](design/panel-v2/) (HTML, wit
 - **Targets.** Every interactive element is at least 44 px (`--target`), and no page scrolls sideways at 320 px.
 - **Code and long names** wrap at spaces, `/`, `:` or `.`, never in the middle of a word.
 - **Fonts and icons.** System fonts only; icons and the logo are inline SVG in `currentColor`.
+
+### UX polish before v0.1.0 (plan 0020)
+
+Mockups: [docs/design/ux-polish/](design/ux-polish/).
+
+- **Relative times, once.** The Services list's Last deploy column says "18 min ago" under the result, measured from when the list was loaded (it never ticks, and the header says so). The full UTC time stays beside it: hidden text in the table, a visible second line in the card layout. Every other time in the panel is still an absolute UTC time.
+- **Collapsible projects.** Each project on the Services list is a `<details>` with its heading in the summary. A collapsed project keeps a summary of pills (words first; a problem has a 2 px border), so a problem is never hidden. Which projects are collapsed is kept in this browser only (`localStorage`, in `try/catch`, at most 100 names); a filter opens the projects that match and hides the rest without changing what was stored. The filter (search, four chips, Expand all, Collapse all) works on the loaded list and sends no request.
+- **Theme.** System, Light or Dark in the sidebar footer; it is per browser. A two-line script in `index.html` sets the choice before the first paint (the Content-Security-Policy allows it by hash).
+- **Notices and problems.** A notice (something that happened and needs nothing from you) has a "Notice" tag and a Dismiss button; a problem has neither and leaves only when it is fixed. Dismissals are stored on the server, so they hold in every browser; Settings › Backups and updates › Show dismissed notices brings them back. The Getting started checklist is hidden the same way.
+- **Runtime card.** The service page shows the real Docker container names with a Copy button, a copyable `docker exec -it <name> sh` and `docker ps --filter 'name=^sd-<project>-'`. Copy reports "Copied the container name." or says it could not; the text is always selectable. Nothing here runs a command for you.
+- **Pointer cursor** on every control you can use (radios, checkboxes, their labels, selects, summaries); `not-allowed` on a disabled one.

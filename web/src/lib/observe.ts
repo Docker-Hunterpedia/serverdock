@@ -26,7 +26,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	update_available: 'Update available',
 	auto_update: 'Auto-update',
 	auto_update_policy: 'Auto-update changed',
-	shield: 'ShieldDock'
+	shield: 'ShieldDock',
+	host_restart: 'Restart check'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */

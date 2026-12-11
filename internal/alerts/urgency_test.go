@@ -43,7 +43,9 @@ func TestPlainAlertIsLoud(t *testing.T) {
 	}
 }
 
-// Every alert kind that does not say otherwise stays loud and is sent at once.
+// Every alert kind that does not say otherwise stays loud and is sent at once. The one
+// exception is update_available, quiet on purpose since plan 0026 B (the wiring sets it;
+// here it is raised as the wiring does).
 func TestExistingKindsStayLoud(t *testing.T) {
 	e, f, _, st := rig(t)
 	seedService(t, st)
@@ -52,16 +54,27 @@ func TestExistingKindsStayLoud(t *testing.T) {
 	e.Disks([]Disk{{Name: "data", Label: "ServerDock's data directory", Free: 1 << 20, Total: 1 << 30}})
 	e.Certs([]Cert{{Domain: "a.example.com", NotAfter: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}})
 	e.Notice(Alert{Key: "cleanup_failed:x", Kind: KindCleanupFailed, Title: "c"})
-	e.Notice(Alert{Key: "update_available:1", Kind: KindUpdateAvailable, Title: "u"})
+	e.Notice(Alert{Key: "update_available:1", Kind: KindUpdateAvailable, Title: "u", Quiet: true})
 	e.ShieldEpisode("host_check:ssh:1", "ShieldDock: ssh", "d")
 	e.Wait()
 	if f.count() != 7 {
 		t.Fatalf("sent %d, want 7: %+v", f.count(), f.sent)
 	}
+	loud := 0
 	for _, m := range f.sent {
+		if m.Kind == KindUpdateAvailable {
+			if !m.Quiet {
+				t.Errorf("update_available went out loud")
+			}
+			continue
+		}
+		loud++
 		if m.Quiet {
 			t.Errorf("%s went out quiet", m.Kind)
 		}
+	}
+	if loud != 6 {
+		t.Errorf("%d loud, want 6", loud)
 	}
 }
 

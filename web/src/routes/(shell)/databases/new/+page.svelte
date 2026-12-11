@@ -54,6 +54,7 @@
 		busy = true;
 		alert = null;
 		links = [];
+		status = 'Creating…';
 		try {
 			const input: Record<string, unknown> = { project: project.trim(), name: name.trim(), engine, deploy: deployNow };
 			if (engine !== 'redis' && dbName.trim()) input.db_name = dbName.trim();
@@ -62,6 +63,7 @@
 			dbCreated.notice = out.notice;
 			await goto(`/databases/${out.database.service}`);
 		} catch (err) {
+			status = '';
 			if (err instanceof Cancelled) {
 				status = 'Cancelled. Nothing was created.';
 				return;

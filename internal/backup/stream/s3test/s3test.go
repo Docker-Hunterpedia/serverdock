@@ -25,6 +25,8 @@ type Fake struct {
 	n       int
 	// Corrupt, if set, flips one byte of every object served by GET.
 	Corrupt bool
+	// Grow, if set, appends that many bytes to every object served by GET (an object larger than what was sent).
+	Grow int
 	// DeleteStatus makes a DELETE of a key answer with that HTTP status and an S3 error
 	// (403 and 409 are what an object lock or a restricted key sends); the object stays.
 	DeleteStatus map[string]int
@@ -124,6 +126,9 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.Corrupt && len(b) > 100 {
 			b = append([]byte(nil), b...)
 			b[len(b)-30] ^= 1
+		}
+		if f.Grow > 0 {
+			b = append(append([]byte(nil), b...), make([]byte, f.Grow)...)
 		}
 		w.Write(b)
 	case r.Method == http.MethodDelete:

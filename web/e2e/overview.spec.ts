@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, isPhone, signIn, test } from './fixtures';
+import { countApiRequests, expect, QUIET_MAINTENANCE, expectNoAxeViolations, isPhone, signIn, test } from './fixtures';
 import { dom, mockAction, mockDomains, msg, PANEL_IDLE } from './domains-helpers';
 import { ACTIVITY_LINES } from '../src/lib/labels';
 import { attentionKind, mockActivity, mockChecks, mockExposure, mockHost, mockServices, mockTop, serviceFixture, type ActivityFixture } from './seed';
@@ -617,5 +617,146 @@ test.describe('Requests, reflow and the unmocked server', () => {
 		await open(page, server);
 		await expect(page.getByRole('heading', { name: 'Recent activity', level: 2 })).toBeVisible();
 		await expectNoAxeViolations(page, 'Overview, real server');
+	});
+});
+
+// ---- Plan 0020 D7 (Dismiss for notices) and D8 (Getting started) ----
+const NOTICE_TEXT = 'The update to 0.2.3 was rolled back. 0.2.0 is serving again; changes made during the trial were discarded.';
+const mockMaint = (page: Page, attention: unknown[]) =>
+	mockAction(page, 'system.maintenance', { ...QUIET_MAINTENANCE, attention });
+const warning = { code: 'state_backup_upload_failed', severity: 'warning', link: '/settings/maintenance#backups', text: 'The newest state backup could not be copied to S3. The copy on this server is kept.' };
+const notice1 = { code: 'update_rolled_back', severity: 'info', dismiss_key: 'update_rolled_back:0.2.3:2026-12-09T09:14:00Z', link: '/settings/maintenance#updates', text: NOTICE_TEXT };
+const notice2 = { code: 'state_backup_local_only', severity: 'info', dismiss_key: 'state_backup_local_only', link: '/settings/maintenance#backups', text: 'State backups are stored only on this server. Save an S3 target to keep copies off it.' };
+
+test.describe('Dismiss for notices, plan 0020 D7', () => {
+	test('only notices get a Notice tag and a Dismiss button; a warning gets neither; the button is described by its notice', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockMaint(page, [warning, notice1, notice2]);
+		await signIn(page, server, admin);
+		await open(page, server);
+		const list = page.getByTestId('needs-attention');
+		await expect(list.locator('li')).toHaveCount(3);
+		await expect(list.getByText('Notice', { exact: true })).toHaveCount(2);
+		await expect(list.getByRole('button', { name: 'Dismiss' })).toHaveCount(2);
+		await expect(list.locator('li', { hasText: 'could not be copied' }).getByRole('button')).toHaveCount(0);
+		await expect(list.getByRole('button', { name: `Dismiss: ${NOTICE_TEXT}` })).toBeVisible();
+		await expectNoAxeViolations(page, 'needs attention, notices');
+	});
+
+	test('dismissing sends the key, removes the entry, says so, and focus moves to the next Dismiss; the last one moves focus on', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockMaint(page, [warning, notice1, notice2]);
+		const sent: unknown[] = [];
+		await page.route('**/api/v1/actions/attention.dismiss', (r) => {
+			sent.push(r.request().postDataJSON());
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { dismissed: sent.length } }) });
+		});
+		await signIn(page, server, admin);
+		await open(page, server);
+		const list = page.getByTestId('needs-attention');
+		await list.getByRole('button', { name: 'Dismiss' }).first().click();
+		expect(sent).toEqual([{ key: 'update_rolled_back:0.2.3:2026-12-09T09:14:00Z' }]);
+		await expect(page.getByRole('status')).toContainText(`Dismissed: "${NOTICE_TEXT}" It stays hidden in every browser. Show it again in Settings › Backups and updates.`);
+		await expect(list.locator('li')).toHaveCount(2);
+		await expect(list.getByRole('button', { name: 'Dismiss' })).toBeFocused();
+		await list.getByRole('button', { name: 'Dismiss' }).click();
+		await expect(list.locator('li')).toHaveCount(1);
+		await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeFocused();
+	});
+
+	test('a failed dismiss says so, keeps the notice, and the next Refresh counts it', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockMaint(page, [notice1]);
+		await page.route('**/api/v1/actions/attention.dismiss', (r) => r.abort());
+		await signIn(page, server, admin);
+		await open(page, server);
+		await page.getByRole('button', { name: 'Dismiss' }).click();
+		await expect(page.getByRole('alert')).toContainText('Not dismissed:');
+		await expect(page.getByTestId('needs-attention').locator('li')).toHaveCount(1);
+	});
+
+	test('the Dismiss button is 44 px; with no notice there is no Dismiss anywhere', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockMaint(page, [notice1]);
+		await signIn(page, server, admin);
+		await open(page, server);
+		expect((await page.getByRole('button', { name: 'Dismiss' }).boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		expect(await overflow(page)).toBeLessThanOrEqual(0);
+	});
+});
+
+const SETUP = (done: boolean[], over: Record<string, unknown> = {}) => ({
+	hidden: false,
+	steps: ['first_service', 'panel_domain', 's3_target', 'notification_channel', 'backup_passphrase'].map((id, i) => ({ id, done: done[i] })),
+	facts: { service: 'shop/api', service_state: 'running', domain: 'panel.example.com' },
+	...over
+});
+
+test.describe('Getting started, plan 0020 D8', () => {
+	test('2 of 5: states as words, facts only where done, links only on to-do steps, a labelled meter', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockAction(page, 'overview.setup', SETUP([true, false, false, false, true]));
+		await signIn(page, server, admin);
+		await open(page, server);
+		const card = page.getByTestId('getting-started');
+		await expect(card.getByRole('heading', { name: 'Getting started: 2 of 5 done' })).toBeVisible();
+		await expect(card.locator('li')).toHaveCount(5);
+		await expect(card.locator('li').nth(0)).toContainText('Done');
+		await expect(card.locator('li').nth(0)).toContainText('shop/api is running.');
+		await expect(card.locator('li').nth(1)).toContainText('To do');
+		await expect(card.getByRole('link', { name: 'Set a domain for the panel' })).toHaveAttribute('href', '/settings/panel');
+		await expect(card.getByRole('link', { name: 'Set a target for backups' })).toHaveAttribute('href', '/settings/backups');
+		await expect(card.getByRole('link', { name: 'Add a channel' })).toHaveAttribute('href', '/settings/notifications');
+		await expect(card.locator('li').nth(0).getByRole('link')).toHaveCount(0);
+		await expect(card.locator('meter')).toHaveAttribute('aria-hidden', 'true');
+		await expect(card).toContainText('Two-factor sign-in was set up when you created the admin account.');
+		await expect(card).not.toContainText('bucket');
+		await expectNoAxeViolations(page, 'getting started');
+	});
+
+	test('all done, or hidden by the server: no card', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockAction(page, 'overview.setup', SETUP([true, true, true, true, true]));
+		await signIn(page, server, admin);
+		await open(page, server);
+		await expect(page.getByTestId('getting-started')).toHaveCount(0);
+		await mockAction(page, 'overview.setup', SETUP([false, false, false, false, false], { hidden: true }));
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByTestId('getting-started')).toHaveCount(0);
+	});
+
+	test('Hide this checklist sends getting_started, says so, and moves focus to the page heading', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockAction(page, 'overview.setup', SETUP([true, false, false, false, false]));
+		const sent: unknown[] = [];
+		await page.route('**/api/v1/actions/attention.dismiss', (r) => {
+			sent.push(r.request().postDataJSON());
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { dismissed: 1 } }) });
+		});
+		await signIn(page, server, admin);
+		await open(page, server);
+		await page.getByRole('button', { name: 'Hide this checklist' }).click();
+		expect(sent).toEqual([{ key: 'getting_started' }]);
+		await expect(page.getByTestId('getting-started')).toHaveCount(0);
+		await expect(page.getByRole('status')).toContainText('Checklist hidden.');
+		await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+	});
+
+	test('a failed overview.setup read shows no card and the rest of the page works', async ({ page, server, admin }) => {
+		await healthy(page);
+		await page.route('**/api/v1/actions/overview.setup', (r) => r.abort());
+		await signIn(page, server, admin);
+		await open(page, server);
+		await expect(page.getByTestId('getting-started')).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+	});
+
+	test('on a phone the steps stack without sideways scroll', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockAction(page, 'overview.setup', SETUP([true, false, false, false, true]));
+		await signIn(page, server, admin);
+		await open(page, server);
+		expect(await overflow(page)).toBeLessThanOrEqual(0);
+		for (const l of await page.getByTestId('getting-started').getByRole('link').all()) expect((await l.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
 	});
 });

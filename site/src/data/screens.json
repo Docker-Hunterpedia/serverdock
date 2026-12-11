@@ -31,6 +31,10 @@
     "alt": "ServerDock's Docker page, Containers tab: seven containers, with the two ServerDock services linking to their pages, one container restarting, three stopped, and a Clean up bar offering to review 3 stopped containers.",
     "shows": "The Docker page's Containers tab, listing what Docker runs on a demo server."
   },
+  "shield-restart": {
+    "alt": "The Host checks card of ShieldDock. The Restart needed row is in the Warning state and names the packages that asked for a restart, the command sudo reboot and a link to the guide on updating the server safely.",
+    "shows": "ShieldDock after updates were installed, with Restart needed in the Warning state."
+  },
   "docker-prune": {
     "alt": "A dialog titled Remove stopped containers lists three stopped containers, all ticked with their sizes, says that about 210 MB is freed, and asks for the text prune 3 containers to confirm.",
     "shows": "The clean-up preview for stopped containers, before the typed confirmation and the two-factor code."

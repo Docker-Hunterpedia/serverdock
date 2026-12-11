@@ -112,3 +112,32 @@ test('schedule presets: exact match selects, anything else is Custom, words for 
 	assert.equal(scheduleWords(''), 'No schedule');
 	assert.equal(scheduleWords(undefined), 'No schedule');
 });
+
+import { cpu, execCommand, mem, psCommand, safeName, safeProject, uptime } from '../src/lib/runtime.ts';
+
+test('runtime helpers: uptime, memory, cpu, and the two copyable commands', () => {
+	const at = '2026-12-09T12:23:00Z';
+	assert.equal(uptime('2026-12-09T09:11:00Z', at), '3 h 12 min');
+	assert.equal(uptime('2026-12-09T12:22:30Z', at), '30 s');
+	assert.equal(uptime('2026-12-09T12:03:00Z', at), '20 min');
+	assert.equal(uptime('2026-12-05T08:23:00Z', at), '4 days 4 h');
+	assert.equal(uptime(undefined, at), 'unknown');
+	assert.equal(uptime('2026-12-10T00:00:00Z', at), 'unknown');
+	assert.equal(mem(212 * 1048576), '212 MiB');
+	assert.equal(mem(1.5 * 1073741824), '1.5 GiB');
+	assert.equal(mem(undefined), 'unknown');
+	assert.equal(mem(0), '0.0 MiB');
+	assert.equal(cpu(1.44), '1.4 %');
+	assert.equal(cpu(null), 'unknown');
+	assert.equal(psCommand('shop'), "docker ps --filter 'name=^sd-shop-'");
+	assert.equal(execCommand('sd-shop-api-d127-a1'), 'docker exec -it sd-shop-api-d127-a1 sh');
+	assert.ok(safeName('sd-shop-api-d127-a1'));
+	assert.ok(!safeName('sd-shop-api') && !safeName('sd-shop-api-d1-a1; rm -rf /') && !safeName('SD-shop-api-d1-a1') && !safeName('sd-shop-api-d1-a1\n'));
+	assert.ok(!safeName('sd-' + 'a'.repeat(95) + '-d1-a1'), 'longer than 96');
+	assert.equal(psCommand("shop'; rm"), '');
+	assert.equal(psCommand(''), '');
+	assert.equal(psCommand('Shop'), '');
+	assert.ok(safeProject('shop-x') && !safeProject('shop--x') && !safeProject('1shop') && !safeProject('a'.repeat(31)));
+	assert.equal(execCommand('x; reboot'), '');
+	assert.ok(!safeName('a b') && !safeName('x;rm') && !safeName("a'b") && !safeName(undefined) && !safeName(''));
+});

@@ -75,7 +75,7 @@ test.describe('ShieldDock', () => {
 		await expect(access.getByTestId('access-state')).toHaveText('Off: any address can reach the sign-in page.');
 		await expect(access.getByTestId('your-address')).toContainText('You are on loopback (an SSH tunnel), which the list never blocks.');
 		// The host checks have a row each, with a word.
-		await expect(page.getByTestId('host-checks').locator('li[data-shield-check]')).toHaveCount(4);
+		await expect(page.getByTestId('host-checks').locator('li[data-shield-check]')).toHaveCount(5);
 		for (const st of await page.getByTestId('host-checks').locator('.st').allTextContents()) expect(['OK', 'Warning', 'Unknown']).toContain(st);
 		await expectNoAxeViolations(page, 'ShieldDock, allowlist off');
 

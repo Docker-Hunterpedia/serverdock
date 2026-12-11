@@ -245,7 +245,8 @@ func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
 	if uerr != nil {
 		// The honest result: the local archive is fine, the copy is not. The error makes
 		// the task "failed"; the message says both.
-		return msg + " " + uerr.Error(), uerr
+		// The reason (it can name the S3 host) stays in metaRemoteErr, which only admin or session readers see.
+		return msg + " Upload to S3 failed; see Settings › Backups and updates.", uerr
 	}
 	return msg + " " + more, nil
 }

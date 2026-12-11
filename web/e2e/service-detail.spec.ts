@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test } from './fixtures';
-import { deployFixture, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
+import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
 
 // Plan 0004 step 13: the service detail page, its Deploys and Settings sub-pages and
 // their dialogs. The implementer's smoke tests; the tester extends them to every
@@ -29,7 +29,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Strategy', 'Deploys', 'Kept versions', 'Usage', 'Image updates']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Runtime', 'Deploys', 'Kept versions', 'Usage', 'Image updates']);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
@@ -252,6 +252,8 @@ test.describe('Service detail: cards for states that need no containers', () => 
 		await open(page, server.baseURL, 'shop/api');
 		await expect(page.getByTestId('route-error')).toContainText('port 8081 is in use by another program');
 		await expect(page.getByTestId('sec6')).toContainText('This panel was opened on 127.0.0.1');
+		await expect(page.getByTestId('sec6')).not.toHaveAttribute('open', ''); // closed by default, its text is still in the page
+		await page.getByTestId('sec6').locator('summary').click();
 		await expect(page.getByTestId('sec6').getByRole('link', { name: /Read about this/ })).toHaveAttribute('href', /security\.md/);
 		await expect(page.getByTestId('state-missing')).toContainText('cannot find the container');
 		await expect(page.getByRole('heading', { level: 1 })).toContainText('Missing');
@@ -444,6 +446,8 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		await expect(page.getByTestId('sec6')).toContainText('same address as the panel');
+		await expect(page.getByTestId('sec6')).not.toHaveAttribute('open', ''); // closed by default, its text is still in the page
+		await page.getByTestId('sec6').locator('summary').click();
 		await expect(page.getByTestId('sec6').getByRole('link', { name: /Read about this/ })).toHaveAttribute('href', /security\.md/);
 		await expectNoAxeViolations(page, 'SEC6 warning');
 	});
@@ -949,5 +953,132 @@ test.describe('Service detail: review fixes', () => {
 		await page.getByRole('button', { name: 'Restart', exact: true }).click({ force: true });
 		await expect(page.getByRole('status').filter({ hasText: 'Another action is running. Try again when it finishes.' })).toBeVisible();
 		await expect(page.getByRole('dialog')).toHaveCount(0);
+	});
+});
+
+// ---- Plan 0020 D2, D10 to D12: Running now, Runtime, the shell bridge, the Compose note ----
+const RUNTIME = {
+	service: 'shop/api',
+	sampled_at: '2026-12-09T12:23:00.000Z',
+	cpu_pct: 1.44,
+	mem_bytes: 212 * 1048576,
+	mem_limit_bytes: 512 * 1048576,
+	containers: [{ name: 'sd-shop-api-d127-a1', role: 'live', state: 'running', started_at: '2026-12-09T09:11:00.000Z', restart_count: 0 }]
+};
+
+test.describe('Service detail: Running now and Runtime, plan 0020', () => {
+	test.use({ storageState: { cookies: [], origins: [] } });
+
+	test('groups, uptime, restarts, CPU and memory with a decorative meter; the footer; no axe violations', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, running(), runningHistory());
+		await mockAction(page, 'services.runtime', RUNTIME);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const card = page.getByTestId('card-running');
+		await expect(card.getByRole('heading', { level: 3 })).toHaveText(['Deploy', 'Health', 'Usage']);
+		await expect(card).toContainText('3 h 12 min');
+		await expect(card).toContainText('since 09:11 UTC');
+		await expect(card).toContainText("since this deploy's container was created");
+		await expect(card).toContainText('1.4 %');
+		await expect(card).toContainText('212 MiB');
+		await expect(card).toContainText('/ 512 MiB limit');
+		await expect(card).toContainText('read 12:23 UTC');
+		await expect(card.locator('meter')).toHaveAttribute('aria-hidden', 'true');
+		await expect(card.locator('meter')).toHaveAttribute('max', String(512 * 1048576));
+		await expect(card).toContainText('Usage card on the Deploys tab');
+		await expectNoAxeViolations(page, 'service detail, Running now');
+	});
+
+	test('unknown readings say unknown, never 0; the limit alone still shows', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, running(), runningHistory());
+		await mockAction(page, 'services.runtime', { service: 'shop/api', sampled_at: RUNTIME.sampled_at, mem_limit_bytes: 512 * 1048576, containers: [{ role: 'live', state: 'running' }], note: 'The container name could not be confirmed.' });
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const card = page.getByTestId('card-running');
+		await expect(card).toContainText('Unknown');
+		await expect(card).toContainText('no sample in the last minute yet');
+		await expect(card).toContainText('Limit 512 MiB');
+		await expect(card.locator('meter')).toHaveCount(0);
+		await expect(page.getByTestId('card-runtime')).toContainText('Name not confirmed');
+		await expect(page.getByTestId('card-runtime')).toContainText('could not be confirmed');
+		await expect(page.getByTestId('card-runtime')).toContainText('No running container to open a shell in.');
+	});
+
+	test('Runtime: the name with Copy, the project list command, the shell bridge, the Compose note; Copy says what it did', async ({ page, server, admin, context }, testInfo) => {
+		if (testInfo.project.name === 'desktop') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		await mockServiceDetail(page, running(), runningHistory());
+		await mockAction(page, 'services.runtime', RUNTIME);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const rt = page.getByTestId('card-runtime');
+		await expect(rt).toContainText('sd-shop-api-d127-a1');
+		await expect(rt).toContainText('Live · ● Running · up 3 h 12 min · 0 restarts');
+		await expect(rt.locator('code', { hasText: "docker ps --filter 'name=^sd-shop-'" })).toBeVisible();
+		await expect(rt.locator('code', { hasText: 'docker exec -it sd-shop-api-d127-a1 sh' })).toBeVisible();
+		await expect(rt).toContainText('not recorded in ServerDock');
+		await expect(rt).toContainText('ServerDock does not run docker compose');
+		await rt.getByText('From a Compose file?').click(); // closed by default
+		await expect(rt.getByRole('link', { name: /How Compose files are applied/ })).toHaveAttribute('href', /first-deploy\.md#how-compose-files-are-applied/);
+		await expect(rt.getByRole('button', { name: 'Copy container name sd-shop-api-d127-a1' })).toBeVisible();
+		if (testInfo.project.name === 'desktop') {
+			await rt.getByRole('button', { name: 'Copy shell command' }).click();
+			await expect(rt.getByRole('status')).toHaveText('Copied the shell command.');
+			expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('docker exec -it sd-shop-api-d127-a1 sh');
+		}
+		await expectNoAxeViolations(page, 'service detail, Runtime');
+	});
+
+	test('a blue-green switch lists Candidate and Live; the shell command uses the live one', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, running(), runningHistory());
+		await mockAction(page, 'services.runtime', {
+			...RUNTIME,
+			containers: [
+				{ name: 'sd-shop-api-d128-a1', role: 'live', state: 'running', started_at: '2026-12-09T09:11:00.000Z', restart_count: 0 },
+				{ name: 'sd-shop-api-d129-a1', role: 'candidate', state: 'running', started_at: '2026-12-09T12:21:00.000Z', restart_count: 0 }
+			]
+		});
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const rt = page.getByTestId('card-runtime');
+		await expect(rt).toContainText('Candidate');
+		await expect(rt.locator('code', { hasText: 'docker exec -it sd-shop-api-d128-a1 sh' })).toBeVisible();
+	});
+
+	test('a failed runtime read says unknown and the page still works', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, running(), runningHistory());
+		await page.route('**/api/v1/actions/services.runtime', (r) => r.abort());
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('card-runtime')).toContainText('could not read the containers from Docker just now');
+		await expect(page.getByTestId('card-running')).toContainText('#8');
+	});
+
+	test('with no live version services.runtime is not called', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, running({ state: 'not_deployed', active_deploy: null }), []);
+		let called = 0;
+		await page.route('**/api/v1/actions/services.runtime', (r) => {
+			called++;
+			return r.abort();
+		});
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('card-runtime')).toContainText('No running container to show');
+		expect(called).toBe(0);
+	});
+
+	test('the three cards have equal height at 1456 px and stack in reading order below 900 px', async ({ page, server, admin }, testInfo) => {
+		test.skip(!['desktop', 'phone-390'].includes(testInfo.project.name), 'two layouts');
+		await mockServiceDetail(page, running(), runningHistory());
+		await mockAction(page, 'services.runtime', RUNTIME);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const boxes = await Promise.all(['card-running', 'card-traffic', 'card-runtime'].map((t) => page.getByTestId(t).boundingBox()));
+		if (testInfo.project.name === 'desktop') {
+			expect(boxes.every((b) => b!.y === boxes[0]!.y), 'one row at 1280 px').toBe(true);
+			expect(Math.max(...boxes.map((b) => b!.height)) - Math.min(...boxes.map((b) => b!.height))).toBeLessThanOrEqual(1);
+		} else {
+			expect(boxes[0]!.y).toBeLessThan(boxes[1]!.y);
+			expect(boxes[1]!.y).toBeLessThan(boxes[2]!.y);
+		}
 	});
 });

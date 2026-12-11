@@ -838,7 +838,7 @@ test.describe('Services list, plan 0020 D1', () => {
 		await expect(rows(page)).toHaveCount(5);
 	});
 
-	test('collapsing hides the rows and keeps the pills, a problem pill stays; it survives a reload; Expand and Collapse all; Enter and Space toggle', async ({ page, server }) => {
+	test('collapsing hides the rows and keeps the pills, a problem pill stays; it survives a reload; Expand and Collapse all projects; Enter and Space toggle', async ({ page, server }) => {
 		const shop = page.locator('details[data-project="shop"]');
 		const summary = shop.locator('summary');
 		await expect(shop).toHaveAttribute('open', '');
@@ -855,16 +855,16 @@ test.describe('Services list, plan 0020 D1', () => {
 		await page.locator('details[data-project="shop"] summary').focus();
 		await page.keyboard.press('Space');
 		await expect(page.locator('details[data-project="shop"]')).toHaveAttribute('open', '');
-		await page.getByRole('button', { name: 'Collapse all' }).click();
+		await page.getByRole('button', { name: 'Collapse all projects' }).click();
 		await expect(page.locator('details[open]')).toHaveCount(0);
-		await page.getByRole('button', { name: 'Expand all' }).click();
+		await page.getByRole('button', { name: 'Expand all projects' }).click();
 		await expect(page.locator('details[open]')).toHaveCount(2);
 		expect(await page.evaluate(() => localStorage.getItem('sd-services-collapsed'))).toBe('[]');
 		void server;
 	});
 
 	test('a filter opens projects with a match without changing the stored state; blocked storage opens everything', async ({ page }) => {
-		await page.getByRole('button', { name: 'Collapse all' }).click();
+		await page.getByRole('button', { name: 'Collapse all projects' }).click();
 		await page.getByRole('searchbox', { name: 'Filter by name or image' }).fill('ghost');
 		await expect(page.locator('details[data-project="blog"]')).toHaveAttribute('open', '');
 		await expect(page.locator('details[data-project="shop"]')).toHaveCount(0);
@@ -894,9 +894,11 @@ test.describe('Services list, plan 0020 D1', () => {
 	test('typing in the filter and toggling projects send no request', async ({ page }) => {
 		const seen = countApiRequests(page);
 		seen.reset();
+		await page.getByRole('button', { name: 'Collapse all projects' }).click();
 		await page.getByRole('searchbox', { name: 'Filter by name or image' }).fill('web');
 		await page.getByRole('button', { name: 'Needs attention' }).click();
-		await page.getByRole('button', { name: 'Collapse all' }).click();
+		await expect(page.getByRole('button', { name: 'Expand all projects' })).toHaveAttribute('aria-disabled', 'true');
+		await expect(page.getByRole('button', { name: 'Expand all projects' })).toHaveAccessibleDescription(/Not available while a filter is on/);
 		await page.waitForTimeout(300);
 		expect(seen.seen.filter((u) => !u.endsWith('/services.list'))).toEqual([]);
 	});
@@ -905,11 +907,28 @@ test.describe('Services list, plan 0020 D1', () => {
 		const targets = [
 			page.getByRole('searchbox', { name: 'Filter by name or image' }),
 			...(await page.locator('.chip').all()),
-			page.getByRole('button', { name: 'Expand all' }),
-			page.getByRole('button', { name: 'Collapse all' }),
+			page.getByRole('button', { name: 'Expand all projects' }),
+			page.getByRole('button', { name: 'Collapse all projects' }),
 			page.locator('details[data-project="shop"] summary')
 		];
 		for (const t of targets) expect((await t.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
 		expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+	});
+
+	test('forced colours: the tokens are system colours even with the dark theme chosen, and the pressed chip differs from an unpressed one', async ({ page }, testInfo) => {
+		test.skip(testInfo.project.name !== 'forced-colors', 'forced colours only');
+		await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+		const t = await page.evaluate(() => {
+			const cs = getComputedStyle(document.documentElement);
+			return ['--bg', '--text', '--line', '--accent'].map((k) => cs.getPropertyValue(k).trim());
+		});
+		expect(t).toEqual(['Canvas', 'CanvasText', 'CanvasText', 'ButtonText']);
+		await page.getByRole('button', { name: /^Needs attention/ }).click();
+		const on = page.getByRole('button', { name: /^Needs attention/ });
+		const off = page.getByRole('button', { name: /^Deploying/ });
+		await expect(on).toContainText('✓');
+		await expect(off).not.toContainText('✓');
+		const w = (l: typeof on) => l.evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth));
+		expect(await w(on)).toBeGreaterThan(await w(off));
 	});
 });

@@ -25,7 +25,7 @@ export async function expectNoAxeViolations(page: Page, what: string) {
 }
 
 // Every test also fails on a CSP violation, a page error or a console error.
-type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void; quietVersions: void };
+type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void; quietSetup: void; quietVersions: void };
 
 /** The M7b answer with nothing to say (passphrase set, an archive, no update): the default of every test. */
 export const QUIET_MAINTENANCE = {
@@ -61,6 +61,17 @@ export const test = base.extend<Fixtures>({
 		async ({ page }, use) => {
 			await page.route('**/api/v1/actions/system.maintenance', (route) =>
 				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: QUIET_MAINTENANCE }) })
+			);
+			await use();
+		},
+		{ auto: true }
+	],
+	// The Overview's Getting started card (plan 0020 D8) reads overview.setup. Every test sees it hidden so no extra card or
+	// link appears; e2e/overview.spec.ts and the Settings tests mock their own, and a later page.route wins.
+	quietSetup: [
+		async ({ page }, use) => {
+			await page.route('**/api/v1/actions/overview.setup', (route) =>
+				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { hidden: true, steps: [] } }) })
 			);
 			await use();
 		},
