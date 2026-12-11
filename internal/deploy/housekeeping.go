@@ -718,8 +718,9 @@ func (h *Housekeeping) status(ctx context.Context) HousekeepingOut {
 	return out
 }
 
-// RegisterHousekeepingActions registers cleanup.preview, cleanup.run, updates.check,
-// updates.list, housekeeping.status and housekeeping.set.
+// RegisterHousekeepingActions registers cleanup.preview, cleanup.run, services.versions,
+// services.remove_versions, updates.check, updates.list, housekeeping.status and
+// housekeeping.set.
 func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 	if h == nil || h.DB == nil {
 		panic("deploy: RegisterHousekeepingActions needs a database")
@@ -745,6 +746,24 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 			return plan, nil
 		},
 		Execute: func(ctx context.Context, _ actions.Call, _ CleanupIn) (CleanupOut, error) { return h.run(ctx) },
+	})
+	actions.Register(r, actions.Def[ServiceRefIn, VersionsOut]{
+		Name: "services.versions", Summary: "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, in ServiceRefIn) (VersionsOut, error) {
+			return h.versionsAction(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[RemoveVersionsIn, RemoveVersionsOut]{
+		Name: "services.remove_versions", Summary: "Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin,
+		Target: func(in RemoveVersionsIn) string { return in.Service },
+		DryRun: func(ctx context.Context, _ actions.Call, in RemoveVersionsIn) (actions.Plan, error) {
+			return h.removeVersionsPlan(ctx, in)
+		},
+		Execute: func(ctx context.Context, _ actions.Call, in RemoveVersionsIn) (RemoveVersionsOut, error) {
+			return h.removeVersions(ctx, in)
+		},
 	})
 	actions.Register(r, actions.Def[UpdatesIn, UpdatesOut]{
 		Name: "updates.check", Summary: "Ask the registry whether each deployed service's image tag now points at a newer image (or one service's). Nothing is pulled or deployed: ServerDock never updates an app by itself. A service checked in the last minute keeps its stored answer.",

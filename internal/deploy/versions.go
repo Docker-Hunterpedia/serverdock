@@ -1,0 +1,471 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+)
+
+// services.versions and services.remove_versions (plan 0019 D4): what a service keeps
+// for rollback, and deleting some of it by hand. Both decide through keepSet; neither
+// computes a keep rule of its own.
+
+// Version states (VersionOut.State).
+const (
+	VersionLive          = "live"
+	VersionInUse         = "in_use"
+	VersionKept          = "kept"
+	VersionKeptElsewhere = "kept_elsewhere"
+	VersionOverLimit     = "over_limit"
+	VersionMissing       = "missing"
+)
+
+// MaxRemoveVersions bounds one services.remove_versions request.
+const MaxRemoveVersions = 10
+
+// BusyVersionsMessage is why no version can be deleted while a service job runs.
+const BusyVersionsMessage = "A deploy, restart or delete is queued or running on this server: versions can be deleted when it ends"
+
+// versionsNote says what the sizes are.
+const versionsNote = "Sizes include layers shared with other images, so deleting frees at most this much."
+
+// versionsTruncatedNote is added when Docker's image list was cut.
+const versionsTruncatedNote = "Docker has more than 2,000 images; sizes may be missing for some versions."
+
+// VersionOut is one version (one image) of a service.
+type VersionOut struct {
+	ImageID    string   `json:"image_id"`
+	Refs       []string `json:"refs" doc:"the image's tags, else the reference it was deployed as"`
+	Deploys    []int    `json:"deploys" doc:"the numbers of the deploys that ran this image while live, newest first; the first names the version"`
+	LastLiveAt string   `json:"last_live_at,omitempty"`
+	Size       *int64   `json:"size,omitempty" doc:"bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0"`
+	State      string   `json:"state" doc:"live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server)"`
+	SharedWith []string `json:"shared_with,omitempty" doc:"other services with a deploy of this image that was live"`
+	Deletable  bool     `json:"deletable"`
+	WhyNot     string   `json:"why_not,omitempty"`
+	Rollback   string   `json:"rollback" doc:"ready: the live version (not a rollback target); pull_again: deleting it still leaves a registry digest to pull it by; unavailable: built here or no digest, so once deleted it cannot be rolled back to"`
+}
+
+// VersionsOut is the output of services.versions.
+type VersionsOut struct {
+	Service      string       `json:"service"`
+	KeepVersions int          `json:"keep_versions"`
+	LiveImageID  string       `json:"live_image_id,omitempty"`
+	TotalBytes   int64        `json:"total_bytes" doc:"the sizes added up (an upper bound)"`
+	Note         string       `json:"note"`
+	Versions     []VersionOut `json:"versions" doc:"newest first: only images on this server, plus the live one"`
+}
+
+// RemoveVersionsIn is the input of services.remove_versions.
+type RemoveVersionsIn struct {
+	Service    string   `json:"service" doc:"<project>/<service>"`
+	ImageIDs   []string `json:"image_ids,omitempty" doc:"1 to 10 image ids (sha256:...) of the service's versions, from services.versions"`
+	AllButLive bool     `json:"all_but_live,omitempty" doc:"delete every version that can be deleted now (the live version stays). Give this or image_ids, not both"`
+}
+
+// Validate implements actions.Validator.
+func (in RemoveVersionsIn) Validate() error {
+	if _, _, err := splitRef(in.Service); err != nil {
+		return err
+	}
+	if (len(in.ImageIDs) == 0) == !in.AllButLive {
+		return errors.New("give either image_ids or all_but_live:true")
+	}
+	seen := map[string]bool{}
+	for _, id := range in.ImageIDs {
+		if !imageIDShape(id) {
+			return errors.New("image_ids must be sha256:<64 hex>")
+		}
+		seen[id] = true
+	}
+	if len(seen) > MaxRemoveVersions {
+		return fmt.Errorf("at most %d image ids", MaxRemoveVersions)
+	}
+	return nil
+}
+
+// RemovedVersionOut is what happened to one version.
+type RemovedVersionOut struct {
+	ImageID string `json:"image_id"`
+	Deploys []int  `json:"deploys"`
+	Size    *int64 `json:"size,omitempty"`
+	Outcome string `json:"outcome" doc:"removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it has more than one tag)"`
+}
+
+// RemoveVersionsOut is the output of services.remove_versions.
+type RemoveVersionsOut struct {
+	Service    string              `json:"service"`
+	Versions   []RemovedVersionOut `json:"versions"`
+	FreedBytes int64               `json:"freed_bytes" doc:"the sizes of the removed images added up (an upper bound)"`
+	Summary    string              `json:"summary"`
+}
+
+// svcVersions is one service's versions as services.versions and remove_versions read
+// them. present says whether the image is in Docker's list.
+type svcVersions struct {
+	out     VersionsOut
+	present map[string]bool
+	numbers map[string][]int
+	sizes   map[string]int64
+	busy    bool
+	ps      planState
+}
+
+// versions reads one service's versions: indexed queries, keepSet and one image list.
+func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, error) {
+	var sv svcVersions
+	if h.Ops == nil {
+		return sv, actions.Unavailable("versions need the local agent")
+	}
+	project, name, err := splitRef(ref)
+	if err != nil {
+		return sv, actions.InvalidInput("%v", err)
+	}
+	var svcID int64
+	var keep int
+	var live sql.NullString
+	err = h.DB.R.QueryRowContext(ctx, `SELECT s.id, s.keep_versions, (SELECT image_id FROM deploys WHERE id = s.active_deploy_id)
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&svcID, &keep, &live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sv, actions.NotFound("no service %s", ref)
+	}
+	if err != nil {
+		return sv, err
+	}
+	var busyN int
+	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`).Scan(&busyN); err != nil {
+		return sv, err
+	}
+	sv.busy = busyN > 0
+	ks, err := keepSet(ctx, h.DB.R)
+	if err != nil {
+		return sv, err
+	}
+
+	// The service's versions: one per image, newest committed deploy first. The live image
+	// is always included, also when it was marked removed (it is then "missing").
+	type group struct {
+		image, lastLive, ref string
+		numbers              []int
+		pullable             bool
+	}
+	var groups []*group
+	byImage := map[string]*group{}
+	rows, err := h.DB.R.QueryContext(ctx, `SELECT image_id, number, committed_at, json_extract(snapshot_json, '$.image_ref'), snapshot_json, repo_digest
+		FROM deploys WHERE service_id = ? AND committed_at IS NOT NULL AND image_id IS NOT NULL AND (image_removed_at IS NULL OR image_id = ?)
+		ORDER BY number DESC`, svcID, live.String)
+	if err != nil {
+		return sv, err
+	}
+	for rows.Next() {
+		var img, committed, snap string
+		var n int
+		var iref, digest sql.NullString
+		if err := rows.Scan(&img, &n, &committed, &iref, &snap, &digest); err != nil {
+			rows.Close()
+			return sv, err
+		}
+		g := byImage[img]
+		if g == nil {
+			g = &group{image: img, lastLive: committed, ref: iref.String}
+			byImage[img] = g
+			groups = append(groups, g)
+		}
+		g.numbers = append(g.numbers, n)
+		if digestPullable(snap, sql.NullString{String: img, Valid: true}, digest) {
+			g.pullable = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return sv, err
+	}
+
+	// Who else has a version of the same image.
+	shared := map[string][]string{}
+	srows, err := h.DB.R.QueryContext(ctx, `SELECT DISTINCT d.image_id, p.name || '/' || s.name FROM deploys d
+		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
+		WHERE d.service_id <> ? AND d.committed_at IS NOT NULL AND d.image_removed_at IS NULL
+		AND d.image_id IN (SELECT image_id FROM deploys WHERE service_id = ? AND image_id IS NOT NULL) ORDER BY 1, 2`, svcID, svcID)
+	if err != nil {
+		return sv, err
+	}
+	for srows.Next() {
+		var img, who string
+		if err := srows.Scan(&img, &who); err != nil {
+			srows.Close()
+			return sv, err
+		}
+		shared[img] = append(shared[img], who)
+	}
+	if err := srows.Close(); err != nil {
+		return sv, err
+	}
+
+	// managed_images BEFORE the list, as plan does: the repair compares against this set.
+	sv.ps.managed = map[string]string{}
+	mr, err := h.DB.R.QueryContext(ctx, `SELECT image_id, ref FROM managed_images`)
+	if err != nil {
+		return sv, err
+	}
+	for mr.Next() {
+		var id, r string
+		if mr.Scan(&id, &r) == nil {
+			sv.ps.managed[id] = r
+		}
+	}
+	if err := mr.Close(); err != nil {
+		return sv, err
+	}
+	list, err := h.Ops.ImageList(ctx)
+	if err != nil {
+		return sv, actions.Unavailable("the image list could not be read from Docker")
+	}
+	sv.ps.listed = make(map[string]bool, len(list.Images))
+	sv.ps.listOK = !list.Truncated
+	imgs := make(map[string]agentops.ImageEntry, len(list.Images))
+	for _, e := range list.Images {
+		sv.ps.listed[e.ID] = true
+		imgs[e.ID] = e
+	}
+
+	sv.present, sv.numbers, sv.sizes = map[string]bool{}, map[string][]int{}, map[string]int64{}
+	out := VersionsOut{Service: ref, KeepVersions: keep, LiveImageID: live.String, Note: versionsNote, Versions: []VersionOut{}}
+	if list.Truncated {
+		out.Note += " " + versionsTruncatedNote
+	}
+	for _, g := range groups {
+		e, listed := imgs[g.image]
+		isLive := g.image == live.String
+		if !listed && !isLive && !list.Truncated {
+			continue // not on this server: the Deploys table shows it as deleted
+		}
+		v := VersionOut{ImageID: g.image, Deploys: g.numbers, LastLiveAt: g.lastLive, SharedWith: shared[g.image], Refs: []string{}}
+		if listed {
+			sv.present[g.image] = true
+			v.Refs = append(v.Refs, e.RepoTags...)
+			size := e.Size
+			v.Size = &size
+			sv.sizes[g.image] = size
+			out.TotalBytes += size
+		}
+		if len(v.Refs) == 0 {
+			r := g.ref
+			if r == "" {
+				r = sv.ps.managed[g.image]
+			}
+			if r != "" {
+				v.Refs = []string{r}
+			}
+		}
+		w := ks[g.image]
+		switch {
+		case isLive && !listed && !list.Truncated:
+			v.State = VersionMissing
+		case isLive:
+			v.State = VersionLive
+		case w != nil && w.InUse:
+			v.State = VersionInUse
+		case w != nil && containsID(w.Window, svcID):
+			v.State = VersionKept
+		case w != nil:
+			v.State = VersionKeptElsewhere
+		default:
+			v.State = VersionOverLimit
+		}
+		switch {
+		case isLive:
+			v.Rollback = RollbackReady
+		case g.pullable:
+			v.Rollback = RollbackPullAgain
+		default:
+			v.Rollback = RollbackUnavailable
+		}
+		switch {
+		case isLive:
+			v.WhyNot = "Live versions and versions a deploy is using are never deleted"
+		case sv.busy:
+			v.WhyNot = BusyVersionsMessage
+		case v.State == VersionInUse:
+			v.WhyNot = "Live versions and versions a deploy is using are never deleted"
+		case len(v.SharedWith) > 0:
+			v.WhyNot = "Also used by " + strings.Join(v.SharedWith, ", ") + ": delete it there, or lower that service's setting"
+		}
+		v.Deletable = v.WhyNot == ""
+		sv.numbers[g.image] = g.numbers
+		out.Versions = append(out.Versions, v)
+	}
+	sv.out = out
+	return sv, nil
+}
+
+func containsID(ids []int64, id int64) bool {
+	for _, x := range ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// chosen returns the versions a remove request names, or the refusal. all_but_live takes
+// every deletable version; an id the service does not have is NotFound, one that cannot
+// be deleted is a Conflict (nothing is removed either way).
+func (sv svcVersions) chosen(in RemoveVersionsIn) ([]VersionOut, error) {
+	if sv.busy {
+		return nil, actions.Conflict("%s", BusyVersionsMessage)
+	}
+	if in.AllButLive {
+		var out []VersionOut
+		for _, v := range sv.out.Versions {
+			if v.Deletable {
+				out = append(out, v)
+			}
+		}
+		return out, nil
+	}
+	have := map[string]VersionOut{}
+	for _, v := range sv.out.Versions {
+		have[v.ImageID] = v
+	}
+	var out []VersionOut
+	seen := map[string]bool{}
+	for _, id := range in.ImageIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		v, ok := have[id]
+		if !ok {
+			return nil, actions.NotFound("%s is not a version of %s", shortImageID(id), in.Service)
+		}
+		if !v.Deletable {
+			return nil, actions.Conflict("version #%d (%s) cannot be deleted: %s", v.Deploys[0], shortImageID(id), v.WhyNot)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func versionLabel(v VersionOut) string {
+	s := fmt.Sprintf("#%d", v.Deploys[0])
+	if len(v.Deploys) > 1 {
+		also := make([]string, 0, len(v.Deploys)-1)
+		for _, n := range v.Deploys[1:] {
+			also = append(also, fmt.Sprintf("#%d", n))
+		}
+		s += ", also " + strings.Join(also, ", ")
+	}
+	return s
+}
+
+func (h *Housekeeping) versionsAction(ctx context.Context, in ServiceRefIn) (VersionsOut, error) {
+	sv, err := h.versions(ctx, in.Service)
+	if err != nil {
+		return VersionsOut{}, err
+	}
+	return sv.out, nil
+}
+
+func (h *Housekeeping) removeVersionsPlan(ctx context.Context, in RemoveVersionsIn) (actions.Plan, error) {
+	sv, err := h.versions(ctx, in.Service)
+	if err != nil {
+		return actions.Plan{}, err
+	}
+	pl := actions.Plan{}
+	if sv.busy {
+		return pl, actions.Conflict("%s", BusyVersionsMessage)
+	}
+	chosen, err := sv.chosen(in)
+	if err != nil {
+		return pl, err
+	}
+	var total int64
+	for _, v := range chosen {
+		step := fmt.Sprintf("remove image %s (%s", shortImageID(v.ImageID), versionLabel(v))
+		if v.Size != nil {
+			step += "; up to " + sizeText(*v.Size)
+			total += *v.Size
+		}
+		pl.Steps = append(pl.Steps, step+")")
+	}
+	if in.AllButLive {
+		for _, v := range sv.out.Versions {
+			if !v.Deletable {
+				pl.Steps = append(pl.Steps, fmt.Sprintf("kept: %s (%s)", versionLabel(v), v.WhyNot))
+			}
+		}
+	}
+	pl.Summary = fmt.Sprintf("%s would be removed (up to %s).", plural(len(chosen), "version", "versions"), sizeText(total))
+	return pl, nil
+}
+
+func (h *Housekeeping) removeVersions(ctx context.Context, in RemoveVersionsIn) (RemoveVersionsOut, error) {
+	h.removing.Lock()
+	defer h.removing.Unlock()
+	out := RemoveVersionsOut{Service: in.Service, Versions: []RemovedVersionOut{}}
+	sv, err := h.versions(ctx, in.Service)
+	if err != nil {
+		return out, err
+	}
+	// The busy rule first (R4): any queued or running service job, of any service.
+	chosen, err := sv.chosen(in)
+	if err != nil {
+		return out, err
+	}
+	// Repair what Docker no longer lists, after the busy check passed (R3).
+	h.repairRemoved(ctx, sv.ps)
+
+	removed, gone, refused, unrecorded := 0, 0, 0, 0
+	for _, v := range chosen {
+		r := RemovedVersionOut{ImageID: v.ImageID, Deploys: v.Deploys, Size: v.Size}
+		err := h.Ops.ImageRemove(ctx, v.ImageID) // never forced
+		switch {
+		case err == nil:
+			r.Outcome = "removed"
+		case agentops.IsCode(err, agent.CodeNotFound):
+			r.Outcome = "gone"
+			gone++
+		case agentops.IsCode(err, agent.CodeConflict):
+			r.Outcome = "refused"
+			refused++
+			out.Versions = append(out.Versions, r)
+			continue
+		default:
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			return out, actions.Unavailable("Docker did not remove image %s; %d removed before it", shortImageID(v.ImageID), removed)
+		}
+		wasGone := r.Outcome == "gone"
+		if err := h.markRemoved(ctx, v.ImageID); err != nil {
+			h.log().Warn("housekeeping: a removed version could not be recorded", "image", shortImageID(v.ImageID), "err", agent.CleanText(err.Error(), 200))
+			r.Outcome = "removed_unrecorded"
+			unrecorded++
+		}
+		if !wasGone {
+			removed++
+			if v.Size != nil {
+				out.FreedBytes += *v.Size
+			}
+		}
+		out.Versions = append(out.Versions, r)
+	}
+	s := fmt.Sprintf("%s removed (up to %s)", plural(removed, "version", "versions"), sizeText(out.FreedBytes))
+	if gone > 0 {
+		s += fmt.Sprintf("; %d already gone from the server", gone)
+	}
+	if refused > 0 {
+		s += fmt.Sprintf("; %d kept: Docker refused it", refused)
+	}
+	if unrecorded > 0 {
+		s += fmt.Sprintf("; %s removed, but not recorded: their rollback may show Ready until the next cleanup records them", plural(unrecorded, "version", "versions"))
+	}
+	out.Summary = s + "."
+	return out, nil
+}

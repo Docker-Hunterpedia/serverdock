@@ -37,7 +37,6 @@ type fakeHK struct {
 	duringList  func()
 	failOn      string
 	afterRemove func(id string)
-	forced      bool // set if an ImageRemove was ever forced (the interface has no force: stays false)
 	listCalls   int
 	removeCalls int
 }

@@ -8442,6 +8442,85 @@
         ],
         "type": "object"
       },
+      "ServicesRemoveVersionsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "all_but_live": {
+            "description": "delete every version that can be deleted now (the live version stays). Give this or image_ids, not both",
+            "type": "boolean"
+          },
+          "image_ids": {
+            "description": "1 to 10 image ids (sha256:...) of the service's versions, from services.versions",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesRemoveVersionsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "freed_bytes": {
+            "description": "the sizes of the removed images added up (an upper bound)",
+            "type": "integer"
+          },
+          "service": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "deploys": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "image_id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it has more than one tag)",
+                  "type": "string"
+                },
+                "size": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "image_id",
+                "deploys",
+                "outcome"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "versions",
+          "freed_bytes",
+          "summary"
+        ],
+        "type": "object"
+      },
       "ServicesRestartInput": {
         "additionalProperties": false,
         "properties": {
@@ -13563,6 +13642,114 @@
         "required": [
           "service",
           "applied"
+        ],
+        "type": "object"
+      },
+      "ServicesVersionsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesVersionsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "keep_versions": {
+            "type": "integer"
+          },
+          "live_image_id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "the sizes added up (an upper bound)",
+            "type": "integer"
+          },
+          "versions": {
+            "description": "newest first: only images on this server, plus the live one",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "deletable": {
+                  "type": "boolean"
+                },
+                "deploys": {
+                  "description": "the numbers of the deploys that ran this image while live, newest first; the first names the version",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "image_id": {
+                  "type": "string"
+                },
+                "last_live_at": {
+                  "type": "string"
+                },
+                "refs": {
+                  "description": "the image's tags, else the reference it was deployed as",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "rollback": {
+                  "description": "ready: the live version (not a rollback target); pull_again: deleting it still leaves a registry digest to pull it by; unavailable: built here or no digest, so once deleted it cannot be rolled back to",
+                  "type": "string"
+                },
+                "shared_with": {
+                  "description": "other services with a deploy of this image that was live",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "size": {
+                  "description": "bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "description": "live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server)",
+                  "type": "string"
+                },
+                "why_not": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "image_id",
+                "refs",
+                "deploys",
+                "state",
+                "deletable",
+                "rollback"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "keep_versions",
+          "total_bytes",
+          "note",
+          "versions"
         ],
         "type": "object"
       },
@@ -31535,6 +31722,194 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/services.remove_versions": {
+      "post": {
+        "operationId": "services.remove_versions",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesRemoveVersionsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesRemoveVersionsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/services.restart": {
       "post": {
         "operationId": "services.restart",
@@ -33345,6 +33720,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.versions": {
+      "post": {
+        "operationId": "services.versions",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesVersionsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesVersionsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
