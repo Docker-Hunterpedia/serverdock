@@ -31,7 +31,7 @@
 // Raised again for plan 0021 (auto-update policies): the Auto-update section on Service > Settings (with the review's accessibility
 // fixes), the Housekeeping summary and the Image updates line, measured +3,226 B on its own base and +3,918 B on the merged build (289,334 B against 285,416 B), rounded up to
 // 3,900 B (JS_TRACKS.autoUpdate), pending maintainer approval (the cap was 2,500 B). BUDGET is the smallest multiple of 500 at or above
-// 275,000 + 10,200 + 800 + 3,900 = 289,900.
+// 275,000 + 10,200 + 800 + 3,900 = 289,900; with plan 0026's 100 B (smallItems) 290,000, which the same rule gives: 290,000.
 export const BUDGET = 290_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
@@ -82,7 +82,10 @@ export const JS_TRACKS = {
 	// Plan 0023 (host update awareness): measured +761 B, rounded up to 800 B (the plan's cap). Approved 2026-12-11.
 	hostUpdates: 800,
 	// Plan 0021 (auto-update policies): measured +3,918 B on the merged build, rounded up to 3,900 B; pending maintainer approval (cap was 2,500 B).
-	autoUpdate: 3_900
+	autoUpdate: 3_900,
+	// Plan 0026 (small items): the DNS provider help link, the "Gone from the bucket" backup row. Merged build 289,772 B, 72 B over the
+	// allowance without it; rounded up to 100 B, pending maintainer approval.
+	smallItems: 100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -90,4 +93,5 @@ export const CSS_BASELINE = 12_567;
 // Plan 0020 (the dark tokens repeated under [data-theme], the services list, Runtime, Getting started): measured 20,580 B
 // on the merged build, 13 B over 12,567 + 8,000; raised by 100 B. Needs the maintainer's approval with the JS raise.
 // Raised by another 100 B for plan 0021 (the paused box's 2 px border; merged build 20,720 B), pending the same approval.
-export const CSS_ALLOWANCE = 8_200;
+// Raised by 100 B for plan 0026 (the help link and the gone-row icon; merged build 20,830 B), pending the same approval.
+export const CSS_ALLOWANCE = 8_300;

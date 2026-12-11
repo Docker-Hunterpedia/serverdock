@@ -126,6 +126,9 @@ type Result struct {
 	Served      *ServedResult `json:"served,omitempty"`
 	// CloudflareList is when the embedded list of Cloudflare's ranges was retrieved.
 	CloudflareList string `json:"cloudflare_list,omitempty"`
+	// Provider is the DNS provider and its help page for adding a record, present only for
+	// dns_none, dns_elsewhere and dns_aaaa_elsewhere when the name servers are known.
+	Provider *ProviderResult `json:"provider,omitempty"`
 }
 
 // Checker runs checks. Its fields are set once; a Checker is safe for concurrent use.
@@ -362,6 +365,9 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 		res.Findings = []domains.Message{m}
 	}
 	res.Message, res.Code = res.Findings[0], res.Findings[0].Code
+	if wantsProvider(res.Code) {
+		res.Provider = c.provider(ctx, name)
+	}
 	return res, nil
 }
 

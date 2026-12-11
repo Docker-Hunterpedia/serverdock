@@ -45,7 +45,7 @@ export function backupState(s: string): { symbol: string; word: string; tone: 'n
 		case 'deleted':
 			return { symbol: '–', word: 'Deleted (retention)', tone: 'normal' };
 		case 'missing':
-			return { symbol: '⊘', word: 'Gone from the bucket', tone: 'strong' };
+			return { symbol: '', word: 'Gone from the bucket', tone: 'normal' }; // drawn with its own SVG glyph on the page
 		case 'succeeded':
 			return { symbol: '✓', word: 'Restored', tone: 'normal' };
 	}

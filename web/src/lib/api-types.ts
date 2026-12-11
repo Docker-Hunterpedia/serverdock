@@ -3868,6 +3868,12 @@ export interface components {
                 todo: string;
             };
             name: string;
+            provider?: {
+                /** @description the provider's help page for adding a DNS record (a fixed address) */
+                help_url: string;
+                /** @description the DNS provider, from the domain's name servers */
+                name: string;
+            } | null;
             served?: {
                 covers: boolean;
                 sans?: string[];

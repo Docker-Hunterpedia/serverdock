@@ -8,7 +8,7 @@
 </script>
 
 <div class="dns-result" data-testid="dns-result">
-	<DomainMessage message={result.message} />
+	<DomainMessage message={result.message} help={result.provider ?? undefined} />
 	{#each others as f (f.code)}<DomainMessage message={f} />{/each}
 	{#if extra}<p class="extra">{extra}</p>{/if}
 </div>

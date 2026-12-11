@@ -4297,6 +4297,27 @@
           "name": {
             "type": "string"
           },
+          "provider": {
+            "additionalProperties": false,
+            "properties": {
+              "help_url": {
+                "description": "the provider's help page for adding a DNS record (a fixed address)",
+                "type": "string"
+              },
+              "name": {
+                "description": "the DNS provider, from the domain's name servers",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "help_url"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "served": {
             "additionalProperties": false,
             "properties": {

@@ -3,7 +3,11 @@
 	// what happened and what to do. Every part is rendered as text, never as markup. The
 	// symbol is decoration; the words carry the meaning.
 	import { splitHeading, todoText, type DomainMessage } from './domains';
-	let { message, label = 'Next step:' }: { message: DomainMessage; label?: string } = $props();
+	// help: the DNS provider's own page for adding a record (plan 0026 A). The address comes from a fixed table on the
+	// server; it is shown only if it is an https address, so a damaged stored result never makes a link of anything else.
+	type Help = { name: string; help_url: string };
+	let { message, label = 'Next step:', help = undefined }: { message: DomainMessage; label?: string; help?: Help } = $props();
+	const helpUrl = $derived(help && help.help_url.startsWith('https://') ? help.help_url : '');
 	const head = $derived(splitHeading(message.heading));
 </script>
 
@@ -11,6 +15,11 @@
 	<p class="mh"><span aria-hidden="true">{head.symbol}</span>&nbsp;{head.word}</p>
 	{#if message.happened}<p>{message.happened}</p>{/if}
 	{#if message.todo}<p><strong>{label}</strong> {todoText(message.todo)}</p>{/if}
+	{#if help && helpUrl}
+		<p>
+			<a class="help" href={helpUrl} target="_blank" rel="noopener noreferrer" aria-label="How to add a record at {help.name} (opens {help.name}'s docs)">How to add a record at {help.name}</a>
+		</p>
+	{/if}
 </div>
 
 <style>
@@ -33,5 +42,14 @@
 	}
 	.mh {
 		font-weight: 700;
+	}
+	/* A 44 px target (the mockup's help link). */
+	.help {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		color: var(--text);
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 </style>

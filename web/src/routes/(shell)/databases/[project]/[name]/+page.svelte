@@ -252,7 +252,14 @@
 						{b.id}
 					{:else if key === 'state'}
 						{@const s = backupState(b.state)}
-						<Badge symbol={s.symbol} word={s.word} tone={s.tone} />
+						{#if b.state === 'missing'}
+							<span class="gone"
+								><svg class="goneicon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.75" /><path d="M3.3 12.7 12.7 3.3" /></svg>{s.word}</span
+							>
+							<p class="small">Removed outside ServerDock, or the target changed.</p>
+						{:else}
+							<Badge symbol={s.symbol} word={s.word} tone={s.tone} />
+						{/if}
 						{#if b.error}<p class="small">{b.error}</p>{/if}
 					{:else if key === 'kind'}
 						{kindWord(b.kind)}
@@ -263,7 +270,7 @@
 					{:else if b.state === 'verified'}
 						<button type="button" onclick={() => restore(b)}>Restore<span class="sr"> backup {b.id}</span></button>
 					{:else}
-						<span class="small">none</span>
+						<span class="small">{b.state === 'missing' ? 'No restore' : 'none'}</span>
 					{/if}
 				{/snippet}
 			</ResponsiveTable>
@@ -317,6 +324,22 @@
 	}
 	.wrap {
 		overflow-wrap: anywhere;
+	}
+	/* "Gone from the bucket": a circle with a slash (decoration) and the words (plan 0026 C mockup). */
+	.gone {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		font-weight: 600;
+	}
+	.goneicon {
+		width: 1rem;
+		height: 1rem;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
 	}
 	/* A restore is one sentence led by its state badge, not the symbol-column grid of .rows. */
 	.restores > li {
