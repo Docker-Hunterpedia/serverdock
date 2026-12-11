@@ -3,16 +3,16 @@ import Base from '../../layouts/Base.astro';
 import DocBody from '../../components/DocBody.astro';
 import RoadCards from '../../components/RoadCards.astro';
 import { loadDoc } from '../../lib/load-doc';
-import { DONE, STATUS } from '../../lib/status';
+import { BUILT, DONE, STATUS } from '../../lib/status';
 
 const doc = await loadDoc('docs/roadmap');
 const asOf = new Date(`${STATUS.as_of}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 ---
 
-<Base title="Roadmap" description={`Project status of ServerDock: ${STATUS.stage}, ${STATUS.phase}. ${DONE.length} milestones are done; there is no install script yet (the early usable version arrives with ${STATUS.early_usable}).`} path="/roadmap/">
+<Base title="Roadmap" description={`Project status of ServerDock: ${STATUS.stage}, ${STATUS.phase}. ${DONE.length} milestones are done and ${BUILT.length} are built but not closed; no release is published yet, so there is no install script to run (the early usable version is ${STATUS.early_usable}).`} path="/roadmap/">
 	<div class="page-head">
 		<h1>Roadmap</h1>
-		<p class="lead">Where ServerDock stands today and what comes next, milestone by milestone. Nothing is shown as done before its milestone closes.</p>
+		<p class="lead">Where ServerDock stands today and what comes next, milestone by milestone. Nothing is shown as done before its milestone closes. <b>Built, not closed</b> means merged and tested, with reviews or checks on a real host still open.</p>
 	</div>
 	<section aria-labelledby="status">
 		<header class="section-head">
@@ -22,7 +22,7 @@ const asOf = new Date(`${STATUS.as_of}T00:00:00Z`).toLocaleDateString('en-GB', {
 		<dl class="facts">
 			<div><dt>Stage</dt><dd>{STATUS.stage}</dd></div>
 			<div><dt>Phase</dt><dd>{STATUS.phase}: {STATUS.phase_title}</dd></div>
-			<div><dt>Install script</dt><dd>{STATUS.install_script[0].toUpperCase() + STATUS.install_script.slice(1)}. The early usable version arrives with {STATUS.early_usable}.</dd></div>
+			<div><dt>Install script</dt><dd>{STATUS.install_script[0].toUpperCase() + STATUS.install_script.slice(1)}. The installer and signed releases are built (milestone {STATUS.early_usable}), but no release is published, so there is nothing to install.</dd></div>
 			<div><dt>As of</dt><dd><time datetime={STATUS.as_of}>{asOf}</time></dd></div>
 		</dl>
 		<RoadCards />

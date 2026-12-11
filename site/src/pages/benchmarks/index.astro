@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import Callout from '../../components/Callout.astro';
 import TableRegion from '../../components/TableRegion.astro';
-import { AS_OF, NOT_MEASURED, TABLE_A, TABLE_B } from '../../lib/benchmarks';
+import { AS_OF, NOT_MEASURED, TABLE_A, TABLE_B, rowA } from '../../lib/benchmarks';
 import { REPO } from '../../config';
 
 const NOT_YET = 'Not measured yet';
@@ -23,7 +23,7 @@ const NOT_YET = 'Not measured yet';
 			<li><b>VmRSS</b> is the memory a process holds in RAM, read from <code>/proc/&lt;pid&gt;/status</code> on the host while the process runs in its container. It includes pages of the program file that the system can drop under pressure.</li>
 			<li><b>S2</b> is one machine running the server, a local agent and the proxy, with the Docker watcher on. <b>S4</b> is a remote node: an agent with its own proxy.</li>
 			<li>Idle RAM and CPU figures are the median of the per-run medians of 3 runs, and CPU is read over an idle window. The other rows are single recordings or ranges over 3 runs, as their Environment column says.</li>
-			<li><b>CI runner</b> rows run in a container capped at 1 GB and 1 CPU on a real Linux kernel. <b>Local container</b> rows run in a cloud container and are not the CI gate. <b>A real 1 GB VPS</b> has not been measured yet, so no number here is a VPS number.</li>
+			<li><b>CI runner</b> rows run in a container capped at 1 GB and 1 CPU on a real Linux kernel. <b>Local container</b> rows run in a cloud container and are not the CI gate. <b>Real host</b> rows come from one full bench run on a real amd64 host, with one run per scenario. Its RAM size is not recorded, so they are not shown as 1 GB VPS numbers. <b>A fresh 1 GB VPS</b> has not been measured yet.</li>
 		</ul>
 	</section>
 
@@ -66,7 +66,7 @@ const NOT_YET = 'Not measured yet';
 			<ul>
 				{NOT_MEASURED.map((r) => <li>{r.label}</li>)}
 			</ul>
-			<p>The first of these is the check that matters most for a 1 GB server. It is planned for the end of Phase 1, on a fresh 1 GB VPS, and its numbers will be published here.</p>
+			<p>The first of these is the check that matters most for a 1 GB server. It is planned for the end of Phase 1, on a fresh 1 GB VPS, and its numbers will be published here. The real-host run is higher than CI ({rowA('idle-ram-realhost').value} against {rowA('idle-ram').value} for S2), and its remote node is {rowA('idle-ram-s4-realhost').value}, close to the 50 MB tripwire. That check is still open.</p>
 		</Callout>
 	</section>
 
