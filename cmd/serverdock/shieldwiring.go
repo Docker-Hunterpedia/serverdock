@@ -160,6 +160,11 @@ func shieldNotifier(eng *alerts.Engine) shield.Notifier {
 	return func(_ context.Context, t shield.Transition) {
 		ep := t.Episode
 		id := ep.Source + ":" + ep.Key + ":" + strconv.FormatInt(ep.OpenedAt.Unix(), 10)
+		if t.Escalated {
+			// A quiet episode turned loud: one loud notification under its own key.
+			eng.ShieldEpisode(id+":escalated", "ShieldDock: "+ep.Title, ep.Title+". Open ShieldDock in the panel for the details.")
+			return
+		}
 		if !t.Opened {
 			eng.Resolve(alerts.KindShield + ":" + id)
 			return

@@ -28,6 +28,8 @@ const (
 	SourceSignInSurge       = "sign_in_surge"
 	SourceAllowlistReverted = "allowlist_reverted"
 	SourceAllowlistReset    = "allowlist_reset"
+	// SourceProtectionWeakened: a change made protection weaker (plan 0018 N-1).
+	SourceProtectionWeakened = "protection_weakened"
 )
 
 // EpisodeQuiet is how long a source must stay good before its episode closes.
@@ -52,7 +54,10 @@ type Episode struct {
 	// Event episodes come from one-off events (the allowlist reverted or reset): they
 	// close an hour after the last event. The others close after an hour of good
 	// observations.
-	Event     bool      `json:"event,omitempty"`
+	Event bool `json:"event,omitempty"`
+	// Quiet marks an episode known not to need action at once. The zero value, and a
+	// stored episode without the field, is loud (plan 0018 E5).
+	Quiet     bool      `json:"quiet,omitempty"`
 	GoodSince time.Time `json:"-"` // in memory only: a restart restarts the quiet hour
 }
 
@@ -61,6 +66,9 @@ type Transition struct {
 	Episode Episode
 	Opened  bool
 	At      time.Time
+	// Escalated: the episode was open and quiet, and a louder event turned it loud. The
+	// notifier sends one loud notification under its own key.
+	Escalated bool
 }
 
 // Notifier delivers alerts. Notification channels are M8's (plan 0011); until they
@@ -132,15 +140,29 @@ func epKey(source, key string) string { return source + "\x00" + key }
 // Observe records a state source's current state: bad opens an episode (once), good
 // for a full quiet hour closes it.
 func (e *Episodes) Observe(ctx context.Context, source, key, title string, bad bool) {
-	e.observe(ctx, source, key, title, bad, false)
+	e.observe(ctx, source, key, title, bad, false, false)
 }
 
-// Event records a one-off event: it opens an episode, or keeps an open one open.
+// ObserveQuiet is Observe for a source known not to need action at once.
+func (e *Episodes) ObserveQuiet(ctx context.Context, source, key, title string, bad bool) {
+	e.observe(ctx, source, key, title, bad, false, true)
+}
+
+// Event records a one-off event: it opens an episode, or keeps an open one open. It is
+// loud: an alert says so unless the caller chooses EventQuiet.
 func (e *Episodes) Event(ctx context.Context, source, key, title string) {
-	e.observe(ctx, source, key, title, true, true)
+	e.observe(ctx, source, key, title, true, true, false)
 }
 
-func (e *Episodes) observe(ctx context.Context, source, key, title string, bad, event bool) {
+// EventQuiet is Event for an event known not to need action at once.
+func (e *Episodes) EventQuiet(ctx context.Context, source, key, title string) {
+	e.observe(ctx, source, key, title, true, true, true)
+}
+
+// observe records one observation. A louder bad observation than the open episode turns
+// the episode loud and reports it as an escalation, so a quiet episode can never
+// swallow a later loud event (plan 0018 E5).
+func (e *Episodes) observe(ctx context.Context, source, key, title string, bad, event, quiet bool) {
 	now := e.now()
 	k := epKey(source, key)
 	var tr *Transition
@@ -153,11 +175,16 @@ func (e *Episodes) observe(ctx context.Context, source, key, title string, bad, 
 			e.log.Warn("shield: too many open alert episodes; this one is not recorded", "source", source)
 			return
 		}
-		ep = &Episode{Source: source, Key: agent.CleanText(key, 64), Title: agent.CleanText(title, maxTitleRunes), OpenedAt: now, LastBad: now, Event: event}
+		ep = &Episode{Source: source, Key: agent.CleanText(key, 64), Title: agent.CleanText(title, maxTitleRunes), OpenedAt: now, LastBad: now, Event: event, Quiet: bad && quiet}
 		e.open[k] = ep
 		tr = &Transition{Episode: *ep, Opened: true, At: now}
 	case bad:
 		ep.LastBad, ep.GoodSince = now, time.Time{}
+		if ep.Quiet && !quiet {
+			ep.Quiet = false
+			ep.Title = agent.CleanText(title, maxTitleRunes)
+			tr = &Transition{Episode: *ep, Escalated: true, At: now}
+		}
 	case ep != nil && !ep.Event:
 		if ep.GoodSince.IsZero() {
 			ep.GoodSince = now
@@ -234,8 +261,11 @@ func (e *Episodes) record(ctx context.Context, tr Transition, snapshot []Episode
 	}
 	if e.audit != nil {
 		action := "shield.alert_closed"
-		if tr.Opened {
+		switch {
+		case tr.Opened:
 			action = "shield.alert_opened"
+		case tr.Escalated:
+			action = "shield.alert_escalated"
 		}
 		args, _ := json.Marshal(map[string]any{"source": tr.Episode.Source, "key": tr.Episode.Key, "title": tr.Episode.Title})
 		_, err := audit.Execute(ctx, e.audit, e.log, redact.New(), audit.Entry{
