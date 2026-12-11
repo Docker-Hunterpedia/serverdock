@@ -74,4 +74,6 @@ export const JS_TRACKS = {
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
 export const CSS_BASELINE = 12_567;
-export const CSS_ALLOWANCE = 8 * 1000;
+// Plan 0020 (the dark tokens repeated under [data-theme], the services list, Runtime, Getting started): measured 20,580 B
+// on the merged build, 13 B over 12,567 + 8,000; raised by 100 B. Needs the maintainer's approval with the JS raise.
+export const CSS_ALLOWANCE = 8_100;
