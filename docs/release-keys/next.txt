@@ -1,0 +1,8 @@
+# The "next" release signing key (ADR 0017, item 4, revised 2026-12-11).
+key id: abaefd7f0b492a7c
+public key: internal/release/keys/next.pem (ECDSA P-256)
+made by: openssl genpkey, encrypted with a passphrase (-aes-256-cbc)
+kept in: offline, as a file in the maintainer's password manager plus a copy on a USB stick; not on the Mac
+signing: openssl dgst -sha256 -sign (asks for the passphrase)
+attestation: none; trust rests on this published key id
+accepted risk: it was made on the maintainer's everyday Mac, then deleted from it
