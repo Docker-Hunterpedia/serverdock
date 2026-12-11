@@ -136,6 +136,8 @@ type Config struct {
 	// (the alert checks and the daily housekeeping trigger, plan 0011 D6). It runs on
 	// the collector's goroutine and must not block.
 	OnRollup func(ctx context.Context, avg []Average)
+	// ProcStat is the file the host CPU figure is read from; "" means /proc/stat.
+	ProcStat string
 }
 
 // Collector holds the series.
@@ -151,12 +153,18 @@ type Collector struct {
 	dropped map[int64]bool
 	// pruned is when metrics_10m was last pruned (at most once a day).
 	pruned time.Time
+	// hostPrev and hostCur are the last two /proc/stat readings; hostN counts them (plan 0017 D2).
+	hostPrev, hostCur hostReading
+	hostN             int
 }
 
 // New returns a Collector; call Run to start it.
 func New(cfg Config) *Collector {
 	if cfg.Root == "" {
 		cfg.Root = "/sys/fs/cgroup"
+	}
+	if cfg.ProcStat == "" {
+		cfg.ProcStat = "/proc/stat"
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
@@ -169,6 +177,7 @@ func New(cfg Config) *Collector {
 
 // Run collects every Interval until ctx ends.
 func (c *Collector) Run(ctx context.Context) {
+	c.readHost(c.cfg.Now()) // the first host CPU reading, so the first Tick gives a figure
 	t := time.NewTicker(Interval)
 	defer t.Stop()
 	for {
@@ -184,6 +193,7 @@ func (c *Collector) Run(ctx context.Context) {
 // Tick takes one sample of every target (exported for tests and the bench).
 func (c *Collector) Tick(ctx context.Context) {
 	now := c.cfg.Now()
+	c.readHost(now)
 	var targets []Target
 	if c.cfg.Targets != nil {
 		targets = c.cfg.Targets()

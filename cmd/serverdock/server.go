@@ -797,7 +797,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		domainCheck = domainChecker(cfg, st, docker)
 	}
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: cfg.Data, Supervised: cfg.supervised})
-	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{})})
+	// system.host reads the host CPU figure from the metrics collector, which is built
+	// below (plan 0017 D2); the closure reads the variable when asked, never earlier.
+	var collector *metrics.Collector
+	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: cfg.Data, InContainer: checks.RunningInContainer(checks.OSFS{}),
+		HostCPU: func() (float64, time.Duration, bool) {
+			if collector == nil {
+				return 0, 0, false
+			}
+			return collector.HostCPU()
+		}})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
 	builds.engine.Jobs = sched
 	// builds.sweep(schedCtx) (a Docker stop of a BuildKit container left running) waits for
@@ -878,7 +887,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.daily = dailyHK
 	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService}
 	deploy.RegisterLogActions(reg, liveLogs)
-	collector := metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
+	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: rollupHook(alertEngine, engine, cfg.Data)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the

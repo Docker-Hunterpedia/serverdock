@@ -21,6 +21,8 @@ import (
 type shFS struct {
 	checks.FS
 	mu      sync.Mutex
+	files   map[string]string // the other small files (os-release, uptime, loadavg, cpu list); missing = not found
+	fileRd  map[string]int
 	meminfo string
 	memErr  error
 	total   uint64
@@ -34,7 +36,12 @@ func (f *shFS) ReadFile(name string, _ int) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if name != "/proc/meminfo" {
-		panic("unexpected read of " + name)
+		v, ok := f.files[name]
+		if !ok {
+			return nil, errors.New("open " + name + ": no such file")
+		}
+		f.fileRd[name]++
+		return []byte(v), nil
 	}
 	f.reads++
 	if f.memErr != nil {
@@ -62,6 +69,15 @@ type shRig struct {
 	mu    sync.Mutex
 	hosts int
 	host  string
+	// cpu is the fake collector figure; nil means no collector.
+	cpuFn func() (float64, time.Duration, bool)
+}
+
+func (g *shRig) cpu() (float64, time.Duration, bool) {
+	if g.cpuFn == nil {
+		return 0, 0, false
+	}
+	return g.cpuFn()
 }
 
 func (g *shRig) clock() time.Time { g.mu.Lock(); defer g.mu.Unlock(); return g.now }
@@ -69,9 +85,14 @@ func (g *shRig) set(d time.Time)  { g.mu.Lock(); g.now = d; g.mu.Unlock() }
 
 func newSHRig(t *testing.T, inContainer bool) *shRig {
 	t.Helper()
-	g := &shRig{fs: &shFS{meminfo: goodMeminfo, total: 40 << 30, free: 10 << 30}, now: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC), host: "vps-01"}
+	g := &shRig{fs: &shFS{meminfo: goodMeminfo, total: 40 << 30, free: 10 << 30, fileRd: map[string]int{}, files: map[string]string{
+		"/etc/os-release":                "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n",
+		"/proc/uptime":                   "276480.55 500000.10\n",
+		"/proc/loadavg":                  "0.24 0.31 0.28 1/200 12345\n",
+		"/sys/devices/system/cpu/online": "0-1\n",
+	}}, now: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC), host: "vps-01"}
 	g.reg = actions.New(nopSink{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	RegisterSystemHost(g.reg, SystemHostDeps{FS: g.fs, Data: dataPath, InContainer: inContainer, Now: g.clock,
+	RegisterSystemHost(g.reg, SystemHostDeps{FS: g.fs, Data: dataPath, InContainer: inContainer, Now: g.clock, HostCPU: func() (float64, time.Duration, bool) { return g.cpu() },
 		Hostname: func() (string, error) { g.mu.Lock(); defer g.mu.Unlock(); g.hosts++; return g.host, nil }})
 	return g
 }
@@ -175,7 +196,7 @@ func TestSystemHostInContainerHasNoHostname(t *testing.T) {
 func TestSystemHostCacheWindow(t *testing.T) {
 	g := newSHRig(t, false)
 	_, first := g.call(t, readTok)
-	// The files change; inside the 30 s window nothing is read again.
+	// The files change; inside the 5 s window nothing is read again.
 	g.fs.meminfo = "MemTotal: 2000000 kB\nMemAvailable: 1000000 kB\n"
 	g.fs.free = 1 << 30
 	g.host = "other"
@@ -190,7 +211,7 @@ func TestSystemHostCacheWindow(t *testing.T) {
 	}
 	g.set(g.now.Add(2 * time.Second))
 	if _, r := g.call(t, readTok); r == first || g.fs.reads != 2 || g.fs.stats != 2 || g.hosts != 2 {
-		t.Fatalf("after 30 s it must read again: %s (reads %d)", r, g.fs.reads)
+		t.Fatalf("after 5 s it must read again: %s (reads %d)", r, g.fs.reads)
 	}
 }
 
