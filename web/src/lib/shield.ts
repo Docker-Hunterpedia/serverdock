@@ -28,7 +28,7 @@ export const setHooksStrict = (strict: boolean) => runAction<Schemas['AccessSetH
 /** The glyph and word of a check state (unknown for anything else). */
 export { checkState };
 
-const COMMANDS = /(sudo serverdock doctor|sudo -u serverdock serverdock access reset --data \/var\/lib\/serverdock|sudo apt upgrade|apt list --upgradable|sudo ss -tlnp)/;
+const COMMANDS = /(sudo serverdock doctor|sudo -u serverdock serverdock access reset --data \/var\/lib\/serverdock|sudo apt upgrade|sudo reboot|apt list --upgradable|sudo ss -tlnp)/;
 /** A text in pieces: the commands in it are shown as code. */
 export const withCommands = (text: string): { text: string; code: boolean }[] => text.split(COMMANDS).map((t, i) => ({ text: t, code: i % 2 === 1 })).filter((p) => p.text !== '');
 

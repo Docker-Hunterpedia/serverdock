@@ -16,7 +16,12 @@
 // lib chunk, measured +14,239 B (rounded up to 14,300 B), 7,100 B over the +7,000 B the plan first set; approved by
 // the maintainer (2026-12-11). BUDGET is the smallest multiple of 500 at or above 251,500 + 9,000 + 14,300 = 274,800; the merged build measures 274,546 B
 // (both tracks), measured on the merged build.
-export const BUDGET = 282_000;
+//
+// Raised again for plan 0023 (host update awareness): the Restart needed row's guide link and `sudo reboot`, the Overview
+// entry with its guide link, four Recent activity labels and the "Restart check" alert label, measured +288 B on the same build
+// (278,908 -> 279,196 B), rounded up to 300 B (JS_TRACKS.hostUpdates; the plan's cap is 800 B). BUDGET is the smallest multiple of
+// 500 at or above 282,000 + 300. Approved under the maintainer's standing approval for measured raises (2026-12-11).
+export const BUDGET = 282_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -61,7 +66,9 @@ export const JS_TRACKS = {
 	// Plan 0022 (the Docker page): measured +14,239 B, rounded up to 14,300 B. Approved by the maintainer 2026-12-11.
 	dockerPage: 14_300,
 	// Plan 0020 (UX polish before v0.1.0): interim cap while the steps land; measured and set in step 9.
-	uxPolish: 7_000
+	uxPolish: 7_000,
+	// Plan 0023 (host update awareness): measured +288 B, rounded up to 300 B (cap 800 B). Approved 2026-12-11.
+	hostUpdates: 300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

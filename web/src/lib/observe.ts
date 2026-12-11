@@ -24,7 +24,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	cert_expiring: 'Certificate expiring',
 	cleanup_failed: 'Cleanup failed',
 	update_available: 'Update available',
-	shield: 'ShieldDock'
+	shield: 'ShieldDock',
+	host_restart: 'Restart check'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */

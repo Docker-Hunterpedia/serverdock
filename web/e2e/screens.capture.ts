@@ -153,6 +153,7 @@ const SHIELD = {
 	checks: [
 		{ id: 'ssh-password', title: 'SSH password sign-in', source: 'service', state: 'ok', detail: 'SSH accepts keys only.', docs: 'https://example.test/docs#ssh-password', checked_at: iso(10) },
 		{ id: 'updates', title: 'System updates', source: 'service', state: 'ok', detail: 'No pending updates. Automatic security updates are on.', docs: 'https://example.test/docs#updates', checked_at: iso(10) },
+		{ id: 'restart-needed', title: 'Restart needed', source: 'service', state: 'ok', detail: 'No restart is needed: no installed package asked for one, and the running kernel is the newest installed.', docs: 'https://example.test/docs#restart-needed', guide: 'https://example.test/guide', checked_at: iso(10) },
 		{ id: 'open-ports', title: 'Open ports', source: 'service', state: 'ok', detail: "Only the expected TCP ports listen on public addresses (SSH, 80, 443 and ServerDock's own).", docs: 'https://example.test/docs#open-ports', checked_at: iso(10) },
 		{ id: 'firewall', title: 'Firewall', source: 'doctor', state: 'ok', detail: 'ufw is active.', docs: 'https://example.test/docs#firewall', checked_at: iso(10) }
 	]

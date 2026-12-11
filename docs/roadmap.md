@@ -116,7 +116,7 @@ Also in Phase 3 (non-AI):
 
 - [ ] Image vulnerability scanning (opt-in, on the builder)
 - [ ] Project export/import between ServerDock installs
-- [ ] Server security checks: pending updates, SSH password login, open ports, firewall — **moved to Phase 1 and implemented as ShieldDock's host checks, merge pending** (QSEC-1; plan 0015 P1-1, see the Phase 1 ShieldDock line)
+- [ ] Server security checks: pending updates, restart needed ([plan 0023](plans/0023-host-update-awareness.md)), SSH password login, open ports, firewall — **moved to Phase 1 and implemented as ShieldDock's host checks, merge pending** (QSEC-1; plan 0015 P1-1, see the Phase 1 ShieldDock line)
 - [ ] ShieldDock host: firewall (`inet serverdock` table) and SSH hardening, each with a confirm-or-revert deadman; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8)
 - [ ] Scale-to-zero for idle apps and previews; usage & cost view
 - [ ] Postgres point-in-time recovery; one-click DB password rotation

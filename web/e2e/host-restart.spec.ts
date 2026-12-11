@@ -1,0 +1,128 @@
+import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { attentionKind, mockAction, mockActivity, mockExposure, mockServices } from './seed';
+
+// Host update awareness (plan 0023 D2, D4, D7, D10): the Restart needed row, its guide link, the Overview entry,
+// the restart lines of Recent activity and the "Restart check" alert label. Every answer is mocked.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+const DOCS = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md';
+const GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/safe-server-updates.md';
+const check = (id: string, state: string, title: string, detail: string, guide = false) => ({ id, state, title, detail, source: 'service', docs: `${DOCS}#${id}`, ...(guide ? { guide: GUIDE } : {}) });
+const RESTART = 'Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more. Restart when it suits you: your apps stop for a minute or two. Restart with: sudo reboot';
+
+const status = (restart: ReturnType<typeof check>, updates = check('updates', 'ok', 'System updates', 'No pending updates. Install them with: sudo apt upgrade', true)) => ({
+	checks: [check('ssh-password', 'ok', 'SSH password sign-in', 'SSH accepts keys only.'), updates, restart, check('open-ports', 'ok', 'Open ports', 'Only the expected ports.'), check('firewall', 'ok', 'Firewall', 'ufw is active.')],
+	access: { enabled: false, entries: 0, pending: false, unreadable: false },
+	alerts_delivered: true,
+	app_protection: 'not_available',
+	alerts: []
+});
+
+async function setup(page: import('@playwright/test').Page, s: unknown) {
+	await mockServices(page, []);
+	await mockExposure(page, []);
+	await mockAction(page, 'shield.status', s);
+}
+
+test.describe('Restart needed', () => {
+	test('E1, E3: the row has its word, glyph and detail, a guide link that is told apart, and commands as code', async ({ page, server, admin }) => {
+		await setup(page, status(check('restart-needed', 'warning', 'Restart needed', RESTART, true)));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield`);
+		const card = page.getByTestId('host-checks');
+		await expect(card.locator('li[data-shield-check]')).toHaveCount(5);
+		const row = card.locator('li[data-shield-check="restart-needed"]');
+		await expect(row.locator('.st')).toHaveText('Warning');
+		await expect(row.locator('span[aria-hidden="true"]').first()).toHaveText('▲');
+		await expect(row).toContainText('linux-image-6.8.0-51-generic, libc6, systemd and 2 more');
+		await expect(row.locator('code')).toHaveText('sudo reboot');
+		const guide = row.getByRole('link', { name: /^How to update the server safely \(opens GitHub\) ?: Restart needed$/ });
+		await expect(guide).toHaveAttribute('href', GUIDE);
+		await expect(guide).toHaveAttribute('target', '_blank');
+		await expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
+		await expect(row.getByRole('link', { name: 'Read about restart needed (opens GitHub)' })).toHaveAttribute('href', `${DOCS}#restart-needed`);
+		// The System updates row has its own guide link, and its command is code.
+		const upd = card.locator('li[data-shield-check="updates"]');
+		await expect(upd.getByRole('link', { name: /^How to update the server safely \(opens GitHub\) ?: System updates$/ })).toHaveAttribute('href', GUIDE);
+		await expect(upd.locator('code')).toHaveText('sudo apt upgrade');
+		// The other rows have no guide link.
+		await expect(card.locator('li[data-shield-check="firewall"]').getByRole('link', { name: /How to update/ })).toHaveCount(0);
+		await expectNoAxeViolations(page, 'ShieldDock, Restart needed warning');
+	});
+
+	test('E2: not checked says Unknown, never OK; the summary counts five checks', async ({ page, server, admin }) => {
+		await setup(page, status(check('restart-needed', 'unknown', 'Restart needed', 'Not checked on this system: ServerDock runs in a container, so it cannot see the host\'s restart flag.', true)));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield`);
+		const row = page.getByTestId('host-checks').locator('li[data-shield-check="restart-needed"]');
+		await expect(row.locator('.st')).toHaveText('Unknown');
+		await expect(row.locator('span[aria-hidden="true"]').first()).toHaveText('◌');
+		await expect(row).toContainText('Not checked on this system');
+		await expect(row).not.toContainText('OK');
+		await expectNoAxeViolations(page, 'ShieldDock, Restart needed unknown');
+	});
+
+	test('E4: the Overview lists the entry with the package text and two links, and no Dismiss; it is absent when ok or unknown', async ({ page, server, admin }) => {
+		await setup(page, status(check('restart-needed', 'warning', 'Restart needed', RESTART, true)));
+		await mockActivity(page, []);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/`);
+		const entry = attentionKind(page, 'shield');
+		await expect(entry).toHaveCount(1);
+		await expect(entry).toContainText('Restart needed: Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more.');
+		await expect(entry.getByRole('link', { name: 'Open ShieldDock' })).toHaveAttribute('href', '/shield');
+		const guide = entry.getByRole('link', { name: 'How to restart safely (opens GitHub)' });
+		await expect(guide).toHaveAttribute('href', GUIDE);
+		await expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
+		await expect(entry.getByRole('button')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'Overview, Restart needed entry');
+		for (const state of ['ok', 'unknown']) {
+			await page.unroute('**/api/v1/actions/shield.status');
+			await mockAction(page, 'shield.status', status(check('restart-needed', state, 'Restart needed', 'x', true)));
+			await page.goto(`${server.baseURL}/`);
+			await expect(page.getByRole('heading', { name: 'CPU', level: 3 })).toBeVisible();
+			await expect(attentionKind(page, 'shield')).toHaveCount(0);
+		}
+	});
+
+	test('E5: Recent activity shows the restart lines with their own times', async ({ page, server, admin }) => {
+		await setup(page, status(check('restart-needed', 'ok', 'Restart needed', 'No restart is needed.', true)));
+		await mockActivity(page, [
+			{ kind: 'restart_checked', at: '2026-12-11T10:06:00Z', by: 'serverdock', result: 'failed', count: 2 },
+			{ kind: 'docker_restarted', at: '2026-12-11T10:05:00Z', by: 'serverdock' },
+			{ kind: 'restart_checked', at: '2026-12-11T10:04:00Z', by: 'serverdock', result: 'failed', count: 1 },
+			{ kind: 'docker_reconnected', at: '2026-12-11T10:03:00Z', by: 'serverdock' },
+			{ kind: 'server_restarted', at: '2026-12-11T10:02:00Z', by: 'serverdock' },
+			{ kind: 'restart_checked', at: '2026-12-11T10:01:00Z', by: 'serverdock' }
+		]);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/`);
+		const act = page.getByTestId('activity-card');
+		await expect(act.locator('li')).toHaveCount(6);
+		const text = await act.innerText();
+		for (const want of [
+			'2 services did not come back healthy after the restart',
+			'1 service did not come back healthy after the restart',
+			'Docker restarted',
+			'Docker connection lost and restored (ServerDock could not tell whether Docker restarted)',
+			'Server restarted',
+			'Every service came back healthy after the restart'
+		]) expect(text).toContain(want);
+		expect(text).not.toContain('(failed)');
+		await expect(act.locator('time').nth(1)).toHaveText(/10:05 UTC$/);
+		await expect(act.locator('time').nth(1)).toHaveAttribute('datetime', '2026-12-11T10:05:00Z');
+		await expectNoAxeViolations(page, 'Overview, restart activity');
+	});
+
+	test('E6: the alerts list labels host_restart as "Restart check"', async ({ page, server, admin }) => {
+		await mockAction(page, 'notify.list', { channels: [] });
+		await mockAction(page, 'alerts.recent', {
+			alerts: [{ kind: 'host_restart', title: 'Docker restarted: 2 services did not come back', detail: 'Docker restarted at 10:04 UTC.', first_at: '2026-12-11T10:06:00Z', last_at: '2026-12-11T10:06:00Z', count: 1, needs_action: true, handled: false, suppressed: 0 }]
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/notifications`);
+		const recent = page.getByTestId('recent-alerts');
+		await expect(recent.getByText('Restart check').filter({ visible: true }).first()).toBeVisible();
+		await expect(recent.getByText('Docker restarted: 2 services did not come back').filter({ visible: true }).first()).toBeVisible();
+	});
+});

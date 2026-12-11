@@ -90,7 +90,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Live logs streamed only while someone watches; streams always cancelled | P1 | Dokploy CPU-storm lesson |
 | Cross-service log search (grep on the agent) incl. proxy access logs | P1 | ours |
 | Request ID tracing from proxy to app logs | P2 | ours |
-| Alerts (container down, restart loop, disk/RAM thresholds, cert expiry, backup failed) | P1 | all |
+| Alerts (container down, restart loop, disk/RAM thresholds, cert expiry, backup failed, and a check that every service came back after Docker or the server restarted) | P1 | all |
 | Notifications: email, webhook, Telegram, Discord, Slack, ntfy | P1 (email, webhook, Telegram) / P2 (rest) | all |
 | Request analytics from the proxy log | P3 | Coolify |
 | Prometheus `/metrics` endpoint; log/OTLP export | P3 | Dokploy |

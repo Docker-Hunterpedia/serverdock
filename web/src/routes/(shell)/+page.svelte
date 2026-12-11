@@ -361,7 +361,7 @@
 									</div>
 								{:else}
 									{e.text}
-									{#if e.href}<div class="acts"><a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a></div>{/if}
+									{#if e.href}<div class="acts"><a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">How to restart safely (opens GitHub)</a>{/if}</div>{/if}
 								{/if}
 							</div>
 						</li>

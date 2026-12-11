@@ -305,7 +305,7 @@
 						<span>
 							{c.title}
 							<span class="small">{@render cmdText(c.detail, withCommands)}</span>
-							<span class="small">{sourceText(c)}.{#if safeDocs(c.docs)}{' '}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}</span>
+							<span class="small">{sourceText(c)}.{#if safeDocs(c.docs)}{' '}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}{#if safeDocs(c.guide)}{' '}<a href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">How to update the server safely (opens GitHub)<span class="sr">: {c.title}</span></a>{/if}</span>
 						</span>
 						<span class="st">{w.word}</span>
 					</li>
