@@ -19,12 +19,14 @@ export const getActivity = (signal?: AbortSignal) => runAction<Schemas['Activity
 // ---- times ------------------------------------------------------------------------------------------
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "10:04 UTC", or "8 Dec, 10:04 UTC" when it is not from today (UTC days, like every time in the panel). Never "3 hours ago". */
+/** "10:04 UTC", or "8 Dec, 10:04 UTC" when it is not from today ("8 Dec 2025, 10:04 UTC" from another year) (UTC days, like every time in the panel). Never "3 hours ago". */
 export function clockText(iso: string, now: Date = new Date()): string {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return 'unknown time';
 	const hm = d.toISOString().slice(11, 16) + ' UTC';
-	return d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10) ? hm : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${hm}`;
+	if (d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)) return hm;
+	const year = d.getUTCFullYear() === now.getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`;
+	return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${hm}`;
 }
 
 // ---- Needs attention (D10) ----------------------------------------------------------------------------

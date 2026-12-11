@@ -198,7 +198,7 @@
 							{#if p.state === 'needs_action' && p.message}<span class="more">: {splitHeading(p.message.heading).word}</span>{/if}
 						{/if}
 					{:else if key === 'image'}
-						<code class="img" title={r.image_ref}>{#each imageParts(r.image_ref) as part, i (i)}{shortPart(part)}<wbr />{/each}</code>
+						<code class="img" title={r.image_ref}><span aria-hidden="true">{#each imageParts(r.image_ref) as part, i (i)}{shortPart(part)}<wbr />{/each}</span><span class="sr">{r.image_ref}</span></code>
 					{:else if key === 'memory'}
 						{memoryText(r.memory_mb)}
 						{#if r.last_oom_at}<span class="small warn"><span aria-hidden="true">▲</span> ran out of memory {oomWhen(r)}</span>{/if}
