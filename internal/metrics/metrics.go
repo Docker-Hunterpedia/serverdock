@@ -84,6 +84,14 @@ func (r *ring) add(p Point) {
 	}
 }
 
+// last returns the newest point.
+func (r *ring) last() (Point, bool) {
+	if r.pts == nil || (r.next == 0 && !r.full) {
+		return Point{}, false
+	}
+	return r.pts[(r.next+len(r.pts)-1)%len(r.pts)].point(), true
+}
+
 // since returns the points newer than t, oldest first.
 func (r *ring) since(t int64) []Point {
 	if r.pts == nil {
@@ -379,6 +387,20 @@ func (c *Collector) Fine(service int64, since time.Time) ([]Point, bool) {
 		return nil, true
 	}
 	return s.fine.since(since.Unix()), true
+}
+
+// Latest returns the newest sample of each series that is newer than since, under one lock
+// (at most MaxSeries series). A series with no sample that new is left out.
+func (c *Collector) Latest(since time.Time) map[int64]Point {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[int64]Point, len(c.by))
+	for id, s := range c.by {
+		if p, ok := s.fine.last(); ok && p.T > since.Unix() {
+			out[id] = p
+		}
+	}
+	return out
 }
 
 // Coarse returns the service's 10-minute averages newer than since.
