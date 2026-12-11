@@ -97,7 +97,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 			for (const [k, label] of [['cpu', 'CPU'], ['memory', 'Memory'], ['disk', "Disk holding ServerDock's data"], ['swap', 'Swap']] as const) {
 				await expect(ring(page, k).getByRole('img', { name: `${label}: unknown` })).toBeVisible();
 				await expect(ring(page, k).locator('text')).toHaveText('◌');
-				await expect(ring(page, k)).not.toContainText(/\b0 (%|B)|0%/);
+				await expect(ring(page, k)).not.toContainText(/\b0 (%|B)|0%|\b0\.0\b/);
 			}
 			await expect(ring(page, 'cpu')).toContainText('Not measured yet (ready 15 s after start) or could not be read.');
 			await expectNoAxeViolations(page, 'Overview, rings unknown');

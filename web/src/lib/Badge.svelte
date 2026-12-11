@@ -23,6 +23,9 @@
 		line-height: 1.4;
 		/* a long word such as "Failed · app not safe" wraps inside the pill on a narrow screen rather than overflow */
 		max-width: 100%;
+		/* never inside a word ("Runni / ng" in a narrow table cell); only between words */
+		overflow-wrap: normal;
+		word-break: normal;
 	}
 	/* D6: from the desktop layout up a pill never wraps; on a phone a long word wraps inside it rather than push the page sideways. */
 	@media (min-width: 56.25rem) {

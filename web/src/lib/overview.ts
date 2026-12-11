@@ -173,7 +173,7 @@ export function ringsOf(host: SystemHost | undefined): Ring[] {
 	const usage = (key: string, name: string, title: string, total: number | null | undefined, free: number | null | undefined, rest: string, why: string): Ring => {
 		const ok = pair(total, free);
 		const used = ok ? total! - free! : 0;
-		return ringOf(key, name, title, ok ? (used / total!) * 100 : undefined, `${gib(used)} of ${gib(total ?? 0)} GiB`, rest.replace('#', gib(free ?? 0)), host ? why : failed);
+		return ringOf(key, name, title, ok ? (used / total!) * 100 : undefined, ok ? `${gib(used)} of ${gib(total!)} GiB` : '', ok ? rest.replace('#', gib(free!)) : '', host ? why : failed);
 	};
 	const memory = usage('memory', 'Memory', 'Memory', h.mem_total_bytes, h.mem_available_bytes, '# GiB available', 'This system does not report its memory to ServerDock.');
 	const dring = usage('disk', 'Disk', "Disk holding ServerDock's data", h.disk_total_bytes, h.disk_free_bytes, '# GiB free', "The size of the disk holding ServerDock's data could not be read.");
