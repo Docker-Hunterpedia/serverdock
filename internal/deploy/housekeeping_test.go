@@ -138,7 +138,7 @@ func TestCleanupKeepsLiveRollbackAndForeignImages(t *testing.T) {
 	if len(g.ops.removed) != 1 || g.ops.removed[0] != img(1) || !g.ops.pruned {
 		t.Fatalf("removed %v pruned %v", g.ops.removed, g.ops.pruned)
 	}
-	if !strings.Contains(out.Summary, "1 image(s) removed") || !strings.Contains(out.Summary, "1 kept because a container uses them") {
+	if !strings.Contains(out.Summary, "1 image removed") || !strings.Contains(out.Summary, "1 kept because a container uses them") {
 		t.Fatalf("summary %q", out.Summary)
 	}
 	var left int
@@ -248,7 +248,7 @@ func TestDailyTasksHonourTheSettings(t *testing.T) {
 		t.Fatalf("with both off: daily %d names %v", daily, inv.names)
 	}
 	st, _ := callAs[HousekeepingOut](g.svcRig, readTok, "housekeeping.status", m{})
-	if st.AutoCleanup || st.UpdateCheck || !strings.Contains(st.LastRun, "automatic cleanup is off") || !strings.Contains(st.LastRun, "update check is off") || !st.LastRunOK {
+	if st.AutoCleanup || st.UpdateCheck || !strings.Contains(st.LastRun, "Automatic cleanup is off") || !strings.Contains(st.LastRun, "update check is off") || !st.LastRunOK {
 		t.Fatalf("status %+v", st)
 	}
 }
@@ -320,5 +320,27 @@ func TestCleanupRunIsListedAsUnattended(t *testing.T) {
 	}
 	if m := actions.UnlistedUnattendedDestructive(g.reg.List(), string(doc)); len(m) != 0 {
 		t.Fatalf("not listed under Unattended destructive actions: %v", m)
+	}
+}
+
+// The daily run's summary is one readable sentence: no ".;" between parts, a capital
+// first letter and one full stop (a real-host run showed "0 bytes reclaimed.; 0 update(s)").
+func TestDailySummaryIsOneSentence(t *testing.T) {
+	cases := []struct {
+		parts []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"Nothing to remove.", "no image updates available"}, "Nothing to remove; no image updates available."},
+		{[]string{"1 image removed (up to 5 MiB); build cache: 0 bytes reclaimed.", "1 image update available"}, "1 image removed (up to 5 MiB); build cache: 0 bytes reclaimed; 1 image update available."},
+		{[]string{"automatic cleanup is off", "", "update check is off"}, "Automatic cleanup is off; update check is off."},
+	}
+	for _, c := range cases {
+		if got := joinParts(c.parts); got != c.want {
+			t.Errorf("joinParts(%q) = %q, want %q", c.parts, got, c.want)
+		}
+	}
+	if plural(1, "image", "images") != "1 image" || plural(0, "image", "images") != "0 images" || plural(3, "image", "images") != "3 images" {
+		t.Error("plural")
 	}
 }
