@@ -188,8 +188,8 @@ func RegisterActions(reg *actions.Registry, d ActionDeps) {
 		},
 	})
 	actions.Register(reg, actions.Def[SetTaskIn, TaskOut]{
-		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
+		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target: func(in SetTaskIn) string { return in.Task },
 		Execute: func(ctx context.Context, _ actions.Call, in SetTaskIn) (TaskOut, error) {
 			if err := d.SetTask(ctx, in.Task, in.On); err != nil {

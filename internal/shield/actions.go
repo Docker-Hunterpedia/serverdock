@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -93,6 +94,25 @@ type AccessHooksOut struct {
 // AccessSetIn is the input of access.set.
 type AccessSetIn struct {
 	Entries []AccessInEntry `json:"entries" doc:"the new list, 1 to 64 entries"`
+	// AckWarnings says the admin saw the warnings access.check gave for this list and
+	// saves it anyway. While warnings exist and it is false, the write answers 409
+	// needs_ack and changes nothing.
+	AckWarnings bool `json:"ack_warnings,omitempty" doc:"save although access.check gave warnings (409 needs_ack until true)"`
+}
+
+// AccessCheckIn is the input of access.check.
+type AccessCheckIn struct {
+	Entries []AccessInEntry `json:"entries" doc:"the list to check, 1 to 64 entries"`
+}
+
+// Validate checks the shape, as access.set does.
+func (in AccessCheckIn) Validate() error { return AccessSetIn{Entries: in.Entries}.Validate() }
+
+// AccessCheckOut is the output of access.check.
+type AccessCheckOut struct {
+	Weakens  bool      `json:"weakens" doc:"saving this list would let in an address the active list does not (the classifier, plan 0018 E1)"`
+	Reasons  []string  `json:"reasons" doc:"fixed codes that say why it weakens, empty when it does not"`
+	Warnings []Warning `json:"warnings" doc:"people this list would lock out; access.set needs ack_warnings while any exist"`
 }
 
 // Validate checks the shape; ValidateEntries checks each entry when it runs.
@@ -127,6 +147,13 @@ type AccessDisableOut struct {
 
 func peerOf(c actions.Call) netip.Addr { return c.Actor.Peer() }
 
+// whoOf is the requester of a check: the signed-in user, their session and the address
+// the request came from.
+func whoOf(c actions.Call) Who {
+	id, _ := strconv.ParseInt(c.Actor.ID(), 10, 64)
+	return Who{UserID: id, SessionID: c.Actor.SessionID(), Peer: c.Actor.Peer()}
+}
+
 // Register registers shield.status and the access actions (plan 0015, Actions). The
 // access writes are Sensitive and SessionOnly: they need fresh two-factor, and API tokens
 // and MCP clients can never run them. access.get is SessionOnly too: it carries the
@@ -149,6 +176,25 @@ func Register(r *actions.Registry, d Deps) {
 			return accessGet(d, peerOf(c)), nil
 		},
 	})
+	actions.Register(r, actions.Def[AccessCheckIn, AccessCheckOut]{
+		Name: "access.check", Summary: "Check a panel IP allowlist before saving it: whether it would let in an address the active list does not, and warnings about other sessions, your recent sign-in addresses, one address family and a list that holds only your single address. Writes nothing.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Execute: func(ctx context.Context, c actions.Call, in AccessCheckIn) (AccessCheckOut, error) {
+			entries, err := ValidateEntries(in.Entries, d.Now(), domaincheck.CloudflareOverlaps)
+			if err != nil {
+				return AccessCheckOut{}, actions.InvalidInput("%s", err.Error())
+			}
+			v, warns := d.Access.Check(ctx, entries, whoOf(c))
+			out := AccessCheckOut{Weakens: v.Weakens, Reasons: v.Reasons, Warnings: warns}
+			if out.Reasons == nil {
+				out.Reasons = []string{}
+			}
+			if out.Warnings == nil {
+				out.Warnings = []Warning{}
+			}
+			return out, nil
+		},
+	})
 	actions.Register(r, actions.Def[AccessSetIn, AccessSetOut]{
 		Name: "access.set", Summary: "Put a new panel IP allowlist on trial. It applies at once and reverts by itself after 5 minutes unless it is confirmed (access.confirm) from an address it allows. Your own address must be on it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
@@ -161,6 +207,11 @@ func Register(r *actions.Registry, d Deps) {
 			entries, err := ValidateEntries(in.Entries, d.Now(), domaincheck.CloudflareOverlaps)
 			if err != nil {
 				return AccessSetOut{}, actions.InvalidInput("%s", err.Error())
+			}
+			if !in.AckWarnings {
+				if _, warns := d.Access.Check(ctx, entries, whoOf(c)); len(warns) > 0 {
+					return AccessSetOut{}, actions.ConflictCode("needs_ack", "this list has %d warning(s): run access.check, read them, and save again with ack_warnings to keep it anyway", len(warns))
+				}
 			}
 			deadline, err := d.Access.Propose(ctx, entries, peer)
 			if err != nil {
@@ -259,9 +310,9 @@ func status(ctx context.Context, d Deps) StatusOut {
 		}
 		d.Episodes.Sweep(ctx)
 		for _, e := range d.Episodes.Open() {
-			handled := e.Source == SourceAllowlistReverted
+			needs, handled := e.Urgency()
 			out.Alerts = append(out.Alerts, StatusAlert{Source: e.Source, Key: e.Key, Title: e.Title, OpenedAt: e.OpenedAt.UTC().Format(time.RFC3339),
-				NeedsAction: !e.Quiet && !handled, Handled: handled})
+				NeedsAction: needs, Handled: handled})
 		}
 	}
 	if d.Access != nil {

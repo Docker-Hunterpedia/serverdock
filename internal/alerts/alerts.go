@@ -118,6 +118,21 @@ type Engine struct {
 	loaded  bool
 
 	afterSendForTest func() // tests: runs between the digest's send and its mark
+
+	stop chan struct{} // closed by Close: a caller waiting on queued work stops waiting
+}
+
+// stopCh is closed when the engine closes. It is made on first use.
+func (e *Engine) stopCh() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stop == nil {
+		e.stop = make(chan struct{})
+		if e.closed {
+			close(e.stop)
+		}
+	}
+	return e.stop
 }
 
 func (e *Engine) now() time.Time {
@@ -201,6 +216,9 @@ func (e *Engine) Close() {
 		return
 	}
 	e.mu.Lock()
+	if !e.closed && e.stop != nil {
+		close(e.stop)
+	}
 	e.closed = true
 	if n := len(e.queue); n > 0 {
 		e.log().Warn("alerts: stopping; queued alert facts were dropped", "dropped", n)

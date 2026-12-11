@@ -60,6 +60,9 @@ type maintenance struct {
 	// shieldDigest is ShieldDock's daily task (plan 0018 N-2): sweep an expired trial and
 	// quiet episodes, then send the digest of handled alerts. Nil: no task.
 	shieldDigest func(ctx context.Context) (string, error)
+	// announce sends the loud alert that goes before a change to how alerts are
+	// delivered (the digest switch). Nil in tests.
+	announce housekeeping.Announcer
 	// box seals the state archives' MAC key.
 	box *secretbox.Box
 }
@@ -491,7 +494,7 @@ func (m *maintenance) register(reg *actions.Registry) {
 		Status:        m.status,
 		SetPassphrase: m.setPassphrase,
 		SetTask: func(ctx context.Context, task string, on bool) error {
-			return housekeeping.SetEnabled(ctx, m.st.W, task, on)
+			return housekeeping.SetTask(ctx, m.st, task, on, m.announce)
 		},
 		RunNow: func(ctx context.Context) (int64, error) {
 			id, _, err := m.sched.EnqueueSystem(ctx, jobs.KindHousekeeping, m.now())

@@ -16,6 +16,10 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Task names.
@@ -94,6 +98,63 @@ func SetEnabled(ctx context.Context, w *sql.DB, task string, on bool) error {
 	}
 	_, err := w.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = '1'`, offKey(task))
 	return err
+}
+
+// Announcer sends a loud alert to every enabled notification channel and waits for the
+// result (alerts.Engine.Announce). Nil means nothing is announced.
+type Announcer func(ctx context.Context, title, detail string) bool
+
+// beforeSetTask is a test hook that runs between the announcement and the write.
+var beforeSetTask func()
+
+// SetTask is housekeeping.set_task. For the digest task it is also a change to how
+// alerts reach the admin (plan 0018 E18): turning the digest off weakens, so the stored
+// switch is classified, a loud alert goes to every enabled channel BEFORE the change
+// applies, and the write then checks the switch is as it was and classifies again. A
+// failed announcement does not block the change. Other tasks are written as before.
+func SetTask(ctx context.Context, st *store.Store, task string, on bool, announce Announcer) error {
+	if task != TaskShieldDigest {
+		return SetEnabled(ctx, st.W, task, on)
+	}
+	was, err := Enabled(ctx, st.R, task)
+	if err != nil {
+		return err
+	}
+	digest := func(on bool) shield.Settings { return shield.Settings{Delivery: shield.DeliveryState{DigestOn: on}} }
+	announced := false
+	if v := shield.Classify(digest(was), digest(on)); v.Weakens {
+		announced = true
+		if announce != nil {
+			announce(ctx, "The daily digest is being turned off",
+				"A signed-in admin is turning off the daily ShieldDock digest, which carries the alerts that were handled on their own. If this was not you, sign in, review Settings > Housekeeping and the audit log, and change your password.")
+		}
+	}
+	if beforeSetTask != nil {
+		beforeSetTask()
+	}
+	return st.WriteTx(ctx, func(tx *sql.Tx) error {
+		cur := true
+		var v string
+		switch err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, offKey(task)).Scan(&v); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			cur = v != "1"
+		}
+		if cur != was {
+			return actions.Conflict("the task was changed meanwhile: reload the page and try again")
+		}
+		if shield.Classify(digest(cur), digest(on)).Weakens && !announced {
+			return actions.Conflict("the task was changed meanwhile: reload the page and try again")
+		}
+		if on {
+			_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, offKey(task))
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = '1'`, offKey(task))
+		return err
+	})
 }
 
 // Last returns a task's last result, if any.

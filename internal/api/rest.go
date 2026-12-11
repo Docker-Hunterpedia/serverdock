@@ -232,7 +232,12 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 		case errors.Is(err, actions.ErrNotFound):
 			send(http.StatusNotFound, "not_found", msg, nil)
 		case errors.Is(err, actions.ErrConflict):
-			send(http.StatusConflict, "conflict", msg, nil)
+			code := "conflict"
+			var ue *actions.UserError
+			if errors.As(err, &ue) && ue.Code != "" {
+				code = ue.Code // a fixed word the SPA acts on, for example needs_ack
+			}
+			send(http.StatusConflict, code, msg, nil)
 		default:
 			w.Header().Set("Retry-After", "5")
 			send(http.StatusServiceUnavailable, "unavailable", msg, nil)

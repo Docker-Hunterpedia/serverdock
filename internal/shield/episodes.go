@@ -119,20 +119,34 @@ func NewEpisodes(ctx context.Context, d EpisodesDeps) *Episodes {
 		}
 		return e
 	}
-	var list []Episode
-	if json.Unmarshal([]byte(raw), &list) != nil {
+	list, ok := ParseEpisodes(raw)
+	if !ok {
 		d.Log.Warn("shield: the stored alert episodes are not valid; starting with none")
 		return e
 	}
 	for i := range list {
-		if len(e.open) >= maxEpisodes {
-			break
-		}
 		ep := list[i]
-		ep.Title = agent.CleanText(ep.Title, maxTitleRunes)
 		e.open[epKey(ep.Source, ep.Key)] = &ep
 	}
 	return e
+}
+
+// ParseEpisodes decodes the stored open episodes (meta shield_episodes), tolerantly: a
+// field it does not know is ignored, a missing "quiet" means loud, titles are cleaned
+// and at most maxEpisodes are kept. ok is false when raw is not valid JSON.
+func ParseEpisodes(raw string) (list []Episode, ok bool) {
+	var in []Episode
+	if json.Unmarshal([]byte(raw), &in) != nil {
+		return nil, false
+	}
+	for _, ep := range in {
+		if len(list) >= maxEpisodes {
+			break
+		}
+		ep.Title = agent.CleanText(ep.Title, maxTitleRunes)
+		list = append(list, ep)
+	}
+	return list, true
 }
 
 func epKey(source, key string) string { return source + "\x00" + key }

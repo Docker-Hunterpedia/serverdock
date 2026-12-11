@@ -360,3 +360,30 @@ func TestAnnounceIsLoudAndUsesReservedSlot(t *testing.T) {
 		t.Fatalf("a failed announcement must be recorded: %d", failed)
 	}
 }
+
+// A caller waiting for queued work stops waiting when the engine closes: the queue is
+// dropped at Close, and its work never runs.
+func TestWaitingCallerReleasedByClose(t *testing.T) {
+	e, _, _, _ := rig(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	e.enqueue(func(context.Context) { close(started); <-release })
+	<-started
+	done := make(chan DigestResult, 1)
+	go func() {
+		res, _ := e.SendDigest(context.Background(), notify.Message{Title: "d"})
+		done <- res
+	}()
+	time.Sleep(50 * time.Millisecond) // the digest is queued behind the blocked item
+	CloseWait = 100 * time.Millisecond
+	defer func() { CloseWait = 5 * time.Second }()
+	e.Close()
+	select {
+	case res := <-done:
+		if res != DigestFailed {
+			t.Fatalf("%v", res)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("a caller was left waiting on work that was dropped")
+	}
+	close(release)
+}

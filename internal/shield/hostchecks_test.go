@@ -236,6 +236,13 @@ func TestTokensCannotWriteAccess(t *testing.T) {
 		t.Fatalf("behind Cloudflare: %v", err)
 	}
 	me := fresh.WithPeer(netip.MustParseAddr("203.0.113.7"))
+	// A list that holds only the requester's single address has warnings: it needs the
+	// acknowledgement (plan 0018 E8).
+	var ue *actions.UserError
+	if _, err := reg.Invoke(ctx, me, "access.set", set, actions.Options{}); !errors.As(err, &ue) || ue.Code != "needs_ack" {
+		t.Fatalf("warnings without ack_warnings: %v", err)
+	}
+	set = json.RawMessage(`{"entries":[{"cidr":"203.0.113.7"}],"ack_warnings":true}`)
 	res, err = reg.Invoke(ctx, me, "access.set", set, actions.Options{})
 	if err != nil {
 		t.Fatal(err)

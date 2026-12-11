@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -104,3 +106,96 @@ func TestDigestTaskSwitchable(t *testing.T) {
 		t.Fatal("set_task accepts a task with its own switch")
 	}
 }
+
+// ---- the digest switch is alert delivery (plan 0018 E18) ----
+
+func testStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func TestDigestOffWeakensAndAlerts(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	var titles []string
+	announce := func(_ context.Context, title, _ string) bool {
+		titles = append(titles, title)
+		// The switch has not moved yet when the announcement goes out.
+		if on, _ := Enabled(ctx, st.R, TaskShieldDigest); !on {
+			t.Error("the digest was already off when the alert was sent")
+		}
+		return true
+	}
+	if err := SetTask(ctx, st, TaskShieldDigest, false, announce); err != nil {
+		t.Fatal(err)
+	}
+	if len(titles) != 1 || titles[0] != "The daily digest is being turned off" {
+		t.Fatalf("%v", titles)
+	}
+	if on, _ := Enabled(ctx, st.R, TaskShieldDigest); on {
+		t.Fatal("still on")
+	}
+	// Off again is no change; turning it on tightens: neither announces.
+	for _, on := range []bool{false, true} {
+		if err := SetTask(ctx, st, TaskShieldDigest, on, announce); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(titles) != 1 {
+		t.Fatalf("announced again: %v", titles)
+	}
+	// Other tasks are written as before, with no announcement.
+	if err := SetTask(ctx, st, TaskStateBackup, false, announce); err != nil || len(titles) != 1 {
+		t.Fatalf("%v %v", err, titles)
+	}
+	// A failed announcement does not block the change.
+	_ = SetTask(ctx, st, TaskShieldDigest, true, nil)
+	if err := SetTask(ctx, st, TaskShieldDigest, false, func(context.Context, string, string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := Enabled(ctx, st.R, TaskShieldDigest); on {
+		t.Fatal("a failed announcement blocked the change")
+	}
+}
+
+func TestSetTaskIsSensitive(t *testing.T) {
+	reg := actions.New(&nopSink{}, nil)
+	RegisterActions(reg, StubDeps())
+	info, ok := reg.Lookup("housekeeping.set_task")
+	if !ok || !info.Sensitive {
+		t.Fatalf("housekeeping.set_task: %+v", info)
+	}
+	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.ScopeAdmin), "mcp": actions.MCPActor("m")} {
+		_, err := reg.Invoke(context.Background(), actor, "housekeeping.set_task", []byte(`{"task":"shield_digest","on":false}`), actions.Options{})
+		if !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Hour))
+	_, err := reg.Invoke(context.Background(), stale, "housekeeping.set_task", []byte(`{"task":"shield_digest","on":false}`), actions.Options{})
+	var de *actions.DeniedError
+	if !errors.As(err, &de) || de.Code != "mfa_required" {
+		t.Fatalf("stale: %v", err)
+	}
+}
+
+func TestSetTaskChangedMeanwhileRefused(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	beforeSetTask = func() { _ = SetEnabled(ctx, st.W, TaskShieldDigest, false) }
+	defer func() { beforeSetTask = nil }()
+	err := SetTask(ctx, st, TaskShieldDigest, false, func(context.Context, string, string) bool { return true })
+	if err == nil || !errors.Is(err, actions.ErrConflict) {
+		t.Fatalf("%v", err)
+	}
+}
+
+type nopSink struct{}
+
+func (*nopSink) Append(context.Context, audit.Entry) (int64, error) { return 1, nil }
+func (*nopSink) Denied(context.Context, audit.Entry) (bool, error)  { return true, nil }

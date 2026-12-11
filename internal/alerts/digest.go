@@ -59,6 +59,13 @@ func (e *Engine) submit(ctx context.Context, fn func(context.Context)) bool {
 		return true
 	case <-ctx.Done():
 		return false
+	case <-e.stopCh(): // the engine closed: the work may have been dropped from the queue
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
 	}
 }
 
