@@ -287,7 +287,7 @@ The tests behind six rows of the [threat model](security.md#threats-and-mitigati
 
 **Maintainer accepted 2026-12-11. Expires 2027-03-31.** Four advisories in `github.com/go-jose/go-jose/v3@v3.0.5` have no fixed version for v3 and are called, in govulncheck's sense, from our build. `security` found the vulnerable code unreachable from untrusted input; the worst case would be a denial of service.
 
-| | |
+| Item | Value |
 |---|---|
 | IDs | GO-2026-6810, GO-2026-6811, GO-2026-6812, GO-2026-6813 |
 | Module | `github.com/go-jose/go-jose/v3@v3.0.5` |
