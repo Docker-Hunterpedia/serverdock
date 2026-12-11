@@ -8,8 +8,8 @@
 // the Settings field, the Kept versions card with its two delete flows, the Deploys table's rollback states and the
 // Housekeeping Disk use card (three groups, the stacked bar, On another disk) with Empty build cache, measured
 // +8,948 B (rounded up to 9,000 B) on a total of 251,430 B. BUDGET is the smallest multiple of 500 at or above
-// 251,500 + 9,000. THIS EXCEEDS the +3,000 B the maintainer approved for plan 0019: it needs the maintainer's written
-// approval (and a `footprint` review) before it merges, or the screens must shrink. The per-track allowance below
+// 251,500 + 9,000. The maintainer first approved +3,000 B for plan 0019, then approved
+// the measured raise in writing (2026-12-11). The per-track allowance below
 // still gates every change.
 export const BUDGET = 260_500;
 
@@ -51,7 +51,7 @@ export const JS_TRACKS = {
 	// +1,325 B (cap 1,500 B); it fitted the hard BUDGET of 251,500 at the time.
 	shieldPhase1: 1_300,
 	// Plan 0019 batch 3 (versions kept and disk use): total 251,430 -> 260,157 B, measured +8,948 B, rounded up to
-	// 8,800 B. Over the +3,000 B the maintainer approved: see the comment above BUDGET.
+	// 8,800 B. Approved by the maintainer 2026-12-11 (first cap +3,000 B).
 	versionsAndDisk: 9_000
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
