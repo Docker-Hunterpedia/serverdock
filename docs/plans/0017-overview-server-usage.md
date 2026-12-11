@@ -1,6 +1,6 @@
 # Plan 0017 — Overview: server usage at a glance
 
-**Status:** DRAFT, Revision 1 (2026-12-11), for `reviewer`.
+**Status:** APPROVED, Revision 1 (2026-12-11).
 
 **Author:** planner (AI) · **Date:** 2026-12-11
 
@@ -373,7 +373,8 @@ Before batch 2 starts, `fix-realhost-panel` must be merged to `main`. If it is n
 7. **`system.docker`:** the counts come from a fake `/info`; if `/info` fails, the counts are absent and the rest is unchanged.
 8. **`panel.status`:**
    - `not_after` equals the date `domainOuts` gives, both for an automatic certificate and an uploaded one;
-   - it is absent when the proxy status has no date, and absent when no panel domain is set.
+   - it is absent when the proxy status has no date, and absent when no panel domain is set;
+   - a panel domain cannot carry an uploaded certificate (`domainroutes.go:300`), so the uploaded case is untestable.
 
 **Playwright** (mocked actions, all eight projects, zero axe and zero CSP):
 

@@ -246,3 +246,156 @@ func TestSystemHostSingleFlightAndNoGoroutineLeft(t *testing.T) {
 		t.Fatalf("goroutines: %d before, %d after 100 calls", before, after)
 	}
 }
+
+const swapMeminfo = goodMeminfo + "SwapTotal:       1048576 kB\nSwapFree:         524288 kB\n"
+
+func TestSystemHostUsageFields(t *testing.T) {
+	g := newSHRig(t, false)
+	g.fs.meminfo = swapMeminfo
+	g.cpuFn = func() (float64, time.Duration, bool) { return 12.3, 15 * time.Second, true }
+	out, raw := g.call(t, readTok)
+	if out.OSName != "Ubuntu 24.04.1 LTS" || *out.UptimeSeconds != 276480 || *out.CPUCount != 2 ||
+		*out.CPUUsedPct != 12.3 || *out.CPUWindowMS != 15000 || *out.LoadAvg != [3]float64{0.24, 0.31, 0.28} ||
+		*out.SwapTotalBytes != 1<<30 || *out.SwapFreeBytes != 512<<20 {
+		t.Fatalf("%s", raw)
+	}
+	if !out.SampledAt.Equal(g.now) || !strings.Contains(raw, `"sampled_at":"2026-12-09T09:00:00Z"`) {
+		t.Fatalf("sampled_at: %s", raw)
+	}
+}
+
+func TestSystemHostNoCollectorLeavesOnlyCPUOut(t *testing.T) {
+	for name, fn := range map[string]func() (float64, time.Duration, bool){
+		"nil":      nil,
+		"not ok":   func() (float64, time.Duration, bool) { return 0, 0, false },
+		"over 100": func() (float64, time.Duration, bool) { return 101, time.Second, true },
+		"no span":  func() (float64, time.Duration, bool) { return 5, 0, true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newSHRig(t, false)
+			g.cpuFn = fn
+			out, raw := g.call(t, readTok)
+			if strings.Contains(raw, "cpu_used_pct") || strings.Contains(raw, "cpu_window_ms") {
+				t.Fatalf("cpu fields must be absent: %s", raw)
+			}
+			if out.OSName == "" || out.LoadAvg == nil || out.CPUCount == nil || out.UptimeSeconds == nil || out.Hostname == "" {
+				t.Fatalf("the rest must stay: %s", raw)
+			}
+		})
+	}
+}
+
+func TestSystemHostEachFailedReadLeavesOutOnlyItsFields(t *testing.T) {
+	cases := []struct{ name, file, key string }{
+		{"os-release", "/etc/os-release", "os_name"},
+		{"uptime", "/proc/uptime", "uptime_seconds"},
+		{"loadavg", "/proc/loadavg", "load_avg"},
+		{"cpu online", "/sys/devices/system/cpu/online", "cpu_count"},
+	}
+	all := []string{"os_name", "uptime_seconds", "load_avg", "cpu_count", "swap_total_bytes", "swap_free_bytes"}
+	check := func(t *testing.T, raw string, gone ...string) {
+		for _, k := range all {
+			has := strings.Contains(raw, `"`+k+`"`)
+			want := true
+			for _, x := range gone {
+				want = want && k != x
+			}
+			if has != want {
+				t.Errorf("%s: present=%v, want %v: %s", k, has, want, raw)
+			}
+		}
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := newSHRig(t, false)
+			g.fs.meminfo = swapMeminfo
+			delete(g.fs.files, c.file)
+			_, raw := g.call(t, readTok)
+			check(t, raw, c.key)
+		})
+	}
+	t.Run("SwapFree missing", func(t *testing.T) {
+		g := newSHRig(t, false)
+		g.fs.meminfo = goodMeminfo + "SwapTotal: 100 kB\n"
+		_, raw := g.call(t, readTok)
+		check(t, raw, "swap_total_bytes", "swap_free_bytes")
+	})
+	t.Run("junk files", func(t *testing.T) {
+		g := newSHRig(t, false)
+		g.fs.files["/proc/loadavg"] = "NaN 1 2"
+		g.fs.files["/proc/uptime"] = "-5 1"
+		g.fs.files["/sys/devices/system/cpu/online"] = "x-y"
+		g.fs.files["/etc/os-release"] = "# nothing\n"
+		_, raw := g.call(t, readTok)
+		check(t, raw, "os_name", "uptime_seconds", "load_avg", "cpu_count", "swap_total_bytes", "swap_free_bytes")
+	})
+}
+
+func TestSystemHostSwap(t *testing.T) {
+	g := newSHRig(t, false)
+	g.fs.meminfo = goodMeminfo + "SwapTotal: 0 kB\nSwapFree: 0 kB\n"
+	if out, raw := g.call(t, readTok); out.SwapTotalBytes == nil || *out.SwapTotalBytes != 0 || !strings.Contains(raw, `"swap_total_bytes":0`) || !strings.Contains(raw, `"swap_free_bytes":0`) {
+		t.Fatalf("a total of 0 is a real value: %s", raw)
+	}
+	g = newSHRig(t, false)
+	g.fs.meminfo = goodMeminfo + "SwapTotal: 100 kB\nSwapFree: 900 kB\n"
+	if out, _ := g.call(t, readTok); *out.SwapFreeBytes != 100<<10 {
+		t.Fatalf("free must be clamped to the total: %d", *out.SwapFreeBytes)
+	}
+}
+
+func TestSystemHostContainerHasNoOSName(t *testing.T) {
+	g := newSHRig(t, true)
+	out, raw := g.call(t, readTok)
+	if out.OSName != "" || strings.Contains(raw, "os_name") || g.fs.fileRd["/etc/os-release"] != 0 {
+		t.Fatalf("os_name must be left out (and not read) in a container: %s", raw)
+	}
+	if out.LoadAvg == nil || out.UptimeSeconds == nil {
+		t.Errorf("the other usage fields stay: %s", raw)
+	}
+}
+
+func TestSystemHostCleansOSName(t *testing.T) {
+	g := newSHRig(t, false)
+	g.fs.files["/etc/os-release"] = "PRETTY_NAME=\"Evil\x00‮" + strings.Repeat("x", 200) + "\"\n"
+	out, _ := g.call(t, readTok)
+	if strings.ContainsAny(out.OSName, "\x00‮") || len(out.OSName) > osNameMax || !strings.HasPrefix(out.OSName, "Evil") {
+		t.Fatalf("os_name %q", out.OSName)
+	}
+	g = newSHRig(t, false)
+	g.fs.files["/etc/os-release"] = "NAME=Alpine\n"
+	if out, _ := g.call(t, readTok); out.OSName != "Alpine" {
+		t.Fatalf("NAME is the fallback: %q", out.OSName)
+	}
+}
+
+func TestSystemHostCacheReadsNoNewFileWithinTTL(t *testing.T) {
+	if SystemHostTTL != 5*time.Second {
+		t.Fatalf("TTL %s", SystemHostTTL)
+	}
+	g := newSHRig(t, false)
+	g.call(t, readTok)
+	once := map[string]int{}
+	for k, v := range g.fs.fileRd {
+		once[k] = v
+	}
+	if len(once) != 4 {
+		t.Fatalf("first call reads: %v", once)
+	}
+	g.set(g.now.Add(SystemHostTTL - time.Second))
+	for i := 0; i < 5; i++ {
+		g.call(t, readTok)
+	}
+	for k, v := range g.fs.fileRd {
+		if v != once[k] {
+			t.Errorf("%s read again inside 5 s: %d", k, v)
+		}
+	}
+	g.set(g.now.Add(2 * time.Second))
+	g.call(t, readTok)
+	for k := range once {
+		if g.fs.fileRd[k] != 2 {
+			t.Errorf("%s after the TTL: %d reads", k, g.fs.fileRd[k])
+		}
+	}
+}

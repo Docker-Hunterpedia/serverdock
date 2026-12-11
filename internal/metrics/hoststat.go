@@ -38,7 +38,7 @@ func ParseProcStatCPU(b []byte) (busy, total uint64, ok bool) {
 		}
 		v[i-1] = n
 	}
-	const limit = 1 << 62
+	const limit = 1 << 60 // eight of them cannot wrap a uint64
 	for _, n := range v {
 		if n > limit {
 			return 0, 0, false
