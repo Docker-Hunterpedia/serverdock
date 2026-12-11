@@ -15,6 +15,7 @@ ALTER TABLE notify_channels ADD COLUMN last_attempt_at INTEGER;
 --   no_channels  no enabled channel when it happened
 --   failed       every channel refused it (send_error: "<channel>: <fixed text>; ...")
 --   capped       the hourly cap of 30 notifications held it back
-ALTER TABLE alerts ADD COLUMN send_state TEXT CHECK (send_state IN ('sent', 'no_channels', 'failed', 'capped'));
+--   digest       held for the daily digest (a handled alert; reserved for plan 0018)
+ALTER TABLE alerts ADD COLUMN send_state TEXT CHECK (send_state IN ('sent', 'no_channels', 'failed', 'capped', 'digest'));
 ALTER TABLE alerts ADD COLUMN sent_to TEXT;                -- channel names, comma-separated (names only, never a secret)
 ALTER TABLE alerts ADD COLUMN send_error TEXT;             -- the channels' fixed error texts: never a URL, token or server reply

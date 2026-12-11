@@ -710,7 +710,7 @@ type AlertOut struct {
 	LastAt     string   `json:"last_at"`
 	Count      int      `json:"count" doc:"how many times it happened"`
 	LastSentAt string   `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
-	SendState  string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) or capped (the hourly cap held it back); absent: not known (an alert from before this was recorded)"`
+	SendState  string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)"`
 	SentTo     []string `json:"sent_to,omitempty" doc:"the channels that accepted the last send"`
 	SendError  string   `json:"send_error,omitempty" doc:"why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply)"`
 	Suppressed int      `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`

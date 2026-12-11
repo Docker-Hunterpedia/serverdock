@@ -447,7 +447,7 @@
                   "type": "string"
                 },
                 "send_state": {
-                  "description": "what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) or capped (the hourly cap held it back); absent: not known (an alert from before this was recorded)",
+                  "description": "what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why) capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)",
                   "type": "string"
                 },
                 "sent_to": {
