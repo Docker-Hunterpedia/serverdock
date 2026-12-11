@@ -235,7 +235,7 @@
 				<p class="txt">Each copy holds everything needed to rebuild this server, including its master key and every secret, encrypted with your backup passphrase. Anyone who can read the bucket and knows the passphrase can open it.</p>
 				<dl class="kv" data-testid="offsite">
 					<dt>Copy to S3</dt>
-					<dd>{r.enabled ? 'On' : 'Off'}{#if !r.target_configured}{' · '}no S3 target is saved. <a href="/settings/backups">Set one in Database backups</a>{/if}</dd>
+					<dd>{r.enabled ? (r.passphrase_strength === 'strong' ? 'On' : 'On, waiting for a stronger passphrase') : 'Off'}{#if !r.target_configured}{' · '}no S3 target is saved. <a href="/settings/backups">Set one in Database backups</a>{/if}</dd>
 					<dt>Passphrase</dt>
 					<dd>{strengthWords(r.passphrase_strength)}</dd>
 					{#if r.location}<dt>Location</dt><dd><code>{r.location}</code></dd>{/if}

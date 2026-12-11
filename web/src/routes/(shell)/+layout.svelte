@@ -163,8 +163,8 @@
 			</li>
 			<li class="sep"><button type="button" class="signout" onclick={signOut}><Icon name="signout" />Sign out</button></li>
 		</ul>
+		<div class="foot"><ThemeSwitch /></div>
 	</nav>
-		<section class="foot" aria-label="Appearance"><ThemeSwitch /></section>
 		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
 	</div>
 
@@ -200,6 +200,12 @@
 		background: var(--surface-soft);
 		border-right: 1px solid var(--line);
 		padding: 1.25rem 0.875rem;
+	}
+	/* The Main navigation grows to the bottom of the sidebar so the theme switch sits above ServerDock's figures. */
+	nav[aria-label='Main'] {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
 	}
 	.foot {
 		margin-top: auto;

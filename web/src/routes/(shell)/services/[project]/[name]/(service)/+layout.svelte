@@ -92,23 +92,27 @@
 	const stamp = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'unknown' : absolute(iso));
 	// Copy (plan 0020 D10): the status line says what happened; the text always stays selectable.
 	let copied = $state('');
+	let copyFailed = $state(false);
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 	async function copy(text: string, what: string) {
+		// Cleared first, so the same message twice is announced twice; gone after about 5 s (one timeout).
+		clearTimeout(copyTimer);
+		copied = '';
+		copyFailed = false;
+		await tick();
 		try {
 			await navigator.clipboard.writeText(text);
 			copied = `Copied the ${what}.`;
 		} catch {
+			copyFailed = true;
 			copied = 'Could not copy: select the text and copy it yourself.';
 		}
+		copyTimer = setTimeout(() => {
+			copied = '';
+			copyFailed = false;
+		}, 5000);
 	}
-	// The phone top bar names the service and shows its state (it is the page's context when the h1 has scrolled away).
-	$effect(() => {
-		bar.title = ctx.notFound ? '' : `${ctx.project}/${ctx.name}`;
-		bar.state = ctx.notFound ? '' : (svc?.state ?? '');
-		return () => {
-			bar.title = '';
-			bar.state = '';
-		};
-	});
+	onDestroy(() => clearTimeout(copyTimer));
 	const live = $derived(ctx.live);
 	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : page.route.id?.endsWith('/domains') ? 'domains' : page.route.id?.endsWith('/builds') ? 'builds' : page.route.id?.endsWith('/logs') ? 'logs' : 'deploys');
 	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : section === 'builds' ? 'Builds' : section === 'logs' ? 'Logs' : 'Deploys');
@@ -399,7 +403,7 @@
 					{/if}
 					{#if sec6}
 						<details class="why sec6" data-testid="sec6">
-							<summary><span aria-hidden="true">▲</span> Shares the panel's address <span class="w">Why?</span></summary>
+							<summary><span aria-hidden="true">▲</span> Shares the panel's address <span class="w">Why?<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></span></summary>
 							<p>{sharesPanelText(sec6.message, svc.public_port ?? null)} <a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></p>
 						</details>
 					{/if}
@@ -431,11 +435,13 @@
 						{/each}
 					</ul>
 					{#if rt.note}<p class="hint"><span aria-hidden="true">◌</span> {rt.note}</p>{/if}
+					{#if psCommand(svc.project)}
 					<div class="cmdbox">
 						<p class="lbl">Every container of project {svc.project}</p>
 						<div class="cmd"><code>{psCommand(svc.project)}</code><button type="button" onclick={() => copy(psCommand(svc.project), 'list command')}>Copy<span class="sr"> list command for project {svc.project}</span></button></div>
 						<p class="sl">Matches names that start with sd-{svc.project}- (a project named {svc.project}-x would match too).</p>
 					</div>
+					{/if}
 					<div class="cmdbox">
 						<p class="lbl">Open a shell</p>
 						{#if safeName(liveC?.name) && liveC?.state === 'running'}
@@ -445,9 +451,9 @@
 							<p class="hint"><span aria-hidden="true">◌</span> No running container to open a shell in.</p>
 						{/if}
 					</div>
-					<p class="sl compose">From a Compose file? ServerDock does not run <code>docker compose</code>. It reads the file and makes each Compose service a ServerDock service in project {svc.project}, with containers named <code>sd-{svc.project}-&lt;service&gt;-d&lt;deploy id&gt;-a&lt;try&gt;</code>. So <code>docker compose -p {svc.project} ps</code> finds nothing, and <code>docker compose up</code> by hand would start a second copy that ServerDock does not manage. <a href={COMPOSE_APPLIED_URL} target="_blank" rel="noopener noreferrer">How Compose files are applied (opens GitHub)</a></p>
-					<p class="sr" role="status">{copied}</p>
-					{#if copied}<p class="sl" aria-hidden="true">{copied}</p>{/if}
+					<details class="compose"><summary>From a Compose file?</summary><p class="sl">ServerDock does not run <code>docker compose</code>. It reads the file and makes each Compose service a ServerDock service in project {svc.project}, with containers named <code>sd-{svc.project}-&lt;service&gt;-d&lt;deploy id&gt;-a&lt;try&gt;</code>. So <code>docker compose -p {svc.project} ps</code> finds nothing, and <code>docker compose up</code> by hand would start a second copy that ServerDock does not manage. <a href={COMPOSE_APPLIED_URL} target="_blank" rel="noopener noreferrer">How Compose files are applied (opens GitHub)</a></p></details>
+					<p class="sr" role="status">{copyFailed ? '' : copied}</p>
+					{#if copyFailed}<p class="sl" role="alert">{copied}</p>{:else if copied}<p class="sl" aria-hidden="true">{copied}</p>{/if}
 				{/if}
 			</Card>
 		</div>
@@ -486,7 +492,7 @@
 	}
 	.when {
 		color: var(--muted);
-		font-size: 0.78rem;
+		font-size: 0.8125rem;
 	}
 	.grp h3 {
 		margin: 0 0 0.375rem;
@@ -499,7 +505,7 @@
 	.sl {
 		display: block;
 		color: var(--muted);
-		font-size: 0.78rem;
+		font-size: 0.8125rem;
 		font-weight: 400;
 	}
 	.bar {
@@ -557,8 +563,24 @@
 	.cmdbox {
 		margin: 0;
 	}
-	.compose {
-		margin: 0;
+	.compose summary {
+		min-height: var(--target);
+		display: flex;
+		align-items: center;
+		font-weight: 600;
+		font-size: 0.875rem;
+	}
+	.why .w {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+	.chev {
+		width: 1rem;
+		height: 1rem;
+	}
+	details[open] .chev {
+		transform: rotate(90deg);
 	}
 	/* The tab strip (plan 0016 D22, R7): its own horizontal scroller. The padding keeps the 3 px focus ring and
 	   its 2 px offset inside the scroller's box; the negative margin keeps the rule aligned with the page. */

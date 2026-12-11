@@ -596,6 +596,8 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await tab(page);
 		await expect(page.getByRole('button', { name: 'Sign out' })).toBeFocused();
 		await tab(page);
+		await expect(page.getByRole('radio', { name: 'System' })).toBeFocused(); // the theme switch is one stop (a radio group)
+		await tab(page);
 		expect(await page.evaluate(() => document.activeElement?.closest('nav') === null)).toBe(true); // out of the sidebar, into the page
 	});
 

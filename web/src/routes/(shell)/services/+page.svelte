@@ -142,7 +142,17 @@
 		{ key: 'deploying', label: 'Deploying' },
 		{ key: 'notdeployed', label: 'Not deployed' }
 	];
-	const showing = $derived(showingText(visible.length, (services ?? []).length, filtering));
+	// The live status follows the filter after a pause, so a screen reader is not interrupted on every keystroke.
+	const showingNow = $derived(showingText(visible.length, (services ?? []).length, filtering));
+	let showing = $state('');
+	let showTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const next = showingNow;
+		clearTimeout(showTimer);
+		if (next === '') showing = '';
+		else showTimer = setTimeout(() => (showing = next), 400);
+		return () => clearTimeout(showTimer);
+	});
 	// While a filter is on, a project with a match is open and one without is hidden; the stored state is not touched.
 	const isOpen = (p: string) => filtering || !collapsed.has(p);
 	function toggled(p: string, e: Event) {
@@ -229,14 +239,15 @@
 	<div class="toolbar" role="group" aria-label="Filter services">
 		<label class="sr" for="svc-q">Filter by name or image</label>
 		<input class="search" id="svc-q" type="search" placeholder="Filter by name or image" bind:value={query} autocomplete="off" spellcheck="false" />
-		<ul class="chips">
+		<ul class="chips" role="list">
 			{#each chips as c (c.key)}
-				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{c.label} <span class="n">{counts[c.key]}</span></button></li>
+				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{#if chip === c.key}<span aria-hidden="true">✓</span>{' '}{/if}{c.label}{' '}<span class="n">{counts[c.key]}</span></button></li>
 			{/each}
 		</ul>
 		<div class="tb-r">
-			<button type="button" class="lnk" onclick={() => setAll(true)}>Expand all</button>
-			<button type="button" class="lnk" onclick={() => setAll(false)}>Collapse all</button>
+			<button type="button" class="lnk" onclick={() => !filtering && setAll(true)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Expand all projects</button>
+			<button type="button" class="lnk" onclick={() => !filtering && setAll(false)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Collapse all projects</button>
+			{#if filtering}<span id="tb-why" class="sr">Not available while a filter is on: clear the filter first.</span>{/if}
 		</div>
 	</div>
 	<p class="showing" role="status" data-testid="showing">{showing}{#if filtering && visible.length === 0}{' '}<button type="button" class="lnk" onclick={clearFilter}>Clear the filter</button>{/if}</p>
@@ -266,7 +277,7 @@
 					{#snippet cell(r: Service, key: string, mode: 'table' | 'cards')}
 						{#if key === 'name'}
 							<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
-							<span class="sl ell" title={r.image_ref}><code><span aria-hidden="true">{r.image_ref}</span><span class="sr">{r.image_ref}</span></code></span>
+							<span class="sl ell"><code>{r.image_ref}</code></span>
 						{:else if key === 'state'}
 							<StateBadge state={r.state} />
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
@@ -274,7 +285,7 @@
 							{@const ds = r.domains ?? []}
 							{#if ds.length > 0}
 								{@const p = ds.find((x) => x.primary) ?? ds[0]}
-								<code class="ell" title={p.unicode || p.name}>{p.unicode || p.name}</code>
+								<code class="ell">{p.unicode || p.name}</code>
 								<span class="sl"><DomainState domain={p} />{#if ds.length > 1}{' · '}and {ds.length - 1} more{/if}{#if p.state === 'needs_action' && p.message}{' · '}{splitHeading(p.message.heading).word}{/if}</span>
 							{:else if r.public_port}
 								<code class="ell tnw">{appAddress(r.public_port)}</code>
@@ -343,7 +354,12 @@
 		color: var(--muted);
 		background: var(--surface);
 	}
+	.chip:hover {
+		border-color: var(--text);
+		color: var(--text);
+	}
 	.chip[aria-pressed='true'] {
+		border-width: 2px;
 		background: var(--accent);
 		color: var(--on-accent);
 		border-color: var(--accent);
@@ -480,22 +496,23 @@
 	.sl {
 		display: block;
 		color: var(--muted);
-		font-size: 0.78rem;
+		font-size: 0.8125rem;
 		font-weight: 400;
 	}
 	.sl code {
 		font-size: 0.78rem;
 	}
+	/* A long address or image wraps to two lines and is then cut; the whole text is in the page for screen readers. */
 	.ell {
-		display: block;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 	.ell code {
-		display: block;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 	.res {
 		display: flex;
@@ -517,10 +534,10 @@
 	}
 	/* In the card layout (below 900 px) the values may wrap: there is room to read them whole. */
 	@media (max-width: 56.24rem) {
-		.ell,
-		.ell code {
-			white-space: normal;
-			overflow-wrap: anywhere;
+		.ell {
+			display: block;
+			-webkit-line-clamp: unset;
+			line-clamp: unset;
 		}
 	}
 </style>

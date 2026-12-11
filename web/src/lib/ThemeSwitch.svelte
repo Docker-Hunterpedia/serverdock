@@ -2,8 +2,6 @@
 	// The theme choice of this browser (plan 0020 D4): System (the default) follows the OS, Light and Dark force one.
 	// It is kept in localStorage['sd-theme'] ("light" or "dark"; System removes the key). Every access is in
 	// try/catch: with blocked storage the choice still applies to this page, it is just not remembered.
-	import { onMount } from 'svelte';
-
 	type Choice = 'system' | 'light' | 'dark';
 	const choices: { value: Choice; label: string }[] = [
 		{ value: 'system', label: 'System' },
@@ -11,15 +9,27 @@
 		{ value: 'dark', label: 'Dark' }
 	];
 
-	let choice: Choice = $state('system');
-
-	onMount(() => {
+	// The page's own script has already set data-theme from storage before this runs.
+	const current = (): Choice => {
 		const t = document.documentElement.dataset.theme;
-		choice = t === 'light' || t === 'dark' ? t : 'system';
-	});
+		return t === 'light' || t === 'dark' ? t : 'system';
+	};
+	let choice: Choice = $state(current());
+
+	// The browser bar colour follows the choice: both theme-color metas get the forced colour, System restores its own.
+	const BAR = { light: '#f4f4f2', dark: '#121212' };
+	function paintBar(c: Choice) {
+		for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+			const own = m.getAttribute('media')?.includes('dark') ? BAR.dark : BAR.light;
+			m.content = c === 'system' ? own : BAR[c];
+		}
+	}
+
+	paintBar(current());
 
 	function pick(c: Choice) {
 		choice = c;
+		paintBar(c);
 		const root = document.documentElement;
 		if (c === 'system') delete root.dataset.theme;
 		else root.dataset.theme = c;

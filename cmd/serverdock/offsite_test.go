@@ -403,7 +403,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 		msg := fmt.Sprintf("Archive %s written and verified on this server.", name)
 		_, uerr := g.up(name)
 		if uerr != nil {
-			return msg + " " + uerr.Error(), uerr
+			return msg + " Upload to S3 failed; see Settings › Backups and updates.", uerr
 		}
 		return msg, nil
 	}
@@ -412,7 +412,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 		t.Fatal("the job did not fail")
 	}
 	r, ok, _ := housekeeping.Last(context.Background(), g.m.st.R, housekeeping.TaskStateBackup)
-	want := "Archive " + name + " written and verified on this server. Upload to S3 failed: the S3 target could not be opened"
+	want := "Archive " + name + " written and verified on this server. Upload to S3 failed; see Settings › Backups and updates."
 	if !ok || r.Outcome != housekeeping.Failed || r.Message != want {
 		t.Fatalf("%+v", r)
 	}
@@ -599,5 +599,61 @@ func TestUploadSwitchNeedsFreshTwoFactor(t *testing.T) {
 	}
 	if _, err := g.reg.Invoke(ctx, actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"nonsense","on":false}`), actions.Options{}); err == nil {
 		t.Fatal("an unknown task was accepted")
+	}
+}
+
+// The task message never carries the reason (it can name the S3 host); a read token and an MCP client see only the
+// generic line, even if an older or odd message with the reason is stored.
+func TestOffsiteTaskMessageIsGenericForReadersAndTheReasonStaysAdminOnly(t *testing.T) {
+	g := newOffRig(t)
+	g.setStrength(strengthStrong)
+	g.src.openErr = errors.New("dial tcp 10.9.8.7:9000: connection refused")
+	name := g.archive(10)
+	_, uerr := g.up(name)
+	if uerr == nil {
+		t.Fatal("no upload error")
+	}
+	for _, stored := range []string{
+		"Archive x written and verified on this server. Upload to S3 failed; see Settings › Backups and updates.",
+		"Archive x written and verified on this server. Upload to S3 failed: dial tcp 10.9.8.7:9000: connection refused",
+	} {
+		task := func(ctx context.Context) (string, error) { return stored, uerr }
+		_ = housekeeping.Run(context.Background(), housekeeping.DB{R: g.m.st.R, W: g.m.st.W}, []housekeeping.Task{{Name: housekeeping.TaskStateBackup, Run: task}}, g.m.now, nil)
+		for _, who := range []actions.Actor{actions.TokenActor("t", actions.ScopeRead), actions.MCPActor("m")} {
+			raw, _ := json.Marshal(g.status(t, who))
+			if bytes.Contains(raw, []byte("10.9.8.7")) || bytes.Contains(raw, []byte("connection refused")) {
+				t.Fatalf("%s sees the reason: %s", who.Kind(), raw)
+			}
+			if !bytes.Contains(raw, []byte("Upload to S3 failed; see Settings")) {
+				t.Fatalf("%s: no generic line: %s", who.Kind(), raw)
+			}
+		}
+	}
+	adminSess := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Time{})
+	if r := g.status(t, adminSess).Backup.Remote; r == nil || r.LastError == "" {
+		t.Fatalf("the admin does not get the reason: %+v", r)
+	}
+}
+
+// A read-back object larger than what was sent is a mismatch and is removed (the read stops one byte past the size).
+func TestOffsiteReadBackIsBounded(t *testing.T) {
+	g := newOffRig(t)
+	g.setStrength(strengthStrong)
+	g.fake.Grow = 1 << 20
+	_, err := g.up(g.archive(2000))
+	if err == nil || !strings.Contains(err.Error(), "did not match") {
+		t.Fatalf("%v", err)
+	}
+	if len(g.fake.Keys()) != 0 {
+		t.Fatalf("the oversized object stays: %v", g.fake.Keys())
+	}
+}
+
+func TestDismissKeyLengthIsBounded(t *testing.T) {
+	if housekeeping.ValidDismissKey("update_rolled_back:" + strings.Repeat("a", 190)) {
+		t.Fatal("a 208-character key was accepted")
+	}
+	if !housekeeping.ValidDismissKey("update_rolled_back:0.2.3:2026-12-09T09:14:00Z") {
+		t.Fatal("a normal key was refused")
 	}
 }

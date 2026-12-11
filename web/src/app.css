@@ -112,8 +112,9 @@
 }
 
 /* Forced colours: system colours for every token; glyphs and words carry state. */
+/* :root:root (0,2,0) keeps this above the theme switch's data-theme selectors, which are also 0,2,0 and earlier. */
 @media (forced-colors: active) {
-	:root {
+	:root:root {
 		--bg: Canvas;
 		--surface: Canvas;
 		--surface-soft: Canvas;

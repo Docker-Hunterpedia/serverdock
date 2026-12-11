@@ -244,7 +244,7 @@
 		try {
 			await dismissKey(e.dismissKey);
 			maintenance = { ...maintenance, attention: maintenance.attention.filter((a) => a.dismiss_key !== e.dismissKey) };
-			status = `Dismissed: "${e.text}" It stays hidden in every browser.`;
+			status = `Dismissed: "${e.text}" It stays hidden in every browser. Show it again in Settings › Backups and updates.`;
 			await tick();
 			const next = document.querySelector<HTMLElement>('[data-testid="needs-attention"] [data-dismiss]');
 			if (next) next.focus();
@@ -381,8 +381,8 @@
 		<div class="stack">
 			<Card id="gs" title="Getting started: {doneN} of {steps.length} done" testid="getting-started">
 				{#snippet actions()}<button type="button" class="quiet" onclick={hideSetup} aria-disabled={dismissBusy ? 'true' : undefined}>Hide this checklist</button>{/snippet}
-				<meter class="gsbar" min="0" max={steps.length} value={doneN} aria-label="Getting started: {doneN} of {steps.length} steps done"></meter>
-				<ol class="steps">
+				<meter class="gsbar" aria-hidden="true" min="0" max={steps.length} value={doneN}></meter>
+				<ol class="steps" role="list">
 					{#each steps as st (st.id)}
 						<li class:done={st.done}>
 							<span class="st"><span aria-hidden="true">{st.done ? '✓' : '○'}</span> {st.done ? 'Done' : 'To do'}</span>
@@ -440,11 +440,11 @@
 										{#if isPausedName(d) && retryAvailable(d)}<button type="button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
 									</div>
 								{:else}
-									<span id="n-{e.key}">{e.text}</span>
+									<span>{e.text}</span>
 									{#if e.href || e.dismissKey}
 										<div class="acts">
 											{#if e.href}<a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{/if}
-											{#if e.dismissKey}<button type="button" data-dismiss aria-describedby="n-{e.key}" onclick={() => dismissNotice(e)} aria-disabled={dismissBusy ? 'true' : undefined}>Dismiss</button>{/if}
+											{#if e.dismissKey}<button type="button" data-dismiss aria-label="Dismiss: {e.text}" onclick={() => dismissNotice(e)} aria-disabled={dismissBusy ? 'true' : undefined}>Dismiss</button>{/if}
 										</div>
 									{/if}
 								{/if}

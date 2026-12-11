@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/base64"
 	"io"
 	"io/fs"
 	"net/http"
@@ -193,6 +195,20 @@ func TestBuiltSPAIsServedAndMeetsTheCSP(t *testing.T) {
 	csp := rec.Header().Get("Content-Security-Policy")
 	if rec.Code != 200 || strings.Contains(csp, "unsafe-") || strings.Count(csp, "'sha256-") != len(inlineScriptHashes(string(raw))) || len(inlineScriptHashes(string(raw))) == 0 {
 		t.Fatalf("%d %s", rec.Code, csp)
+	}
+	// The theme script (plan 0020 D4): the exact text in web/src/app.html is hashed in the CSP, so the hash is the one
+	// the browser computes for it.
+	if app, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "app.html")); err == nil {
+		a := string(app)
+		i := strings.Index(a, "<script>try{var t=localStorage.getItem('sd-theme')")
+		if i < 0 {
+			t.Fatal("app.html has no theme script")
+		}
+		body := a[i+len("<script>") : i+strings.Index(a[i:], "</script>")]
+		sum := sha256.Sum256([]byte(body))
+		if want := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"; !strings.Contains(csp, want) {
+			t.Errorf("the CSP does not hash the theme script (%s): %s", want, csp)
+		}
 	}
 	// The favicon: linked from index.html, served as an SVG image (img-src 'self' allows it), and the
 	// apple-touch-icon beside it.

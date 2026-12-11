@@ -639,7 +639,7 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		await expect(list.getByText('Notice', { exact: true })).toHaveCount(2);
 		await expect(list.getByRole('button', { name: 'Dismiss' })).toHaveCount(2);
 		await expect(list.locator('li', { hasText: 'could not be copied' }).getByRole('button')).toHaveCount(0);
-		await expect(list.getByRole('button', { name: 'Dismiss' }).first()).toHaveAccessibleDescription(NOTICE_TEXT);
+		await expect(list.getByRole('button', { name: `Dismiss: ${NOTICE_TEXT}` })).toBeVisible();
 		await expectNoAxeViolations(page, 'needs attention, notices');
 	});
 
@@ -656,7 +656,7 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		const list = page.getByTestId('needs-attention');
 		await list.getByRole('button', { name: 'Dismiss' }).first().click();
 		expect(sent).toEqual([{ key: 'update_rolled_back:0.2.3:2026-12-09T09:14:00Z' }]);
-		await expect(page.getByRole('status')).toContainText(`Dismissed: "${NOTICE_TEXT}" It stays hidden in every browser.`);
+		await expect(page.getByRole('status')).toContainText(`Dismissed: "${NOTICE_TEXT}" It stays hidden in every browser. Show it again in Settings › Backups and updates.`);
 		await expect(list.locator('li')).toHaveCount(2);
 		await expect(list.getByRole('button', { name: 'Dismiss' })).toBeFocused();
 		await list.getByRole('button', { name: 'Dismiss' }).click();
@@ -708,7 +708,7 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await expect(card.getByRole('link', { name: 'Set a target for backups' })).toHaveAttribute('href', '/settings/backups');
 		await expect(card.getByRole('link', { name: 'Add a channel' })).toHaveAttribute('href', '/settings/notifications');
 		await expect(card.locator('li').nth(0).getByRole('link')).toHaveCount(0);
-		await expect(card.locator('meter')).toHaveAttribute('aria-label', 'Getting started: 2 of 5 steps done');
+		await expect(card.locator('meter')).toHaveAttribute('aria-hidden', 'true');
 		await expect(card).toContainText('Two-factor sign-in was set up when you created the admin account.');
 		await expect(card).not.toContainText('bucket');
 		await expectNoAxeViolations(page, 'getting started');

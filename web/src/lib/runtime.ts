@@ -22,14 +22,19 @@ export function mem(bytes: number | null | undefined): string {
 
 export const cpu = (pct: number | null | undefined) => (pct === null || pct === undefined || pct < 0 ? 'unknown' : `${pct.toFixed(1)} %`);
 
-/** The only shapes the server returns: sd-<project>-<service>-d<id>-a<try>. A name is never built for the shell otherwise. */
-const NAME = /^[a-z0-9][a-z0-9_.-]{0,127}$/;
-export const safeName = (n: string | undefined): n is string => !!n && NAME.test(n);
+/** The server's own container pattern (agentops containerName()): sd-<project>-<service>-d<deploy id>-a<try>, at most 96
+ *  characters. A name is put in a shell command only if it matches. */
+const NAME = /^sd-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-d[0-9]{1,18}-a[0-9]{1,9}$/;
+export const safeName = (n: string | undefined): n is string => !!n && n.length <= 96 && NAME.test(n);
 
-/** `docker exec` needs no quoting: the name matched the strict pattern above (and the server checked it too). */
-export const execCommand = (name: string) => `docker exec -it ${name} sh`;
+/** A project name: a lowercase letter first, then letters, digits and single hyphens (30 at most). */
+const SLUG = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+export const safeProject = (p: string | undefined): p is string => !!p && p.length <= 30 && SLUG.test(p);
 
-/** Quoted, so the shell never touches `^`. A project is a validated slug. */
-export const psCommand = (project: string) => `docker ps --filter 'name=^sd-${project}-'`;
+/** `docker exec` needs no quoting: the name matched the strict pattern. Empty when it does not (show no command). */
+export const execCommand = (name: string) => (safeName(name) ? `docker exec -it ${name} sh` : '');
+
+/** Quoted, so the shell never touches `^`. Empty when the project is not a valid name (show no command). */
+export const psCommand = (project: string) => (safeProject(project) ? `docker ps --filter 'name=^sd-${project}-'` : '');
 
 export const roleWord = (r: string) => (r === 'live' ? 'Live' : r === 'candidate' ? 'Candidate' : r === 'old' ? 'Old' : r);

@@ -113,7 +113,7 @@ test('schedule presets: exact match selects, anything else is Custom, words for 
 	assert.equal(scheduleWords(undefined), 'No schedule');
 });
 
-import { cpu, execCommand, mem, psCommand, safeName, uptime } from '../src/lib/runtime.ts';
+import { cpu, execCommand, mem, psCommand, safeName, safeProject, uptime } from '../src/lib/runtime.ts';
 
 test('runtime helpers: uptime, memory, cpu, and the two copyable commands', () => {
 	const at = '2026-12-09T12:23:00Z';
@@ -132,5 +132,12 @@ test('runtime helpers: uptime, memory, cpu, and the two copyable commands', () =
 	assert.equal(psCommand('shop'), "docker ps --filter 'name=^sd-shop-'");
 	assert.equal(execCommand('sd-shop-api-d127-a1'), 'docker exec -it sd-shop-api-d127-a1 sh');
 	assert.ok(safeName('sd-shop-api-d127-a1'));
+	assert.ok(!safeName('sd-shop-api') && !safeName('sd-shop-api-d1-a1; rm -rf /') && !safeName('SD-shop-api-d1-a1') && !safeName('sd-shop-api-d1-a1\n'));
+	assert.ok(!safeName('sd-' + 'a'.repeat(95) + '-d1-a1'), 'longer than 96');
+	assert.equal(psCommand("shop'; rm"), '');
+	assert.equal(psCommand(''), '');
+	assert.equal(psCommand('Shop'), '');
+	assert.ok(safeProject('shop-x') && !safeProject('shop--x') && !safeProject('1shop') && !safeProject('a'.repeat(31)));
+	assert.equal(execCommand('x; reboot'), '');
 	assert.ok(!safeName('a b') && !safeName('x;rm') && !safeName("a'b") && !safeName(undefined) && !safeName(''));
 });
