@@ -25,6 +25,19 @@ test.describe('shell states', () => {
 		await expectNoAxeViolations(page, 'Overview');
 	});
 
+	test('the favicon (the ServerDock mark) is linked and served', async ({ page }) => {
+		await openOverview(page);
+		await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/favicon.svg');
+		await expect(page.locator('link[rel="icon"]')).toHaveAttribute('type', 'image/svg+xml');
+		const icon = await page.request.get('/favicon.svg');
+		expect(icon.status()).toBe(200);
+		expect(icon.headers()['content-type']).toContain('image/svg+xml');
+		expect(await icon.text()).toContain('<svg');
+		const touch = await page.request.get(String(await page.locator('link[rel="apple-touch-icon"]').getAttribute('href')));
+		expect(touch.status()).toBe(200);
+		expect(touch.headers()['content-type']).toBe('image/png');
+	});
+
 	test('navigation shows Overview, Services, ShieldDock and Settings, with aria-current', async ({ page }) => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
@@ -163,8 +176,28 @@ test.describe('footer status (A12)', () => {
 		await setVisibility('visible');
 		await expect(footer(page)).toContainText(OWN_FIGURES); // the first fresh poll
 		expect(polls).toBe(1);
-		await page.clock.runFor(15_000);
+		// One early second poll for the CPU figure (FIRST_CPU_MS), then every 15 s.
+		await page.clock.runFor(3_000);
 		await expect.poll(() => polls).toBe(2);
+		await page.clock.runFor(12_000);
+		await expect.poll(() => polls).toBe(3);
+	});
+
+	test('CPU reads "—" until a second sample, which comes within seconds; the figures stay on one line', async ({ page }) => {
+		let cpu = 10;
+		await page.route(INFO, (r) =>
+			r.fulfill({ json: { audit: 'not_audited', data: { version: 'test', uptime_seconds: 60, cpu_seconds: (cpu += 0.03), goroutines: 1, rss_bytes: 51 * 1048576, audit_head: 'x', audit_rows: 1 } } })
+		);
+		await page.clock.install();
+		await openOverview(page);
+		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
+		const figures = footer(page).locator('.figures');
+		await expect(figures).toContainText('51 MB RAM · CPU —');
+		await expect(figures.locator('.sr')).toHaveText('not measured yet');
+		const lineHeight = await figures.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight) || parseFloat(getComputedStyle(e).fontSize) * 1.6);
+		expect((await figures.boundingBox())!.height).toBeLessThan(lineHeight * 1.5);
+		await page.clock.runFor(3_000);
+		await expect(figures).toHaveText(/^51 MB RAM · \d+\.\d% CPU$/);
 	});
 
 	test('a 401 from the poll sends you to Signed out', async ({ page, problems }) => {

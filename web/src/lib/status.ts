@@ -6,6 +6,8 @@ import { ApiError, systemInfo, type SystemInfo } from './api';
 
 export const POLL_MS = 15_000;
 export const STALE_MS = 45_000;
+/** CPU needs two samples: the second one of a page load comes this soon, once, instead of a full poll later. */
+export const FIRST_CPU_MS = 3_000;
 const TIMEOUT_MS = 10_000;
 
 export type Status =
@@ -18,6 +20,7 @@ export type StatusPoller = { stop: () => void };
 export function startStatusPolling(set: (s: Status) => void, onSignedOut: (code: string) => void): StatusPoller {
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let staleTimer: ReturnType<typeof setTimeout> | undefined;
+	let quick: ReturnType<typeof setTimeout> | undefined;
 	let prev: { cpu: number; at: number } | undefined;
 	let ctrl: AbortController | undefined;
 	let stopped = false;
@@ -43,6 +46,9 @@ export function startStatusPolling(set: (s: Status) => void, onSignedOut: (code:
 			set({ state: 'ok', version: info.version, rssMB: info.rss_bytes == null ? null : info.rss_bytes / 1048576, cpuPercent: cpu });
 			clearTimeout(staleTimer);
 			staleTimer = setTimeout(unknown, STALE_MS);
+			// The first sample of a page load: one early second poll gives the CPU figure in seconds, not after 15.
+			clearTimeout(quick);
+			if (cpu === null) quick = setTimeout(poll, FIRST_CPU_MS);
 		} catch (e) {
 			if (stopped || c !== ctrl) return;
 			clearTimeout(staleTimer);
@@ -63,6 +69,7 @@ export function startStatusPolling(set: (s: Status) => void, onSignedOut: (code:
 		timer = undefined;
 		ctrl?.abort();
 		clearTimeout(staleTimer);
+		clearTimeout(quick);
 		unknown(); // until the first fresh poll after the page is visible again
 	}
 	function onVisibility() {
@@ -80,6 +87,7 @@ export function startStatusPolling(set: (s: Status) => void, onSignedOut: (code:
 			document.removeEventListener('visibilitychange', onVisibility);
 			if (timer !== undefined) clearInterval(timer);
 			clearTimeout(staleTimer);
+			clearTimeout(quick);
 			ctrl?.abort();
 		}
 	};
