@@ -262,6 +262,22 @@
 		}
 	}
 
+	/** What became of an alert's last send, in words (the Sent column). */
+	function delivery(a: AlertRow): { text: string; failed: boolean; earlier?: string } {
+		const earlier = a.last_sent_at ? `Last sent ${absolute(a.last_sent_at)}.` : undefined;
+		switch (a.send_state) {
+			case 'sent':
+				return { text: `Sent ${absolute(a.last_sent_at)}${a.sent_to?.length ? ` to ${a.sent_to.join(', ')}` : ''}`, failed: false, earlier: a.send_error ? `Not delivered to ${a.send_error}` : undefined };
+			case 'no_channels':
+				return { text: 'Not sent: no channels', failed: false, earlier };
+			case 'failed':
+				return { text: `Failed: ${a.send_error || 'every channel refused it'}`, failed: true, earlier };
+			case 'capped':
+				return { text: 'Not sent: the limit of 30 alerts an hour was reached', failed: false, earlier };
+		}
+		return { text: a.last_sent_at ? `Sent ${absolute(a.last_sent_at)}` : 'Not sent', failed: false };
+	}
+
 	const channelColumns = [
 		{ key: 'name', label: 'Name' },
 		{ key: 'kind', label: 'Kind' },
@@ -322,7 +338,10 @@
 						{:else if c.last_error}<Badge symbol="▲" word="Last send failed" tone="strong" />
 						{:else}<Badge symbol="●" word="On" />{/if}
 						{#if c.last_error}<span class="small">{c.last_error}</span>{/if}
-					{:else if key === 'last'}{c.last_sent_at ? absolute(c.last_sent_at) : 'never'}
+					{:else if key === 'last'}
+						{#if c.last_error && c.last_attempt_at}Failed {absolute(c.last_attempt_at)}<span class="small">{c.last_sent_at ? `Last delivered ${absolute(c.last_sent_at)}` : 'Never delivered'}</span>
+						{:else if c.last_sent_at}Delivered {absolute(c.last_sent_at)}
+						{:else}Never{/if}
 					{:else if key === 'actions'}
 						<span class="acts">
 							<button type="button" onclick={() => test(c)} aria-disabled={testing ? 'true' : undefined}>{testing === c.name ? 'Sending…' : 'Send test'}<span class="sr"> to {c.name}</span></button>
@@ -396,7 +415,9 @@
 					{:else if key === 'kind'}{ALERT_WORDS[a.kind] ?? a.kind}
 					{:else if key === 'when'}{absolute(a.last_at)}
 					{:else if key === 'count'}{a.count}
-					{:else if key === 'sent'}{a.last_sent_at ? absolute(a.last_sent_at) : 'not sent'}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
+					{:else if key === 'sent'}
+						{@const d = delivery(a)}
+						<span class="wrap">{#if d.failed}<span aria-hidden="true">▲ </span>{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
 					{:else if key === 'state'}
 						{#if a.resolved_at}<Badge symbol="●" word="Cleared" />{:else}<Badge symbol="▲" word="Open" tone="strong" />{/if}
 					{/if}

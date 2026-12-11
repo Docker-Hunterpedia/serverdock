@@ -73,6 +73,48 @@ test('notifications: channels, add a webhook, send a test, recent alerts; axe', 
 	await noSideScroll(page);
 });
 
+// Real-host findings B5 / U14: the Sent column says what became of each alert's last send, in sentence case, and a
+// channel says when it was last tried and last delivered.
+test('notifications: the Sent column says what became of each alert, and channels their last send', async ({ page, server, admin }) => {
+	const at = { first_at: '2026-12-11T10:00:00Z', last_at: '2026-12-11T10:53:00Z', count: 1, suppressed: 0 };
+	await mockAction(page, 'notify.list', {
+		channels: [
+			{ ...CH, name: 'tg', kind: 'telegram', settings: { chat_id: '-100123' }, last_attempt_at: '2026-12-11T10:53:00Z', last_sent_at: '2026-12-11T10:53:00Z' },
+			{ ...CH, name: 'ops', last_attempt_at: '2026-12-11T10:40:00Z', last_sent_at: '2026-12-10T08:00:00Z', last_error: 'the webhook answered HTTP 500' },
+			{ ...CH, name: 'spare' }
+		]
+	});
+	await mockAction(page, 'alerts.recent', {
+		alerts: [
+			{ ...at, kind: 'deploy_failed', title: 'Deploy failed: shop/api', send_state: 'sent', last_sent_at: '2026-12-11T10:53:00Z', sent_to: ['tg'], send_error: 'ops: the webhook answered HTTP 500' },
+			{ ...at, kind: 'disk_low', title: 'Disk space low', send_state: 'no_channels' },
+			{ ...at, kind: 'cert_expiring', title: 'Certificate expiring', send_state: 'failed', send_error: 'ops: the webhook answered HTTP 500', last_sent_at: '2026-12-10T08:00:00Z' },
+			{ ...at, kind: 'high_cpu', title: 'High CPU', send_state: 'capped' },
+			{ ...at, kind: 'high_memory', title: 'High memory' }
+		]
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	const recent = page.getByTestId('recent-alerts');
+	const row = (title: string) => recent.locator('[data-row]:visible').filter({ hasText: title });
+	await expect(row('Deploy failed: shop/api')).toContainText('Sent 2026-12-11 10:53 UTC to tg');
+	await expect(row('Deploy failed: shop/api')).toContainText('Not delivered to ops: the webhook answered HTTP 500');
+	await expect(row('Disk space low')).toContainText('Not sent: no channels');
+	await expect(row('Certificate expiring')).toContainText('Failed: ops: the webhook answered HTTP 500');
+	await expect(row('Certificate expiring')).toContainText('Last sent 2026-12-10 08:00 UTC.');
+	await expect(row('High CPU')).toContainText('Not sent: the limit of 30 alerts an hour was reached');
+	await expect(row('High memory')).toContainText('Not sent');
+	await expect(recent.getByText('not sent', { exact: true })).toHaveCount(0); // sentence case only
+	const channels = page.getByTestId('channels');
+	const ch = (name: string) => channels.locator('[data-row]:visible').filter({ hasText: name });
+	await expect(ch('tg')).toContainText('Delivered 2026-12-11 10:53 UTC');
+	await expect(ch('ops')).toContainText('Failed 2026-12-11 10:40 UTC');
+	await expect(ch('ops')).toContainText('Last delivered 2026-12-10 08:00 UTC');
+	await expect(ch('spare')).toContainText('Never');
+	await expectNoAxeViolations(page, 'notifications, delivery outcomes');
+	await noSideScroll(page);
+});
+
 const PREVIEW = {
 	images: [{ id: 'sha256:' + 'a'.repeat(64), refs: ['shop/api:v1'], size: 52428800, created: '2026-11-01T10:00:00Z' }],
 	images_bytes: 52428800,
