@@ -680,6 +680,8 @@ test.describe('keyboard and targets', () => {
 			const res = await page.goto(`${server.baseURL}${path}`);
 			expect(res!.headers()['content-security-policy'], path).toMatch(/default-src|script-src/);
 			await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+			// let the page's own loads finish: WebKit logs a request cut off by the next navigation as a console error
+			await page.waitForLoadState('networkidle');
 		}
 		// The auto `problems` fixture turns every securitypolicyviolation event, page error and
 		// console error of the three pages above into a failure of this test.
