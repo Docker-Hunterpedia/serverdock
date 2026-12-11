@@ -84,7 +84,7 @@
 		status = 'Saving…';
 		try {
 			const out = await runAction<ScheduleOutput>('backups.schedule_set', { service: ref, schedule: cron.trim(), timezone: tz.trim() || 'UTC', keep: k });
-			status = out.schedule ? `Saved. The next backup runs at ${absolute(out.next_run)} UTC.` : 'Saved. Scheduled backups are off.';
+			status = out.schedule ? `Saved. The next backup runs at ${absolute(out.next_run)}.` : 'Saved. Scheduled backups are off.';
 			busy = false;
 			await load();
 		} catch (err) {
@@ -119,7 +119,7 @@
 		const r = await formDialog?.ask({
 			title: `Restore ${ref} from backup ${b.id}?`,
 			lines: [
-				`The database's current data is replaced by the backup from ${absolute(b.started_at)} UTC. A new backup of the current data is taken first and verified; if that fails, nothing is restored.`,
+				`The database's current data is replaced by the backup from ${absolute(b.started_at)}. A new backup of the current data is taken first and verified; if that fails, nothing is restored.`,
 				'Connections may fail while the restore runs. Your next step is a fresh authenticator code.'
 			],
 			label: `Type ${ref} to confirm`,
@@ -172,7 +172,7 @@
 <Alerts error={alert ?? loadError} {status} bind:this={alerts} />
 
 {#if list?.attention === 'restore_interrupted'}
-	<p class="banner" role="note"><span aria-hidden="true">▲ </span>A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
+	<p class="banner" role="note"><span aria-hidden="true">▲</span> A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
 {/if}
 
 <div class="stack">
@@ -195,13 +195,13 @@
 
 	<Card id="schedule" title="Backup schedule">
 		{#if list && !list.target}
-			<p><span aria-hidden="true">▲ </span>No S3 target is saved, so backups cannot run. <a href="/settings/backups">Set one in Settings › Backups</a>.</p>
+			<p><span aria-hidden="true">▲</span> No S3 target is saved, so backups cannot run. <a href="/settings/backups">Set one in Settings › Database backups</a>.</p>
 		{/if}
 		<form onsubmit={saveSchedule} novalidate>
 			<Field id="sch-cron" label="Schedule (cron)" bind:value={cron} error={schedErrors.cron} hint="Five fields, for example 30 3 * * * for 03:30 every day, or @daily. Leave empty for no scheduled backups." autocomplete="off" />
 			<Field id="sch-tz" label="Timezone" bind:value={tz} hint="An IANA name, for example UTC or Europe/Berlin." autocomplete="off" />
 			<Field id="sch-keep" label="Backups to keep" bind:value={keep} error={schedErrors.keep} inputmode="numeric" hint="Scheduled and manual backups beyond this number are deleted from the bucket after each backup." />
-			{#if list?.next_run}<p>Next scheduled backup: {absolute(list.next_run)} UTC.</p>{/if}
+			{#if list?.next_run}<p>Next scheduled backup: {absolute(list.next_run)}.</p>{/if}
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save schedule</button>
 				<button type="button" onclick={backupNow} aria-disabled={busy || (list && !list.target) ? 'true' : undefined}>Back up now</button>
@@ -254,7 +254,7 @@
 
 	{#if list && list.restores.length > 0}
 		<Card id="restores" title="Restores">
-			<ul class="rows">
+			<ul class="rows restores">
 				{#each list.restores as r (r.id)}
 					{@const s = backupState(r.state)}
 					<li>
@@ -273,5 +273,9 @@
 <style>
 	.wrap {
 		overflow-wrap: anywhere;
+	}
+	/* A restore is one sentence led by its state badge, not the symbol-column grid of .rows. */
+	.restores > li {
+		display: block;
 	}
 </style>

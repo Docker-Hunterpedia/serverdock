@@ -83,7 +83,8 @@ test.describe('Settings › Backups', () => {
 	test('a target is saved, its secret is never shown again, and errors are listed; axe', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/backups`);
-		await expect(page.getByRole('link', { name: 'Backups', exact: true })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('link', { name: 'Database backups', exact: true })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Database backups');
 		await expectNoAxeViolations(page, 'settings backups, empty');
 		await page.getByLabel('Endpoint').fill('http://minio.lan:9000');
 		await page.getByRole('button', { name: 'Save' }).click();

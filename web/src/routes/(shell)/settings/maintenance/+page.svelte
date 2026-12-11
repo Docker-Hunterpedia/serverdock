@@ -12,7 +12,7 @@
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import { ApiError, Cancelled, signedOutReason } from '../../../../lib/api';
 	import { MIN_PASSPHRASE, checkUpdate, getMaintenance, jobWords, releasePage, runNow, setPassphrase, setTask, sizeText, startUpdate, type Maintenance } from '../../../../lib/maintenance';
-	import { mutationMessage } from '../../../../lib/services';
+	import { mutationMessage, sentence } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
 	let m: Maintenance | undefined = $state();
@@ -31,6 +31,8 @@
 	let acceptWeak = $state(false);
 
 	const job = $derived(jobWords(m?.update.job));
+	// A failed job that is the rollback the "Last update" line already explains is said once, there.
+	const rolledBack = $derived(m?.update.job?.state === 'failed' && m.update.last?.outcome === 'rolled_back' && !!m.update.job.error?.startsWith('rolled back'));
 	const newest = $derived(m?.backup.archives[0]);
 	const notes = $derived(m?.update.latest ? releasePage(m.update.releases_url, m.update.latest) : '');
 
@@ -153,10 +155,10 @@
 </script>
 
 <svelte:head>
-	<title>Backups and updates · ServerDock</title>
+	<title>Panel backups and updates · ServerDock</title>
 </svelte:head>
 
-<PageHeading>Backups and updates</PageHeading>
+<PageHeading>Panel backups and updates</PageHeading>
 
 <Alerts {error} {links} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
@@ -177,9 +179,9 @@
 				<dt>Passphrase</dt>
 				<dd data-testid="passphrase-state">{#if m.backup.passphrase_set}<span aria-hidden="true">●</span> Set{:else}<span aria-hidden="true">▲</span> Not set: no state backup exists{/if}</dd>
 				<dt>Daily backup</dt>
-				<dd>{m.backup.daily_on ? 'On' : 'Off'}{#if m.backup.daily_on && m.backup.next_run} (next run {absolute(m.backup.next_run)}){/if}</dd>
+				<dd>{m.backup.daily_on ? 'On' : 'Off'}{#if m.backup.daily_on && m.backup.next_run}{' '}(next run {absolute(m.backup.next_run)}){/if}</dd>
 				<dt>Newest archive</dt>
-				<dd>{#if newest}{absolute(newest.created)}{#if m.backup.stale} <span aria-hidden="true">▲</span> more than 48 hours old{/if}{:else}None yet{/if}</dd>
+				<dd>{#if newest}{absolute(newest.created)}{#if m.backup.stale}{' '}<span aria-hidden="true">▲</span> more than 48 hours old{/if}{:else}None yet{/if}</dd>
 				<dt>Last run</dt>
 				<dd>{#if m.backup.last}{absolute(m.backup.last.at)}: {m.backup.last.outcome === 'ok' ? 'Done' : m.backup.last.outcome === 'skipped' ? 'Skipped' : 'Failed'}. {m.backup.last.message}{:else}Not run yet{/if}</dd>
 			</dl>
@@ -189,7 +191,7 @@
 			</div>
 			{#if m.backup.archives.length}
 				<h3>Archives on this server</h3>
-				<ul class="rows" role="list" data-testid="archives">
+				<ul class="rows act" role="list" data-testid="archives">
 					{#each m.backup.archives as a (a.name)}<li><code>{a.name}</code> <small>{absolute(a.created)}, {sizeText(a.size)}</small></li>{/each}
 				</ul>
 			{/if}
@@ -220,16 +222,16 @@
 				<dt>Running</dt>
 				<dd data-testid="current">ServerDock {m.update.current}</dd>
 				<dt>Newest release</dt>
-				<dd data-testid="latest">{#if m.update.latest}{m.update.latest}: {m.update.newer ? 'available' : 'up to date'}{#if m.update.checked_at} (checked {absolute(m.update.checked_at)}){/if}{:else}Not checked yet{/if}</dd>
+				<dd data-testid="latest">{#if m.update.latest}{m.update.latest}: {m.update.newer ? 'available' : 'up to date'}{#if m.update.checked_at}{' '}(checked {absolute(m.update.checked_at)}){/if}{:else}Not checked yet{/if}</dd>
 				<dt>Daily check</dt>
 				<dd>{m.update.check_on ? 'On' : 'Off'}</dd>
 				<dt>Last update</dt>
 				<dd data-testid="last-update">
-					{#if !m.update.last}None on this server yet{:else if m.update.last.outcome === 'rolled_back'}<span aria-hidden="true">▲</span> Rolled back: {m.update.last.from} to {m.update.last.to} failed its trial ({absolute(m.update.last.at)}). {m.update.last.from} is serving again; changes made during the trial were discarded.{#if m.update.last.audit_id} Audit row {m.update.last.audit_id}.{/if}{:else}Updated from {m.update.last.from} to {m.update.last.to} ({absolute(m.update.last.at)}){/if}
+					{#if !m.update.last}None on this server yet{:else if m.update.last.outcome === 'rolled_back'}<span aria-hidden="true">▲</span> Rolled back: {m.update.last.from} to {m.update.last.to} failed its trial ({absolute(m.update.last.at)}). {m.update.last.from} is serving again; changes made during the trial were discarded.{#if m.update.last.audit_id}{' '}Audit row {m.update.last.audit_id}.{/if}{:else}Updated from {m.update.last.from} to {m.update.last.to} ({absolute(m.update.last.at)}){/if}
 				</dd>
 			</dl>
 			{#if m.update.last_check?.outcome === 'failed'}<p class="txt"><span aria-hidden="true">▲</span> The last check failed: {m.update.last_check.message}</p>{/if}
-			{#if job}<p class="txt" data-testid="job"><span aria-hidden="true">{job.symbol}</span> {job.word}.{#if m.update.job?.error} {m.update.job.error}{/if}</p>{/if}
+			{#if job && !rolledBack}<p class="txt" data-testid="job"><span aria-hidden="true">{job.symbol}</span> {job.word}.{#if m.update.job?.error}{' '}{sentence(m.update.job.error)}{/if}</p>{/if}
 			{#if m.update.stale_file}<p class="txt"><span aria-hidden="true">▲</span> An update file for another version was found and ignored. Run <code>sudo serverdock status</code> on the server.</p>{/if}
 			{#if m.update.newer && !job?.busy}
 				{#if m.update.self_update}
@@ -252,6 +254,9 @@
 	.txt {
 		margin: 0 0 0.75rem;
 		max-width: 44rem;
+	}
+	:global(.kv) + .txt {
+		margin-top: 0.75rem;
 	}
 	.local {
 		border-inline-start: 3px solid var(--field);

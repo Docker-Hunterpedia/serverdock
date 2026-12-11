@@ -601,6 +601,16 @@ h2[tabindex='-1']:focus {
 .stack {
 	margin: 0 0 1.125rem;
 }
+/* Cards stacked in one column never touch: the same gap as between cards in a row, whether or not a page wraps them
+   in a .stack. Cards side by side in a .row get theirs from the row's gap. */
+.panel + .panel,
+.panel + .stack,
+.panel + .row {
+	margin-top: 1.125rem;
+}
+.row > .panel + .panel {
+	margin-top: 0;
+}
 .crumbs {
 	display: flex;
 	flex-wrap: wrap;
@@ -672,12 +682,19 @@ h2[tabindex='-1']:focus {
 .row.wide > .panel:first-child {
 	flex: 1.7 1 30rem;
 }
+/* A short card beside a long one keeps its own height (the Overview's Services beside Recent activity). */
+.row.wide {
+	align-items: flex-start;
+}
 .kv {
 	display: grid;
 	grid-template-columns: minmax(4.5rem, 7rem) minmax(0, 1fr);
 	gap: 0.625rem 0.75rem;
 	margin: 0;
 	font-size: 0.875rem;
+}
+.kv + .acts {
+	margin-top: 0.75rem;
 }
 .kv.wide {
 	grid-template-columns: minmax(6rem, 9.5rem) minmax(0, 1fr);
@@ -996,6 +1013,13 @@ details.more[open] {
 	border: 2px solid var(--text);
 	color: var(--text);
 	font-weight: 700;
+}
+/* Desktop: a long label ("Panel backups and updates") wraps inside the column instead of running under the page. */
+@media (min-width: 56.25rem) {
+	.snav a {
+		white-space: normal;
+		padding-block: 0.375rem;
+	}
 }
 /* Label and value rows. */
 .srows > div {

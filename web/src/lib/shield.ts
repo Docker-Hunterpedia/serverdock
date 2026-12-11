@@ -3,6 +3,7 @@
 import { runAction } from './api';
 import type { components } from './api-types';
 import { checkState } from './labels';
+import { absolute } from './time';
 
 type Schemas = components['schemas'];
 export type ShieldStatus = Schemas['ShieldStatusOutput'];
@@ -39,9 +40,8 @@ export function sourceText(c: HostCheck): string {
 
 /** "2026-12-10 09:00 UTC" for an RFC 3339 time; the input itself when it does not parse. */
 export function clock(iso: string): string {
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return iso;
-	return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+	const a = absolute(iso);
+	return a === 'unknown' ? iso : a;
 }
 
 /** The summary line of the Overview card. */

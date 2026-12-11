@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The sub-navigation of Settings: Security, Registries, Builds, HTTPS, Panel address, Notifications, Housekeeping, Backups, Backups and updates. The current page is marked
+	// The sub-navigation of Settings: Security, Registries, Builds, HTTPS, Panel address, Notifications, Housekeeping, Database backups, Panel backups and updates. The current page is marked
 	// (aria-current, bold, a 2 px border), not just coloured. On a phone it is one row that scrolls sideways inside
 	// its own box: the current link is brought into view on every navigation, and a line of text says it scrolls
 	// whenever it does.
@@ -12,8 +12,8 @@
 		['panel', 'Panel address'],
 		['notifications', 'Notifications'],
 		['housekeeping', 'Housekeeping'],
-		['backups', 'Backups'],
-		['maintenance', 'Backups and updates']
+		['backups', 'Database backups'],
+		['maintenance', 'Panel backups and updates']
 	] as const;
 	const current = $derived(page.url.pathname.split('/')[2]);
 

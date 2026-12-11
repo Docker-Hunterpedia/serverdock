@@ -319,15 +319,12 @@
 				<dt>Webhooks must also pass the allowlist</dt>
 				<dd data-testid="hooks-strict">{access.hooks_strict ? 'On' : 'Off'}</dd>
 			</dl>
-			<p class="small" id="hooks-hint">Signed webhooks (GitHub, generic) are accepted from any address because their signature is checked. Turn this on to require the allowlist for them too.{#if !enabled && !pending} It has no effect while the allowlist is off.{/if}</p>
+			<p class="small" id="hooks-hint">Signed webhooks (GitHub, generic) are accepted from any address because their signature is checked. Turn this on to require the allowlist for them too.{#if !enabled && !pending}{' '}It has no effect while the allowlist is off.{/if}</p>
 			<p class="acts"><button type="button" onclick={toggleHooks} aria-disabled={busy ? 'true' : undefined} aria-describedby="hooks-hint" data-testid="hooks-toggle">{access.hooks_strict ? 'Turn off for webhooks' : 'Turn on for webhooks'}</button></p>
 
-			<details class="reset">
-				<summary>Locked out? Reset the list from the server</summary>
-				<p>Over SSH on the server, run:</p>
-				<p><code data-testid="reset-command">{access.reset_command}</code></p>
-				<p class="small">Apps keep running: the server does not need stopping. An SSH tunnel to the panel (loopback) is never blocked either.</p>
-			</details>
+			<h3 id="reset-title">Locked out? Reset the list from the server</h3>
+			<p>Over SSH on the server, run <code data-testid="reset-command">{access.reset_command || 'sudo serverdock access reset'}</code>.</p>
+			<p class="small">Apps keep running: the server does not need stopping. An SSH tunnel to the panel (loopback) is never blocked either.</p>
 			<p class="small more"><a href={DOCS + '#panel-ip-allowlist'} target="_blank" rel="noopener noreferrer">Read about the panel IP allowlist (opens GitHub)</a></p>
 		</Card>
 	</div>
@@ -374,20 +371,7 @@
 	textarea[aria-invalid='true'] {
 		border: 2px solid var(--text);
 	}
-	.reset {
-		margin-top: 1rem;
-	}
-	.reset summary {
-		cursor: pointer;
-		font-weight: 600;
-		min-height: var(--target);
-		display: flex;
-		align-items: center;
-	}
-	.reset p {
-		margin: 0.5rem 0;
-	}
-	.reset code {
+	[data-testid='reset-command'] {
 		word-break: normal;
 		overflow-wrap: anywhere;
 	}
