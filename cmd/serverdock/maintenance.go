@@ -57,6 +57,9 @@ type maintenance struct {
 	boot update.Decision
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
 	daily *deploy.Housekeeping
+	// shieldDigest is ShieldDock's daily task (plan 0018 N-2): sweep an expired trial and
+	// quiet episodes, then send the digest of handled alerts. Nil: no task.
+	shieldDigest func(ctx context.Context) (string, error)
 	// box seals the state archives' MAC key.
 	box *secretbox.Box
 }
@@ -128,6 +131,9 @@ func (m *maintenance) tasks() []housekeeping.Task {
 			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
 			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
 			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask})
+	}
+	if m.shieldDigest != nil {
+		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})
 	}
 	return t
 }

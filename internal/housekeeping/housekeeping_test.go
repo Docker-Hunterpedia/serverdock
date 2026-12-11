@@ -81,3 +81,26 @@ func TestHangingTaskIsCutOff(t *testing.T) {
 		t.Fatalf("%+v %v", r, ok)
 	}
 }
+
+// The shield_digest task has its own switch, and housekeeping.set_task accepts it.
+func TestDigestTaskSwitchable(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	ran := 0
+	tasks := []Task{{Name: TaskShieldDigest, Run: func(context.Context) (string, error) { ran++; return "Nothing to report.", nil }}}
+	if err := Run(ctx, db, tasks, nil, nil); err != nil || ran != 1 {
+		t.Fatalf("on by default: %v ran %d", err, ran)
+	}
+	if err := SetEnabled(ctx, db.W, TaskShieldDigest, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(ctx, db, tasks, nil, nil); err != nil || ran != 1 {
+		t.Fatalf("off: %v ran %d", err, ran)
+	}
+	if (SetTaskIn{Task: TaskShieldDigest, On: false}).Validate() != nil {
+		t.Fatal("set_task refuses shield_digest")
+	}
+	if (SetTaskIn{Task: "certificates"}).Validate() == nil {
+		t.Fatal("set_task accepts a task with its own switch")
+	}
+}

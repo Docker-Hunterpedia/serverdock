@@ -27,6 +27,10 @@ const (
 	TaskCertificates = "certificates"
 	TaskDiskCleanup  = "disk_cleanup"
 	TaskImageUpdates = "image_updates"
+	// TaskShieldDigest (plan 0018 N-2): sweeps an expired allowlist trial and quiet
+	// ShieldDock episodes, then sends the one daily digest of handled alerts. Its
+	// switch is housekeeping.set_task; turning it off weakens alert delivery.
+	TaskShieldDigest = "shield_digest"
 )
 
 // Interval is the time between two runs; FirstDelay is the delay of the first run

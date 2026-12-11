@@ -815,6 +815,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
 	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
 	shield.Register(reg, shieldDeps)
+	// The daily digest (plan 0018 N-2) rides the housekeeping job: no timer of its own.
+	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log,

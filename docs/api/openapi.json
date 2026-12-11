@@ -427,6 +427,10 @@
                 "first_at": {
                   "type": "string"
                 },
+                "handled": {
+                  "description": "the alert healed itself: it is not sent on its own and goes into the daily digest",
+                  "type": "boolean"
+                },
                 "kind": {
                   "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available",
                   "type": "string"
@@ -437,6 +441,10 @@
                 "last_sent_at": {
                   "description": "when it was last sent on a channel; absent: never sent (no channel, or all failed)",
                   "type": "string"
+                },
+                "needs_action": {
+                  "description": "true unless the alert is known not to need action at once (quiet) or healed itself (handled)",
+                  "type": "boolean"
                 },
                 "resolved_at": {
                   "description": "when the condition cleared; absent: still open (or it has no clear condition)",
@@ -475,7 +483,9 @@
                 "first_at",
                 "last_at",
                 "count",
-                "suppressed"
+                "suppressed",
+                "needs_action",
+                "handled"
               ],
               "type": "object"
             },
@@ -5104,7 +5114,7 @@
             "type": "boolean"
           },
           "task": {
-            "description": "update_check or state_backup",
+            "description": "update_check, state_backup or shield_digest",
             "type": "string"
           }
         },
@@ -13445,15 +13455,22 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "handled": {
+                  "description": "the alert healed itself and goes into the daily digest",
+                  "type": "boolean"
+                },
                 "key": {
                   "type": "string"
+                },
+                "needs_action": {
+                  "type": "boolean"
                 },
                 "opened_at": {
                   "description": "RFC 3339",
                   "type": "string"
                 },
                 "source": {
-                  "description": "host_check, sign_in_surge, allowlist_reverted or allowlist_reset",
+                  "description": "host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened",
                   "type": "string"
                 },
                 "title": {
@@ -13464,11 +13481,20 @@
                 "source",
                 "key",
                 "title",
-                "opened_at"
+                "opened_at",
+                "needs_action",
+                "handled"
               ],
               "type": "object"
             },
             "type": "array"
+          },
+          "alerts_delivered": {
+            "type": "boolean"
+          },
+          "app_protection": {
+            "description": "not_available: ShieldDock does not filter app traffic yet",
+            "type": "string"
           },
           "checks": {
             "items": {
@@ -13516,7 +13542,9 @@
         "required": [
           "checks",
           "access",
-          "alerts"
+          "alerts",
+          "alerts_delivered",
+          "app_protection"
         ],
         "type": "object"
       },
@@ -26445,7 +26473,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Turn a daily housekeeping task (update_check, state_backup) on or off.",
+        "summary": "Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off.",
         "tags": [
           "housekeeping"
         ],

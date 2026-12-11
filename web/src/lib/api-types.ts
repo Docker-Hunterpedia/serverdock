@@ -1101,7 +1101,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a daily housekeeping task (update_check, state_backup) on or off. */
+        /** Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off. */
         post: operations["housekeeping.set_task"];
         delete?: never;
         options?: never;
@@ -2450,11 +2450,15 @@ export interface components {
                 count: number;
                 detail?: string;
                 first_at: string;
+                /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
+                handled: boolean;
                 /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
                 last_sent_at?: string;
+                /** @description true unless the alert is known not to need action at once (quiet) or healed itself (handled) */
+                needs_action: boolean;
                 /** @description when the condition cleared; absent: still open (or it has no clear condition) */
                 resolved_at?: string;
                 /** @description why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply) */
@@ -3926,7 +3930,7 @@ export interface components {
         };
         HousekeepingSetTaskInput: {
             on: boolean;
-            /** @description update_check or state_backup */
+            /** @description update_check, state_backup or shield_digest */
             task: string;
         };
         HousekeepingSetTaskOutput: {
@@ -6622,13 +6626,19 @@ export interface components {
                 unreadable: boolean;
             };
             alerts: {
+                /** @description the alert healed itself and goes into the daily digest */
+                handled: boolean;
                 key: string;
+                needs_action: boolean;
                 /** @description RFC 3339 */
                 opened_at: string;
-                /** @description host_check, sign_in_surge, allowlist_reverted or allowlist_reset */
+                /** @description host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened */
                 source: string;
                 title: string;
             }[];
+            alerts_delivered: boolean;
+            /** @description not_available: ShieldDock does not filter app traffic yet */
+            app_protection: string;
             checks: {
                 /** @description RFC 3339, only when source is doctor */
                 checked_at?: string;

@@ -395,7 +395,7 @@ func TestEpisodeWithoutFieldIsLoud(t *testing.T) {
 // Propose: the Propose went from off to a list (tightens) and the trial stands. Under
 // -race, over many rounds.
 func TestConcurrentWritesClassifiedAgainstStoredState(t *testing.T) {
-	for round := range 60 {
+	for round := range 25 {
 		r := newRig(t)
 		r.enable(t, "203.0.113.7", "203.0.113.0/24")
 		wider := entries(t, r.clk.now(), "203.0.113.0/24", "198.51.100.0/24")

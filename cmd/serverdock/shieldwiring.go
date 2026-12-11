@@ -32,7 +32,15 @@ func newShield(ctx context.Context, cfg *serverConfig, st *store.Store, auditLog
 		FS: checks.OSFS{}, StatusPath: checks.HostStatusPath,
 		ExpectedPorts: func(ctx context.Context) []int { return expectedPorts(ctx, cfg, st) },
 	})
-	return shield.Deps{Checks: hc, Access: acc, Episodes: eps, Surge: &shield.Surge{}, Now: time.Now}
+	return shield.Deps{Checks: hc, Access: acc, Episodes: eps, Surge: &shield.Surge{}, Now: time.Now,
+		AlertsDelivered: func(ctx context.Context) bool { return channelsEnabled(ctx, st) }}
+}
+
+// channelsEnabled says at least one notification channel is on (a cheap count: no
+// secret is opened).
+func channelsEnabled(ctx context.Context, st *store.Store) bool {
+	var on bool
+	return st.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notify_channels WHERE enabled = 1)`).Scan(&on) == nil && on
 }
 
 // expectedPorts are the TCP ports ServerDock itself listens on publicly: its HTTP and
@@ -160,15 +168,34 @@ func shieldNotifier(eng *alerts.Engine) shield.Notifier {
 	return func(_ context.Context, t shield.Transition) {
 		ep := t.Episode
 		id := ep.Source + ":" + ep.Key + ":" + strconv.FormatInt(ep.OpenedAt.Unix(), 10)
+		detail := ep.Title + ". Open ShieldDock in the panel for the details."
 		if t.Escalated {
 			// A quiet episode turned loud: one loud notification under its own key.
-			eng.ShieldEpisode(id+":escalated", "ShieldDock: "+ep.Title, ep.Title+". Open ShieldDock in the panel for the details.")
+			eng.ShieldEpisodeWith(id+":escalated", "ShieldDock: "+ep.Title, detail, false, false)
 			return
 		}
 		if !t.Opened {
 			eng.Resolve(alerts.KindShield + ":" + id)
 			return
 		}
-		eng.ShieldEpisode(id, "ShieldDock: "+ep.Title, ep.Title+". Open ShieldDock in the panel for the details.")
+		// Urgency (plan 0018 E5): a trial that reverted by itself is handled (the digest
+		// carries it); an episode marked quiet is sent silently; everything else is loud.
+		eng.ShieldEpisodeWith(id, "ShieldDock: "+ep.Title, detail, ep.Quiet, ep.Source == shield.SourceAllowlistReverted)
+	}
+}
+
+// shieldDigestTask is the `shield_digest` housekeeping task (plan 0018, the digest
+// path): revert an expired trial that no request noticed (the same compare-and-swap as a
+// request, so "reverted" is raised once), close quiet event episodes, then send the one
+// daily digest of handled alerts.
+func shieldDigestTask(d shield.Deps, eng *alerts.Engine) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if d.Access != nil {
+			d.Access.SweepExpired(ctx)
+		}
+		if d.Episodes != nil {
+			d.Episodes.Sweep(ctx)
+		}
+		return eng.RunDigest(ctx)
 	}
 }

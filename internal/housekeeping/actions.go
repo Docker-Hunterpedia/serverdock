@@ -36,14 +36,14 @@ type SetPassphraseOut struct {
 
 // SetTaskIn is the input of housekeeping.set_task.
 type SetTaskIn struct {
-	Task string `json:"task" doc:"update_check or state_backup"`
+	Task string `json:"task" doc:"update_check, state_backup or shield_digest"`
 	On   bool   `json:"on"`
 }
 
 // Validate implements actions.Validator.
 func (i SetTaskIn) Validate() error {
-	if i.Task != TaskUpdateCheck && i.Task != TaskStateBackup {
-		return errors.New("task must be update_check or state_backup")
+	if i.Task != TaskUpdateCheck && i.Task != TaskStateBackup && i.Task != TaskShieldDigest {
+		return errors.New("task must be update_check, state_backup or shield_digest")
 	}
 	return nil
 }
@@ -188,7 +188,7 @@ func RegisterActions(reg *actions.Registry, d ActionDeps) {
 		},
 	})
 	actions.Register(reg, actions.Def[SetTaskIn, TaskOut]{
-		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup) on or off.",
+		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
 		Target: func(in SetTaskIn) string { return in.Task },
 		Execute: func(ctx context.Context, _ actions.Call, in SetTaskIn) (TaskOut, error) {

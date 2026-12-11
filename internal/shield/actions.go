@@ -17,6 +17,9 @@ type Deps struct {
 	Episodes *Episodes
 	Surge    *Surge
 	Now      func() time.Time
+	// AlertsDelivered says at least one notification channel is enabled (nil: unknown,
+	// reported as not delivered).
+	AlertsDelivered func(ctx context.Context) bool
 }
 
 // StatusAccess is the allowlist as the Overview card shows it: no address.
@@ -30,10 +33,14 @@ type StatusAccess struct {
 
 // StatusAlert is an open alert episode.
 type StatusAlert struct {
-	Source   string `json:"source" doc:"host_check, sign_in_surge, allowlist_reverted or allowlist_reset"`
+	Source   string `json:"source" doc:"host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened"`
 	Key      string `json:"key"`
 	Title    string `json:"title"`
 	OpenedAt string `json:"opened_at" doc:"RFC 3339"`
+	// NeedsAction is true unless the alert is quiet (known not to need action at once) or
+	// handled (it healed itself). The Overview's Needs attention lists the open ones.
+	NeedsAction bool `json:"needs_action"`
+	Handled     bool `json:"handled" doc:"the alert healed itself and goes into the daily digest"`
 }
 
 // StatusOut is the output of shield.status.
@@ -41,6 +48,11 @@ type StatusOut struct {
 	Checks []HostCheck   `json:"checks"`
 	Access StatusAccess  `json:"access"`
 	Alerts []StatusAlert `json:"alerts"`
+	// AlertsDelivered is false when no notification channel is enabled: alerts show in
+	// the panel only.
+	AlertsDelivered bool `json:"alerts_delivered"`
+	// AppProtection is "not_available" until ShieldDock filters app traffic (Phase 2).
+	AppProtection string `json:"app_protection" doc:"not_available: ShieldDock does not filter app traffic yet"`
 }
 
 // AccessGetOut is the output of access.get.
@@ -228,7 +240,10 @@ func accessGet(d Deps, peer netip.Addr) AccessGetOut {
 // re-checked (no timer): the host checks, the sign-in surge and the quiet hour of
 // event episodes.
 func status(ctx context.Context, d Deps) StatusOut {
-	out := StatusOut{Checks: []HostCheck{}, Alerts: []StatusAlert{}}
+	out := StatusOut{Checks: []HostCheck{}, Alerts: []StatusAlert{}, AppProtection: "not_available"}
+	if d.AlertsDelivered != nil {
+		out.AlertsDelivered = d.AlertsDelivered(ctx)
+	}
 	if d.Checks != nil {
 		out.Checks = d.Checks.Get(ctx)
 	}
@@ -244,7 +259,9 @@ func status(ctx context.Context, d Deps) StatusOut {
 		}
 		d.Episodes.Sweep(ctx)
 		for _, e := range d.Episodes.Open() {
-			out.Alerts = append(out.Alerts, StatusAlert{Source: e.Source, Key: e.Key, Title: e.Title, OpenedAt: e.OpenedAt.UTC().Format(time.RFC3339)})
+			handled := e.Source == SourceAllowlistReverted
+			out.Alerts = append(out.Alerts, StatusAlert{Source: e.Source, Key: e.Key, Title: e.Title, OpenedAt: e.OpenedAt.UTC().Format(time.RFC3339),
+				NeedsAction: !e.Quiet && !handled, Handled: handled})
 		}
 	}
 	if d.Access != nil {
@@ -259,7 +276,9 @@ func status(ctx context.Context, d Deps) StatusOut {
 
 // ObserveSurge feeds the sign-in failure count into the episodes.
 func ObserveSurge(ctx context.Context, e *Episodes, count int) {
-	e.Observe(ctx, SourceSignInSurge, "", "Many failed sign-ins: 50 or more in 10 minutes.", count >= SurgeThreshold)
+	// Quiet: the sign-in limiters already throttle; you should know, but there is nothing
+	// to do at once (plan 0018, QR2-2).
+	e.ObserveQuiet(ctx, SourceSignInSurge, "", "Many failed sign-ins: 50 or more in 10 minutes.", count >= SurgeThreshold)
 }
 
 // SignInFailed is the hook the sign-in handlers call on every failed attempt.
