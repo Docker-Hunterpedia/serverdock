@@ -1,0 +1,44 @@
+// The Docker page's shared state (plan 0022): one inventory read for the four tabs, kept while the tabs change.
+import { getContext, setContext } from 'svelte';
+import { loadErrorMessage } from './services';
+import { readInventory, type Inventory, type Kind } from './docker';
+
+export class DockerData {
+	inv: Inventory | undefined = $state();
+	loadError: string | null = $state(null);
+	loading = $state(false);
+	/** Said in the page's status region. */
+	status = $state('');
+	/** Set by the layout: opens the prune dialog for a kind; `opener` gets focus back when it closes. */
+	openPrune: (kind: Kind, opener: HTMLElement | null) => void = () => {};
+	private ctrl: AbortController | undefined;
+
+	async load(fresh = false) {
+		this.ctrl?.abort();
+		const c = (this.ctrl = new AbortController());
+		this.loading = true;
+		try {
+			const out = await readInventory(fresh, c.signal);
+			if (c !== this.ctrl) return;
+			this.inv = out;
+			this.loadError = null;
+		} catch (e) {
+			if (c !== this.ctrl) return;
+			const msg = await loadErrorMessage(e);
+			// A failed read never keeps the old lists on screen as if they were current.
+			if (msg !== undefined) {
+				this.loadError = msg;
+				this.inv = undefined;
+			}
+		} finally {
+			if (c === this.ctrl) this.loading = false;
+		}
+	}
+	stop() {
+		this.ctrl?.abort();
+	}
+}
+
+const KEY = Symbol('docker');
+export const provideDocker = (d: DockerData) => setContext(KEY, d);
+export const useDocker = () => getContext<DockerData>(KEY);

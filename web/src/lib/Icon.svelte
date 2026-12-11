@@ -2,7 +2,7 @@
 	// A fixed set of icons for the navigation (plan 0016 D3). Decoration only: hidden from the accessibility
 	// tree, and every item that uses one keeps its visible text. Drawn with currentColor so forced colours
 	// and the dark variant change them too.
-	type Name = 'overview' | 'services' | 'databases' | 'shield' | 'settings' | 'signout' | 'menu' | 'close';
+	type Name = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close';
 	let { name }: { name: Name } = $props();
 </script>
 
@@ -19,6 +19,12 @@
 	{:else if name === 'databases'}
 		<ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
 		<path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
+	{:else if name === 'docker'}
+		<rect x="3" y="11" width="4.5" height="4.5" />
+		<rect x="9.75" y="11" width="4.5" height="4.5" />
+		<rect x="16.5" y="11" width="4.5" height="4.5" />
+		<rect x="9.75" y="5" width="4.5" height="4.5" />
+		<path d="M2 19h20" />
 	{:else if name === 'shield'}
 		<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z" />
 		<path d="M9 12l2 2 4-4" />
