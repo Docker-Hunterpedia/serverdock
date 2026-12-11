@@ -7,6 +7,7 @@
 		BUILDS_DOCS_URL,
 		buildState,
 		buildUnfinished,
+		commitURL,
 		getBuild,
 		getGithubStatus,
 		listBuilds,
@@ -314,7 +315,8 @@
 						{@const s = buildState(b.status)}
 						<Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />
 					{:else if key === 'commit'}
-						{#if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
+						{@const href = commitURL(git?.repo_url, b.commit)}
+						{#if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
 					{:else if key === 'trigger'}
 						{triggerWord(b.trigger)}
 					{:else if key === 'when'}

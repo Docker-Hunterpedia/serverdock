@@ -450,6 +450,37 @@ func TestPrecheckRefusesBlockedAnswers(t *testing.T) {
 	}
 }
 
+// B8: the commit a branch build used is read from BuildKit's git source step only;
+// the same shape printed by a later step (a RUN line) is never taken.
+func TestBranchBuildLearnsItsCommit(t *testing.T) {
+	sha, fake := strings.Repeat("a", 40), strings.Repeat("e", 40)
+	out := "#1 [internal] load git source https://github.com/acme/app.git#main\n" +
+		"#1 2.411 " + fake + "\trefs/heads/other\n" +
+		"#1 2.411 " + sha + "\trefs/heads/main\n" +
+		"#1 1.844 " + sha + "\n#1 DONE 5.2s\n" +
+		"#4 [2/2] RUN echo\n#4 0.2 " + fake + "\trefs/heads/main\n"
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), buildOut: out}
+	res, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if err != nil || res.Commit != sha {
+		t.Fatalf("%+v %v", res, err)
+	}
+	// A RUN step that prints the shape before any git source step is ignored.
+	log := NewLogBuffer(nil)
+	log.WatchBranch("main")
+	_, _ = log.Write([]byte("#4 0.2 " + fake + "\trefs/heads/main\n"))
+	if log.Commit() != "" {
+		t.Fatal("a line outside the git source step was taken")
+	}
+	// A known commit is reported as is, and the log is not consulted.
+	r := req(t)
+	r.Commit = strings.Repeat("b", 40)
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), buildOut: out}
+	res, err = newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), r, NewLogBuffer(nil), nil)
+	if err != nil || res.Commit != r.Commit {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
 func TestOverCapBuildIsReportedAsOutOfMemory(t *testing.T) {
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1,
 		buildOut: "#5 [2/2] RUN python -c 'x=bytearray(4<<30)'\n#5 ERROR: process \"/bin/sh -c ...\" did not complete successfully: exit code: 137\n"}

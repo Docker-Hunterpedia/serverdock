@@ -24,6 +24,7 @@ const (
 type Result struct {
 	Tag     string
 	ImageID string
+	Commit  string // the commit built: the request's, or the one BuildKit resolved the branch to ("" when unknown)
 }
 
 // LoadMargin is how long the image load may go on after buildctl ends: the load has
@@ -64,6 +65,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 
 	onStage(StageBuild)
+	if req.Commit == "" {
+		log.WatchBranch(req.Ref)
+	}
 	log.Line("== building " + req.Repo.URL + " (" + refText(req) + ")")
 	eid, err := b.cfg.Docker.ExecCreate(bctx, id, argv, req.Env())
 	if err != nil {
@@ -152,7 +156,11 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	b.prune(context.WithoutCancel(ctx), id, set, log)
 	log.Line("== built " + req.Tag)
-	return Result{Tag: req.Tag, ImageID: info.ID}, nil
+	commit := req.Commit
+	if commit == "" {
+		commit = log.Commit()
+	}
+	return Result{Tag: req.Tag, ImageID: info.ID, Commit: commit}, nil
 }
 
 var errBuildTimeout = errors.New("build: the build ran past its time budget")

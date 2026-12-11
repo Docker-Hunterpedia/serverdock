@@ -2,6 +2,7 @@ package build
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -39,6 +40,50 @@ type LogBuffer struct {
 	base      int64  // the absolute offset of buf[0] (bytes dropped from the front)
 	truncated bool
 	lines     []string // the last few lines, for a failure reason
+
+	// The commit BuildKit resolved the branch to (see WatchBranch).
+	branch  string // "refs/heads/<branch>" to look for; "" when not watching
+	gitStep string // "#N " of the "[internal] load git source" step
+	commit  string
+}
+
+// gitResolved is BuildKit's "git ls-remote" answer inside its git source step, as the
+// plain progress prints it: "#1 2.411 <sha>\trefs/heads/main".
+var gitResolved = regexp.MustCompile(`^#\d+ [0-9.]+ ([0-9a-f]{40})\s*(refs/heads/\S+)$`)
+
+// WatchBranch makes the buffer remember the commit BuildKit resolves branch to: the
+// first "<sha> refs/heads/<branch>" line of the step that loads the git source. That
+// step runs before any line of the repository's Dockerfile (the Dockerfile comes from
+// it), so a RUN step cannot print a line that is taken instead.
+func (b *LogBuffer) WatchBranch(branch string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.branch = "refs/heads/" + branch
+}
+
+// Commit returns the commit WatchBranch saw, or "".
+func (b *LogBuffer) Commit() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.commit
+}
+
+func (b *LogBuffer) watchLocked(line string) {
+	if b.branch == "" || b.commit != "" {
+		return
+	}
+	if b.gitStep == "" {
+		if i := strings.Index(line, " [internal] load git source "); i > 1 && line[0] == '#' {
+			b.gitStep = line[:i+1]
+		}
+		return
+	}
+	if !strings.HasPrefix(line, b.gitStep) {
+		return
+	}
+	if m := gitResolved.FindStringSubmatch(line); m != nil && m[2] == b.branch {
+		b.commit = m[1]
+	}
 }
 
 // NewLogBuffer returns a buffer that removes secrets (and their usual encodings).
@@ -103,6 +148,7 @@ func (b *LogBuffer) Flush() {
 func (b *LogBuffer) addLocked(line string) {
 	line = strings.TrimRight(line, "\r")
 	line = agent.CleanText(b.rd.Text(line), MaxLine)
+	b.watchLocked(line)
 	b.buf = append(b.buf, line...)
 	b.buf = append(b.buf, '\n')
 	if over := len(b.buf) - MaxLog; over > 0 {
