@@ -27,9 +27,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git make \
  && rm -rf /var/lib/apt/lists/*
 
-# Go 1.27.4 (any 1.27.x satisfies go.mod's "go 1.27"; CI's setup-go takes the newest 1.27.x too).
-RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/go.tgz https://go.dev/dl/go1.27.4.linux-amd64.tar.gz \
- && echo "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  /tmp/go.tgz" | sha256sum -c - \
+# Go 1.27.5 (any 1.27.x satisfies go.mod's "go 1.27"; CI's setup-go takes the newest 1.27.x too).
+RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/go.tgz https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
+ && echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  /tmp/go.tgz" | sha256sum -c - \
  && tar -C /usr/local -xzf /tmp/go.tgz \
  && rm /tmp/go.tgz
 
