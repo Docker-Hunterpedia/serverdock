@@ -37,6 +37,32 @@ func TestParseRepoURL(t *testing.T) {
 	}
 }
 
+// B3: a repository URL without .git is fetched as git (BuildKit needs the suffix),
+// while Repo.URL keeps what the user typed.
+func TestGitContextAddsDotGit(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/crccheck/docker-hello-world":  "https://github.com/crccheck/docker-hello-world.git#main",
+		"https://github.com/crccheck/docker-hello-world/": "https://github.com/crccheck/docker-hello-world.git#main",
+		"https://github.com/acme/app.git":                 "https://github.com/acme/app.git#main",
+		"https://gitlab.example.com:8443/g/sub/r":         "https://gitlab.example.com:8443/g/sub/r.git#main",
+	} {
+		repo, err := ParseRepoURL(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if repo.URL != in {
+			t.Errorf("%s: display URL changed to %s", in, repo.URL)
+		}
+		r := Request{Repo: repo, Ref: "main", Dockerfile: "Dockerfile", Tag: ImageTag(7, 3)}
+		if got := r.gitContext(); got != want {
+			t.Errorf("%s: context %s, want %s", in, got, want)
+		}
+		if _, err := r.Argv(); err != nil {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+}
+
 func TestBranchAndPathRules(t *testing.T) {
 	for _, b := range []string{"main", "release/1.2", "feat_x-y"} {
 		if ValidBranch(b) != nil {

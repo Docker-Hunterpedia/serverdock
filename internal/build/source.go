@@ -34,6 +34,19 @@ type Repo struct {
 	Path string // "/owner/repo(.git)"
 }
 
+// FetchURL is the URL BuildKit fetches: the checked URL with ".git" added when the
+// user left it out. BuildKit only treats an https URL as a git repository when it ends
+// in .git; without it, it downloads the URL as a plain file (GitHub's HTML page) and
+// fails with "dockerfile line greater than max allowed size". URL keeps what the user
+// typed, for display.
+func (r Repo) FetchURL() string {
+	u := strings.TrimSuffix(r.URL, "/")
+	if !strings.HasSuffix(u, ".git") {
+		u += ".git"
+	}
+	return u
+}
+
 // HostKey is the host with its port as git credentials are keyed ("gitlab.example.com:8443").
 func (r Repo) HostKey() string {
 	if r.Port == "" || r.Port == "443" {
