@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE } from './size-limits.mjs';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE } from './size-limits.mjs';
 
 const script = new URL('./size-check.mjs', import.meta.url).pathname;
 
@@ -31,6 +31,11 @@ function run(jsBytes, cssBytes) {
 	}
 }
 
+test('the baseline plus the allowance fits the hard budget, and the budget is a multiple of 500 (plan 0019)', () => {
+	assert.ok(JS_BASELINE + JS_ALLOWANCE <= BUDGET, `${JS_BASELINE} + ${JS_ALLOWANCE} is over ${BUDGET}`);
+	assert.equal(BUDGET % 500, 0);
+});
+
 test('a build inside both allowances passes', () => {
 	const r = run(JS_BASELINE, CSS_BASELINE);
 	assert.equal(r.code, 0, r.out);
@@ -49,7 +54,7 @@ test('a build over the CSS baseline allowance fails', () => {
 });
 
 test('a build over the JS budget fails', () => {
-	const r = run(252 * 1000, CSS_BASELINE);
+	const r = run(BUDGET + 1000, CSS_BASELINE);
 	assert.equal(r.code, 1, r.out);
 	assert.match(r.out, /over the budget/);
 });

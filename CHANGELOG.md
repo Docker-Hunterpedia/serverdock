@@ -4,6 +4,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Versions kept and disk use (plan 0019)
+- **Versions kept per service (1 to 10, default 10).** Settings › Service settings has a new "Versions kept for rollback" field. Daily and manual cleanup keep the live version plus that many older images; the live version is never removed. Lowering it needs a signed-in admin session with a fresh two-factor code, because the next cleanup removes images; a write token may raise it.
+- **Kept versions card** on the service page: each image with its deploy numbers, size (an upper bound: shared layers count), state and what rollback relies on, with Delete per version and Delete all but live. Both need a fresh two-factor code and the typed (or confirmed) `<project>/<service>`; API tokens and MCP are always denied. Nothing is deleted while any deploy, restart or delete is queued or running, and an image another service also keeps is not deletable from here.
+- **Rollback to a deleted version is honest.** `deploys.list` and `deploys.get` gain `image_removed` and `rollback` (`ready`, `pull_again`, `unavailable`). A registry image is pulled again by digest; a git-built one cannot be, so the Deploys table says "Image deleted: can't roll back" and `services.rollback` answers 409.
+- **Disk use** on Settings › Housekeeping (`housekeeping.disk`, kept 60 s, one request when the page opens): the disk's use, then ServerDock's own build cache and old images (what it can free), ServerDock's own data (kept), and what is not ServerDock's (shown with the command to check it, never removed). A figure that cannot be read says so; it is never 0. New **Empty build cache** (`builds.clear_cache`) removes only ServerDock's own BuildKit cache volume.
+- **Breaking changes:** the daily cleanup no longer prunes Docker's own build cache (it is not ServerDock's); `cleanup.preview` and `cleanup.run` lose their `build_cache_*` fields; the agent op `build_cache` is removed. `services.update` refuses to lower `keep_versions` from an API token.
+- No new dependency, goroutine at idle, or timer.
+
 ### Overview: server usage at a glance (plan 0017)
 - **The Overview now opens with four usage rings** (CPU, memory, disk and swap; each says "Unknown" when it could not be read), then a facts strip, Needs attention, the busiest services and recent activity. CPU is the average over the collector's existing 15 s tick, so there is no new timer. ShieldDock problems and a pre-28 Docker engine appear in Needs attention and link to the ShieldDock page; the server checks list moved there.
 - New read data: `system.host` usage fields and `metrics.top` (the five busiest services). No new dependency.
