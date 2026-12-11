@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +63,7 @@ func newAURun(t *testing.T) *auRun {
 	t.Helper()
 	a := newAUCheck(t, "1.2.3", "patch")
 	r := &auRun{auCheck: a, sched: &fakeSched{}, backups: &fakeBackups{failFor: map[int64]error{}}}
-	mustExec(t, a.st, `INSERT INTO users(id, username, scope, created_at) VALUES (1, 'alice', 'admin', 1)`)
+	mustExec(t, a.st, `INSERT INTO users(id, username, scope, password_hash, totp_confirmed_at, created_at) VALUES (1, 'alice', 'admin', 'x', 2, 1)`)
 	a.hk.AutoUpdate = &autoupdate.Hub{Now: a.clk.Now, Notify: func(n autoupdate.Notice) { r.mu.Lock(); r.notices = append(r.notices, n); r.mu.Unlock() }}
 	a.hk.Sched, a.hk.Backups, a.hk.Queue = r.sched, r.backups, jobs.NewStore(a.st, nil)
 	a.tags.tags = []string{"1.2.4"}
@@ -513,7 +514,6 @@ func TestAutoUpdateRecorderMapsOutcomes(t *testing.T) {
 
 func TestAutoUpdateRunTimeGuards(t *testing.T) {
 	for name, mod := range map[string]func(r *auRun){
-		"turned off":            func(r *auRun) { mustExec(t, r.st, `UPDATE auto_update_policies SET enabled = 0`) },
 		"paused":                func(r *auRun) { mustExec(t, r.st, `UPDATE auto_update_policies SET paused_at = 5`) },
 		"approver gone":         func(r *auRun) { mustExec(t, r.st, `DELETE FROM users`) },
 		"image changed by hand": func(r *auRun) { mustExec(t, r.st, `UPDATE services SET image_ref = 'acme/api:1.9.9'`) },
@@ -596,5 +596,178 @@ func TestOnlyAutoUpdateDeploysRunAsSystem(t *testing.T) {
 	}
 	if h.n() != 0 {
 		t.Fatalf("a refused job ran %d times", h.n())
+	}
+}
+
+// A policy turned off while its update is queued: the deploy ends cancelled, nothing runs,
+// and the marker is settled in the same step.
+func TestAutoUpdateTurnedOffEndsTheQueuedDeployCancelled(t *testing.T) {
+	r := newAURun(t)
+	r.run()
+	mustExec(t, r.st, `UPDATE auto_update_policies SET enabled = 0`)
+	rr := newAURunner(r)
+	ran := false
+	rr.exec = func(context.Context, actions.Call, int64) (RunDeployOut, error) {
+		ran = true
+		return RunDeployOut{}, nil
+	}
+	var jobID int64
+	r.st.R.QueryRow(`SELECT job_id FROM deploys WHERE kind = 'auto_update'`).Scan(&jobID)
+	out, err := rr.runAutoUpdate(context.Background(), actions.Call{}, jobID)
+	var status string
+	r.st.R.QueryRow(`SELECT status FROM deploys WHERE kind = 'auto_update'`).Scan(&status)
+	if err != nil || ran || out.Status != StatusCancelled || status != "cancelled" || r.last().LastOutcome != "cancelled" {
+		t.Fatalf("%v ran=%v %+v deploy=%s marker=%s", err, ran, out, status, r.last().LastOutcome)
+	}
+}
+
+// Every run-time guard of D10 refuses, pauses (except for a policy turned off or paused
+// already) and settles the marker; a facts error refuses too.
+func TestAutoUpdateRunTimeGuardsD10(t *testing.T) {
+	for name, c := range map[string]struct {
+		mod    func(r *auRun)
+		paused bool
+	}{
+		"marker is not this deploy": {func(r *auRun) { mustExec(t, r.st, `UPDATE auto_update_policies SET last_outcome = 'succeeded'`) }, false},
+		"candidate moved":           {func(r *auRun) { mustExec(t, r.st, `UPDATE auto_update_policies SET candidate_digest = 'sha256:other'`) }, true},
+		"digest on the skip list":   {func(r *auRun) { mustExec(t, r.st, `UPDATE auto_update_policies SET skip_digest = candidate_digest`) }, true},
+		"window closed": {func(r *auRun) {
+			h := r.clk.Now().Hour()
+			mustExec(t, r.st, `UPDATE auto_update_policies SET window_start = ?, window_end = ?, window_tz = 'UTC'`, ((h+3)%24)*60, ((h+5)%24)*60)
+		}, true},
+		"a bind mount appeared": {func(r *auRun) {
+			mustExec(t, r.st, `INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) VALUES (1, 'bind', '/srv/x', '/x', 0, 'x')`)
+		}, true},
+		"the facts cannot be read":  {func(r *auRun) { mustExec(t, r.st, `DROP TABLE git_sources`) }, true},
+		"approver changed password": {func(r *auRun) { mustExec(t, r.st, `UPDATE users SET password_changed_at = 5000`) }, true},
+		"approver id reused":        {func(r *auRun) { mustExec(t, r.st, `UPDATE users SET created_at = 5000`) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newAURun(t)
+			r.run()
+			c.mod(r)
+			rr := newAURunner(r)
+			ran := false
+			rr.exec = func(context.Context, actions.Call, int64) (RunDeployOut, error) {
+				ran = true
+				return RunDeployOut{}, nil
+			}
+			var jobID int64
+			r.st.R.QueryRow(`SELECT job_id FROM deploys WHERE kind = 'auto_update'`).Scan(&jobID)
+			_, err := rr.runAutoUpdate(context.Background(), actions.Call{}, jobID)
+			if !errors.Is(err, actions.ErrDenied) || ran {
+				t.Fatalf("err %v ran %v", err, ran)
+			}
+			p := r.last()
+			if p.Paused() != c.paused {
+				t.Fatalf("paused=%v want %v: %+v", p.Paused(), c.paused, p)
+			}
+			if name != "marker is not this deploy" && p.Running() {
+				t.Fatalf("marker still running")
+			}
+		})
+	}
+}
+
+// A failure the runner could not record is settled by the queue's backstop and pauses the
+// policy; a restart settles the same way.
+func TestAutoUpdateBackstopSettlesAndPauses(t *testing.T) {
+	r := newAURun(t)
+	r.run()
+	p := r.last()
+	var job int64
+	r.st.R.QueryRow(`SELECT job_id FROM deploys WHERE kind = 'auto_update'`).Scan(&job)
+	js := jobs.NewStore(r.st, nil)
+	mustExec(t, r.st, `UPDATE jobs SET state = 'running', boot_id = 'b' WHERE id = ?`, job)
+	if err := js.Finish(context.Background(), job, jobs.StateFailed, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if q := r.last(); q.LastOutcome != "failed" || !q.Paused() || q.LastDeploy != p.LastDeploy {
+		t.Fatalf("%+v", q)
+	}
+	// The boot pass: a failed end pauses too.
+	r2 := newAURun(t)
+	r2.run()
+	mustExec(t, r2.st, `UPDATE deploys SET status = 'failed' WHERE kind = 'auto_update'`)
+	if n, err := SettleAutoUpdateMarkers(context.Background(), r2.st, r2.clk.Now()); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if q := r2.last(); q.LastOutcome != "failed" || !q.Paused() {
+		t.Fatalf("boot pass: %+v", q)
+	}
+	// The daily task settles first.
+	r3 := newAURun(t)
+	r3.run()
+	mustExec(t, r3.st, `UPDATE deploys SET status = 'failed' WHERE kind = 'auto_update'`)
+	if _, err := r3.hk.AutoUpdateTask(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if q := r3.last(); q.Running() || !q.Paused() {
+		t.Fatalf("task: %+v", q)
+	}
+}
+
+// A service is looked at once per run, a failing write cannot make the run spin, and a
+// clock that stepped back changes nothing.
+func TestAutoUpdateRunDoesNotSpinOnAFailedWriteOrABackwardsClock(t *testing.T) {
+	r := newAURun(t)
+	mustExec(t, r.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at, repo_digest) VALUES (2, 1, 2, 'deploy', '{}', 'succeeded', 'x', 'user', '1', 'x', ?)`, "acme/api@"+dg("c"))
+	mustExec(t, r.st, `UPDATE services SET active_deploy_id = 2`) // every attempt is skipped
+	mustExec(t, r.st, `CREATE TRIGGER au_fail BEFORE UPDATE ON auto_update_policies BEGIN SELECT RAISE(ABORT, 'no'); END`)
+	for i := 0; i < 3; i++ {
+		if out := r.run(); len(out.Services) != 1 {
+			t.Fatalf("run %d looked at %d services", i, len(out.Services))
+		}
+	}
+	mustExec(t, r.st, `DROP TRIGGER au_fail`)
+	r.run() // the write works now: last_at is at least the check time
+	r.clk.Add(-24 * time.Hour)
+	if out := r.run(); len(out.Services) != 0 {
+		t.Fatalf("a clock that stepped back made it eligible again: %+v", out.Services)
+	}
+}
+
+func TestAutoUpdateWaitsWhileSavedSettingsAreNotDeployed(t *testing.T) {
+	r := newAURun(t)
+	mustExec(t, r.st, `UPDATE services SET memory_mb = 256 WHERE id = 1`)
+	out := r.run()
+	if len(out.Services) != 1 || out.Services[0].Outcome != "skipped" || out.Services[0].Detail != detailSettings {
+		t.Fatalf("%+v", out.Services)
+	}
+	var n int
+	r.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE kind = 'auto_update'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("a deploy was queued")
+	}
+}
+
+func TestAutoUpdateSuccessClearsTheSkipList(t *testing.T) {
+	r := newAURun(t)
+	r.run()
+	mustExec(t, r.st, `UPDATE auto_update_policies SET skip_digest = 'sha256:old'`)
+	rn := &run{deploy: r.last().LastDeploy, svc: svcInfo{id: 1, project: "shop", name: "api", deployNumber: 2, hasActive: true}, snap: Snapshot{ImageRef: "acme/api:1.2.4", FromRef: "acme/api:1.2.3"}}
+	newAURunner(r).recordAutoUpdate(context.Background(), rn, StatusSucceeded, "", AppSafeYes, true)
+	if p := r.last(); p.SkipDigest != "" || p.LastOutcome != "succeeded" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// A redeploy or rollback to an automatic update's deploy runs the image it recorded and
+// never pulls by the pin or touches the image reference.
+func TestPinnedDropsTheAutoUpdatePin(t *testing.T) {
+	snap := Snapshot{V: SnapshotVersion, ImageRef: "acme/api:1.2.4", Health: SnapHealth{Kind: "running", TimeoutS: 60, Passes: 3}, Strategy: jobs.StrategyBlueGreen,
+		DrainS: 10, StopGraceS: 10, PinDigest: dg("e"), FromRef: "acme/api:1.2.3"}
+	raw, _ := snap.Marshal()
+	id := sql.NullString{String: img(1), Valid: true}
+	digest := sql.NullString{String: "acme/api@" + dg("e"), Valid: true}
+	got, err := pinned(string(raw), id, digest)
+	if err != nil || got.PinDigest != "" || got.FromRef != "" || got.ImageID != img(1) || got.RepoDigest != "acme/api@"+dg("e") {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if !digestPullable(string(raw), id, digest) {
+		t.Fatal("a rollback to an auto-update deploy is not offered as pull again")
+	}
+	if digestPullable(string(raw), id, sql.NullString{}) {
+		t.Fatal("pullable without a digest")
 	}
 }

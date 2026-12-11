@@ -290,6 +290,10 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 	if !imageID.Valid || !imageIDShape(imageID.String) {
 		return Snapshot{}, actions.Conflict("that deploy has no recorded image, so it cannot be run again")
 	}
+	// An automatic update's own pin (pull by digest, with the compare-and-swap of the
+	// service's image reference) is for that one deploy: a redeploy or a rollback to it
+	// runs the image id and digest it recorded instead, and never changes the image.
+	snap.PinDigest, snap.FromRef = "", ""
 	snap.ImageID = imageID.String
 	if digest.Valid && digest.String != "" {
 		with := snap

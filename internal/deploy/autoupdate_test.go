@@ -80,7 +80,6 @@ func TestAutoUpdateRefusals(t *testing.T) {
 	g.svc("bare", "nginx", nil)
 	g.svc("one", "postgres:17", nil)
 	g.svc("pinned", "nginx@sha256:"+strings.Repeat("a", 64), nil)
-	g.svc("own", "ghcr.io/docker-hunterpedia/serverdock:1.2.3", nil)
 	g.svc("bind", "nginx:1.27.3", nil)
 	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) SELECT id, 'bind', '/srv/x', '/x', 0, 'x' FROM services WHERE name = 'bind'`)
 	g.svc("git", "nginx:1.27.3", nil)
@@ -90,7 +89,6 @@ func TestAutoUpdateRefusals(t *testing.T) {
 		"floating": "Auto-update needs a version tag such as 1.2.3.",
 		"bare":     "Auto-update needs a version tag such as 1.2.3.",
 		"pinned":   "Auto-update needs a version tag such as 1.2.3.",
-		"own":      "never through auto-update",
 		"bind":     "not available for a service with a bind mount",
 		"git":      "Auto-update is for registry images. A git service updates when you push or press Build now.",
 	} {
@@ -241,7 +239,13 @@ func TestAutoUpdateResume(t *testing.T) {
 	if _, err := resume(m{}); !errors.Is(err, actions.ErrInvalidInput) {
 		t.Fatalf("resume while not paused: %v", err)
 	}
-	mustExec(t, g.st, `UPDATE auto_update_policies SET paused_at = 5, paused_reason = '1.27.4 did not pass its health check', candidate_ref = '1.27.4', candidate_digest = 'sha256:bad', last_to = '1.27.4', last_outcome = 'rolled_back', last_at = 5`)
+	// A realistic failure: the update to 1.27.4 (pinned by digest) was rolled back, and the
+	// next check has already found 1.27.5 under another digest. Only the failed image is
+	// skipped, whatever candidate is stored now.
+	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
+		SELECT 900, service_id, 900, 'auto_update', '{"v":2,"image_ref":"nginx:1.27.4","pin_digest":"sha256:bad","from_ref":"nginx:1.27.3"}', 'failed', 'system', 'system', 'x' FROM auto_update_policies`)
+	mustExec(t, g.st, `UPDATE auto_update_policies SET paused_at = 5, paused_reason = '1.27.4 did not pass its health check', candidate_ref = 'docker.io/library/nginx:1.27.5', candidate_digest = 'sha256:new',
+		last_from = '1.27.3', last_to = '1.27.4', last_outcome = 'rolled_back', last_at = 5, last_deploy_id = 900`)
 	if o := g.get("shop/web").AutoUpdate; !o.Paused || o.PausedReason == "" {
 		t.Fatalf("paused state: %+v", o)
 	}
@@ -253,8 +257,16 @@ func TestAutoUpdateResume(t *testing.T) {
 	if err := g.st.R.QueryRow(`SELECT COALESCE(skip_digest, '') FROM auto_update_policies`).Scan(&skip); err != nil || skip != "sha256:bad" {
 		t.Fatalf("skip_digest %q (%v)", skip, err)
 	}
+	// After a success there is nothing to skip.
+	mustExec(t, g.st, `UPDATE auto_update_policies SET paused_at = 5, skip_digest = NULL, last_outcome = 'succeeded'`)
+	if _, err := resume(m{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.st.R.QueryRow(`SELECT COALESCE(skip_digest, '') FROM auto_update_policies`).Scan(&skip); err != nil || skip != "" {
+		t.Fatalf("skip_digest %q after a success (%v)", skip, err)
+	}
 	// skip_failed false retries it.
-	mustExec(t, g.st, `UPDATE auto_update_policies SET paused_at = 5, skip_digest = NULL`)
+	mustExec(t, g.st, `UPDATE auto_update_policies SET paused_at = 5, skip_digest = NULL, last_outcome = 'rolled_back'`)
 	f := false
 	if _, err := resume(m{"skip_failed": f}); err != nil {
 		t.Fatal(err)
@@ -277,5 +289,23 @@ func TestAutoUpdateSetsApprovedRepoFromTheImage(t *testing.T) {
 	out, err := g.set("api", m{"level": "minor"})
 	if err != nil || out.AutoUpdate.ApprovedRepo != "ghcr.io/acme/api" {
 		t.Fatalf("%v %+v", err, out.AutoUpdate)
+	}
+}
+
+// Setting the policy again with no window means "any time": the stored window is cleared.
+func TestAutoUpdateSetWithoutWindowClearsIt(t *testing.T) {
+	g := newAURig(t)
+	g.svc("web", "nginx:1.27.3", nil)
+	if _, err := g.set("web", m{"level": "patch", "window": m{"start": 120, "end": 300, "tz": "UTC"}}); err != nil {
+		t.Fatal(err)
+	}
+	if o := g.get("shop/web").AutoUpdate; o.Window == nil {
+		t.Fatalf("window not stored: %+v", o)
+	}
+	if _, err := g.set("web", m{"level": "patch"}); err != nil {
+		t.Fatal(err)
+	}
+	if o := g.get("shop/web").AutoUpdate; o.Window != nil {
+		t.Fatalf("window kept: %+v", o.Window)
 	}
 }

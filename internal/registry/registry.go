@@ -163,6 +163,12 @@ func (c *Client) ListTags(ctx context.Context, ref string, o ListOpts) (Result, 
 		tags, link, stop, err := s.page(rctx, next, o, MaxTags-len(res.Tags))
 		rcancel()
 		if err != nil {
+			// The service's time ran out after some pages: the tags so far are kept and the
+			// result says it is incomplete (the caller names it); any other failure is one.
+			if len(res.Tags) > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				res.Capped = "the registry took longer than the time limit"
+				return res, nil
+			}
 			return Result{}, err
 		}
 		res.Pages++

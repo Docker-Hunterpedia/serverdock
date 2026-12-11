@@ -1,8 +1,10 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -127,6 +129,11 @@ func (h *Housekeeping) nextAutoUpdate(ctx context.Context) (next time.Time, dueN
 // AutoUpdateTask runs right after UpdatesTask in the daily run: it queues the autoupdate
 // job at the earliest time an update may start. It starts nothing itself.
 func (h *Housekeeping) AutoUpdateTask(ctx context.Context) (string, error) {
+	// A marker that says running while its deploy has ended would block every policy
+	// (one update at a time): settle those first.
+	if _, err := SettleAutoUpdateMarkers(ctx, h.DB, h.now()); err != nil {
+		return "auto-update could not be planned", err
+	}
 	next, _, err := h.nextAutoUpdate(ctx)
 	if err != nil {
 		h.note(ctx, "auto-update could not be planned", false)
@@ -212,14 +219,18 @@ func (h *Housekeeping) autoUpdateRun(ctx context.Context) (AutoUpdateRunOut, err
 	if flying {
 		return out, nil // the outcome recorder queues the next one when that deploy ends
 	}
+	// A service is looked at once per run, whatever happens to its result: a write that
+	// failed, or a clock that stepped back, cannot make this loop spin on one service.
+	seen := map[int64]bool{}
 	for {
-		p, err := h.pickDue(ctx)
+		p, err := h.pickDue(ctx, seen)
 		if err != nil {
 			return out, err
 		}
 		if p == nil {
 			break
 		}
+		seen[p.ServiceID] = true
 		a, queued := h.attempt(ctx, p)
 		out.Services = append(out.Services, a)
 		if queued {
@@ -237,7 +248,7 @@ func (h *Housekeeping) autoUpdateRun(ctx context.Context) (AutoUpdateRunOut, err
 
 // pickDue is the first policy whose update is due now (the window is open), ordered by
 // due time then service id; nil when there is none.
-func (h *Housekeeping) pickDue(ctx context.Context) (*autoupdate.Policy, error) {
+func (h *Housekeeping) pickDue(ctx context.Context, seen map[int64]bool) (*autoupdate.Policy, error) {
 	rows, err := h.DB.R.QueryContext(ctx, `SELECT `+autoupdate.Cols+` FROM auto_update_policies WHERE enabled = 1 ORDER BY service_id`)
 	if err != nil {
 		return nil, err
@@ -254,7 +265,7 @@ func (h *Housekeeping) pickDue(ctx context.Context) (*autoupdate.Policy, error) 
 		if err != nil {
 			return nil, err
 		}
-		if at, ok := p.Due(now); ok && !at.After(now) {
+		if at, ok := p.Due(now); ok && !at.After(now) && !seen[p.ServiceID] {
 			list = append(list, due{p, at})
 		}
 	}
@@ -274,7 +285,7 @@ func (h *Housekeeping) pickDue(ctx context.Context) (*autoupdate.Policy, error) 
 func (h *Housekeeping) recordLast(ctx context.Context, service int64, outcome, from, to, detail string) {
 	now := h.now().Unix()
 	err := h.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET last_at = ?, last_from = ?, last_to = ?, last_outcome = ?, last_detail = ?, last_deploy_id = NULL
+		_, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET last_at = MAX(?, COALESCE(candidate_checked_at, 0)), last_from = ?, last_to = ?, last_outcome = ?, last_detail = ?, last_deploy_id = NULL
 			WHERE service_id = ? AND (last_outcome IS NULL OR last_outcome <> 'running')`, now, from, to, outcome, autoupdate.Clip(detail, 512), service)
 		return err
 	})
@@ -374,8 +385,10 @@ func (h *Housekeeping) attempt(ctx context.Context, p *autoupdate.Policy) (a Aut
 			"The update of "+svc.ref+" to "+a.To+" was skipped because "+detail+". Nothing was changed.")
 		return done(autoupdate.OutcomeSkipped, detail)
 	}
-	// D9 step 8: queue the deploy (D10), holding the removal slot (plan 0022): cleanup,
-	// a version delete and docker.prune never run while the update is queued.
+	// D9 step 8: queue the deploy (D10) while holding the removal slot (plan 0022). The slot
+	// is held across the enqueue only: a removal that starts afterwards sees the queued
+	// deploy through the busy rule (no removal while a deploy is queued or running), and
+	// one that runs now makes this update skip instead of wait.
 	unlock, lerr := h.LockRemovals(ctx, false)
 	if lerr != nil {
 		return skipped(detailRemoval)
@@ -545,6 +558,9 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 		return 0, err
 	}
 	snap := d.snapshotOf(cur, target, f)
+	if err := h.settingsMatchLive(ctx, snap, svc); err != nil {
+		return 0, err
+	}
 	snap.PinDigest, snap.FromRef = p.CandidateDigest, cur.imageRef
 	if err := snap.Validate(); err != nil {
 		return 0, fmt.Errorf("the update's settings are not valid: %w", err)
@@ -573,6 +589,15 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 			}
 			// The policy as it is at this instant: on, not paused, not running, the same
 			// candidate and the same approved repository.
+			// The refusals of D2 again, in this transaction; facts that cannot be read refuse.
+			facts, err := loadAutoFacts(ctx, tx)
+			if err != nil {
+				return fmt.Errorf("%w: the service could not be checked", errAutoUpdateSkip)
+			}
+			facts.target = true // a gone backup target is the backup step's skip
+			if w, _, _ := facts.why(cur.id, cur.imageRef); w != "" {
+				return fmt.Errorf("%w: the service changed: %s", errAutoUpdateSkip, w)
+			}
 			now2, err := autoupdate.Load(ctx, tx, cur.id)
 			if err != nil || now2 == nil || !now2.Enabled || now2.Paused() || now2.Running() || now2.CandidateDigest != p.CandidateDigest ||
 				now2.CandidateRef != p.CandidateRef || !autoupdate.SameRepo(now2.ApprovedRepo, cur.imageRef) {
@@ -610,4 +635,31 @@ func imageWithTag(current, candidate string) (string, error) {
 	}
 	_ = cur
 	return candidate, nil
+}
+
+// detailSettings is why an update waits while saved settings have not been deployed.
+const detailSettings = "settings changed since the last deploy; deploy them first"
+
+// settingsMatchLive refuses (skips) the update while the service's saved settings (port,
+// health, strategy, variables, mounts, limits, command) differ from what the live deploy
+// runs: an unattended update must not also roll out a change a person saved and has not
+// deployed yet. Only the image fields may differ.
+func (h *Housekeeping) settingsMatchLive(ctx context.Context, next Snapshot, svc auService) error {
+	var raw sql.NullString
+	if err := h.DB.R.QueryRowContext(ctx, `SELECT d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, svc.id).Scan(&raw); err != nil || !raw.Valid {
+		return fmt.Errorf("%w: the live deploy's settings could not be read", errAutoUpdateSkip)
+	}
+	live, err := ParseSnapshot(raw.String)
+	if err != nil {
+		return fmt.Errorf("%w: the live deploy's settings could not be read", errAutoUpdateSkip)
+	}
+	for _, s := range []*Snapshot{&live, &next} {
+		s.V, s.ImageRef, s.ImageID, s.RepoDigest, s.Commit, s.PinDigest, s.FromRef = 0, "", "", "", "", "", ""
+	}
+	a, _ := json.Marshal(live)
+	b, _ := json.Marshal(next)
+	if !bytes.Equal(a, b) {
+		return fmt.Errorf("%w: %s", errAutoUpdateSkip, detailSettings)
+	}
+	return nil
 }

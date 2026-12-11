@@ -264,7 +264,7 @@
 			{#if hk.auto_update.policies === 0}
 				<p class="note">No service has auto-update on.</p>
 			{:else}
-				<p class="note">Auto-update is on for {hk.auto_update.policies}{hk.auto_update.paused ? `, ${hk.auto_update.paused} paused` : ''}.{hk.auto_update.next_run_at ? ` Next may start ${absolute(hk.auto_update.next_run_at)}.` : ''}</p>
+				<p class="note">Auto-update is on for {hk.auto_update.policies} {hk.auto_update.policies === 1 ? 'service' : 'services'}{hk.auto_update.paused ? `; ${hk.auto_update.paused === hk.auto_update.policies && hk.auto_update.paused === 1 ? 'it is' : hk.auto_update.paused + ' of them ' + (hk.auto_update.paused === 1 ? 'is' : 'are')} paused` : ''}.{hk.auto_update.next_run_at ? ` Next may start ${absolute(hk.auto_update.next_run_at)}.` : ''} <a href="/services">Services</a></p>
 			{/if}
 		</Card>
 

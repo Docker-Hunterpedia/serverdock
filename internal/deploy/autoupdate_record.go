@@ -58,8 +58,10 @@ func (r *Runner) loadAutoDeploy(ctx context.Context, job int64) (auDeploy, error
 	return d, nil
 }
 
-// runAutoUpdate is jobs.run_auto_update: the guards that must hold at run time, then
-// the ordinary deploy.
+// runAutoUpdate is jobs.run_auto_update: the guards that must hold at run time (plan 0021
+// D10), then the ordinary deploy. A policy that was turned off ends the deploy cancelled;
+// any other guard that fails pauses the policy with a loud alert, ends the marker and
+// denies the job, so nothing is changed.
 func (r *Runner) runAutoUpdate(ctx context.Context, c actions.Call, job int64) (RunDeployOut, error) {
 	d, err := r.loadAutoDeploy(ctx, job)
 	if err != nil {
@@ -70,36 +72,82 @@ func (r *Runner) runAutoUpdate(ctx context.Context, c actions.Call, job int64) (
 	if err == nil {
 		err = r.cfg.DB.R.QueryRowContext(ctx, `SELECT image_ref FROM services WHERE id = ?`, d.service).Scan(&image)
 	}
-	var why, outcome string
+	var why string
+	pause := true
 	switch {
 	case err != nil || p == nil:
-		why, outcome = "the policy could not be read", autoupdate.OutcomeSkipped
+		why, pause = "the policy could not be read", false
 	case !p.Enabled:
-		why, outcome = "auto-update was turned off", autoupdate.OutcomeSkipped
+		return r.cancelAutoUpdate(ctx, d)
 	case p.Paused():
-		why, outcome = "auto-update was paused", autoupdate.OutcomeSkipped
+		why, pause = "auto-update was paused", false
+	case p.LastDeploy != d.id || p.LastOutcome != autoupdate.OutcomeRunning:
+		why, pause = "this update is no longer the one the policy is running", false
 	case !autoupdateApprover(ctx, r.cfg.DB.R, p):
-		why, outcome = detailNoApprover, autoupdate.OutcomeSkipped
-		_ = r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-			return autoupdate.Pause(ctx, tx, d.service, detailNoApprover, r.cfg.Now())
-		})
+		why = detailNoApprover
 	case !autoupdate.SameRepo(p.ApprovedRepo, image) || image != d.snap.FromRef:
-		why, outcome = "the service's image changed after the update was queued", autoupdate.OutcomeSkipped
+		why = "the service's image changed after the update was queued"
+	case p.CandidateDigest != d.snap.PinDigest || (p.SkipDigest != "" && p.SkipDigest == d.snap.PinDigest):
+		why = "the policy no longer allows this version"
+	case p.Window != nil && !p.Window.Open(r.cfg.Now()):
+		why = "the update window closed before the update started"
+	default:
+		// The facts are read again; one that cannot be read refuses the update. A gone backup
+		// target is the backup step's skip, not a reason to pause here.
+		f, ferr := loadAutoFacts(ctx, r.cfg.DB.R)
+		if ferr != nil {
+			why = "the service could not be checked"
+		} else {
+			f.target = true
+			if w, _, _ := f.why(d.service, image); w != "" {
+				why = "the service changed: " + w
+			}
+		}
 	}
 	if why != "" {
-		r.settleMarker(ctx, d.id, outcome, why)
+		if pause {
+			_ = r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+				return autoupdate.Pause(ctx, tx, d.service, why, r.cfg.Now())
+			})
+			if r.cfg.AutoUpdate != nil {
+				r.cfg.AutoUpdate.Alert(autoupdate.Notice{Kind: autoupdate.AlertKind, Key: fmt.Sprintf("%s:%d:guard:%d", autoupdate.AlertKind, d.service, d.id), Service: d.service,
+					Title: "Auto-update paused", Detail: "An automatic update was not started and auto-update is paused: " + why + ".", Loud: true})
+			}
+		}
+		r.settleMarker(ctx, d.id, autoupdate.OutcomeSkipped, why)
 		r.cfg.Log.Warn("an automatic update was refused at run time", "service", d.service, "deploy", d.id)
 		return RunDeployOut{}, fmt.Errorf("%w: %s", actions.ErrDenied, why)
 	}
 	return r.exec(ctx, c, job)
 }
 
+// cancelAutoUpdate ends a queued update whose policy was turned off: the deploy is
+// cancelled (the migration's trigger settles the marker), and the job ends without error.
+func (r *Runner) cancelAutoUpdate(ctx context.Context, d auDeploy) (RunDeployOut, error) {
+	err := r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = 'auto-update was turned off', finished_at = ?
+			WHERE id = ? AND status IN ('queued', 'running')`, jobs.FormatTime(r.cfg.Now()), d.id)
+		return err
+	})
+	if err != nil {
+		return RunDeployOut{}, errors.New("the update could not be cancelled")
+	}
+	return RunDeployOut{Status: StatusCancelled}, nil
+}
+
+// autoupdateApprover is the admin rule of jobs.RefreshJobActor for the person who turned
+// the policy on: the user still exists and is an administrator (a password and a confirmed
+// authenticator), the id is not a newer user's, and neither the password nor the
+// authenticator changed at or after the approval (fail closed on a tie).
 func autoupdateApprover(ctx context.Context, q rowQuerier, p *autoupdate.Policy) bool {
 	if p.SetByKind != string(actions.KindUser) {
 		return false
 	}
-	var one int
-	return q.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = CAST(? AS INTEGER) AND scope = 'admin'`, p.SetByID).Scan(&one) == nil
+	var admin bool
+	var created, passwordAt, totpAt int64
+	err := q.QueryRowContext(ctx, `SELECT scope = 'admin' AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL,
+		created_at, COALESCE(password_changed_at, 0), COALESCE(totp_confirmed_at, 0) FROM users WHERE id = CAST(? AS INTEGER)`, p.SetByID).Scan(&admin, &created, &passwordAt, &totpAt)
+	return err == nil && admin && created <= p.SetAt && max(passwordAt, totpAt) < p.SetAt
 }
 
 // settleMarker is the recorder's compare-and-swap: only a marker still saying running
@@ -108,7 +156,7 @@ func autoupdateApprover(ctx context.Context, q rowQuerier, p *autoupdate.Policy)
 func (r *Runner) settleMarker(ctx context.Context, deploy int64, outcome, detail string) bool {
 	var changed bool
 	err := r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET last_outcome = ?, last_at = ?, last_detail = ? WHERE last_deploy_id = ? AND last_outcome = 'running'`,
+		res, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET last_outcome = ?, last_at = MAX(?, COALESCE(candidate_checked_at, 0)), last_detail = ? WHERE last_deploy_id = ? AND last_outcome = 'running'`,
 			outcome, r.cfg.Now().Unix(), autoupdate.Clip(detail, 512), deploy)
 		if err != nil {
 			return err
@@ -148,7 +196,7 @@ func (r *Runner) recordAutoUpdate(ctx context.Context, rn *run, status, code, ap
 		outcome, detail = autoupdate.OutcomeSucceeded, "updated from "+from+" to "+to
 		_ = r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET candidate_ref = NULL, candidate_digest = NULL, candidate_base_deploy_id = NULL,
-				candidate_base_digest = NULL, candidate_seen_at = NULL WHERE service_id = ? AND last_deploy_id = ?`, service, rn.deploy)
+				candidate_base_digest = NULL, candidate_seen_at = NULL, skip_digest = NULL WHERE service_id = ? AND last_deploy_id = ?`, service, rn.deploy)
 			return err
 		})
 		notice(false, fmt.Sprintf("%s:%d:ok:%d", autoupdate.AlertKind, service, rn.deploy), "Updated: "+ref, ref+" was updated from "+from+" to "+to+".")
@@ -201,13 +249,22 @@ func (r *Runner) recordAutoUpdate(ctx context.Context, rn *run, status, code, ap
 func SettleAutoUpdateMarkers(ctx context.Context, st interface {
 	WriteTx(context.Context, func(*sql.Tx) error) error
 }, now time.Time) (int, error) {
+	// A marker with no live deploy: its deploy's end (or "failed" when there is none).
+	const stale = `last_outcome = 'running' AND NOT EXISTS (SELECT 1 FROM deploys d WHERE d.id = auto_update_policies.last_deploy_id AND d.status IN ('queued', 'running'))`
+	const ended = `COALESCE((SELECT d.status FROM deploys d WHERE d.id = auto_update_policies.last_deploy_id AND d.status NOT IN ('queued', 'running')), 'failed')`
 	var n int64
 	err := st.WriteTx(ctx, func(tx *sql.Tx) error {
+		// An update that did not succeed pauses the policy in the same transaction that
+		// settles it (a half-done update is never followed by another one unattended).
+		if _, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET paused_at = COALESCE(paused_at, ?),
+			paused_reason = COALESCE(paused_reason, 'the last automatic update did not finish; look at the deploy, then resume')
+			WHERE `+stale+` AND `+ended+` NOT IN ('succeeded', 'superseded', 'cancelled')`, now.Unix()); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET
-			last_outcome = COALESCE((SELECT CASE d.status WHEN 'succeeded' THEN 'succeeded' WHEN 'superseded' THEN 'superseded' WHEN 'cancelled' THEN 'cancelled' ELSE 'failed' END
-				FROM deploys d WHERE d.id = auto_update_policies.last_deploy_id AND d.status NOT IN ('queued', 'running')), 'failed'),
-			last_at = ?, last_detail = 'ServerDock restarted before the result was recorded; look at the deploy'
-			WHERE last_outcome = 'running' AND NOT EXISTS (SELECT 1 FROM deploys d WHERE d.id = auto_update_policies.last_deploy_id AND d.status IN ('queued', 'running'))`, now.Unix())
+			last_outcome = CASE `+ended+` WHEN 'succeeded' THEN 'succeeded' WHEN 'superseded' THEN 'superseded' WHEN 'cancelled' THEN 'cancelled' ELSE 'failed' END,
+			last_at = MAX(?, COALESCE(candidate_checked_at, 0)), last_detail = 'ServerDock restarted before the result was recorded; look at the deploy'
+			WHERE `+stale, now.Unix())
 		if err != nil {
 			return err
 		}

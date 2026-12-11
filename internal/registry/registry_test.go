@@ -368,3 +368,34 @@ func contains(list []string, prefix string) bool {
 	}
 	return false
 }
+
+// The service's time limit keeps the tags found so far and says the listing is incomplete.
+func TestServiceTimeoutKeepsTheTagsSoFar(t *testing.T) {
+	calls := 0
+	c := &Client{HostAddrs: func() ([]netip.Addr, error) { return nil, nil }, Transport: func(string, bool) http.RoundTripper {
+		return rtFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				rec := httptest.NewRecorder()
+				rec.Header().Set("Link", `</v2/a/b/tags/list?n=1000&last=1.1>; rel="next"`)
+				fmt.Fprint(rec, tagsBody("1.1"))
+				return rec.Result(), nil
+			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	res, err := c.ListTags(ctx, "reg.example.com/a/b:1.0.0", ListOpts{})
+	if err != nil || strings.Join(res.Tags, ",") != "1.1" || !strings.Contains(res.Capped, "time limit") {
+		t.Fatalf("%v %v %q", err, res.Tags, res.Capped)
+	}
+	// With no tags yet it is a failure, not an empty answer.
+	calls = 1
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel2()
+	if _, err := c.ListTags(ctx2, "reg.example.com/a/b:1.0.0", ListOpts{}); err == nil {
+		t.Fatal("a listing with no tags that timed out was not an error")
+	}
+}

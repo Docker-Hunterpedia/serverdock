@@ -77,11 +77,26 @@ func newAUCheck(t *testing.T, tag, level string) *auCheck {
 	g.seed()
 	mustExec(t, g.st, `UPDATE services SET image_ref = ? WHERE id = 1`, "acme/api:"+tag)
 	ts := "2026-12-10T12:00:00.000Z"
+	// The live deploy's snapshot is what the service's saved settings make today, so the
+	// "saved settings differ from the live deploy" rule has nothing to say.
+	sd := &svcDeps{ServiceDeps: ServiceDeps{DB: g.st}}
+	row, err := sd.load(context.Background(), g.st.R, "shop/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fz, err := loadFrozen(context.Background(), g.st.R, row.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveSnap, err := sd.snapshotOf(row, "acme/api:"+tag, fz).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
 	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at, repo_digest) VALUES (1, 1, 1, 'deploy', ?, 'succeeded', ?, 'user', '1', ?, ?)`,
-		`{"image_ref":"acme/api:`+tag+`"}`, ts, ts, "acme/api@"+dg("c"))
+		string(liveSnap), ts, ts, "acme/api@"+dg("c"))
 	mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = 1`, img(1))
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 1 WHERE id = 1`)
-	mustExec(t, g.st, `INSERT INTO auto_update_policies(service_id, enabled, level, approved_repo, set_by_kind, set_by_id, set_at) VALUES (1, 1, ?, 'docker.io/acme/api', 'user', '1', 1)`, level)
+	mustExec(t, g.st, `INSERT INTO auto_update_policies(service_id, enabled, level, approved_repo, set_by_kind, set_by_id, set_at) VALUES (1, 1, ?, 'docker.io/acme/api', 'user', '1', 1000)`, level)
 	a := &auCheck{hkRig: g, ops: &auHK{fakeHK: g.ops, digests: map[string]string{"acme/api:" + tag: dg("c")}}, tags: &fakeTags{}}
 	g.hk.Ops, g.hk.Tags = a.ops, a.tags
 	return a

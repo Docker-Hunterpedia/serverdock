@@ -13,7 +13,7 @@
 1. **A policy is opt-in, per service, and approved by a human with a fresh two-factor code.**
    - `services.auto_update_set` and `services.auto_update_resume` are `Sensitive`: every API token, MCP client and webhook is denied. `services.auto_update_off` takes write scope and no code, because turning it off only removes unattended change.
    - The policy is bound to the **approved repository** (the normalised registry host and path at the time it was turned on). A different repository turns the policy off.
-   - It covers registry images on a **version tag** (`1.2.3`, `17.2`, `v2.4.1-alpine`), patch or minor within the same major, never a major version; never git services, bind-mount services or ServerDock's own repository.
+   - It covers registry images on a **version tag** (`1.2.3`, `17.2`, `v2.4.1-alpine`), patch or minor within the same major, never a major version; never git services or bind-mount services. (ServerDock updates itself through its own signed path, which publishes no registry image, so no repository is excluded by name.)
 2. **One enqueue path accepts the system actor.**
    - `jobs.EnqueueAutoUpdateDeployTx` runs inside the caller's write transaction and writes only `deploys.kind = 'auto_update'` with `actor_kind = 'system'` and a job whose `actor_blob = 'system'`.
    - `EnqueueDeploy`, `EnqueueDelete` and `Enqueue` still refuse the system actor and refuse the kind (`TestOrdinaryEnqueueRefusesTheSystemActor`).

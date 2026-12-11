@@ -856,7 +856,22 @@ func (rn *run) check(ctx context.Context) *failure {
 	if rn.snap.PinDigest != "" {
 		// An update the policy allows is never a new major version, whatever the tag says
 		// (plan 0021 D10): the image's own version label is checked once it is pulled.
-		if from, err := policy.ParseRef(rn.snap.FromRef); err == nil && autoupdate.MajorDiffers(from.Tag, info.Version) {
+		// The old image's own version label is compared with the new one; when the old
+		// image cannot be inspected or has no label, the old tag stands in. A label that is
+		// missing or not a version never refuses: only a known major bump does.
+		old := ""
+		if from, err := policy.ParseRef(rn.snap.FromRef); err == nil {
+			old = from.Tag
+		}
+		var oldID sql.NullString
+		if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT d.image_id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, rn.svc.id).Scan(&oldID); err == nil && oldID.Valid {
+			if oi, err := rn.r.cfg.Ops.ImageInspect(ctx, oldID.String, true); err == nil {
+				if _, ok := autoupdate.ImageVersion(oi.Version); ok {
+					old = oi.Version
+				}
+			}
+		}
+		if autoupdate.MajorDiffers(old, info.Version) {
 			return &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: automatic updates never install one", appSafe: AppSafeYes}
 		}
 	}

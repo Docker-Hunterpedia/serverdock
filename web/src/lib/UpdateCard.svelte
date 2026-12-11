@@ -62,7 +62,7 @@
 	{:else if w}
 		<p><Badge symbol={w.symbol} word={w.word} tone={row.state === 'available' ? 'strong' : row.state === 'unknown' ? 'dashed' : 'normal'} /> <code class="ref">{row.image_ref}</code></p>
 		{#if row.detail}<p class="small">{row.detail}</p>{/if}
-		<p class="small">Checked {absolute(row.checked_at)}.{' '}{row.policy ? `Auto-update is on${row.policy.paused ? ' (paused)' : ''}.` : 'Updates itself only if you turn on auto-update in Settings.'}</p>
+		<p class="small">Checked {absolute(row.checked_at)}.{' '}{#if row.policy}{row.policy.paused ? 'Auto-update is paused for this service.' : 'Auto-update is on for this service.'}{:else}This service does not update itself.{/if} <a href="/services/{service}/settings#h-autoupdate">Auto-update setting</a></p>
 	{/if}
 	<p role="status" class="small">{status}</p>
 </Card>

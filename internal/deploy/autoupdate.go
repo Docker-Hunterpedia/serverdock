@@ -9,8 +9,8 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
-	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 // Auto-update policies (plan 0021, ADR 0024): the policy actions and the facts that say
@@ -22,7 +22,6 @@ const (
 	whyGit       = "Auto-update is for registry images. A git service updates when you push or press Build now."
 	whyTag       = "Auto-update needs a version tag such as 1.2.3."
 	whyBind      = "Auto-update is not available for a service with a bind mount: an image change there needs your fresh confirmation each time."
-	whyOwn       = "ServerDock updates itself through Settings › Backups and updates, never through auto-update."
 	whyNoTarget  = "Set up a backup target in Settings › Backups first: a database is backed up before every automatic update."
 	whyBadImage  = "The service's image reference is not valid."
 	waitCheckOff = "Waiting: the daily update check is off (Settings › Housekeeping)."
@@ -82,9 +81,6 @@ func (f autoFacts) why(service int64, imageRef string) (why string, tag autoupda
 		return whyBadImage, tag, ""
 	}
 	repo = r.Repository()
-	if release.IsOwnRepository(repo) {
-		return whyOwn, tag, repo
-	}
 	if r.Digest != "" || r.Tag == "" {
 		return whyTag, tag, repo
 	}
@@ -313,7 +309,7 @@ type AutoUpdateChangeOut struct {
 func (d *svcDeps) registerAutoUpdate(r *actions.Registry) {
 	refTarget := func(in ServiceRefIn) string { return in.Service }
 	actions.Register(r, actions.Def[AutoUpdateIn, AutoUpdateChangeOut]{
-		Name: "services.auto_update_set", Summary: "Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount, not ServerDock itself). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended.",
+		Name: "services.auto_update_set", Summary: "Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in AutoUpdateIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in AutoUpdateIn) (AutoUpdateChangeOut, error) {
 			return d.autoUpdateSet(ctx, c, in)
@@ -480,9 +476,16 @@ func (d *svcDeps) autoUpdateResume(ctx context.Context, c actions.Call, in AutoU
 		if !stored.Paused() {
 			return actions.InvalidInput("auto-update for %s is not paused", in.Service)
 		}
+		// The failed update's own pin (the digest it pulled) goes on the skip list, so the
+		// same image is not tried again whatever tag it is found under; only an update
+		// that did not succeed is skipped.
 		digest := ""
-		if skip && stored.CandidateRef != "" && stored.CandidateRef == stored.LastTo {
-			digest = stored.CandidateDigest
+		if skip && stored.LastDeploy > 0 && stored.LastOutcome != autoupdate.OutcomeSucceeded {
+			var pin sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT json_extract(snapshot_json, '$.pin_digest') FROM deploys WHERE id = ? AND service_id = ?`, stored.LastDeploy, row.id).Scan(&pin); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			digest = pin.String
 		}
 		verdict = autoupdate.Classify(stored.State(), stored.State(), true)
 		return autoupdate.Resume(ctx, tx, row.id, digest)
@@ -496,7 +499,22 @@ func (d *svcDeps) autoUpdateResume(ctx context.Context, c actions.Call, in AutoU
 	return out, err
 }
 
-// cancelQueuedAutoUpdate cancels a queued auto-update deploy of the service and settles
-// its marker. The deploy kind exists from step 4; until a deploy of that kind is queued
-// there is nothing to cancel.
-func (d *svcDeps) cancelQueuedAutoUpdate(ctx context.Context, service int64) {}
+// cancelQueuedAutoUpdate cancels a queued (not yet started) auto-update deploy of the
+// service: the queue ends the deploy cancelled and the migration's trigger settles the
+// policy's marker in the same transaction. One that already runs finishes (the notice
+// says so); a failure to cancel is harmless, because the run-time guards refuse a policy
+// that is off and end the deploy cancelled.
+func (d *svcDeps) cancelQueuedAutoUpdate(ctx context.Context, service int64) {
+	if d.Jobs == nil {
+		return
+	}
+	var job sql.NullInt64
+	err := d.DB.R.QueryRowContext(ctx, `SELECT d.job_id FROM deploys d JOIN jobs j ON j.id = d.job_id
+		WHERE d.service_id = ? AND d.kind = 'auto_update' AND d.status = 'queued' AND j.state = 'queued' ORDER BY d.id DESC LIMIT 1`, service).Scan(&job)
+	if err != nil || !job.Valid {
+		return
+	}
+	if _, err := d.Jobs.CancelDeploy(ctx, job.Int64, "auto-update was turned off", nil); err != nil && !errors.Is(err, jobs.ErrNotCancellable) {
+		d.Log.Warn("a queued automatic update could not be cancelled", "service", service)
+	}
+}
