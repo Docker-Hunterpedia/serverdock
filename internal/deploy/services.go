@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -106,8 +107,11 @@ type ServiceDeps struct {
 	// Builds turns on git sources, builds and webhooks (plan 0007). Nil: those actions
 	// do not exist and a git service cannot be created.
 	Builds *BuildEngine
-	Now    func() time.Time
-	Log    *slog.Logger
+	// AutoUpdate is where the auto-update policy actions send their alerts and audit rows
+	// (plan 0021). Nil: they still work, without either.
+	AutoUpdate *autoupdate.Hub
+	Now        func() time.Time
+	Log        *slog.Logger
 }
 
 type svcDeps struct {
@@ -229,6 +233,9 @@ type ServiceOut struct {
 	Warnings    []Warning `json:"warnings"`
 	// Domains are the service's domains with their certificate states.
 	Domains []DomainOut `json:"domains,omitempty"`
+	// AutoUpdate is the service's auto-update policy and whether it can have one (plan
+	// 0021).
+	AutoUpdate *AutoUpdateOut `json:"auto_update,omitempty" doc:"the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result"`
 	// Git is the service's git source (plan 0007): set when it builds from a
 	// repository instead of deploying an image. services.get only.
 	Git       *GitSourceOut `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
@@ -674,6 +681,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			return d.out(ctx, row)
 		},
 	})
+	d.registerAutoUpdate(r)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,
@@ -864,6 +872,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	}
 	rows.Close() // before fillDomains reads: the reader pool has two connections
 	d.fillDomains(ctx, []*ServiceOut{&o})
+	if err := d.fillAutoUpdate(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
+		return ServiceOut{}, err
+	}
 	if d.Builds != nil {
 		g, ok, err := loadGit(ctx, d.DB.R, r.id)
 		if err != nil {
@@ -1068,6 +1079,9 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 		ptrs[i] = &out.Services[i]
 	}
 	d.fillDomains(ctx, ptrs)
+	if err := d.fillAutoUpdate(ctx, rows, ptrs); err != nil {
+		return ServicesOut{}, err
+	}
 	return out, nil
 }
 

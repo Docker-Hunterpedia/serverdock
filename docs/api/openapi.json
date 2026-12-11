@@ -509,7 +509,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available",
+                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, auto_update or auto_update_policy",
                   "type": "string"
                 },
                 "last_at": {
@@ -1200,7 +1200,7 @@
                   "type": "integer"
                 },
                 "kind": {
-                  "description": "scheduled, manual or pre_restore",
+                  "description": "scheduled, manual, pre_restore or pre_update (taken before an automatic app update)",
                   "type": "string"
                 },
                 "sha256": {
@@ -7199,6 +7199,595 @@
         ],
         "type": "object"
       },
+      "ServicesAutoUpdateOffInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesAutoUpdateOffOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_update": {
+            "additionalProperties": false,
+            "properties": {
+              "approved_repo": {
+                "description": "the image repository the policy was turned on for",
+                "type": "string"
+              },
+              "available": {
+                "description": "false when the service cannot have a policy; why_not says why",
+                "type": "boolean"
+              },
+              "candidate": {
+                "additionalProperties": false,
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "description": "its image digest",
+                    "type": "string"
+                  },
+                  "due_at": {
+                    "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                    "type": "string"
+                  },
+                  "ref": {
+                    "description": "the tag that would be deployed",
+                    "type": "string"
+                  },
+                  "seen_at": {
+                    "description": "when it was first seen (the 24-hour settle period starts here)",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ref",
+                  "digest",
+                  "seen_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "last": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the deploy's number",
+                    "type": "integer"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "outcome"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "level": {
+                "description": "patch or minor",
+                "type": "string"
+              },
+              "level_hint": {
+                "type": "string"
+              },
+              "levels": {
+                "description": "the levels that fit the service's tag",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "notify": {
+                "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                "type": "string"
+              },
+              "off_reason": {
+                "description": "why ServerDock turned the policy off, when it did",
+                "type": "string"
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "paused_reason": {
+                "type": "string"
+              },
+              "set_by": {
+                "description": "the admin who approved the policy",
+                "type": "string"
+              },
+              "waiting": {
+                "description": "why nothing happens now (the daily update check is off)",
+                "type": "string"
+              },
+              "why_not": {
+                "type": "string"
+              },
+              "window": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "description": "minutes after midnight; before start means the window crosses midnight",
+                    "type": "integer"
+                  },
+                  "start": {
+                    "description": "minutes after midnight (0 to 1439) in tz",
+                    "type": "integer"
+                  },
+                  "tz": {
+                    "description": "an IANA time zone name",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end",
+                  "tz"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "enabled",
+              "available",
+              "paused"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "auto_update"
+        ],
+        "type": "object"
+      },
+      "ServicesAutoUpdateResumeInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "skip_failed": {
+            "description": "true (default): do not try the failed version again, only newer ones",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesAutoUpdateResumeOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_update": {
+            "additionalProperties": false,
+            "properties": {
+              "approved_repo": {
+                "description": "the image repository the policy was turned on for",
+                "type": "string"
+              },
+              "available": {
+                "description": "false when the service cannot have a policy; why_not says why",
+                "type": "boolean"
+              },
+              "candidate": {
+                "additionalProperties": false,
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "description": "its image digest",
+                    "type": "string"
+                  },
+                  "due_at": {
+                    "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                    "type": "string"
+                  },
+                  "ref": {
+                    "description": "the tag that would be deployed",
+                    "type": "string"
+                  },
+                  "seen_at": {
+                    "description": "when it was first seen (the 24-hour settle period starts here)",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ref",
+                  "digest",
+                  "seen_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "last": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the deploy's number",
+                    "type": "integer"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "outcome"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "level": {
+                "description": "patch or minor",
+                "type": "string"
+              },
+              "level_hint": {
+                "type": "string"
+              },
+              "levels": {
+                "description": "the levels that fit the service's tag",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "notify": {
+                "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                "type": "string"
+              },
+              "off_reason": {
+                "description": "why ServerDock turned the policy off, when it did",
+                "type": "string"
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "paused_reason": {
+                "type": "string"
+              },
+              "set_by": {
+                "description": "the admin who approved the policy",
+                "type": "string"
+              },
+              "waiting": {
+                "description": "why nothing happens now (the daily update check is off)",
+                "type": "string"
+              },
+              "why_not": {
+                "type": "string"
+              },
+              "window": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "description": "minutes after midnight; before start means the window crosses midnight",
+                    "type": "integer"
+                  },
+                  "start": {
+                    "description": "minutes after midnight (0 to 1439) in tz",
+                    "type": "integer"
+                  },
+                  "tz": {
+                    "description": "an IANA time zone name",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end",
+                  "tz"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "enabled",
+              "available",
+              "paused"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "auto_update"
+        ],
+        "type": "object"
+      },
+      "ServicesAutoUpdateSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "description": "patch (default for a 2 or 3 part tag) or minor; never a major version",
+            "type": "string"
+          },
+          "notify": {
+            "description": "quiet (default) or loud: whether a success is sent as a loud alert; failures always are",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "when an update may start; absent: any time",
+            "properties": {
+              "end": {
+                "description": "minutes after midnight; before start means the window crosses midnight",
+                "type": "integer"
+              },
+              "start": {
+                "description": "minutes after midnight (0 to 1439) in tz",
+                "type": "integer"
+              },
+              "tz": {
+                "description": "an IANA time zone name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "tz"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "service",
+          "level"
+        ],
+        "type": "object"
+      },
+      "ServicesAutoUpdateSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_update": {
+            "additionalProperties": false,
+            "properties": {
+              "approved_repo": {
+                "description": "the image repository the policy was turned on for",
+                "type": "string"
+              },
+              "available": {
+                "description": "false when the service cannot have a policy; why_not says why",
+                "type": "boolean"
+              },
+              "candidate": {
+                "additionalProperties": false,
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "description": "its image digest",
+                    "type": "string"
+                  },
+                  "due_at": {
+                    "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                    "type": "string"
+                  },
+                  "ref": {
+                    "description": "the tag that would be deployed",
+                    "type": "string"
+                  },
+                  "seen_at": {
+                    "description": "when it was first seen (the 24-hour settle period starts here)",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ref",
+                  "digest",
+                  "seen_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "last": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the deploy's number",
+                    "type": "integer"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "outcome"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "level": {
+                "description": "patch or minor",
+                "type": "string"
+              },
+              "level_hint": {
+                "type": "string"
+              },
+              "levels": {
+                "description": "the levels that fit the service's tag",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "notify": {
+                "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                "type": "string"
+              },
+              "off_reason": {
+                "description": "why ServerDock turned the policy off, when it did",
+                "type": "string"
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "paused_reason": {
+                "type": "string"
+              },
+              "set_by": {
+                "description": "the admin who approved the policy",
+                "type": "string"
+              },
+              "waiting": {
+                "description": "why nothing happens now (the daily update check is off)",
+                "type": "string"
+              },
+              "why_not": {
+                "type": "string"
+              },
+              "window": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "description": "minutes after midnight; before start means the window crosses midnight",
+                    "type": "integer"
+                  },
+                  "start": {
+                    "description": "minutes after midnight (0 to 1439) in tz",
+                    "type": "integer"
+                  },
+                  "tz": {
+                    "description": "an IANA time zone name",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end",
+                  "tz"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "enabled",
+              "available",
+              "paused"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "auto_update"
+        ],
+        "type": "object"
+      },
       "ServicesCreateInput": {
         "additionalProperties": false,
         "properties": {
@@ -7456,6 +8045,163 @@
                 "description": "the number of the live deploy, if any",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -8313,6 +9059,163 @@
               "null"
             ]
           },
+          "auto_update": {
+            "additionalProperties": false,
+            "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+            "properties": {
+              "approved_repo": {
+                "description": "the image repository the policy was turned on for",
+                "type": "string"
+              },
+              "available": {
+                "description": "false when the service cannot have a policy; why_not says why",
+                "type": "boolean"
+              },
+              "candidate": {
+                "additionalProperties": false,
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "description": "its image digest",
+                    "type": "string"
+                  },
+                  "due_at": {
+                    "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                    "type": "string"
+                  },
+                  "ref": {
+                    "description": "the tag that would be deployed",
+                    "type": "string"
+                  },
+                  "seen_at": {
+                    "description": "when it was first seen (the 24-hour settle period starts here)",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ref",
+                  "digest",
+                  "seen_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "last": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the deploy's number",
+                    "type": "integer"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "outcome"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "level": {
+                "description": "patch or minor",
+                "type": "string"
+              },
+              "level_hint": {
+                "type": "string"
+              },
+              "levels": {
+                "description": "the levels that fit the service's tag",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "notify": {
+                "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                "type": "string"
+              },
+              "off_reason": {
+                "description": "why ServerDock turned the policy off, when it did",
+                "type": "string"
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "paused_reason": {
+                "type": "string"
+              },
+              "set_by": {
+                "description": "the admin who approved the policy",
+                "type": "string"
+              },
+              "waiting": {
+                "description": "why nothing happens now (the daily update check is off)",
+                "type": "string"
+              },
+              "why_not": {
+                "type": "string"
+              },
+              "window": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "description": "minutes after midnight; before start means the window crosses midnight",
+                    "type": "integer"
+                  },
+                  "start": {
+                    "description": "minutes after midnight (0 to 1439) in tz",
+                    "type": "integer"
+                  },
+                  "tz": {
+                    "description": "an IANA time zone name",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end",
+                  "tz"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "enabled",
+              "available",
+              "paused"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "command": {
             "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
             "items": {
@@ -8831,6 +9734,163 @@
                   "description": "the number of the live deploy, if any",
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "auto_update": {
+                  "additionalProperties": false,
+                  "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                  "properties": {
+                    "approved_repo": {
+                      "description": "the image repository the policy was turned on for",
+                      "type": "string"
+                    },
+                    "available": {
+                      "description": "false when the service cannot have a policy; why_not says why",
+                      "type": "boolean"
+                    },
+                    "candidate": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        },
+                        "digest": {
+                          "description": "its image digest",
+                          "type": "string"
+                        },
+                        "due_at": {
+                          "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                          "type": "string"
+                        },
+                        "ref": {
+                          "description": "the tag that would be deployed",
+                          "type": "string"
+                        },
+                        "seen_at": {
+                          "description": "when it was first seen (the 24-hour settle period starts here)",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ref",
+                        "digest",
+                        "seen_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "last": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "at": {
+                          "type": "string"
+                        },
+                        "deploy": {
+                          "description": "the deploy's number",
+                          "type": "integer"
+                        },
+                        "detail": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "outcome"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "level": {
+                      "description": "patch or minor",
+                      "type": "string"
+                    },
+                    "level_hint": {
+                      "type": "string"
+                    },
+                    "levels": {
+                      "description": "the levels that fit the service's tag",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "notify": {
+                      "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                      "type": "string"
+                    },
+                    "off_reason": {
+                      "description": "why ServerDock turned the policy off, when it did",
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "paused_reason": {
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "description": "the admin who approved the policy",
+                      "type": "string"
+                    },
+                    "waiting": {
+                      "description": "why nothing happens now (the daily update check is off)",
+                      "type": "string"
+                    },
+                    "why_not": {
+                      "type": "string"
+                    },
+                    "window": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "end": {
+                          "description": "minutes after midnight; before start means the window crosses midnight",
+                          "type": "integer"
+                        },
+                        "start": {
+                          "description": "minutes after midnight (0 to 1439) in tz",
+                          "type": "integer"
+                        },
+                        "tz": {
+                          "description": "an IANA time zone name",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end",
+                        "tz"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "available",
+                    "paused"
+                  ],
+                  "type": [
+                    "object",
                     "null"
                   ]
                 },
@@ -9598,6 +10658,163 @@
                   "null"
                 ]
               },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -10353,6 +11570,163 @@
                   "null"
                 ]
               },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -11001,6 +12375,163 @@
                   "null"
                 ]
               },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -11615,6 +13146,163 @@
                 "description": "the number of the live deploy, if any",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -12245,6 +13933,163 @@
                   "null"
                 ]
               },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -12853,6 +14698,163 @@
                 "description": "the number of the live deploy, if any",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -13493,6 +15495,163 @@
                 "description": "the number of the live deploy, if any",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -14171,6 +16330,163 @@
                 "description": "the number of the live deploy, if any",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -32307,6 +34623,546 @@
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.auto_update_off": {
+      "post": {
+        "operationId": "services.auto_update_off",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesAutoUpdateOffInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesAutoUpdateOffOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs write scope and no fresh two-factor code.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.auto_update_resume": {
+      "post": {
+        "operationId": "services.auto_update_resume",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesAutoUpdateResumeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesAutoUpdateResumeOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.auto_update_set": {
+      "post": {
+        "operationId": "services.auto_update_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesAutoUpdateSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesAutoUpdateSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount, not ServerDock itself). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
         "x-sd-session-only": false
       }
     },

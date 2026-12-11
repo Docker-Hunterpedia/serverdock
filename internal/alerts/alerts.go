@@ -44,6 +44,10 @@ const (
 	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
 	KindBackupFailed = "backup_failed"
 	KindShield       = "shield"
+	// Plan 0021: an auto-update's result (loud on a failure) and a change of a policy
+	// (always quiet). The keys are built by internal/autoupdate.
+	KindAutoUpdate       = "auto_update"
+	KindAutoUpdatePolicy = "auto_update_policy"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -756,7 +760,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, auto_update or auto_update_policy"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -107,5 +108,13 @@ func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups d
 func noticeHook(eng *alerts.Engine) func(kind, key, title, detail string) {
 	return func(kind, key, title, detail string) {
 		eng.Notice(alerts.Alert{Key: key, Kind: kind, Title: title, Detail: detail})
+	}
+}
+
+// autoUpdateNotifier sends auto-update alerts (plan 0021): quiet unless the notice says
+// loud. The key names the service (and the deploy), so one result is sent once.
+func autoUpdateNotifier(eng *alerts.Engine) func(autoupdate.Notice) {
+	return func(n autoupdate.Notice) {
+		eng.Notice(alerts.Alert{Key: n.Key, Kind: n.Kind, Service: n.Service, Title: n.Title, Detail: n.Detail, Quiet: !n.Loud})
 	}
 }

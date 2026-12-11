@@ -49,7 +49,7 @@ export function backupState(s: string): { symbol: string; word: string; tone: 'n
 	return { symbol: '?', word: 'Unknown', tone: 'dashed' };
 }
 
-export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manual', pre_restore: 'Before a restore' })[k] ?? k;
+export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manual', pre_restore: 'Before a restore', pre_update: 'Before auto-update' })[k] ?? k;
 
 /** Bytes for people: "unknown" when the size was not recorded, never 0 for unknown. */
 export function size(n: number | undefined | null): string {

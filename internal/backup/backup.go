@@ -216,7 +216,7 @@ func (in ListIn) Validate() error {
 // BackupOut is one backup.
 type BackupOut struct {
 	ID          int64  `json:"id"`
-	Kind        string `json:"kind" doc:"scheduled, manual or pre_restore"`
+	Kind        string `json:"kind" doc:"scheduled, manual, pre_restore or pre_update (taken before an automatic app update)"`
 	State       string `json:"state" doc:"running, verified, failed or deleted (by retention)"`
 	DumpBytes   int64  `json:"dump_bytes,omitempty"`
 	StoredBytes int64  `json:"stored_bytes,omitempty"`
@@ -910,7 +910,9 @@ func (r *Runner) deleteObject(ctx context.Context, t target, key string) {
 }
 
 // prune applies retention after a successful backup (plan 0008 D18): the newest
-// `keep` verified scheduled or manual backups stay; pre-restore backups stay 7 days.
+// `keep` verified scheduled or manual backups stay; pre-restore and pre-update backups
+// stay 7 days, except the newest pre-update backup of the database, which always stays
+// (plan 0021 D6).
 // An object that cannot be deleted keeps its row as it is, to be tried next time.
 func (r *Runner) prune(ctx context.Context, service int64) {
 	d := r.d
@@ -921,8 +923,9 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	cutoff := d.Now().Add(-PreRestoreKeep).UTC().Format(timeLayout)
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE service_id = ? AND state = 'verified' AND (
 		(kind IN ('scheduled', 'manual') AND id NOT IN (SELECT id FROM backups WHERE service_id = ? AND state = 'verified' AND kind IN ('scheduled', 'manual') ORDER BY id DESC LIMIT ?))
-		OR (kind = 'pre_restore' AND started_at < ?))
-		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')`, service, service, info.Keep, cutoff)
+		OR (kind = 'pre_restore' AND started_at < ?)
+		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE service_id = ? AND state = 'verified' AND kind = 'pre_update')))
+		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')`, service, service, info.Keep, cutoff, cutoff, service)
 	if err != nil {
 		return
 	}

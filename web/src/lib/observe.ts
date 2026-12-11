@@ -24,6 +24,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	cert_expiring: 'Certificate expiring',
 	cleanup_failed: 'Cleanup failed',
 	update_available: 'Update available',
+	auto_update: 'Auto-update',
+	auto_update_policy: 'Auto-update changed',
 	shield: 'ShieldDock'
 };
 

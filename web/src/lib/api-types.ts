@@ -1517,6 +1517,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.auto_update_off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs write scope and no fresh two-factor code. */
+        post: operations["services.auto_update_off"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.auto_update_resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["services.auto_update_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.auto_update_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount, not ServerDock itself). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended. */
+        post: operations["services.auto_update_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.create": {
         parameters: {
             query?: never;
@@ -2662,7 +2713,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, auto_update or auto_update_policy */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -2861,7 +2912,7 @@ export interface components {
                 error?: string;
                 finished_at?: string;
                 id: number;
-                /** @description scheduled, manual or pre_restore */
+                /** @description scheduled, manual, pre_restore or pre_update (taken before an automatic app update) */
                 kind: string;
                 /** @description of the compressed dump inside the encrypted object */
                 sha256?: string;
@@ -4742,6 +4793,201 @@ export interface components {
                 username?: string;
             };
         };
+        ServicesAutoUpdateOffInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesAutoUpdateOffOutput: {
+            auto_update: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            };
+            notice?: string;
+            service: string;
+        };
+        ServicesAutoUpdateResumeInput: {
+            /** @description <project>/<service> */
+            service: string;
+            /** @description true (default): do not try the failed version again, only newer ones */
+            skip_failed?: boolean | null;
+        };
+        ServicesAutoUpdateResumeOutput: {
+            auto_update: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            };
+            notice?: string;
+            service: string;
+        };
+        ServicesAutoUpdateSetInput: {
+            /** @description patch (default for a 2 or 3 part tag) or minor; never a major version */
+            level: string;
+            /** @description quiet (default) or loud: whether a success is sent as a loud alert; failures always are */
+            notify?: string;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description when an update may start; absent: any time */
+            window?: {
+                /** @description minutes after midnight; before start means the window crosses midnight */
+                end: number;
+                /** @description minutes after midnight (0 to 1439) in tz */
+                start: number;
+                /** @description an IANA time zone name */
+                tz: string;
+            } | null;
+        };
+        ServicesAutoUpdateSetOutput: {
+            auto_update: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            };
+            notice?: string;
+            service: string;
+        };
         ServicesCreateInput: {
             container_port?: number | null;
             /** @description true queues the service's first deploy right after it is created */
@@ -4828,6 +5074,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5103,6 +5402,59 @@ export interface components {
         ServicesGetOutput: {
             /** @description the number of the live deploy, if any */
             active_deploy?: number | null;
+            /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+            auto_update?: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            } | null;
             /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
             command?: string[];
             /** @description the port the app listens on; null for a worker */
@@ -5274,6 +5626,59 @@ export interface components {
             services: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5517,6 +5922,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5764,6 +6222,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5977,6 +6488,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -6178,6 +6742,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -6381,6 +6998,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -6580,6 +7250,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -6789,6 +7512,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -7004,6 +7780,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -17937,6 +18766,357 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["RegistriesSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.auto_update_off": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesAutoUpdateOffInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesAutoUpdateOffOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.auto_update_resume": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesAutoUpdateResumeInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesAutoUpdateResumeOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.auto_update_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesAutoUpdateSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesAutoUpdateSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

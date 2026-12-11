@@ -316,7 +316,7 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
+	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
@@ -360,6 +360,10 @@ func validInput(name string) string {
 		return `{"email":"ops@example.org"}`
 	case "services.set_volumes":
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
+	case "services.auto_update_set":
+		return `{"service":"p/x","level":"patch"}`
+	case "services.auto_update_resume":
+		return `{"service":"p/x"}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
 	case "services.set_command":
