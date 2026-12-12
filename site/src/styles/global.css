@@ -263,6 +263,8 @@ details[open] > summary::after { content: "\2212"; content: "\2212" / ""; }
 @media (max-width: 47.99rem) {
 	.site-footer-in { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.footer-brand, .footer-base { grid-column: 1 / -1; }
+	/* Two narrow columns: a long word ("Documentation" with a reader's wider letter spacing, WCAG 1.4.12) breaks, it never pushes the page sideways. */
+	.footer-col { overflow-wrap: anywhere; }
 }
 
 @media print {

@@ -412,7 +412,7 @@ main h2 { font-size: clamp(1.625rem, 1.2rem + 1.6vw, 2.25rem); }
 .bench td:nth-child(2) { white-space: nowrap; overflow-wrap: normal; }
 
 /* Long doc titles (ADR h1s) wrap instead of widening the page at 320 px with text spacing. */
-.doc-head h1, .page-head h1 { overflow-wrap: anywhere; }
+.doc-head h1, .page-head h1, .pg-head h1 { overflow-wrap: anywhere; }
 
 /* The install command (plan 0024 D2): no script, so one click selects all of it. */
 .cmd-label { margin: var(--space-5) 0 var(--space-2); font-weight: 700; }
