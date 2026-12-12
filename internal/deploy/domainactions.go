@@ -587,7 +587,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			d.resolveAlert("cert_expiring:" + before.Name)
 			d.resolveIfUnused(ctx, usedCert) // the certificate may have lost its last user
 			if sendErr != nil && d.Routes.dom != nil {
-				// The key is gone from the database but the proxy could not be told: the entry
+				// The domain no longer uses the key but the proxy could not be told: the entry
 				// the old config serves is a retired key. Fail closed: drop it (an unlisted name
 				// meets the manager's panel leaf).
 				d.Routes.dom.dropRemoved(ctx, before.Name)

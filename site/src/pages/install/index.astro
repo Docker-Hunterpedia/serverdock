@@ -93,7 +93,7 @@ const description = RELEASE
 			<li><b>Create the admin with two-factor.</b> Paste the setup token (<code>sudo cat /var/lib/serverdock/setup-token</code>), choose a password, scan the code with an authenticator app, and save the ten recovery codes.</li>
 			<li><b>Give the panel a domain</b> (recommended). Point an A record at the server, then Settings › Panel address › Check DNS › Save. Then add a passkey.</li>
 			<li><b>Deploy your first app.</b> Services › New service: an image, its port, Deploy. The deploy page shows each stage.</li>
-			<li><b>Set a backup target and passphrase.</b> Settings › Backups and updates: the backup passphrase, so ServerDock backs up its own state every day. Settings › Backups: an S3 target for database backups.</li>
+			<li><b>Set a backup target and passphrase.</b> Settings › Backups: the backup passphrase, so ServerDock backs up its own state every day, and an S3 target for database backups.</li>
 			<li><b>Add a notification channel</b> in Settings › Notifications, so failures reach you.</li>
 		</ol>
 		<p>See these screens on the <a href="/features/">Features page</a>.</p>
@@ -119,7 +119,7 @@ const description = RELEASE
 	<section aria-labelledby="update">
 		<header class="section-head"><h2 id="update">Update and uninstall</h2></header>
 		<div class="prose">
-			<p><b>Update:</b> Settings › Backups and updates › Update now, or <code>sudo serverdock upgrade</code> on the server. Your apps keep running; the panel is away for a few seconds.</p>
+			<p><b>Update:</b> Settings › Updates › Update now, or <code>sudo serverdock upgrade</code> on the server. Your apps keep running; the panel is away for a few seconds.</p>
 			<p><b>Uninstall:</b> <code>sudo serverdock uninstall</code> removes the service and keeps your data in <code>/var/lib/serverdock</code>. <code>--dry-run</code> shows what it would do; <code>--purge</code> also removes the data after you type the server's host name.</p>
 		</div>
 	</section>

@@ -658,7 +658,7 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		const list = page.getByTestId('needs-attention');
 		await list.getByRole('button', { name: 'Dismiss' }).first().click();
 		expect(sent).toEqual([{ key: 'update_rolled_back:0.2.3:2026-12-09T09:14:00Z' }]);
-		await expect(page.getByRole('status')).toContainText(`Dismissed: "${NOTICE_TEXT}" It stays hidden in every browser. Show it again in Settings › Backups and updates.`);
+		await expect(page.getByRole('status')).toContainText(`Dismissed: "${NOTICE_TEXT}" It stays hidden in every browser. Show it again in Settings › Backups.`);
 		await expect(list.locator('li')).toHaveCount(2);
 		await expect(list.getByRole('button', { name: 'Dismiss' })).toBeFocused();
 		await list.getByRole('button', { name: 'Dismiss' }).click();

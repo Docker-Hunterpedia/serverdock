@@ -403,7 +403,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 		msg := fmt.Sprintf("Archive %s written and verified on this server.", name)
 		_, uerr := g.up(name)
 		if uerr != nil {
-			return msg + " Upload to S3 failed; see Settings › Backups and updates.", uerr
+			return msg + " Upload to S3 failed; see Settings › Backups.", uerr
 		}
 		return msg, nil
 	}
@@ -412,7 +412,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 		t.Fatal("the job did not fail")
 	}
 	r, ok, _ := housekeeping.Last(context.Background(), g.m.st.R, housekeeping.TaskStateBackup)
-	want := "Archive " + name + " written and verified on this server. Upload to S3 failed; see Settings › Backups and updates."
+	want := "Archive " + name + " written and verified on this server. Upload to S3 failed; see Settings › Backups."
 	if !ok || r.Outcome != housekeeping.Failed || r.Message != want {
 		t.Fatalf("%+v", r)
 	}
@@ -614,7 +614,7 @@ func TestOffsiteTaskMessageIsGenericForReadersAndTheReasonStaysAdminOnly(t *test
 		t.Fatal("no upload error")
 	}
 	for _, stored := range []string{
-		"Archive x written and verified on this server. Upload to S3 failed; see Settings › Backups and updates.",
+		"Archive x written and verified on this server. Upload to S3 failed; see Settings › Backups.",
 		"Archive x written and verified on this server. Upload to S3 failed: dial tcp 10.9.8.7:9000: connection refused",
 	} {
 		task := func(ctx context.Context) (string, error) { return stored, uerr }

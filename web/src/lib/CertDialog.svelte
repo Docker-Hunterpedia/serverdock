@@ -268,7 +268,7 @@
 					<dt>Issuer</dt>
 					<dd>{read.issuer}</dd>
 					<dt>Valid</dt>
-					<dd>{dateOnly(read.not_before)} to {dateOnly(read.not_after)}{#if cert && mode === 'replace'}{' '}(was until {dateOnly(cert.not_after)}){/if}</dd>
+					<dd>{dateOnly(read.not_before)} to {dateOnly(read.not_after)}{#if cert && mode === 'replace' && cert.not_after}{' '}(was until {dateOnly(cert.not_after)}){/if}</dd>
 					<dt>Can be used by</dt>
 					<dd>{#if read.covers.length === 0}None of your domains yet{:else}{read.covers.length} of your {read.covers.length === 1 ? 'domain' : 'domains'}: {read.covers.join(', ')}{/if}</dd>
 				</dl>

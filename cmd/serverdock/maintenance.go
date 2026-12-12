@@ -246,7 +246,7 @@ func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
 		// The honest result: the local archive is fine, the copy is not. The error makes
 		// the task "failed"; the message says both.
 		// The reason (it can name the S3 host) stays in metaRemoteErr, which only admin or session readers see.
-		return msg + " Upload to S3 failed; see Settings › Backups and updates.", uerr
+		return msg + " Upload to S3 failed; see Settings › Backups.", uerr
 	}
 	return msg + " " + more, nil
 }
@@ -651,10 +651,10 @@ func offsiteAttention(b housekeeping.BackupStatusOut, now time.Time) []housekeep
 			Text: "Off-site copies of state backups are switched off."}}
 	case r.Strength != strengthStrong:
 		return []housekeeping.AttentionOut{{Code: "state_backup_passphrase_unverified", Severity: "warning", Link: link,
-			Text: "Off-site copies wait for a stronger backup passphrase. Set it again in Settings > Backups and updates."}}
+			Text: "Off-site copies wait for a stronger backup passphrase. Set it again in Settings > Backups."}}
 	case r.LastError != "":
 		return []housekeeping.AttentionOut{{Code: "state_backup_upload_failed", Severity: "warning", Link: link,
-			Text: "The newest state backup could not be copied to S3. The copy on this server is kept. See Settings > Backups and updates."}}
+			Text: "The newest state backup could not be copied to S3. The copy on this server is kept. See Settings > Backups."}}
 	case r.Newest != nil && now.Sub(*r.Newest) > remoteStaleAge:
 		return []housekeeping.AttentionOut{{Code: "state_backup_remote_stale", Severity: "warning", Link: link,
 			Text: "The newest state backup in S3 is from " + r.Newest.UTC().Format("2006-01-02 15:04 UTC") + ", more than 48 hours ago."}}

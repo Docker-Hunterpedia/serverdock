@@ -458,7 +458,7 @@ func (e *installEnv) firstRun() {
 	e.say("")
 	e.say("To give the panel a domain: point an A or AAAA record at this server, keep ports 80 and 443 open, then use Settings > Panel address after you sign in.")
 	e.say("")
-	e.say("Back up: set a backup passphrase in Settings > Backups and updates, and ServerDock backs up its own state every day. Database backups need an S3 target (Settings > Backups).")
+	e.say("Back up: set a backup passphrase in Settings > Backups, and ServerDock backs up its own state every day. Database backups need an S3 target (the same page).")
 	e.say("Early use: keep apps whose data is disposable or backed up elsewhere until your backups are set.")
 	e.say("More: %s", installPageURL)
 	e.say("")

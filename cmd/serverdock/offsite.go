@@ -434,7 +434,7 @@ func stripRemote(o *housekeeping.MaintenanceOut, who actions.Actor) {
 	o.Backup.KeyFP = ""
 	// A second guard: whatever a task message says, a read token or an MCP client gets only the generic upload line.
 	if l := o.Backup.Last; l != nil && strings.Contains(l.Message, "Upload to S3 failed") {
-		l.Message = "Archive written and verified on this server. Upload to S3 failed; see Settings › Backups and updates."
+		l.Message = "Archive written and verified on this server. Upload to S3 failed; see Settings › Backups."
 	}
 	if r := o.Backup.Remote; r != nil {
 		r.Location, r.LastError, r.Items = "", "", nil

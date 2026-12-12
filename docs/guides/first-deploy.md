@@ -64,7 +64,7 @@ Your app is live at `https://app.example.com`.
 
 ## 6. Back up
 
-1. In **Settings › Backups and updates**, set a **backup passphrase**. ServerDock then backs up its own state (the database, keys and settings) every day, encrypted with it. Keep the passphrase somewhere safe: without it a backup cannot be opened.
+1. In **Settings › Backups**, set a **backup passphrase**. ServerDock then backs up its own state (the database, keys and settings) every day, encrypted with it. Keep the passphrase somewhere safe: without it a backup cannot be opened.
 2. In **Settings › Backups**, add an **S3 target** (any S3-compatible bucket). Database backups and copies of the state backups go there.
 3. On each database, set a backup schedule.
 

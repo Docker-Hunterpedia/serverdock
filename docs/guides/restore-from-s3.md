@@ -1,6 +1,6 @@
 # Restore ServerDock from an off-site state backup
 
-ServerDock copies each daily state archive to your S3 target (the one database backups use), unless you switched that off in Settings > Backups and updates. This guide rebuilds a server from such a copy. It restores ServerDock's own data: accounts, settings, secrets, certificates and the audit log. Databases are restored afterwards from their own backups.
+ServerDock copies each daily state archive to your S3 target (the one database backups use), unless you switched that off in Settings > Backups. This guide rebuilds a server from such a copy. It restores ServerDock's own data: accounts, settings, secrets, certificates and the audit log. Databases are restored afterwards from their own backups.
 
 You need:
 
@@ -18,7 +18,7 @@ Each copy in the bucket holds the master key and every secret, encrypted with th
    sudo systemctl stop serverdock
    ```
 
-2. Download an archive. Copies are under `<prefix>serverdock-state/` in the bucket and are named `state-<time>.sdstate`. Settings > Backups and updates lists them with each one's size, SHA-256 and **key fingerprint**. Choose one whose fingerprint matches the passphrase you have, and check its date and SHA-256 against that list: a bucket writer could have swapped in an older genuine archive.
+2. Download an archive. Copies are under `<prefix>serverdock-state/` in the bucket and are named `state-<time>.sdstate`. Settings > Backups lists them with each one's size, SHA-256 and **key fingerprint**. Choose one whose fingerprint matches the passphrase you have, and check its date and SHA-256 against that list: a bucket writer could have swapped in an older genuine archive.
 
    ```
    aws s3 cp s3://BUCKET/PREFIXserverdock-state/state-20261211T031500.000Z.sdstate .

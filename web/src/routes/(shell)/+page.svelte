@@ -247,7 +247,7 @@
 		try {
 			await dismissKey(e.dismissKey);
 			maintenance = { ...maintenance, attention: maintenance.attention.filter((a) => a.dismiss_key !== e.dismissKey) };
-			status = `Dismissed: "${e.text}" It stays hidden in every browser. Show it again in Settings › Backups and updates.`;
+			status = `Dismissed: "${e.text}" It stays hidden in every browser. Show it again in Settings › Backups.`;
 			await tick();
 			const next = document.querySelector<HTMLElement>('[data-testid="needs-attention"] [data-dismiss]');
 			if (next) next.focus();

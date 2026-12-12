@@ -13,7 +13,7 @@ ServerDock never runs `apt`, restarts Docker or reboots the server. You do, when
 ## 2. Before you start
 
 - Open the panel. Check that **Needs attention** on the Overview is empty, or that you understand what is in it.
-- Check that recent database backups exist (**Databases**) and that a state backup ran (**Settings › Backups and updates**).
+- Check that recent database backups exist (**Databases**) and that a state backup ran (**Settings › Backups**).
 - Pick a quiet time. Your apps may be unreachable for a minute or two.
 
 ## 3. Update the packages
