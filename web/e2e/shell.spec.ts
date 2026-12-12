@@ -319,7 +319,7 @@ test.describe('presentation preferences', () => {
 		expect(prefs.scheme).toContain('dark');
 		if (info.project.name === 'dark') {
 			expect(prefs.dark).toBe(true);
-			expect(prefs.bg).toBe('rgb(18, 18, 18)'); // --bg of the dark variant (plan 0016 QPV-1)
+			expect(prefs.bg).toBe('rgb(9, 13, 18)'); // --bg of the dark variant, #090D12 (rebrand 2026-12-12)
 		}
 		if (prefs.reduce) expect(prefs.scroll).toBe('auto');
 		if (info.project.name === 'forced-colors') expect(prefs.forced).toBe(true);
@@ -741,9 +741,9 @@ test.describe('colour preferences of the shell (plan 0016 D1)', () => {
 			const bg = (e: Element) => getComputedStyle(e).backgroundColor;
 			return { body: bg(document.body), nav: bg(document.querySelector('#main-nav')!), primary: bg(document.querySelector('a.primary')!), primaryText: getComputedStyle(document.querySelector('a.primary')!).color };
 		});
-		expect(c.body).toBe('rgb(18, 18, 18)');
-		expect(c.nav).toBe('rgb(24, 24, 24)');
-		expect(c.primary).toBe('rgb(242, 242, 240)'); // a light primary button on the dark page
-		expect(c.primaryText).toBe('rgb(18, 18, 18)');
+		expect(c.body).toBe('rgb(9, 13, 18)'); // #090D12
+		expect(c.nav).toBe('rgb(12, 18, 25)'); // --surface-soft #0C1219
+		expect(c.primary).toBe('rgb(200, 243, 106)'); // the lime primary button, #C8F36A
+		expect(c.primaryText).toBe('rgb(17, 23, 11)'); // --on-accent #11170B
 	});
 });
