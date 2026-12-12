@@ -173,7 +173,7 @@
 					<button type="button" onclick={toggleOffsite} aria-disabled={view.busy ? 'true' : undefined}>Turn off-site copies {r.enabled ? 'off' : 'on'}</button>
 					<a href="/settings/backups/storage" class="button">Open Storage</a>
 				</div>
-				<p class="txt"><a href={SECRET_RESTORE_URL} target="_blank" rel="noopener noreferrer">Restore from S3 (opens GitHub)</a></p>
+				<div class="acts"><a href={SECRET_RESTORE_URL} target="_blank" rel="noopener noreferrer">Restore from S3 (opens GitHub)</a></div>
 			</Card>
 		{/if}
 

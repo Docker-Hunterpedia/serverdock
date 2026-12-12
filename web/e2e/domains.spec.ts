@@ -136,13 +136,14 @@ test.describe('Service > Domains', () => {
 		await page.goto(`${server.baseURL}/services/shop/api/domains/new`);
 		await page.getByLabel('Domain name').fill('Shop.Example.com');
 		const btn = page.getByRole('button', { name: 'Check DNS' });
-		await btn.click();
+		await btn.focus(); // WebKit does not focus a button on click; the keyboard path is the one that keeps focus
+		await page.keyboard.press('Enter');
 		await expect(page.getByTestId('dns-result')).toContainText('Nothing to do. We can');
 		await expect(page.getByRole('status').first()).toContainText('DNS points here');
 		await expect(page.getByRole("status")).toHaveCount(1); // one status region on the page
 		await expect(btn).toBeFocused();
 		await expect(page.getByLabel('Domain name')).toHaveAccessibleDescription(/an A record to 203\.0\.113\.7 .* AAAA record to 2001:db8::7/);
-		await btn.click();
+		await page.keyboard.press('Enter');
 		await expect(page.getByRole('alert')).toContainText('Too many checks just now. Try again in 10 seconds.');
 		await expectNoAxeViolations(page, 'Add domain, Check DNS');
 	});

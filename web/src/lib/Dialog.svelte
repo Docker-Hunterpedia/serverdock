@@ -104,15 +104,17 @@
 			border-radius: 0;
 			border-width: 0;
 		}
+		/* The buttons share one row at 320 px with a wide system font too (Linux's DejaVu Sans is wider than a Mac's): tight
+		   side padding on the buttons and the bar. */
 		dialog :global(.actions > button) {
 			flex: 1 1 auto;
-			padding-inline: 0.75rem;
+			padding-inline: 0.5rem;
 		}
 		dialog :global(.actions) {
 			position: sticky;
 			bottom: -1.5rem;
 			margin: 1rem -1.5rem -1.5rem;
-			padding: 0.5rem 1rem;
+			padding: 0.5rem 0.75rem;
 			background: var(--surface);
 			border-top: 1px solid var(--line2);
 		}

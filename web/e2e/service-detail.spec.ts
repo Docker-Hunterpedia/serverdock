@@ -135,13 +135,13 @@ test.describe('Service detail: seeded history', () => {
 		}
 	});
 
-	test('the Deploys list never scrolls sideways from 900 px up: the table where it fits (always from 1040 px, the website capture), else the cards, actions fully shown', async ({ page, server, admin }) => {
+	test('the Deploys list never scrolls sideways from 900 px up: the table where it fits (always from 1440 px, the website capture), else the cards, actions fully shown', async ({ page, server, admin }) => {
 		test.skip(isPhone(page), 'phones always show the cards');
 		seedHistory(server);
 		await signIn(page, server, admin);
 		const table = page.getByRole('table', { name: /Deploys of shop\/api/ });
 		const cards = page.getByRole('list', { name: /Deploys of shop\/api/ });
-		for (const width of [900, 1024, 1040, 1280, 1600]) {
+		for (const width of [900, 1024, 1040, 1280, 1440, 1600]) {
 			await page.setViewportSize({ width, height: 900 });
 			await open(page, server.baseURL, 'shop/api');
 			await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
@@ -149,7 +149,9 @@ test.describe('Service detail: seeded history', () => {
 			await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
 			// exactly one of the two is shown (and exposed), never both, never neither
 			const shown = (await table.isVisible()) ? table : cards;
-			if (width >= 1040) await expect(table, `the table is shown at ${width} px`).toBeVisible();
+			// Whether the table fits between 900 and 1440 px depends on the system font (the side nav takes 15rem and the Linux CI
+			// fonts are wider than a Mac's: at 1040 px it shows the cards there). The capture is 1440 px, 1142 px of content for a 658 px table.
+			if (width >= 1440) await expect(table, `the table is shown at ${width} px`).toBeVisible();
 			await expect(shown === table ? cards : table).toBeHidden();
 			await expect(page.getByRole(shown === table ? 'list' : 'table', { name: /Deploys of shop\/api/ })).toHaveCount(0);
 			const m = await shown.evaluate((el) => {

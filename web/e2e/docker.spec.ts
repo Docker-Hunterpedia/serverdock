@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, isPhone, signIn, test } from './fixtures';
 import { mockAction, mockActionError, mockServices } from './seed';
 
 // The Docker page (plan 0022 step 7): the four tabs, the unknown and cut states, and the prune dialogs. Docker's
@@ -39,8 +39,11 @@ test.describe('Docker page', () => {
 		await open(page, server, admin);
 		await expect(page.getByRole('heading', { name: 'Docker', level: 1 })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Containers (4)' })).toHaveAttribute('aria-current', 'page');
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'the page scrolls sideways').toBeLessThanOrEqual(0);
+		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click(); // the nav is closed behind Menu below 900 px
 		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docker' })).toHaveAttribute('aria-current', 'page');
-		const row = page.locator('tr[data-row]:visible');
+		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click(); // and closed again, so the page is as it was
+		const row = page.locator('[data-row]:visible');
 		await expect(row).toHaveCount(4);
 		await expect(row.filter({ hasText: 'sd-shop-api-d1-a1' }).getByRole('link', { name: 'shop/api' })).toHaveAttribute('href', '/services/shop/api');
 		await expect(row.filter({ hasText: 'plausible' })).toContainText("Not ServerDock's");
@@ -55,7 +58,7 @@ test.describe('Docker page', () => {
 		for (const [tab, text] of [['Images (1)', 'node:20'], ['Volumes (1)', 'blog_uploads'], ['Networks (1)', 'test-net']] as const) {
 			await page.getByRole('link', { name: tab }).click();
 			await expect(page.getByRole('link', { name: tab })).toHaveAttribute('aria-current', 'page');
-			await expect(page.locator('tr[data-row]:visible').first()).toContainText(text);
+			await expect(page.locator('[data-row]:visible').first()).toContainText(text);
 		}
 	});
 

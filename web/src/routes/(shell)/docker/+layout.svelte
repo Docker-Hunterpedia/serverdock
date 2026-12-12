@@ -113,6 +113,10 @@
 	}
 	:global(.dk-fld) {
 		display: grid;
+		/* a flex item never narrower than its content by default: the 20 rem filter box pushed a 320 px phone sideways */
+		min-width: 0;
+		max-inline-size: 100%;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.25rem;
 		font-size: 0.8125rem;
 		font-weight: 600;

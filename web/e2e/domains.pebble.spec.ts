@@ -175,6 +175,9 @@ test('set the panel domain with step-up and land on it; the IP redirects, loopba
 		await page.goto('https://panel.example.com/settings/security');
 		await expect(page.getByTestId('checklist')).toBeVisible();
 		await expectNoAxeViolations(page, 'Security checklist on the domain');
+		// The credential forms moved to Security > Password and 2FA (plan 0027); the checklist's own link goes there too.
+		await page.getByTestId('checklist').getByRole('link', { name: /authenticator/i }).click();
+		await expect(page).toHaveURL(/\/settings\/security\/sign-in/);
 		expireStepUp(server);
 		await page.getByRole('button', { name: 'Replace authenticator…' }).click();
 		const code = async () => {
@@ -186,10 +189,11 @@ test('set the panel domain with step-up and land on it; the IP redirects, loopba
 		};
 		await code();
 		const key = (await page.locator('#re-key').innerText()).replace(/\s/g, '');
-		await page.getByLabel('Code from the new authenticator').fill(totp(key));
-		await page.getByRole('button', { name: 'Replace authenticator…' }).last().click();
+		const form = page.getByRole('dialog', { name: 'Replace the authenticator' });
+		await form.getByLabel('Code from the new authenticator').fill(totp(key));
+		await form.getByRole('button', { name: 'Replace authenticator…' }).click();
 		expireStepUp(server);
-		await page.getByRole('dialog').getByRole('button', { name: 'Replace authenticator and sign out' }).click();
+		await page.getByRole('dialog', { name: 'Replace the authenticator?' }).getByRole('button', { name: 'Replace authenticator and sign out' }).click();
 		await code();
 		await expect(page).toHaveURL(/signed-out|login/, { timeout: 30_000 });
 		expect(server.query("SELECT value FROM meta WHERE key = 'totp_reenrol'")[0]).toMatchObject({ value: 'done' });

@@ -19,6 +19,10 @@ export const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-prac
 
 /** Zero axe violations under the A5 tags, with a readable failure message. */
 export async function expectNoAxeViolations(page: Page, what: string) {
+	// Audited from the top of the page: a control that a test scrolled half under the sticky phone top bar is "partially
+	// obscured" by the bar's Menu button, and where that happens depends on the system font. Nothing is hidden by this:
+	// every rule still runs on the whole page.
+	await page.evaluate(() => window.scrollTo(0, 0));
 	const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
 	const summary = violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 	expect(summary, `axe violations on ${what}`).toEqual([]);

@@ -114,6 +114,16 @@
 		}, 5000);
 	}
 	onDestroy(() => clearTimeout(copyTimer));
+	// The phone top bar names the service and shows its state (it is the page's context when the h1 has scrolled away).
+	// Plan 0016 step 12; commit 59774ed dropped this effect by mistake, so the bar said only "ServerDock" on service pages.
+	$effect(() => {
+		bar.title = ctx.notFound ? '' : `${ctx.project}/${ctx.name}`;
+		bar.state = ctx.notFound ? '' : (svc?.state ?? '');
+		return () => {
+			bar.title = '';
+			bar.state = '';
+		};
+	});
 	const live = $derived(ctx.live);
 	const section = $derived(page.route.id?.endsWith('/settings') ? 'settings' : page.route.id?.endsWith('/environment') ? 'environment' : page.route.id?.endsWith('/domains') ? 'domains' : page.route.id?.endsWith('/builds') ? 'builds' : page.route.id?.endsWith('/logs') ? 'logs' : 'deploys');
 	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : section === 'builds' ? 'Builds' : section === 'logs' ? 'Logs' : 'Deploys');

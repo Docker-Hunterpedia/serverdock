@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { countApiRequests, CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, signIn, tab, test } from './fixtures';
-import { attentionKind, mockActivity, mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
+import { attentionKind, mockAction, mockActivity, mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
 
 // Plan 0004 step 12: Services list, New service, Overview. The implementer's smoke
 // tests; the tester extends them to every listed screen state in all 8 projects.
@@ -453,6 +453,8 @@ test.describe('Overview screen states', () => {
 			serviceFixture({ project: 'shop', name: 'cache', state: 'running', active_deploy: 1, last_oom_at: '2026-11-22T14:06:00.000Z', oom: { at: '2026-11-22T14:06:00.000Z' } })
 		]);
 		await mockExposure(page, []);
+		// The real host's own checks decide what else is listed: on a machine with apt the "System updates" entry says "restart". Only the out-of-memory rows are under test here.
+		await mockAction(page, 'shield.status', { checks: [], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available' });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		const list = page.getByTestId('needs-attention');
