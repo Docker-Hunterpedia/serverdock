@@ -32,17 +32,14 @@
 // fixes), the Housekeeping summary and the Image updates line, measured +3,226 B on its own base and +3,918 B on the merged build (289,334 B against 285,416 B), rounded up to
 // 4,000 B (JS_TRACKS.autoUpdate); the cap was 2,500 B, and the maintainer approved the raise in writing (2026-12-12). BUDGET is the
 // smallest multiple of 500 at or above 275,000 + 10,200 + 800 + 4,000 = 290,000.
-// Raised again for plan 0026 (small items): +438 B measured, rounded up to 500 B (JS_TRACKS.smallItems), pending maintainer approval. BUDGET is the
-// smallest multiple of 500 at or above 275,000 + 10,200 + 800 + 4,000 + 500 = 290,500.
-// Raised for plan 0025 (sign-in, setup and status icons): the five status icons, the sign-in card, the one-time code cells, the
-// six-step setup wizard and the panel address step, measured +7,457 B on the same base (289,334 -> 296,791 B), rounded up to
-// 7,500 B (JS_TRACKS.signInSetupIcons). The maintainer approved +5.2 KB; the measured figure is 2,257 B over that and needs
-// the maintainer's written approval before merge. BUDGET is the smallest multiple of 500 at or above
-// 275,000 + 10,200 + 800 + 4,000 + 7,500 = 297,500.
-
-// Both tracks are in the sum below. The interim BUDGET keeps every track (plan 0025's 7,500 B and plan 0026's 500 B); the final figure is
-// recomputed after the maintainer's approval of both: 275,000 + 10,200 + 800 + 4,000 + 7,500 + 500 = 298,000.
-export const BUDGET = 298_000;
+// Plan 0026 (small items): the DNS help link and the "Gone from the bucket" row, +438 B measured, rounded up to 500 B
+// (JS_TRACKS.smallItems). Plan 0025 (sign-in, setup and status icons): the five status icons, the sign-in card, the one-time code
+// cells, the six-step setup wizard and the panel address step, measured +7,761 B on the merged build after its review fixes
+// (289,772 -> 297,533 B), rounded up to 7,800 B (JS_TRACKS.signInSetupIcons; the plan first set +5,200 B).
+// The maintainer approved both raises and set the hard budget to 350 KB in writing (2026-12-12). The hard BUDGET is now a
+// ceiling, not the running sum: the per-track allowance below (baseline + every track, each the measured figure rounded up to
+// 100 B) still gates every change, so any new growth still needs its own track and a written reason.
+export const BUDGET = 350_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -93,9 +90,9 @@ export const JS_TRACKS = {
 	hostUpdates: 800,
 	// Plan 0021 (auto-update policies): measured +3,918 B on the merged build, rounded up to 4,000 B; approved by the maintainer 2026-12-12 (cap was 2,500 B).
 	autoUpdate: 4_000,
-	// Plan 0025 (sign-in, setup and status icons): measured +7,457 B, rounded up to 7,500 B (the approved figure was +5,200 B).
-	signInSetupIcons: 7_500,
-	// Plan 0026 (small items): the DNS provider help link and the "Gone from the bucket" row, measured +438 B on the merged build (289,334 B -> 289,772 B), rounded up to 500 B (100 B steps), pending maintainer approval.
+	// Plan 0025 (sign-in, setup and status icons): measured +7,761 B after the review fixes, rounded up to 7,800 B; approved by the maintainer 2026-12-12.
+	signInSetupIcons: 7_800,
+	// Plan 0026 (small items): the DNS provider help link and the "Gone from the bucket" row, measured +438 B on the merged build (289,334 B -> 289,772 B), rounded up to 500 B (100 B steps); approved by the maintainer 2026-12-12.
 	smallItems: 500
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
@@ -104,9 +101,7 @@ export const CSS_BASELINE = 12_567;
 // Plan 0020 (the dark tokens repeated under [data-theme], the services list, Runtime, Getting started): measured 20,580 B
 // on the merged build, 13 B over 12,567 + 8,000; raised by 100 B.
 // Raised by another 100 B for plan 0021 (the paused box's 2 px border; merged build 20,720 B). Both approved by the maintainer 2026-12-12.
-// Raised by 100 B for plan 0026 (the help link and the gone-row icon; +110 B measured, 20,720 -> 20,830 B), pending the maintainer's approval.
-// Plan 0025: the auth card, the code cells, the stepper and the five icon tones, measured +2,373 B (20,720 -> 23,093 B), raised by 2,400 B
-// (the approved figure was +2,000 B; the difference needs the maintainer's written approval).
-
-// Interim CSS_ALLOWANCE: plan 0025's 2,400 B plus plan 0026's 100 B.
-export const CSS_ALLOWANCE = 10_700;
+// Plan 0026 (the help link and the gone-row icon): +110 B measured (20,720 -> 20,830 B). Plan 0025 (the auth card, the code cells,
+// the stepper and the five icon tones): +2,462 B measured after its review fixes (20,830 -> 23,292 B; the plan first set +2,000 B).
+// The maintainer approved both and set the CSS allowance to 20 KB in writing (2026-12-12): a ceiling, not the running sum.
+export const CSS_ALLOWANCE = 20_000;
