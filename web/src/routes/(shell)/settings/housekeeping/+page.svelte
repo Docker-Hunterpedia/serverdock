@@ -11,7 +11,7 @@
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import DiskUse from '../../../../lib/DiskUse.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { loadErrorMessage } from '../../../../lib/services';
@@ -202,11 +202,7 @@
 	];
 </script>
 
-<svelte:head>
-	<title>Housekeeping · ServerDock</title>
-</svelte:head>
-
-<PageHeading>Housekeeping</PageHeading>
+<SettingsSection section="Housekeeping" />
 <p class="note">Keeps the disk from filling up and tells you when a newer image of an app is published. ServerDock updates an app by itself only when you turn on auto-update for it.</p>
 
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />

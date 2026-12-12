@@ -11,7 +11,7 @@
 	import DomainMessage from '../../../../lib/DomainMessage.svelte';
 	import DomainState from '../../../../lib/DomainState.svelte';
 	import Field from '../../../../lib/Field.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { Poller } from '../../../../lib/domainwatch.svelte';
@@ -299,13 +299,9 @@
 	});
 </script>
 
-<svelte:head>
-	<title>Panel address · ServerDock</title>
-</svelte:head>
-
 <ConfirmDialog bind:this={confirm} />
 <StepUpDialog bind:this={stepUp} />
-<PageHeading>Panel address</PageHeading>
+<SettingsSection section="Panel address" />
 
 <Alerts {error} {links} {status} bind:this={alerts} />
 

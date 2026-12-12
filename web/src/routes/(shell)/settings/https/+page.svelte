@@ -7,7 +7,7 @@
 	import DnsResult from '../../../../lib/DnsResult.svelte';
 	import DomainMessage from '../../../../lib/DomainMessage.svelte';
 	import Field from '../../../../lib/Field.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, getAcme, listDomains, rememberAddrs, serverAddrs, type AcmeInfo, type AcmeSet, type DnsCheck, type DomainList } from '../../../../lib/domains';
 	import { mutationMessage } from '../../../../lib/services';
@@ -119,10 +119,8 @@
 	}
 </script>
 
-<svelte:head>
-	<title>HTTPS · ServerDock</title>
-</svelte:head>
-<PageHeading>HTTPS</PageHeading>
+<SettingsSection section="HTTPS" />
+<p class="hint">Certificates you bring yourself, such as a Cloudflare Origin certificate, are kept in <a href="/settings/certificates">Settings › Certificates</a>.</p>
 
 <Alerts {error} {links} {status} bind:this={alerts} />
 

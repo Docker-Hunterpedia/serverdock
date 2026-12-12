@@ -205,7 +205,7 @@
 
 	<Card id="schedule" title="Backup schedule">
 		{#if list && !list.target}
-			<p><StatusIcon name="warn" /> No S3 target is saved, so backups cannot run. <a href="/settings/backups">Set one in Settings › Database backups</a>.</p>
+			<p><StatusIcon name="warn" /> No S3 target is saved, so backups cannot run. <a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.</p>
 		{/if}
 		<form onsubmit={saveSchedule} novalidate>
 			<fieldset class="when">

@@ -46,8 +46,8 @@ test.describe('shell states', () => {
 		await expect(nav.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
 		await expect(nav.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current', /.+/);
 		await nav.getByRole('link', { name: 'Settings' }).click();
-		await expect(page).toHaveURL(/\/settings\/security$/);
-		await expect(page).toHaveTitle('Security · ServerDock');
+		await expect(page).toHaveURL(/\/settings$/);
+		await expect(page).toHaveTitle('Settings · ServerDock');
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		await expect(nav.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
 		await expectNoAxeViolations(page, 'Settings placeholder');
@@ -242,8 +242,8 @@ test.describe('keyboard, focus and targets', () => {
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Settings' })).toBeFocused();
 		await page.keyboard.press('Enter');
-		await expect(page).toHaveURL(/\/settings\/security$/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Security' })).toBeFocused();
+		await expect(page).toHaveURL(/\/settings$/);
+		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeFocused();
 		// the h1 is focusable by script only, never a tab stop
 		await expect(page.locator('h1')).toHaveAttribute('tabindex', '-1');
 	});
@@ -432,18 +432,18 @@ test.describe('route announcer and headings', () => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
-		await expect(page).toHaveTitle('Security · ServerDock');
+		await expect(page).toHaveTitle('Settings · ServerDock');
 		const a = page.locator('#svelte-announcer');
 		await expect(a).toHaveClass(/sd-announcer/);
 		await expect(a).not.toHaveAttribute('style', /.*/);
-		await expect(a).toHaveText('Security · ServerDock');
+		await expect(a).toHaveText('Settings · ServerDock');
 		const box = (await a.boundingBox())!;
 		expect(box.width).toBeLessThanOrEqual(1);
 		expect(box.height).toBeLessThanOrEqual(1);
 	});
 
 	test('every route has exactly one focusable h1 and a title ending in ServerDock', async ({ page }) => {
-		for (const [path, title] of [['/', 'Overview'], ['/settings/security', 'Security'], ['/signed-out', 'Signed out'], ['/no/such/page', 'Page not found']]) {
+		for (const [path, title] of [['/', 'Overview'], ['/settings', 'Settings'], ['/signed-out', 'Signed out'], ['/no/such/page', 'Page not found']]) {
 			await page.goto(path);
 			const h1 = page.getByRole('heading', { level: 1 });
 			await expect(h1).toHaveCount(1);
@@ -631,7 +631,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		expect(await page.getByRole('banner').getByRole('heading').count()).toBe(0);
 		await menuButton(page).click();
 		await mainNav(page).getByRole('link', { name: 'Settings' }).click();
-		await expect(page).toHaveURL(/\/settings\/security$/);
+		await expect(page).toHaveURL(/\/settings$/);
 		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 

@@ -54,15 +54,16 @@ test('notifications: channels, add a webhook, send a test, recent alerts; axe', 
 	await expectNoAxeViolations(page, 'notifications, empty');
 
 	await page.getByRole('button', { name: 'Add channel' }).click();
-	await expect(page.getByRole('heading', { name: 'Add a channel' })).toBeFocused();
-	await page.getByRole('button', { name: 'Add channel' }).last().click(); // submit with nothing typed
-	await expect(page.getByRole('alert').filter({ hasText: 'problems. Nothing was saved.' })).toBeFocused();
+	const add = page.getByRole('dialog', { name: 'Add a channel' });
+	await expect(add).toBeVisible();
+	await add.getByRole('button', { name: 'Add channel' }).click(); // submit with nothing typed
+	await expect(add.getByRole('alert').filter({ hasText: 'problems. Nothing was saved.' })).toBeFocused();
 	expect(setBody).toBeUndefined();
-	await page.getByLabel('Name', { exact: true }).fill('ops');
-	await page.getByLabel('Webhook URL').fill('https://hooks.example.com/x/secret');
-	await page.getByLabel('Signing key').fill('a-long-signing-key-1234');
+	await add.getByLabel('Name', { exact: true }).fill('ops');
+	await add.getByLabel('Webhook URL').fill('https://hooks.example.com/x/secret');
+	await add.getByLabel('Signing key').fill('a-long-signing-key-1234');
 	await expectNoAxeViolations(page, 'notifications, add form');
-	await page.getByRole('button', { name: 'Add channel' }).last().click();
+	await add.getByRole('button', { name: 'Add channel' }).click();
 	await expect(page.getByText('Added ops.')).toBeVisible();
 	expect(setBody).toMatchObject({ name: 'ops', kind: 'webhook', url: 'https://hooks.example.com/x/secret', signing_key: 'a-long-signing-key-1234' });
 	const table = page.getByTestId('channels');
@@ -265,8 +266,9 @@ test('notifications: saving asks for a fresh code, says it may take 10 s, and a 
 	await expect(page.getByRole('status').first()).toContainText('10 seconds');
 	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await step.getByRole('button', { name: 'Confirm' }).click();
-	await expect(page.getByRole('alert')).toContainText('changed meanwhile');
-	await expect(page.getByRole('alert')).toContainText('Nothing was changed.');
+	const edit = page.getByRole('dialog', { name: 'Edit ops' });
+	await expect(edit.getByRole('alert')).toContainText('changed meanwhile');
+	await expect(edit.getByRole('alert')).toContainText('Nothing was changed.');
 });
 
 test('notifications: deleting a channel asks for a fresh code and says it may take 10 s', async ({ page, server, admin }) => {

@@ -8,8 +8,9 @@
 	import { byteLength } from '../../../../lib/env';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import Dialog from '../../../../lib/Dialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import { REGISTRY_DOCS_URL, loadErrorMessage, type Registry, type RegistrySetInput } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
@@ -19,6 +20,9 @@
 	let alert: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
+	let dlg: Dialog | undefined = $state();
+	let dlgAlerts: Alerts | undefined = $state();
+	let savedFocus = false;
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 
@@ -69,16 +73,20 @@
 		links = [];
 		status = '';
 		await tick();
-		document.getElementById('g-form-h')?.focus();
+		dlg?.open();
 	}
-	async function close(refocus = true) {
+	/** The dialog went away (Cancel, Escape or a saved registry): the form is wiped, the password with it. */
+	async function closed() {
 		mode = 'closed';
 		errors = {};
 		alert = null;
 		links = [];
 		pw = '';
-		await tick();
-		if (refocus && opener?.isConnected) opener.focus();
+		if (savedFocus) {
+			savedFocus = false;
+			await tick();
+			alerts?.focusStatus();
+		}
 	}
 	async function pickReplace() {
 		await tick();
@@ -100,7 +108,7 @@
 		links = Object.keys(errs).map((k) => ({ id: idOf(k), text: `${LABELS[k]}: ${errs[k]}` }));
 		status = '';
 		await tick();
-		alerts?.focus();
+		(mode === 'closed' ? alerts : dlgAlerts)?.focus();
 	}
 
 	/** Which field a refusal of registries.set is about: the server's words start with the thing it checked. */
@@ -148,11 +156,9 @@
 			const was = mode;
 			pw = '';
 			registries = [...(registries ?? []).filter((r) => r.host !== out.registry.host), out.registry].sort((a, b) => a.host.localeCompare(b.host));
-			mode = 'closed';
 			status = `${was === 'add' ? 'Added' : 'Saved'} ${out.registry.host}. ${out.notice ?? 'It applies to the next pull.'}`;
-			await tick();
-			if (opener?.isConnected && was === 'edit') opener.focus();
-			else alerts?.focusStatus();
+			savedFocus = was === 'add';
+			dlg?.close();
 		} catch (err) {
 			status = '';
 			if (!(err instanceof ApiError)) throw err;
@@ -207,14 +213,10 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Registries · ServerDock</title>
-</svelte:head>
-
-<PageHeading>Registries</PageHeading>
+<SettingsSection section="Registries" />
 <p class="note">Sign-in details for private image registries. ServerDock sends them only when it pulls an image from that host. Passwords are stored encrypted and are never shown again. Docker Hub is stored as docker.io.</p>
 
-<Alerts error={alert} {links} {status} bind:this={alerts} />
+<Alerts error={mode === 'closed' ? alert : null} links={mode === 'closed' ? links : []} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
 
 {#if loadError}
@@ -266,10 +268,11 @@
 		{/if}
 	{/if}
 
-	{#if mode !== 'closed'}
-		<section aria-labelledby="g-form-h" class="form-block">
-			<h2 id="g-form-h" tabindex="-1">{mode === 'add' ? 'Add registry' : `Edit ${host}`}</h2>
-			<form novalidate onsubmit={save} oninput={clear}>
+{/if}
+
+<Dialog bind:this={dlg} title={mode === 'add' ? 'Add registry' : `Edit ${host}`} onclose={closed}>
+	<Alerts error={alert} {links} bind:this={dlgAlerts} />
+	<form novalidate onsubmit={save} oninput={clear}>
 				<Field id={idOf('host')} label="Registry host" bind:value={host} autocomplete="off" readonly={mode === 'edit'} error={errors.host} hint={mode === 'edit' ? 'The host cannot be changed. Delete this entry and add a new one to use another host.' : 'For example ghcr.io or registry.example.com:5000. No https:// and no path.'} />
 				<Field id={idOf('user')} label="User name (optional)" bind:value={user} autocomplete="off" error={errors.user} />
 				{#if mode === 'edit' && hadSecret}
@@ -289,12 +292,10 @@
 				</p>
 				<div class="actions">
 					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : mode === 'add' ? 'Add registry' : 'Save changes'}</button>
-					<button type="button" onclick={() => close()}>Cancel</button>
+					<button type="button" onclick={() => dlg?.close()}>Cancel</button>
 				</div>
 			</form>
-		</section>
-	{/if}
-{/if}
+</Dialog>
 
 <style>
 	.empty {
@@ -305,12 +306,6 @@
 	}
 	.empty p {
 		margin: 0 0 0.75rem;
-	}
-	.form-block {
-		max-width: 40rem;
-	}
-	#g-form-h:focus {
-		outline: none;
 	}
 	.chk {
 		display: inline-flex;

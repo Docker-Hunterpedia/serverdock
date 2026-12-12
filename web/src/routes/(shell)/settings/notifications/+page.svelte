@@ -9,9 +9,10 @@
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
+	import Dialog from '../../../../lib/Dialog.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { loadErrorMessage } from '../../../../lib/services';
@@ -25,6 +26,9 @@
 	let alert: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
+	let dlg: Dialog | undefined = $state();
+	let dlgAlerts: Alerts | undefined = $state();
+	let savedFocus = false;
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let stepWhy = '';
@@ -124,16 +128,20 @@
 		links = [];
 		status = '';
 		await tick();
-		document.getElementById('n-form-h')?.focus();
+		dlg?.open();
 	}
+	/** The dialog went away (Cancel, Escape or a saved channel): the form is wiped, the secrets with it. */
 	async function close() {
 		mode = 'closed';
 		url = signingKey = botToken = password = '';
 		errors = {};
 		alert = null;
 		links = [];
-		await tick();
-		if (opener?.isConnected) opener.focus();
+		if (savedFocus) {
+			savedFocus = false;
+			await tick();
+			alerts?.focusStatus();
+		}
 	}
 	function clear(e: Event) {
 		const k = ((e.target as HTMLElement | null)?.id ?? '').replace(/^n-/, '');
@@ -148,7 +156,7 @@
 		links = Object.keys(errs).map((k) => ({ id: idOf(k), text: `${LABELS[k]}: ${errs[k]}` }));
 		status = '';
 		await tick();
-		alerts?.focus();
+		(mode === 'closed' ? alerts : dlgAlerts)?.focus();
 	}
 
 	const typingSecret = $derived(mode === 'add' || !hadSecret || replaceSecret);
@@ -201,11 +209,10 @@
 			const out = await withStepUp(() => runAction<{ channel: Channel; notice?: string }>('notify.set', input));
 			const was = mode;
 			url = signingKey = botToken = password = '';
-			mode = 'closed';
+			savedFocus = true;
+			dlg?.close();
 			await load();
 			status = `${was === 'add' ? 'Added' : 'Saved'} ${out.channel.name}. ${out.notice ?? ''}`.trim();
-			await tick();
-			alerts?.focusStatus();
 		} catch (err) {
 			status = '';
 			const m = await refused(err);
@@ -315,15 +322,10 @@
 	];
 </script>
 
-<svelte:head>
-	<title>Notifications · ServerDock</title>
-</svelte:head>
-
-
-<PageHeading>Notifications</PageHeading>
+<SettingsSection section="Notifications" />
 <p class="note">Where ServerDock sends alerts: a failed deploy, a service that stopped or keeps restarting, high memory or CPU, low disk space and a certificate close to expiry. Each alert is sent at most once an hour, and at most 30 alerts an hour in all. Secrets are stored encrypted and never shown again.</p>
 
-<Alerts error={alert} {links} {status} bind:this={alerts} />
+<Alerts error={mode === 'closed' ? alert : null} links={mode === 'closed' ? links : []} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
 <StepUpDialog bind:this={stepUp} />
 
@@ -373,11 +375,36 @@
 			</ResponsiveTable>
 		</Card>
 
-		{#if mode !== 'closed'}
-			<section aria-labelledby="n-form-h" class="form-block panel">
-				<div class="pad">
-					<h2 id="n-form-h" tabindex="-1">{mode === 'add' ? 'Add a channel' : `Edit ${name}`}</h2>
-					<form novalidate onsubmit={save} oninput={clear}>
+		<Card id="recent" title="Recent alerts" testid="recent-alerts">
+			<ResponsiveTable
+				hideCaption
+				caption="Recent alerts, newest first"
+				columns={alertColumns}
+				rows={recent ?? []}
+				rowKey={(a: AlertRow) => a.kind + a.title + a.first_at}
+				rowLabel={(a: AlertRow) => a.title}
+				empty="No alerts yet."
+			>
+				{#snippet cell(a: AlertRow, key: string)}
+					{#if key === 'title'}<span class="wrap">{a.title}</span>{#if a.detail}<span class="small wrap">{a.detail}</span>{/if}
+					{:else if key === 'kind'}{ALERT_WORDS[a.kind] ?? a.kind}
+					{:else if key === 'when'}{absolute(a.last_at)}
+					{:else if key === 'count'}{a.count}
+					{:else if key === 'sent'}
+						{@const d = delivery(a)}
+						<span class="wrap">{#if d.failed}<StatusIcon name="error" />{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
+					{:else if key === 'state'}
+						{#if a.resolved_at}<Badge icon="ok" word="Cleared" />{:else}<Badge icon="warn" word="Open" tone="strong" />{/if}
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+		</Card>
+	</div>
+{/if}
+
+<Dialog bind:this={dlg} title={mode === 'add' ? 'Add a channel' : `Edit ${name}`} onclose={close} wide>
+	<Alerts error={alert} {links} bind:this={dlgAlerts} />
+	<form novalidate onsubmit={save} oninput={clear}>
 						{#if mode === 'add'}
 							<fieldset>
 								<legend>Kind</legend>
@@ -413,54 +440,12 @@
 						<label class="chk"><input type="checkbox" bind:checked={disabled} /> Paused: keep the channel but send nothing to it</label>
 						<div class="actions">
 							<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : mode === 'add' ? 'Add channel' : 'Save changes'}</button>
-							<button type="button" onclick={() => close()}>Cancel</button>
+							<button type="button" onclick={() => dlg?.close()}>Cancel</button>
 						</div>
 					</form>
-				</div>
-			</section>
-		{/if}
-
-		<Card id="recent" title="Recent alerts" testid="recent-alerts">
-			<ResponsiveTable
-				hideCaption
-				caption="Recent alerts, newest first"
-				columns={alertColumns}
-				rows={recent ?? []}
-				rowKey={(a: AlertRow) => a.kind + a.title + a.first_at}
-				rowLabel={(a: AlertRow) => a.title}
-				empty="No alerts yet."
-			>
-				{#snippet cell(a: AlertRow, key: string)}
-					{#if key === 'title'}<span class="wrap">{a.title}</span>{#if a.detail}<span class="small wrap">{a.detail}</span>{/if}
-					{:else if key === 'kind'}{ALERT_WORDS[a.kind] ?? a.kind}
-					{:else if key === 'when'}{absolute(a.last_at)}
-					{:else if key === 'count'}{a.count}
-					{:else if key === 'sent'}
-						{@const d = delivery(a)}
-						<span class="wrap">{#if d.failed}<StatusIcon name="error" />{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
-					{:else if key === 'state'}
-						{#if a.resolved_at}<Badge icon="ok" word="Cleared" />{:else}<Badge icon="warn" word="Open" tone="strong" />{/if}
-					{/if}
-				{/snippet}
-			</ResponsiveTable>
-		</Card>
-	</div>
-{/if}
+</Dialog>
 
 <style>
-	.form-block {
-		max-width: 40rem;
-	}
-	.pad {
-		padding: 1rem 1.125rem 1.125rem;
-	}
-	#n-form-h {
-		margin: 0 0 0.75rem;
-		font-size: 1rem;
-	}
-	#n-form-h:focus {
-		outline: none;
-	}
 	fieldset {
 		border: 0;
 		margin: 0 0 0.75rem;

@@ -8,6 +8,7 @@
 	import { createPasskey, PasskeyCancelled, passkeySupported, type PasskeyCreation, type PasskeyRow } from './passkey';
 	import { absolute } from './time';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import ResponsiveTable from './ResponsiveTable.svelte';
 
@@ -22,6 +23,8 @@
 	let nameError = $state('');
 	let busy = $state(false);
 	let confirm: ConfirmDialog | undefined = $state();
+	let dlg: Dialog | undefined = $state();
+	let dmsg = $state('');
 	const supported = passkeySupported();
 
 	async function load() {
@@ -46,21 +49,23 @@
 			return;
 		}
 		busy = true;
-		onstatus('Starting…');
+		dmsg = 'Starting…';
 		try {
 			const opts = await withStepUp(() => runAction<PasskeyCreation>('auth.passkey_register_begin'));
-			onstatus('Follow your browser’s steps to create the passkey.');
+			dmsg = 'Follow your browser’s steps to create the passkey.';
 			const response = await createPasskey(opts);
 			await withStepUp(() => runAction('auth.passkey_register', { name: n, response }));
 			name = '';
+			dlg?.close();
 			await load();
 			onstatus(`Passkey “${n}” added. You can now sign in with it at ${panelDomain}.`);
 			await tick();
 			document.getElementById('passkeys-heading')?.focus();
 		} catch (err) {
-			if (err instanceof PasskeyCancelled) onstatus('No passkey was added: the browser’s request was cancelled.');
+			if (err instanceof PasskeyCancelled) dmsg = 'No passkey was added: the browser’s request was cancelled.';
 			else {
 				onstatus('');
+				dlg?.close();
 				await onerror(err);
 			}
 		} finally {
@@ -126,27 +131,32 @@
 			<p class="hint">This browser cannot use passkeys here.</p>
 		{:else if !available}
 			<p class="hint" data-testid="passkey-elsewhere">
-				{#if panelDomain}To add a passkey, open the panel at <a href="https://{panelDomain}/settings/security">https://{panelDomain}</a>.{:else}Passkeys need a panel domain with a trusted certificate. Set one in Settings › Panel first.{/if}
+				{#if panelDomain}To add a passkey, open the panel at <a href="https://{panelDomain}/settings/security/passkeys">https://{panelDomain}</a>.{:else}Passkeys need a panel domain with a trusted certificate. Set one in Settings › Panel first.{/if}
 			</p>
 		{:else}
-			<form onsubmit={add} aria-busy={busy} novalidate>
-				<h3>Add a passkey</h3>
-				<Field id="passkey-name" label="Passkey name" bind:value={name} autocomplete="off" hint="Which device or key it is, for example “work laptop”." error={nameError} />
-				<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Add passkey…</button></div>
-			</form>
+			<div class="actions"><button type="button" onclick={() => dlg?.open()}>Add a passkey…</button></div>
 		{/if}
 	{/if}
 </section>
 
 <ConfirmDialog bind:this={confirm} />
+<Dialog bind:this={dlg} title="Add a passkey" onclose={() => ((name = ''), (nameError = ''), (dmsg = ''))}>
+	<form onsubmit={add} aria-busy={busy} novalidate>
+		<p role="status" class="hint">{dmsg}</p>
+		<Field id="passkey-name" label="Passkey name" bind:value={name} autocomplete="off" hint="Which device or key it is, for example “work laptop”." error={nameError} />
+		<div class="actions">
+			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Add passkey…</button>
+			<button type="button" onclick={() => dlg?.close()}>Cancel</button>
+		</div>
+	</form>
+</Dialog>
 
 <style>
 	section {
 		max-width: 56rem;
 		margin: 0 0 2rem;
 	}
-	h2,
-	h3 {
+	h2 {
 		margin: 1rem 0 0.5rem;
 	}
 	h2:focus {

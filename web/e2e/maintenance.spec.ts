@@ -49,56 +49,63 @@ test.describe('Backups and updates', () => {
 	test('a fresh server: no state backup exists, said on the page and the Overview', async ({ page, server, admin }) => {
 		await realMaintenance(page);
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
-		await expect(page.getByRole('heading', { name: 'Panel backups and updates', level: 1 })).toBeVisible();
+		await page.goto(`${server.baseURL}/settings/backups`);
+		await expect(page.getByRole('heading', { name: 'Backups', level: 1 })).toBeVisible();
 		await expect(page.getByTestId('passphrase-state')).toContainText('Not set: no state backup exists');
 		await expect(page.getByTestId('local-only')).toContainText('Stored only on this server');
-		await expect(page.getByRole('link', { name: 'Panel backups and updates' })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('navigation', { name: 'Backups pages' }).getByRole('link', { name: /Overview/ })).toHaveAttribute('aria-current', 'page');
+		await noScroll(page);
+		await expectNoAxeViolations(page, 'Backups, fresh');
+		await page.goto(`${server.baseURL}/settings/updates`);
 		await expect(page.getByTestId('current')).toContainText('ServerDock');
 		await expect(page.getByTestId('latest')).toContainText('Not checked yet');
 		await noScroll(page);
-		await expectNoAxeViolations(page, 'Backups and updates, fresh');
+		await expectNoAxeViolations(page, 'Updates, fresh');
 		await page.goto(`${server.baseURL}/`);
 		const items = attentionKind(page, 'maintenance');
 		await expect(items).toHaveCount(1);
 		await expect(items.first()).toContainText('No state backup exists.');
-		await expect(items.first().getByRole('link', { name: 'Open Backups' })).toHaveAttribute('href', '/settings/maintenance#backups');
+		await expect(items.first().getByRole('link', { name: 'Open Backups' })).toHaveAttribute('href', '/settings/backups');
 	});
 
 	test('setting a passphrase: too short is refused, weak warns until accepted, then it is set', async ({ page, server, admin }) => {
 		await realMaintenance(page);
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
-		const pass = page.getByLabel('Backup passphrase', { exact: true });
-		const again = page.getByLabel('Repeat the passphrase');
+		await page.goto(`${server.baseURL}/settings/backups`);
+		await page.getByRole('button', { name: 'Set a passphrase…' }).click();
+		const dlg = page.getByRole('dialog', { name: 'Set a backup passphrase' });
+		const pass = dlg.getByLabel('Backup passphrase', { exact: true });
+		const again = dlg.getByLabel('Repeat the passphrase');
 		await pass.fill('short one');
 		await again.fill('short one');
-		await page.getByRole('button', { name: 'Set passphrase' }).click();
-		await expect(page.getByRole('alert')).toContainText('The passphrase was not set');
+		await dlg.getByRole('button', { name: 'Set passphrase…' }).click();
+		await expect(dlg.getByRole('alert')).toContainText('The passphrase was not set');
 		await expect(page.locator('#b-pass-error')).toContainText('at least 12 characters');
 		await pass.fill('password1234');
 		await again.fill('password1234');
-		await page.getByRole('button', { name: 'Set passphrase' }).click();
-		await expect(page.getByTestId('weak-warnings')).toContainText('commonly used password');
-		await expect(page.getByLabel('Use it anyway')).toHaveAttribute('aria-describedby', 'weak-warnings');
-		await page.getByRole('alert').getByRole('link', { name: 'Why it looks weak' }).click();
-		await expect(page.getByTestId('weak-warnings')).toBeFocused();
+		await dlg.getByRole('button', { name: 'Set passphrase…' }).click();
+		await expect(dlg.getByTestId('weak-warnings')).toContainText('commonly used password');
+		await expect(dlg.getByLabel('Use it anyway')).toHaveAttribute('aria-describedby', 'weak-warnings');
+		await dlg.getByRole('alert').getByRole('link', { name: 'Why it looks weak' }).click();
+		await expect(dlg.getByTestId('weak-warnings')).toBeFocused();
 		await expect(page.getByTestId('passphrase-state')).toContainText('Not set');
-		await page.getByLabel('Use it anyway').check();
-		await page.getByRole('button', { name: 'Set passphrase' }).click();
+		await dlg.getByLabel('Use it anyway').check();
+		await dlg.getByRole('button', { name: 'Set passphrase…' }).click();
+		await expect(dlg).toBeHidden();
 		await expect(page.getByTestId('passphrase-state')).toContainText('Set');
-		await expect(page.getByRole('status')).toContainText('Passphrase set');
-		await expect(pass).toHaveValue('');
+		await expect(page.getByRole('status').filter({ hasText: 'Passphrase set' })).toBeVisible();
 		await expectNoAxeViolations(page, 'Backups and updates, passphrase set');
 	});
 
 	test('mocked states: archives, a stale archive, an update available, deferred and rolled back', async ({ page, server, admin }) => {
 		await mockAction(page, 'system.maintenance', maintenance());
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.goto(`${server.baseURL}/settings/backups/archives`);
 		await expect(page.getByTestId('archives').locator('li')).toHaveCount(1);
 		await expect(page.getByTestId('archives')).toContainText('1.5 MiB');
+		await page.goto(`${server.baseURL}/settings/backups`);
 		await expect(page.locator('#backups-title').locator('..').locator('..')).toContainText('more than 48 hours old');
+		await page.goto(`${server.baseURL}/settings/updates`);
 		await expect(page.getByTestId('latest')).toContainText('0.2.0: available');
 		await expect(page.getByTestId('last-update')).toContainText('Rolled back: 0.0.9 to 0.1.0 failed its trial');
 		await expect(page.getByTestId('last-update')).toContainText('changes made during the trial were discarded');
@@ -124,7 +131,7 @@ test.describe('Backups and updates', () => {
 		const items = attentionKind(page, 'maintenance');
 		await expect(items).toHaveCount(4);
 		await expect(items.nth(2)).toContainText('Update deferred since 2026-12-10 09:00 UTC, blocked by deploy job 7');
-		await expect(items.nth(2).getByRole('link', { name: 'Open Updates' })).toHaveAttribute('href', '/settings/maintenance#updates');
+		await expect(items.nth(2).getByRole('link', { name: 'Open Updates' })).toHaveAttribute('href', '/settings/updates');
 		for (const li of await items.all()) await expect(li.locator('[data-icon]').first()).toHaveAttribute('data-icon', /^(warn|info)$/);
 		await expectNoAxeViolations(page, 'Overview, maintenance items');
 	});
@@ -139,7 +146,7 @@ test.describe('Backups and updates', () => {
 			return r.fulfill(refusal(409, 'conflict', 'the task was changed meanwhile: reload the page and try again'));
 		});
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.goto(`${server.baseURL}/settings/backups`);
 		await page.getByRole('button', { name: 'Turn the daily backup off' }).click();
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
@@ -152,7 +159,7 @@ test.describe('Backups and updates', () => {
 	test('an update job in progress hides Update now and says so', async ({ page, server, admin }) => {
 		await mockAction(page, 'system.maintenance', maintenance({ update: { job: { id: 9, state: 'running' }, deferred_since: null, blocked_by: '' }, attention: [] }));
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.goto(`${server.baseURL}/settings/updates`);
 		await expect(page.getByTestId('job')).toContainText('Updating: waiting for jobs, verifying and restarting');
 		await expect(page.getByRole('button', { name: /Update to/ })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Backups and updates, update running');
@@ -174,25 +181,26 @@ test.describe('Backups and updates', () => {
 	test('the Off-site copies section: location, count, key for each copy, last problem, the guide link; "stored only here" is gone', async ({ page, server, admin }) => {
 		await mockAction(page, 'system.maintenance', maintenance({ backup: { local_only: false, key_fp: 'a1b2c3d4e5f6a7b8', remote: REMOTE }, attention: [] }));
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.goto(`${server.baseURL}/settings/backups`);
 		await expect(page.getByTestId('local-only')).toHaveCount(0);
 		const off = page.getByTestId('offsite');
 		await expect(off).toContainText('s3://backups-web1/serverdock-state/');
 		await expect(off).toContainText(/Copy to S3\s*On/);
 		await expect(off).toContainText('2 older copies are kept by the bucket');
 		await expect(off).toContainText('the bucket answered 403');
-		await expect(page.getByTestId('remote-copies')).toContainText('a1b2c3d4e5f6a7b8');
 		await expect(page.getByTestId('passphrase-state')).toContainText('key a1b2c3d4e5f6a7b8');
 		await expect(page.getByText('everything needed to rebuild this server, including its master key and every secret')).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Restore from S3 (opens GitHub)' })).toHaveAttribute('href', /restore-from-s3\.md/);
 		await noScroll(page);
-		await expectNoAxeViolations(page, 'Backups and updates, off-site copies');
+		await expectNoAxeViolations(page, 'Backups, off-site copies');
+		await page.goto(`${server.baseURL}/settings/backups/archives`);
+		await expect(page.getByTestId('remote-copies')).toContainText('a1b2c3d4e5f6a7b8');
 	});
 
 	test('a read token sees no location or last problem (the server leaves them out): the page shows what it has', async ({ page, server, admin }) => {
 		await mockAction(page, 'system.maintenance', maintenance({ backup: { local_only: false, remote: { ...REMOTE, location: undefined, last_error: undefined, items: undefined } }, attention: [] }));
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.goto(`${server.baseURL}/settings/backups`);
 		await expect(page.getByTestId('offsite')).not.toContainText('s3://');
 		await expect(page.getByTestId('offsite')).toContainText(/Copies\s*3/);
 	});
@@ -207,7 +215,7 @@ test.describe('Backups and updates', () => {
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { task: 'state_backup_upload', on: false } }) });
 		});
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.goto(`${server.baseURL}/settings/backups`);
 		await page.getByRole('button', { name: 'Turn off-site copies off' }).click();
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
@@ -224,7 +232,7 @@ test.describe('Backups and updates', () => {
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { dismissed: 0 } }) });
 		});
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/maintenance`);
+		await page.goto(`${server.baseURL}/settings/backups`);
 		await page.getByRole('button', { name: 'Show dismissed notices' }).click();
 		await expect(page.getByRole('status')).toContainText('shown again');
 		expect(sent).toEqual([{ clear: true }]);

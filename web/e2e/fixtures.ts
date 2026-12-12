@@ -233,3 +233,13 @@ export async function expectKeyboardScrollableTable(page: Page, group: ReturnTyp
 		.toBeGreaterThan(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 }
+
+/** A Settings section page names where you are: the breadcrumb ending at `name` on wide screens, the Back to Settings link and the section name on a phone. */
+export async function expectSettingsCrumb(page: Page, name: string) {
+	if (isPhone(page)) {
+		await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeVisible();
+		await expect(page.locator('.pname')).toHaveText(name);
+	} else {
+		await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).getByText(name, { exact: true })).toHaveAttribute('aria-current', 'page');
+	}
+}

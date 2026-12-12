@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, nextCode, signIn, tabToElement, test } from './fixtures';
 import { attentionKind, deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
@@ -315,32 +315,33 @@ test.describe('Settings > Registries', () => {
 			await signIn(page, server, admin);
 			await page.goto(`${server.baseURL}/settings/registries`);
 			await expect(page.getByRole('heading', { name: 'Registries', level: 1 })).toBeVisible();
-			await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Registries' })).toHaveAttribute('aria-current', 'page');
+			await expectSettingsCrumb(page, 'Registries');
 			await expect(page.getByTestId('registries-empty')).toContainText('No registries yet');
 			await expectNoAxeViolations(page, 'registries, empty');
 			await page.getByRole('button', { name: 'Add registry' }).click();
-			await expect(page.getByRole('heading', { name: 'Add registry' })).toBeFocused();
+			const add = page.getByRole('dialog', { name: 'Add registry' });
+			await expect(add).toBeVisible();
 			// The private-address text is always there and is the checkbox's description; it gets stronger when ticked.
-			const priv = page.getByRole('checkbox', { name: 'Allow private addresses' });
+			const priv = add.getByRole('checkbox', { name: 'Allow private addresses' });
 			await expect(priv).toHaveAccessibleDescription(/Off: ServerDock refuses a registry whose name resolves to a private or local address/);
 			await priv.check();
 			await expect(priv).toHaveAccessibleDescription(/On: this host may resolve to a private address/);
 			await priv.uncheck();
 			// The password hint starts with the least-privilege advice (plan 0009 step 12), and the field's description begins with it.
-			await expect(page.getByLabel('Password or token')).toHaveAccessibleDescription(/^Use a pull-only, least-privilege token, not an account password\. Stored encrypted\. It is never shown again\./);
+			await expect(add.getByLabel('Password or token')).toHaveAccessibleDescription(/^Use a pull-only, least-privilege token, not an account password\. Stored encrypted\. It is never shown again\./);
 			// Errors: a URL as the host, a user name with no password.
-			await page.getByLabel('Registry host').fill('https://ghcr.io/org');
-			await page.getByLabel('User name (optional)').fill('deploy-bot');
-			await page.getByRole('button', { name: 'Add registry', exact: true }).last().click();
-			await expect(page.getByRole('alert').filter({ hasText: '2 problems. Nothing was saved.' })).toBeFocused();
-			await expect(page.getByLabel('Registry host')).toHaveAttribute('aria-invalid', 'true');
-			await expect(page.getByLabel('Password or token')).toHaveAttribute('aria-invalid', 'true');
-			await expect(page.getByLabel('Password or token')).toHaveAttribute('autocomplete', 'new-password');
+			await add.getByLabel('Registry host').fill('https://ghcr.io/org');
+			await add.getByLabel('User name (optional)').fill('deploy-bot');
+			await add.getByRole('button', { name: 'Add registry', exact: true }).click();
+			await expect(add.getByRole('alert').filter({ hasText: '2 problems. Nothing was saved.' })).toBeFocused();
+			await expect(add.getByLabel('Registry host')).toHaveAttribute('aria-invalid', 'true');
+			await expect(add.getByLabel('Password or token')).toHaveAttribute('aria-invalid', 'true');
+			await expect(add.getByLabel('Password or token')).toHaveAttribute('autocomplete', 'new-password');
 			await expectNoAxeViolations(page, 'registries, errors');
 			// Add for real (a loopback registry, the server allows it for tests).
-			await page.getByLabel('Registry host').fill('127.0.0.1:5000');
-			await page.getByLabel('Password or token').fill('registry-password-1');
-			await page.getByRole('button', { name: 'Add registry', exact: true }).last().click();
+			await add.getByLabel('Registry host').fill('127.0.0.1:5000');
+			await add.getByLabel('Password or token').fill('registry-password-1');
+			await add.getByRole('button', { name: 'Add registry', exact: true }).click();
 			const tr = page.locator('tr[data-registry="127.0.0.1:5000"]:visible, [data-registry="127.0.0.1:5000"]:visible').first();
 			await expect(tr).toContainText('deploy-bot');
 			await expect(tr).toContainText('● Set');
@@ -352,17 +353,19 @@ test.describe('Settings > Registries', () => {
 			const bodies: string[] = [];
 			page.on('request', (rq) => rq.url().endsWith('registries.set') && bodies.push(rq.postData() ?? ''));
 			await tr.getByRole('button', { name: 'Edit 127.0.0.1:5000' }).click();
-			await expect(page.getByLabel('Registry host')).toHaveJSProperty('readOnly', true);
-			await expect(page.getByLabel(/password or token/i)).toHaveCount(0);
-			await page.getByLabel('User name (optional)').fill('renamed-bot');
-			await page.getByRole('button', { name: 'Save changes' }).click();
+			const edit = page.getByRole('dialog', { name: 'Edit 127.0.0.1:5000' });
+			await expect(edit.getByLabel('Registry host')).toHaveJSProperty('readOnly', true);
+			await expect(edit.getByLabel(/password or token/i)).toHaveCount(0);
+			await edit.getByLabel('User name (optional)').fill('renamed-bot');
+			await edit.getByRole('button', { name: 'Save changes' }).click();
 			await expect(tr).toContainText('renamed-bot');
 			expect(JSON.parse(bodies[0])).toEqual({ host: '127.0.0.1:5000', allow_private: false, keep_secret: true, username: 'renamed-bot' });
 			await tr.getByRole('button', { name: 'Edit 127.0.0.1:5000' }).click();
-			await page.getByRole('checkbox', { name: 'Replace the saved password' }).check();
-			await expect(page.getByLabel('New password or token')).toBeFocused();
+			const edit2 = page.getByRole('dialog', { name: 'Edit 127.0.0.1:5000' });
+			await edit2.getByRole('checkbox', { name: 'Replace the saved password' }).check();
+			await expect(edit2.getByLabel('New password or token')).toBeFocused();
 			await expectNoAxeViolations(page, 'registries, edit replace');
-			await page.getByRole('button', { name: 'Cancel' }).click();
+			await edit2.getByRole('button', { name: 'Cancel' }).click();
 			await expect(tr.getByRole('button', { name: 'Edit 127.0.0.1:5000' })).toBeFocused();
 			// Delete: a dialog that names the host, Cancel has the focus, Escape gives focus back; then it is gone.
 			const del = tr.getByRole('button', { name: 'Delete 127.0.0.1:5000' });

@@ -667,6 +667,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/certificates.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a stored certificate and its key. Refused while a domain uses it. Needs the certificate's name as confirmation and fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One stored certificate, with the domains that use it and each one's state. Public data only: never a key. */
+        post: operations["certificates.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a certificate chain before saving it: the names, issuer and dates, and which of your domains it covers. It takes the chain only (never a key), stores nothing and is not recorded. */
+        post: operations["certificates.inspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List the stored certificates: name, names covered, issuer, dates, state and the domains that use each. Public data only: never a key. */
+        post: operations["certificates.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.replace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/cleanup.preview": {
         parameters: {
             query?: never;
@@ -1007,23 +1109,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/actions/domains.set_certificate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload a certificate and private key for a domain, or replace the one it has. Switches the domain to an uploaded certificate. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied. */
-        post: operations["domains.set_certificate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/actions/domains.set_test_certs": {
         parameters: {
             query?: never;
@@ -1050,8 +1135,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a domain from an uploaded certificate to an automatic one. The uploaded certificate and its key are deleted (the proxy keeps serving them until the new configuration loads), which needs fresh two-factor confirmation; API tokens cannot. */
+        /** Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs fresh two-factor confirmation; API tokens cannot. */
         post: operations["domains.use_automatic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/domains.use_certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs fresh two-factor confirmation; API tokens are always denied. The panel domain stays on Let's Encrypt. */
+        post: operations["domains.use_certificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2690,7 +2792,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -3192,6 +3294,222 @@ export interface components {
             /** @description queued; or duplicate when that commit was already built or queued */
             status: string;
             superseded?: number;
+        };
+        CertificatesAddInput: {
+            /**
+             * Format: password
+             * @description the certificate and any intermediates, PEM, no private key
+             */
+            chain_pem: string;
+            /**
+             * Format: password
+             * @description the private key, PEM, without a passphrase; stored encrypted and never shown again
+             */
+            key_pem: string;
+            /** @description lowercase letters, digits, dots and dashes, starting with a letter or digit; at most 253 characters */
+            name: string;
+        };
+        CertificatesAddOutput: {
+            /** @description every domain that uses it serves it now (true when none uses it) */
+            applied: boolean;
+            certificate: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left) or expired */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            };
+            notice?: string;
+            /** @description replace: how many domains use the new certificate */
+            switched?: number;
+            warnings?: string[];
+        };
+        CertificatesDeleteInput: {
+            name: string;
+        };
+        CertificatesDeleteOutput: {
+            name: string;
+        };
+        CertificatesGetInput: {
+            name: string;
+        };
+        CertificatesGetOutput: {
+            certificate: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left) or expired */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            };
+            /** @description the domains that use it, with their states */
+            domains: {
+                domain: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
+                    cloudflare_origin?: boolean;
+                    /** @description the row of the diagnostics table that explains the state */
+                    code?: string;
+                    days_left?: number;
+                    /** @description the CA's cleaned problem text for the last failure */
+                    detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
+                    issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
+                    /** @description the ASCII name */
+                    name: string;
+                    not_after?: string;
+                    not_before?: string;
+                    obtained_at?: string;
+                    /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                    paused_until?: string;
+                    /** @description the service's oldest domain: what SD_FQDN is */
+                    primary?: boolean;
+                    /** @description when Try again now becomes available, if it is not available now */
+                    retry_available_at?: string;
+                    /** @description why the proxy leaves this name out */
+                    route_error?: string;
+                    /** @description <project>/<service> the domain belongs to */
+                    service: string;
+                    sha256?: string;
+                    /** @description automatic or upload */
+                    source: string;
+                    /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                    state: string;
+                    /** @description uses Let's Encrypt's test service */
+                    test_certs?: boolean;
+                    /** @description the Unicode form, when it differs from the ASCII one */
+                    unicode?: string;
+                };
+            }[];
+        };
+        CertificatesInspectInput: {
+            /** @description the certificate and any intermediates, PEM, no private key */
+            chain_pem: string;
+        };
+        CertificatesInspectOutput: {
+            cloudflare_origin?: boolean;
+            /** @description the app domains of this server the certificate covers */
+            covers: string[];
+            expired?: boolean;
+            issuer: string;
+            not_after: string;
+            not_before: string;
+            sans: string[];
+            sha256: string;
+        };
+        CertificatesListInput: Record<string, never>;
+        CertificatesListOutput: {
+            /** @description at most 200, by name */
+            certificates: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left) or expired */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            }[];
+        };
+        CertificatesReplaceInput: {
+            /**
+             * Format: password
+             * @description the certificate and any intermediates, PEM, no private key
+             */
+            chain_pem: string;
+            /**
+             * Format: password
+             * @description the private key, PEM, without a passphrase; stored encrypted and never shown again
+             */
+            key_pem: string;
+            /** @description lowercase letters, digits, dots and dashes, starting with a letter or digit; at most 253 characters */
+            name: string;
+        };
+        CertificatesReplaceOutput: {
+            /** @description every domain that uses it serves it now (true when none uses it) */
+            applied: boolean;
+            certificate: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left) or expired */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            };
+            notice?: string;
+            /** @description replace: how many domains use the new certificate */
+            switched?: number;
+            warnings?: string[];
         };
         CleanupPreviewInput: Record<string, never>;
         CleanupPreviewOutput: {
@@ -3779,6 +4097,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3892,6 +4213,9 @@ export interface components {
             boot_error?: string;
             config_error?: string;
             domains: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3956,6 +4280,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -4017,6 +4344,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -4078,77 +4408,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
-                cloudflare_origin?: boolean;
-                /** @description the row of the diagnostics table that explains the state */
-                code?: string;
-                days_left?: number;
-                /** @description the CA's cleaned problem text for the last failure */
-                detail?: string;
-                dns?: {
-                    /** @description when the check ran (UTC) */
-                    checked_at: string;
-                    code: string;
-                    message: {
-                        code: string;
-                        happened: string;
-                        /** @description the state symbol and word */
-                        heading: string;
-                        todo: string;
-                    };
-                } | null;
-                issuer?: string;
-                message?: {
-                    code: string;
-                    happened: string;
-                    /** @description the state symbol and word */
-                    heading: string;
-                    todo: string;
-                } | null;
-                /** @description the ASCII name */
-                name: string;
-                not_after?: string;
-                not_before?: string;
-                obtained_at?: string;
-                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
-                paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
-                primary?: boolean;
-                /** @description when Try again now becomes available, if it is not available now */
-                retry_available_at?: string;
-                /** @description why the proxy leaves this name out */
-                route_error?: string;
-                /** @description <project>/<service> the domain belongs to */
-                service: string;
-                sha256?: string;
-                /** @description automatic or upload */
-                source: string;
-                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
-                state: string;
-                /** @description uses Let's Encrypt's test service */
-                test_certs?: boolean;
-                /** @description the Unicode form, when it differs from the ASCII one */
-                unicode?: string;
-            };
-            notice?: string;
-            warnings?: string[];
-        };
-        DomainsSetCertificateInput: {
-            /**
-             * Format: password
-             * @description the certificate and any intermediates, PEM, no private key
-             */
-            chain_pem: string;
-            /**
-             * Format: password
-             * @description the private key, PEM, without a passphrase; stored encrypted and never shown again
-             */
-            key_pem: string;
-            name: string;
-        };
-        DomainsSetCertificateOutput: {
-            /** @description the proxy serves this change now */
-            applied: boolean;
-            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -4211,6 +4473,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -4272,6 +4537,75 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain: what SD_FQDN is */
+                primary?: boolean;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+            };
+            notice?: string;
+            warnings?: string[];
+        };
+        DomainsUseCertificateInput: {
+            certificate_id: number;
+            /** @description the domain */
+            name: string;
+        };
+        DomainsUseCertificateOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -5172,6 +5506,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -5500,6 +5837,9 @@ export interface components {
             /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
             dns_name?: string;
             domains?: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -5724,6 +6064,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6020,6 +6363,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6320,6 +6666,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6586,6 +6935,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6840,6 +7192,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -7096,6 +7451,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -7348,6 +7706,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -7610,6 +7971,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -7878,6 +8242,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -13079,6 +13446,710 @@ export interface operations {
             };
         };
     };
+    "certificates.add": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesAddInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesAddOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.delete": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.inspect": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesInspectInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesInspectOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.replace": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesReplaceInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesReplaceOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "cleanup.preview": {
         parameters: {
             query?: never;
@@ -15423,123 +16494,6 @@ export interface operations {
             };
         };
     };
-    "domains.set_certificate": {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
-                "SD-Dry-Run"?: "1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DomainsSetCertificateInput"];
-            };
-        };
-        responses: {
-            /** @description The action ran (or, with SD-Dry-Run, its plan). */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        audit: "recorded" | "unrecorded" | "not_audited";
-                        data?: components["schemas"]["DomainsSetCertificateOutput"];
-                        plan?: {
-                            steps?: string[];
-                            summary?: string;
-                        };
-                        request_id: string;
-                    };
-                };
-            };
-            /** @description Error (invalid_input). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (unknown_action or not_found). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (conflict or needs_ack). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (misdirected). */
-            421: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (rate_limited). */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (action_failed). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (audit_unavailable, busy or unavailable). */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     "domains.set_test_certs": {
         parameters: {
             query?: never;
@@ -15683,6 +16637,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DomainsUseAutomaticOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "domains.use_certificate": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsUseCertificateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsUseCertificateOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

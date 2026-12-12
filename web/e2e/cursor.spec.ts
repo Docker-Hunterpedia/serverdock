@@ -22,9 +22,11 @@ test('usable controls show a pointer, disabled ones do not', async ({ page, serv
 	await page.goto(`${server.baseURL}/services`);
 	expect(await cursor(page.locator('details[data-project="shop"] summary'))).toBe('pointer');
 
-	await page.goto(`${server.baseURL}/settings/security`);
-	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	await page.goto(`${server.baseURL}/settings/security/tokens`);
+	await page.getByRole('button', { name: /Create a token/ }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
 	expect(await cursor(page.locator('select').first())).toBe('pointer');
+	await page.keyboard.press('Escape');
 
 	// the theme switch
 	expect(await cursor(page.getByRole('radio', { name: 'Dark' }))).toBe('pointer');

@@ -135,12 +135,12 @@ test.describe('CSP and the theme script', () => {
 });
 
 test.describe('/settings', () => {
-	test('opens Security and Back does not loop', async ({ page }) => {
+	test('opens the Settings home and Back does not loop', async ({ page }) => {
 		await page.goto('/');
 		await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
 		await page.goto('/settings');
-		await expect(page).toHaveURL(/\/settings\/security$/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Security' })).toBeVisible();
+		await expect(page).toHaveURL(/\/settings$/);
+		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 		// (The root layout moves focus to the h1 on in-app navigation only, never on a first load.)
 		await page.goBack();
 		await expect(page).toHaveURL(/\/$/);

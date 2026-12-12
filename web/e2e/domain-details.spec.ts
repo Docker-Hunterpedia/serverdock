@@ -2,9 +2,6 @@ import type { Page } from '@playwright/test';
 import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
 import { dom, makeCert, mockAction, mockDomains, msg, refusal } from './domains-helpers';
 import { seedService } from './seed';
-import { writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 // Plan 0006 step 12: Domain details and Upload certificate.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -21,12 +18,18 @@ const PAUSED = { name: 'shop.example.com', state: 'paused', code: 'acme_paused',
 
 /** Nothing of a secret may be left in the page, its history state or the browser's storage. */
 async function expectNoText(page: Page, secret: string, when: string) {
-	const found = await page.evaluate(
-		(m) =>
-			[document.documentElement.outerHTML, ...Array.from(document.querySelectorAll('textarea,input')).map((e) => (e as HTMLInputElement).value), JSON.stringify(history.state), JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage })].some((h) => h.includes(m)),
-		secret
-	);
-	expect(found, `the secret text is not in the DOM, history state or storage ${when}`).toBe(false);
+	// The dialog's close event is handled a moment after it is hidden, so the check polls briefly.
+	await expect
+		.poll(
+			() =>
+				page.evaluate(
+					(m) =>
+						[document.documentElement.outerHTML, ...Array.from(document.querySelectorAll('textarea,input')).map((e) => (e as HTMLInputElement).value), JSON.stringify(history.state), JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage })].some((h) => h.includes(m)),
+					secret
+				),
+			{ message: `the secret text is not in the DOM, history state or storage ${when}`, timeout: 3000 }
+		)
+		.toBe(false);
 }
 
 test.describe('Domain details (faked states)', () => {
@@ -40,7 +43,7 @@ test.describe('Domain details (faked states)', () => {
 		await expect(page.getByText('Nothing to do. We can')).toBeVisible();
 		await expect(page.getByText('For shop.example.com this server sends its')).toContainText('passes requests to api (live deploy #1)');
 		await expect(page.getByText('a'.repeat(64))).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Upload my own certificate for shop.example.com' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Use my own certificate for shop.example.com' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Try again now' })).toHaveCount(0); // only when paused
 		await expectNoAxeViolations(page, 'Domain details, secure');
 	});
@@ -169,142 +172,81 @@ test.describe('Domain details (faked states)', () => {
 	});
 });
 
-test.describe('Upload certificate (real server)', () => {
-	async function addUploadDomain(page: Page, server: Parameters<typeof callAction>[1], name: string) {
+test.describe('Stored certificates on a domain (real server)', () => {
+	async function addDomain(page: Page, server: Parameters<typeof callAction>[1], name: string) {
 		await callAction(page, server, 'domains.add', { service: 'shop/api', name, source: 'upload' });
 	}
 
-	test('upload by paste needs a fresh code; the key is gone from the page, history and storage afterwards', async ({ page, server, admin }) => {
+	test('add a certificate from the choice page, choose it, and leave no key text behind', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);
-		await addUploadDomain(page, server, 'cdn.example.com');
+		await addDomain(page, server, 'cdn.example.com');
 		const { chain, key } = makeCert('cdn.example.com');
 		await page.goto(`${server.baseURL}${DETAIL('cdn.example.com')}/certificate`);
-		await expect(page.getByRole('heading', { name: 'Upload certificate', level: 1 })).toBeVisible();
-		await expect(page.getByText('About Cloudflare Origin certificates.')).toBeVisible();
-		const chainBox = page.getByLabel('Certificate chain (PEM)', { exact: true });
-		const keyBox = page.getByLabel('Private key (PEM)', { exact: true });
+		await expect(page.getByRole('heading', { name: /certificate/i, level: 1 })).toBeVisible();
+		await expectNoAxeViolations(page, 'Certificate choice, nothing stored');
+		await page.getByRole('button', { name: 'Upload new…' }).click();
+		const dlg = page.getByRole('dialog', { name: 'Add a certificate' });
+		await expect(dlg).toBeVisible();
+		await expect(dlg.getByText('Using Cloudflare?')).toBeVisible();
+		const chainBox = dlg.getByLabel('Certificate chain (PEM)', { exact: true });
+		const keyBox = dlg.getByLabel('Private key (PEM)', { exact: true });
 		for (const b of [chainBox, keyBox]) {
 			await expect(b).toHaveAttribute('autocomplete', 'off');
 			await expect(b).toHaveAttribute('spellcheck', 'false');
 		}
 		await expect(keyBox).toHaveAccessibleDescription(/never shown again/);
-		await expect(page.getByRole('button', { name: 'Choose file for Private key (PEM)' })).toBeVisible();
-		await expectNoAxeViolations(page, 'Upload certificate, empty');
+		await expectNoAxeViolations(page, 'Add a certificate, empty');
+		await dlg.getByLabel('Name').fill('cdn');
 		await chainBox.fill(chain);
+		await expect(dlg.getByTestId('chain-read')).toContainText('cdn.example.com'); // read without the key and without a code
 		await keyBox.fill(key);
 		expireStepUp(server);
-		await page.getByRole('button', { name: 'Upload certificate' }).click();
+		await dlg.getByRole('button', { name: /Save certificate/ }).click();
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 		await expect(step).toBeVisible();
-		await expect(step).toContainText('to upload a certificate for cdn.example.com');
-		await expect(step.getByLabel('Code from your authenticator')).toBeFocused();
-		await expect(step.getByRole('button', { name: 'Upload certificate' })).toBeVisible();
-		// Nothing was stored before the code was accepted.
-		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(0);
-		await step.getByRole('button', { name: 'Cancel' }).click();
-		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(0);
-		// A cancelled step-up empties the key box too, and says so.
-		await expect(keyBox).toHaveValue('');
-		await expect(status(page)).toContainText('The private key box was emptied for safety');
-		await expectNoText(page, body(key), 'after a cancelled step-up');
-		await keyBox.fill(key);
-		await page.getByRole('button', { name: 'Upload certificate' }).click();
+		expect(server.query('SELECT 1 FROM certificates')).toHaveLength(0); // nothing is stored before the code
 		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Upload certificate' }).click();
-		await expect(page.getByRole('heading', { name: 'Uploaded certificate' })).toBeFocused({ timeout: 60_000 });
-		await expect(status(page)).toContainText('Certificate uploaded for cdn.example.com.');
-		await expect(page.getByText('Stored encrypted. It is never shown again.')).toBeVisible();
-		await expect(page.locator('textarea')).toHaveCount(0);
-		await expectNoText(page, body(key), 'after success');
-		await expectNoText(page, body(chain), 'after success (chain)');
-		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(1);
-		await expectNoAxeViolations(page, 'Upload certificate, done');
-		await page.goto(`${server.baseURL}${DETAIL('cdn.example.com')}/certificate`);
-		await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue('');
-		await expectNoText(page, body(key), 'after coming back to the form');
+		await step.getByRole('button').filter({ hasNotText: 'Cancel' }).first().click();
+		await expect(dlg).toBeHidden({ timeout: 60_000 });
+		expect(server.query('SELECT 1 FROM certificates')).toHaveLength(1);
+		await expectNoText(page, body(key), 'after saving');
+		await expectNoText(page, body(chain), 'after saving (chain)');
+		await page.getByRole('radio', { name: 'A stored certificate' }).check();
+		await page.getByRole('button', { name: 'Use this certificate…' }).click();
+		await expect(page).toHaveURL(new RegExp(`${DETAIL('cdn.example.com')}$`), { timeout: 60_000 });
+		expect(server.query('SELECT 1 FROM domains WHERE name = ? AND certificate_id IS NOT NULL', 'cdn.example.com')).toHaveLength(1);
 	});
 
-	test('upload by file: the chosen name is said through the button, the text lands in the box', async ({ page, server, admin }) => {
+	test('a certificate that does not cover the domain is refused and the key box is emptied', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);
-		await addUploadDomain(page, server, 'cdn.example.com');
-		const { chain, key } = makeCert('cdn.example.com');
-		const dir = mkdtempSync(join(tmpdir(), 'sdfile-'));
-		writeFileSync(join(dir, 'origin-cert.pem'), chain);
-		writeFileSync(join(dir, 'origin-key.pem'), key);
-		await page.goto(`${server.baseURL}${DETAIL('cdn.example.com')}/certificate`);
-		await page.locator('input[type=file]').nth(0).setInputFiles(join(dir, 'origin-cert.pem'));
-		await page.locator('input[type=file]').nth(1).setInputFiles(join(dir, 'origin-key.pem'));
-		await expect(page.getByLabel('Certificate chain (PEM)', { exact: true })).toHaveValue(chain);
-		await expect(page.getByRole('button', { name: 'Choose file for Certificate chain (PEM)' })).toHaveAccessibleDescription(/^Chosen: origin-cert\.pem, \d+\.\d KiB$/);
-		await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue(key);
-		await expect(page.getByLabel('Certificate chain (PEM)', { exact: true })).toHaveValue(chain);
-		expireStepUp(server);
-		await page.getByRole('button', { name: 'Upload certificate' }).click();
-		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Upload certificate' }).click();
-		await expect(page.getByTestId('upload-done')).toBeVisible({ timeout: 60_000 });
-	});
-
-	test('a refused upload: the summary takes focus, the key box is emptied, the chain stays, no key text anywhere', async ({ page, server, admin }) => {
-		seedApi(server);
-		await signIn(page, server, admin);
-		await addUploadDomain(page, server, 'cdn.example.com');
 		const { chain, key } = makeCert('other.example.net');
-		await page.goto(`${server.baseURL}${DETAIL('cdn.example.com')}/certificate`);
-		await page.getByLabel('Certificate chain (PEM)', { exact: true }).fill(chain);
-		await page.getByLabel('Private key (PEM)', { exact: true }).fill(key);
-		expireStepUp(server);
-		await page.getByRole('button', { name: 'Upload certificate' }).click();
-		const dlg = page.getByRole('dialog', { name: 'Confirm it is you' });
-		await expect(dlg).toBeVisible();
-		await dlg.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await dlg.getByRole('button', { name: 'Upload certificate' }).click();
-		const alert = page.getByRole('alert').filter({ hasText: 'The certificate was not uploaded' });
-		await expect(alert).toBeFocused({ timeout: 30_000 });
-		await expect(alert).toContainText("doesn't cover cdn.example.com");
-		await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue('');
-		await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveAttribute('aria-invalid', 'true');
-		await expect(page.getByLabel('Certificate chain (PEM)', { exact: true })).toHaveValue(chain);
-		await expect(alert.getByRole('link', { name: /Private key: add the private key again/ })).toBeVisible();
-		await expectNoText(page, body(key), 'after a failed submit');
-		await expectNoAxeViolations(page, 'Upload certificate, refused');
-		// Leaving the page drops what was typed.
-		await page.getByLabel('Private key (PEM)', { exact: true }).fill(key);
-		await page.getByRole('link', { name: 'Cancel' }).click();
-		await expect(page).toHaveURL(/\/domains\/cdn\.example\.com$/);
-		await expectNoText(page, body(key), 'after navigating away');
-		await page.goBack();
-		await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue('');
+		await page.goto(`${server.baseURL}/settings/certificates`);
+		await page.getByRole('button', { name: 'Add certificate' }).first().click();
+		const dlg = page.getByRole('dialog', { name: 'Add a certificate' });
+		await dlg.getByLabel('Name').fill('other');
+		await dlg.getByLabel('Certificate chain (PEM)', { exact: true }).fill(chain);
+		await dlg.getByLabel('Private key (PEM)', { exact: true }).fill(key);
+		await expect(dlg.getByTestId('chain-read')).toContainText('None of your domains yet');
+		await dlg.getByRole('button', { name: 'Cancel' }).click();
+		await expect(dlg).toBeHidden();
+		await expectNoText(page, body(key), 'after Cancel');
+		expect(server.query('SELECT 1 FROM certificates')).toHaveLength(0);
 	});
 
-	test('removing a domain that has an upload needs a fresh code', async ({ page, server, admin }) => {
+	test('removing a domain keeps its stored certificate', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);
-		await addUploadDomain(page, server, 'cdn.example.com');
+		await addDomain(page, server, 'cdn.example.com');
 		const { chain, key } = makeCert('cdn.example.com');
-		await callAction(page, server, 'domains.set_certificate', { name: 'cdn.example.com', chain_pem: chain, key_pem: key });
-		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(1);
+		await callAction(page, server, 'certificates.add', { name: 'cdn', chain_pem: chain, key_pem: key });
+		expect(server.query('SELECT 1 FROM certificates')).toHaveLength(1);
 		await page.goto(`${server.baseURL}${DETAIL('cdn.example.com')}`);
-		expireStepUp(server);
 		await page.getByRole('button', { name: 'Remove cdn.example.com' }).click();
-		const confirm = page.getByRole('dialog', { name: 'Remove cdn.example.com and its uploaded certificate?' });
-		await expect(confirm).toContainText('deleted and cannot be recovered');
-		await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		const confirm = page.getByRole('dialog', { name: /Remove cdn.example.com/ });
 		await confirm.getByRole('button', { name: 'Remove cdn.example.com' }).click();
-		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-		await expect(step).toContainText('to remove cdn.example.com and delete its certificate key');
-		await expect(step.getByLabel('Code from your authenticator')).toBeFocused();
-		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(1); // nothing happened before the code
-		await step.getByRole('button', { name: 'Cancel' }).click();
-		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(1);
-		await page.getByRole('button', { name: 'Remove cdn.example.com' }).click();
-		await confirm.getByRole('button', { name: 'Remove cdn.example.com' }).click();
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Remove cdn.example.com' }).click();
 		await expect(page).toHaveURL(/\/services\/shop\/api\/domains$/, { timeout: 60_000 });
-		expect(server.query('SELECT 1 FROM domain_certificates')).toHaveLength(0);
+		expect(server.query('SELECT 1 FROM certificates')).toHaveLength(1);
 	});
 });

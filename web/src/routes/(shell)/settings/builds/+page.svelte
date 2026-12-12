@@ -19,8 +19,9 @@
 	} from '../../../../lib/builds';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import Dialog from '../../../../lib/Dialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { byteLength } from '../../../../lib/env';
@@ -31,6 +32,9 @@
 	let alert: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
+	let dlg: Dialog | undefined = $state();
+	let dlgAlerts: Alerts | undefined = $state();
+	let savedFocus = false;
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let stepWhy = '';
@@ -47,7 +51,7 @@
 		alert = text;
 		links = ls;
 		await tick();
-		alerts?.focus();
+		(mode === 'closed' ? alerts : dlgAlerts)?.focus();
 	}
 	/** A failed action: a 401 goes to the Signed-out screen; anything else is said in the alert. */
 	async function fail(e: unknown, what: string) {
@@ -257,15 +261,23 @@
 		replace = false;
 		hadToken = t?.has_token ?? false;
 		terrors = {};
+		alert = null;
+		links = [];
 		await tick();
-		document.getElementById('t-form-h')?.focus();
+		dlg?.open();
 	}
+	/** The dialog went away (Cancel, Escape or a saved token): the form is wiped, the token with it. */
 	async function closeForm() {
 		mode = 'closed';
 		tToken = '';
 		terrors = {};
-		await tick();
-		if (opener?.isConnected) opener.focus();
+		alert = null;
+		links = [];
+		if (savedFocus) {
+			savedFocus = false;
+			await tick();
+			alerts?.focusStatus();
+		}
 	}
 	const TOKEN_LABELS: Record<string, string> = { name: 'Name', host: 'Git host', user: 'User name', token: 'Token' };
 	async function saveToken(e: SubmitEvent) {
@@ -294,10 +306,9 @@
 			tToken = '';
 			const was = mode;
 			tokens = [...(tokens ?? []).filter((t) => t.name !== out.name), out].sort((a, b) => a.name.localeCompare(b.name));
-			mode = 'closed';
+			savedFocus = was === 'add';
+			dlg?.close();
 			await say(`${was === 'add' ? 'Added' : 'Saved'} the token ${out.name}. It is sent only to ${out.host}.`);
-			if (was === 'edit' && opener?.isConnected) opener.focus();
-			else alerts?.focusStatus();
 		} catch (err) {
 			await fail(err, 'Not saved: ');
 		} finally {
@@ -354,14 +365,10 @@
 	];
 </script>
 
-<svelte:head>
-	<title>Builds · ServerDock</title>
-</svelte:head>
-
-<PageHeading>Builds</PageHeading>
+<SettingsSection section="Builds" />
 <p class="note">How ServerDock builds services from git: the limits of the build container, the GitHub App for push-to-deploy, and the tokens for private repositories.</p>
 
-<Alerts error={alert} {links} {status} bind:this={alerts} />
+<Alerts error={mode === 'closed' ? alert : null} links={mode === 'closed' ? links : []} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
 <StepUpDialog bind:this={stepUp} />
 
@@ -457,10 +464,12 @@
 			</ResponsiveTable>
 		{/if}
 
-		{#if mode !== 'closed'}
-			<section aria-labelledby="t-form-h" class="form-block">
-				<h3 id="t-form-h" tabindex="-1">{mode === 'add' ? 'Add a git token' : `Edit ${tName}`}</h3>
-				<form novalidate onsubmit={saveToken} aria-busy={tbusy} class="form">
+	</Card>
+</div>
+
+<Dialog bind:this={dlg} title={mode === 'add' ? 'Add a git token' : `Edit ${tName}`} onclose={closeForm}>
+	<Alerts error={alert} {links} bind:this={dlgAlerts} />
+	<form novalidate onsubmit={saveToken} aria-busy={tbusy} class="form">
 					<Field id="t-name" label="Name" bind:value={tName} autocomplete="off" readonly={mode === 'edit'} error={terrors.name} hint={mode === 'edit' ? 'The name cannot be changed. Delete the token and add a new one to use another name.' : 'A label of your choice, 1 to 64 characters. A service picks the token by this name.'} />
 					<Field id="t-host" label="Git host" bind:value={tHost} autocomplete="off" error={terrors.host} hint="The only host the token is sent to, with its port when not 443: github.com or gitlab.example.com:8443. No https:// and no path." />
 					<Field id="t-user" label="User name" bind:value={tUser} autocomplete="off" error={terrors.user} hint="x-access-token for GitHub tokens, oauth2 for GitLab personal tokens, or the deploy token's user name." />
@@ -473,28 +482,15 @@
 					{/if}
 					<div class="actions">
 						<button type="submit" class="primary" aria-disabled={tbusy ? 'true' : undefined}>{tbusy ? 'Saving…' : mode === 'add' ? 'Add token' : 'Save changes'}</button>
-						<button type="button" onclick={() => closeForm()}>Cancel</button>
+						<button type="button" onclick={() => dlg?.close()}>Cancel</button>
 					</div>
 				</form>
-			</section>
-		{/if}
-	</Card>
-</div>
+</Dialog>
 
 <style>
 	.form {
 		max-width: 36rem;
 		margin-top: 0.75rem;
-	}
-	.form-block {
-		margin-top: 1rem;
-	}
-	.form-block h3 {
-		margin: 0 0 0.5rem;
-		font-size: 1rem;
-	}
-	.form-block h3:focus {
-		outline: none;
 	}
 	.chk {
 		display: flex;

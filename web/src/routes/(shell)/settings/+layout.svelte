@@ -1,11 +1,8 @@
 <script lang="ts">
-	// Settings: the section list beside (on phones, above) the page. The page is one of Security, Registries, Builds, HTTPS, Panel address, Notifications, Housekeeping, Database backups, Panel backups and updates.
+	// Settings (plan 0027): the home at /settings, and one page per section under it. There is no second list of sections:
+	// each section page has its own breadcrumb back to the home (SettingsSection). The main sidebar keeps one Settings item.
 	import type { Snippet } from 'svelte';
-	import SettingsNav from '../../../lib/SettingsNav.svelte';
 	let { children }: { children: Snippet } = $props();
 </script>
 
-<div class="setgrid">
-	<SettingsNav />
-	<div class="setmain">{@render children()}</div>
-</div>
+<div class="setmain">{@render children()}</div>

@@ -159,7 +159,7 @@
 			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" />Docker</a></li>
 			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" />ShieldDock</a></li>
 			<li>
-				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
+				<a href="/settings" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
 			</li>
 			<li class="sep"><button type="button" class="signout" onclick={signOut}><Icon name="signout" />Sign out</button></li>
 		</ul>

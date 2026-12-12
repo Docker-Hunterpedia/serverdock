@@ -1,18 +1,18 @@
 <script lang="ts">
-	// Upload certificate (plan 0006 step 12, UI item 3). The private key text lives only in this
-	// page's memory: never in a store, an address, history state or browser storage. It is emptied
-	// on success, on every failed submit and when the page goes away; a step-up (a fresh
-	// authenticator code) is needed for every upload.
-	import { beforeNavigate, goto } from '$app/navigation';
+	// The domain's Certificate choice (plan 0027 D11, mockup 06 §4): Let's Encrypt (automatic), or a stored certificate whose
+	// names cover this domain. "Upload new…" opens the same Add dialog as Settings > Certificates; the new certificate is
+	// chosen when it covers this domain, and kept for later when it does not. The private key is only in that dialog.
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../../../../../../lib/Alerts.svelte';
+	import CertDialog from '../../../../../../../../lib/CertDialog.svelte';
 	import Card from '../../../../../../../../lib/Card.svelte';
 	import PageHeading from '../../../../../../../../lib/PageHeading.svelte';
-	import PemField from '../../../../../../../../lib/PemField.svelte';
 	import StepUpDialog from '../../../../../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../../lib/api';
-	import { absoluteUTC, domainPath, domainsPath, listDomains, type Domain, type DomainChange } from '../../../../../../../../lib/domains';
+	import { dateOnly, stepCtx, type Cert, type CertSaved } from '../../../../../../../../lib/certs';
+	import { domainPath, domainsPath, listDomains, type Domain, type DomainChange } from '../../../../../../../../lib/domains';
 	import { mutationMessage, servicePath } from '../../../../../../../../lib/services';
 
 	const project = $derived(page.params.project ?? '');
@@ -20,159 +20,110 @@
 	const name = $derived((page.params.domain ?? '').toLowerCase());
 	const ref = $derived(`${project}/${svcName}`);
 
-	const MAX_CHAIN = 32 * 1024;
-	const MAX_KEY = 16 * 1024;
-
-	let chain = $state('');
-	let key = $state('');
-	let chainEl: HTMLTextAreaElement | undefined = $state();
-	let keyEl: HTMLTextAreaElement | undefined = $state();
-	let chainField: PemField | undefined = $state();
-	let keyField: PemField | undefined = $state();
-	let chainError = $state('');
-	let keyError = $state('');
-	let summary: string | null = $state(null);
-	let links: { id: string; text: string }[] = $state([]);
+	let existing: Domain | undefined = $state();
+	let certs: Cert[] = $state([]);
+	let loaded = $state(false);
+	let choice = $state<'acme' | 'stored'>('acme');
+	let picked = $state(0);
+	let error: string | null = $state(null);
 	let status = $state('');
 	let busy = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
-	let existing: Domain | undefined = $state();
-	let done: DomainChange | undefined = $state();
-	const replacing = $derived(!!existing?.sha256);
+	let add: CertDialog | undefined = $state();
+	let ctrl: AbortController | undefined;
 
-	/** The key text goes: the state, the box and (through the component) the file name. */
-	function wipeKey() {
-		key = '';
-		if (keyEl) keyEl.value = '';
-		keyField?.clear();
+	/** The stored certificates whose names cover this domain: what the server lists as "covers". */
+	const covering = $derived(certs.filter((c) => c.covers.includes(name)));
+	const chosen = $derived(covering.find((c) => c.id === picked));
+	const current = $derived(existing?.source === 'upload' ? existing.certificate_id : undefined);
+
+	async function load() {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		try {
+			const [l, cs] = await Promise.all([listDomains(ref, c.signal), runAction<{ certificates: Cert[] }>('certificates.list', {}, c.signal)]);
+			if (c !== ctrl) return;
+			existing = l.domains.find((d) => d.name === name);
+			certs = cs.certificates;
+			loaded = true;
+			if (existing?.source === 'upload') {
+				choice = 'stored';
+				picked = existing.certificate_id ?? covering[0]?.id ?? 0;
+			} else if (!picked) picked = covering[0]?.id ?? 0;
+		} catch (e) {
+			if (e instanceof DOMException && e.name === 'AbortError') return;
+			if (e instanceof ApiError && e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
+			error = 'Could not load the certificates. Try again in a moment.';
+		}
 	}
-
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(`to upload a certificate for ${name}`, 'Upload certificate'));
-		addEventListener('pagehide', wipeKey);
-		const ctrl = new AbortController();
-		listDomains(ref, ctrl.signal).then(
-			(l) => (existing = l.domains.find((d) => d.name === name)),
-			() => {}
-		);
-		return () => {
-			ctrl.abort();
-			removeEventListener('pagehide', wipeKey);
-		};
+		setStepUpHandler(() => stepUp!.ask(stepCtx.why, stepCtx.verb));
+		void load();
 	});
 	onDestroy(() => {
+		ctrl?.abort();
 		setStepUpHandler(undefined);
-		wipeKey();
-		chain = '';
 	});
-	beforeNavigate(wipeKey);
 
-	async function stop(msg: string, l: { id: string; text: string }[]) {
+	async function stop(msg: string) {
 		status = '';
-		summary = msg;
-		links = l;
+		error = msg;
 		await tick();
 		alerts?.focus();
 	}
+	const signedOut = (e: ApiError) => void goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 
-	/** Which box a refusal is about, from its words (the server sends one message). */
-	function aboutKey(msg: string): boolean {
-		return /private key|key field|^RSA |^ECDSA |^Only RSA/i.test(msg);
+	async function uploaded(out: CertSaved) {
+		await load();
+		if (out.certificate.covers.includes(name)) {
+			choice = 'stored';
+			picked = out.certificate.id;
+			error = null;
+			status = `Saved as ${out.certificate.name}. It covers ${name}: choose Use this certificate to switch.`;
+		} else {
+			status = `Saved as ${out.certificate.name}. It doesn't cover ${name}, so it is not chosen. It stays in Settings › Certificates for other domains.`;
+		}
 	}
 
-	async function submit(e: SubmitEvent) {
+	async function save(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
-		status = '';
-		chainError = '';
-		keyError = '';
-		const probs: { id: string; text: string }[] = [];
-		if (!chain.trim()) {
-			chainError = 'Paste the certificate chain, or choose its file.';
-			probs.push({ id: 'f-chain', text: `Certificate chain: ${chainError}` });
-		} else if (new TextEncoder().encode(chain).length > MAX_CHAIN) {
-			chainError = 'The chain is larger than 32 KiB.';
-			probs.push({ id: 'f-chain', text: `Certificate chain: ${chainError}` });
-		}
-		if (!key.trim()) {
-			keyError = 'Paste the private key, or choose its file.';
-			probs.push({ id: 'f-key', text: `Private key: ${keyError}` });
-		} else if (new TextEncoder().encode(key).length > MAX_KEY) {
-			keyError = 'The key is larger than 16 KiB.';
-			probs.push({ id: 'f-key', text: `Private key: ${keyError}` });
-			wipeKey();
-		}
-		if (probs.length) return stop(`${probs.length} ${probs.length === 1 ? 'problem' : 'problems'}. The certificate was not uploaded. Fix ${probs.length === 1 ? 'it' : 'them'} and upload again.`, probs);
-		summary = null;
-		links = [];
+		error = null;
 		busy = true;
-		status = `Uploading the certificate for ${name}…`;
 		try {
-			const out = await withStepUp(() => runAction<DomainChange>('domains.set_certificate', { name, chain_pem: chain, key_pem: key }));
-			// Success: the key and the chain are gone from memory and from the page before anything else is said.
-			wipeKey();
-			chain = '';
-			done = out;
-			status = out.applied ? `Certificate uploaded for ${name}. It is being served now.` : `Certificate uploaded for ${name}. ${out.notice ?? ''}`.trim();
-			await tick();
-			document.getElementById('done-title')?.focus();
-		} catch (err) {
-			// Whatever happened, the key text goes before anything else is said or thrown.
-			wipeKey();
-			if (err instanceof Cancelled) {
-				keyError = 'Add the private key again.';
-				status = 'Cancelled. Nothing was uploaded. The private key box was emptied for safety: add the key again.';
-				return;
-			}
-			if (!(err instanceof ApiError)) throw err;
-			// A failed submit: the key box is emptied whatever went wrong; the chain stays.
-			if (err.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(err.code)}`));
-			keyError = 'Add the private key again.';
-			const again = { id: 'f-key', text: 'Private key: add the private key again. The box was emptied for safety.' };
-			if (err.code === 'network') {
-				await stop('Not uploaded: could not reach the server. Nothing was changed.', [again]);
-			} else if (err.status === 400 || err.status === 409) {
-				const l: { id: string; text: string }[] = [];
-				if (aboutKey(err.message)) {
-					l.push({ id: 'f-key', text: `Private key: add the private key again. The box was emptied for safety. ${err.message}` });
-				} else {
-					chainError = 'Fix the certificate chain, as described in the summary.';
-					l.push({ id: 'f-chain', text: `Certificate chain: ${err.message}` }, again);
-				}
-				await stop(`${l.length} ${l.length === 1 ? 'problem' : 'problems'}. The certificate was not uploaded. Fix ${l.length === 1 ? 'it' : 'them'} and upload again.`, l);
+			if (choice === 'acme') {
+				stepCtx.why = `to switch ${name} to automatic HTTPS`;
+				stepCtx.verb = `Switch ${name} to automatic`;
+				status = `Switching ${name} to automatic HTTPS…`;
+				await withStepUp(() => runAction<DomainChange>('domains.use_automatic', { name }));
+				await goto(domainPath(ref, name));
 			} else {
-				await stop(`The certificate was not uploaded: ${mutationMessage(err)}`, [again]);
+				if (!chosen) return void (await stop('Choose a stored certificate, or upload a new one.'));
+				stepCtx.why = `to use the certificate ${chosen.name} for ${name}`;
+				stepCtx.verb = 'Use this certificate';
+				status = `Switching ${name} to ${chosen.name}…`;
+				await withStepUp(() => runAction<DomainChange>('domains.use_certificate', { name, certificate_id: chosen.id }));
+				await goto(domainPath(ref, name));
 			}
+		} catch (err) {
+			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was changed.');
+			if (!(err instanceof ApiError)) throw err;
+			if (err.status === 401) return signedOut(err);
+			await stop(`Not changed: ${mutationMessage(err)}`);
 		} finally {
 			busy = false;
 		}
 	}
-
-	/** A chosen file is said once in the page's status region (its name and size, never its content). */
-	async function chosen(text: string) {
-		summary = null;
-		links = [];
-		status = '';
-		await tick();
-		status = text;
-	}
-
-	function problem(msg: string) {
-		status = '';
-		summary = msg;
-		links = [];
-		void tick().then(() => alerts?.focus());
-	}
-
-	const cf = $derived(done?.domain.cloudflare_origin);
+	const unchanged = $derived(choice === 'acme' ? existing?.source !== 'upload' : !!current && current === picked);
 </script>
 
 <svelte:head>
-	<title>{replacing ? 'Replace' : 'Upload'} certificate · {name} · {svcName} · {project} · ServerDock</title>
+	<title>Certificate · {name} · {svcName} · {project} · ServerDock</title>
 </svelte:head>
 
 <StepUpDialog bind:this={stepUp} />
+<CertDialog bind:this={add} onsaved={uploaded} onsignedout={signedOut} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
@@ -181,68 +132,84 @@
 		<li><a href={servicePath({ project, name: svcName })}>{svcName}</a></li>
 		<li><a href={domainsPath(ref)}>Domains</a></li>
 		<li><a href={domainPath(ref, name)}>{name}</a></li>
-		<li><span aria-current="page">{replacing ? 'Replace certificate' : 'Upload certificate'}</span></li>
+		<li><span aria-current="page">Certificate</span></li>
 	</ol>
 </nav>
-<div class="head"><div><PageHeading>{done ? 'Certificate uploaded' : replacing ? 'Replace certificate' : 'Upload certificate'}</PageHeading></div></div>
+<div class="head"><div><PageHeading>Certificate for {name}</PageHeading></div></div>
 
-<Alerts error={summary} {links} {status} bind:this={alerts} />
+<Alerts {error} {status} bind:this={alerts} />
 
-{#if done}
-	<div class="narrow" data-testid="upload-done">
-	<Card id="done" title="Uploaded certificate" landmark={false} subpage>
-		<dl class="kv">
-			<dt>Domain</dt><dd>{done.domain.name}</dd>
-			{#if done.domain.issuer}<dt>Issuer</dt><dd>{done.domain.issuer}</dd>{/if}
-			{#if done.domain.not_before}<dt>Valid from</dt><dd>{absoluteUTC(done.domain.not_before)}</dd>{/if}
-			{#if done.domain.not_after}<dt>Expires</dt><dd>{absoluteUTC(done.domain.not_after)}</dd>{/if}
-			{#if done.domain.sha256}<dt>SHA-256</dt><dd><code>{done.domain.sha256}</code></dd>{/if}
-			<dt>Private key</dt><dd>Stored encrypted. It is never shown again.</dd>
-		</dl>
-		{#if cf}<p><span aria-hidden="true">◇</span> This is a Cloudflare Origin certificate. Only Cloudflare trusts it, so keep the orange cloud on for {done.domain.name}.</p>{/if}
-		{#each done.warnings ?? [] as w (w)}<p><span aria-hidden="true">◇</span> {w}</p>{/each}
-		<p><a class="button" href={domainPath(ref, name)}>Back to {name}<span class="sr"> details</span></a></p>
-	</Card>
-	</div>
-{:else}
-	<form novalidate onsubmit={submit} class="narrow" aria-busy={busy}>
-		<Card id="up" title={replacing ? `Replace the certificate for ${name}` : `Upload a certificate for ${name}`} landmark={false}>
-		<div class="banner">
-			<p>
-				<strong>About Cloudflare Origin certificates.</strong> A Cloudflare Origin certificate is a free certificate that only Cloudflare trusts. Use it when this domain stays proxied through Cloudflare (orange cloud) with SSL/TLS set to <strong>Full (strict)</strong>. If you turn the proxy off, visitors' browsers will reject it. It doesn't stop anyone from reaching this server directly; ServerDock can't yet limit this domain to Cloudflare. Cloudflare doesn't remind you before it expires; ServerDock warns you 30, 14 and 3 days ahead.
-			</p>
-		</div>
-		<PemField
-			id="f-chain"
-			label="Certificate chain (PEM)"
-			hint="The certificate for {name} first, then any intermediate certificates. At most 32 KiB and 5 certificates."
-			bind:value={chain}
-			bind:el={chainEl}
-			bind:this={chainField}
-			error={chainError}
-			rows={8}
-			maxBytes={MAX_CHAIN}
-			onproblem={problem}
-			onchosen={chosen}
-		/>
-		<PemField
-			id="f-key"
-			label="Private key (PEM)"
-			hint="The key without a passphrase. At most 16 KiB. The private key is stored encrypted and is never shown again."
-			bind:value={key}
-			bind:el={keyEl}
-			bind:this={keyField}
-			error={keyError}
-			rows={6}
-			maxBytes={MAX_KEY}
-			onproblem={problem}
-			onchosen={chosen}
-		/>
-		<div class="actions">
-			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Uploading…' : replacing ? 'Replace certificate' : 'Upload certificate'}</button>
-			<a class="button" href={domainPath(ref, name)}>Cancel</a>
-		</div>
+{#if !loaded && !error}
+	<p class="note">Loading…</p>
+{:else if loaded}
+	<form novalidate onsubmit={save} class="narrow" aria-busy={busy}>
+		<Card id="choice" title="Certificate" landmark={false}>
+			<fieldset>
+				<legend class="sr">Where the certificate for {name} comes from</legend>
+				<label class="radio"><input type="radio" name="source" value="acme" bind:group={choice} aria-describedby="src-acme-h" /> Let's Encrypt (automatic)</label>
+				<p id="src-acme-h" class="hint">Free. ServerDock gets it and renews it. The domain must point at this server.</p>
+				<label class="radio"><input type="radio" name="source" value="stored" bind:group={choice} aria-describedby="src-stored-h" /> A stored certificate</label>
+				<div id="src-stored-h" class="stored">
+					{#if covering.length === 0}
+						<p class="hint" data-testid="none-cover">None of your {certs.length} stored {certs.length === 1 ? 'certificate covers' : 'certificates covers'} {name}.</p>
+					{:else}
+						<div class="field">
+							<label for="cert-pick">Certificate</label>
+							<select id="cert-pick" bind:value={picked} disabled={choice !== 'stored'} aria-describedby="cert-pick-h">
+								{#each covering as c (c.id)}<option value={c.id}>{c.name} ({c.sans.slice(0, 2).join(', ')}, until {dateOnly(c.not_after).slice(0, 4)})</option>{/each}
+							</select>
+						</div>
+						<p id="cert-pick-h" class="hint">Only certificates that cover {name} are listed: {covering.length} of {certs.length}.</p>
+					{/if}
+					{#if chosen?.cloudflare_origin}
+						<p data-testid="cf-note"><span aria-hidden="true">◇</span> {chosen.name} is a Cloudflare Origin certificate. Keep the orange cloud on for {name}, with SSL/TLS set to <strong>Full (strict)</strong>.</p>
+					{/if}
+					<p><button type="button" onclick={() => add?.open('add')}>Upload new…</button></p>
+				</div>
+			</fieldset>
+			<div class="actions">
+				<button type="submit" class="primary" aria-disabled={busy || unchanged ? 'true' : undefined}>{choice === 'acme' ? 'Use Let\'s Encrypt…' : 'Use this certificate…'}</button>
+				<a class="button" href="/settings/certificates">Manage certificates</a>
+				<a class="button" href={domainPath(ref, name)}>Cancel</a>
+			</div>
+			{#if unchanged}<p class="hint">This is already what {name} uses.</p>{/if}
 		</Card>
 	</form>
 {/if}
 
+<style>
+	fieldset {
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	.radio {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+		font-weight: 600;
+	}
+	.radio input {
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+	}
+	.radio + .hint {
+		margin-top: 0;
+	}
+	.stored {
+		margin-left: 1.75rem;
+	}
+	select {
+		display: block;
+		min-height: var(--target);
+		padding: 0.5rem 0.75rem;
+		font: inherit;
+		color: var(--text);
+		background: var(--surface);
+		border: 1px solid var(--field);
+		border-radius: 0.5625rem;
+		max-width: 100%;
+	}
+</style>

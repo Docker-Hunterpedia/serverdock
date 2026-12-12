@@ -707,7 +707,7 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await expect(card.locator('li').nth(0)).toContainText('shop/api is running.');
 		await expect(card.locator('li').nth(1)).toContainText('To do');
 		await expect(card.getByRole('link', { name: 'Set a domain for the panel' })).toHaveAttribute('href', '/settings/panel');
-		await expect(card.getByRole('link', { name: 'Set a target for backups' })).toHaveAttribute('href', '/settings/backups');
+		await expect(card.getByRole('link', { name: 'Set a target for backups' })).toHaveAttribute('href', '/settings/backups/storage');
 		await expect(card.getByRole('link', { name: 'Add a channel' })).toHaveAttribute('href', '/settings/notifications');
 		await expect(card.locator('li').nth(0).getByRole('link')).toHaveCount(0);
 		await expect(card.locator('meter')).toHaveAttribute('aria-hidden', 'true');

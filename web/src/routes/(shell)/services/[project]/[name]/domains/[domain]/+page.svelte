@@ -59,7 +59,6 @@
 	const d = $derived(watch.domains.find((x) => x.name === domainName));
 	const notFound = $derived(!!watch.list && !d);
 	const upload = $derived(d?.source === 'upload');
-	const hasCert = $derived(!!d?.sha256);
 	$effect(() => {
 		// The switch shows what the server saved; a refused change goes back to it.
 		testOn = d?.test_certs ?? false;
@@ -197,19 +196,17 @@
 	async function remove() {
 		if (!d || busy) return;
 		const name = d.name;
-		const withKey = d.source === 'upload' && hasCert;
+		const stored = d.source === 'upload' ? d.certificate_name : undefined;
 		const ok = await confirm?.ask({
-			title: withKey ? `Remove ${name} and its uploaded certificate?` : `Remove ${name}?`,
-			lines: withKey
-				? [`Visitors can no longer reach ${svcName} at ${name}. The uploaded certificate and its private key are deleted and cannot be recovered. You would need the key file again to add this domain back with it.`, 'You will be asked for a fresh code from your authenticator app.']
-				: [`Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? 'No certificate was uploaded, so none is deleted.' : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`],
+			title: `Remove ${name}?`,
+			lines: [`Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? (stored ? `The stored certificate ${stored} stays in Settings › Certificates.` : 'No certificate was chosen, so none is kept.') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`],
 			confirm: `Remove ${name}`,
 			danger: true
 		});
 		if (!ok) return;
 		busy = true;
 		await say(`Removing ${name}…`);
-		stepWhy = `to remove ${name}${withKey ? ' and delete its certificate key' : ''}`;
+		stepWhy = `to remove ${name}`;
 		stepVerb = `Remove ${name}`;
 		try {
 			const out = await withStepUp(() => runAction<DomainChange>('domains.remove', { name }));
@@ -225,20 +222,20 @@
 	async function useAutomatic() {
 		if (!d || busy) return;
 		const name = d.name;
-		const withKey = hasCert;
+		const stored = d.certificate_name;
 		const ok = await confirm?.ask({
 			title: `Switch ${name} to automatic HTTPS?`,
 			lines: [
-				`ServerDock will ${withKey ? 'delete the uploaded certificate and its private key, and ' : ''}ask Let's Encrypt for a free certificate for ${name}. Until it arrives, visitors see a certificate warning.`,
-				...(withKey ? ['The uploaded key cannot be recovered. You will be asked for a fresh code from your authenticator app.'] : [])
+				`ServerDock will ask Let's Encrypt for a free certificate for ${name}. Until it arrives, visitors see a certificate warning.`,
+				...(stored ? [`The stored certificate ${stored} is kept in Settings › Certificates, for other domains to use.`] : []),
+				'You will be asked for a fresh code from your authenticator app.'
 			],
-			confirm: `Switch ${name} to automatic`,
-			danger: withKey
+			confirm: `Switch ${name} to automatic`
 		});
 		if (!ok) return;
 		busy = true;
 		await say(`Switching ${name} to automatic HTTPS…`);
-		stepWhy = `to switch ${name} to automatic HTTPS and delete its certificate key`;
+		stepWhy = `to switch ${name} to automatic HTTPS`;
 		stepVerb = `Switch ${name} to automatic`;
 		try {
 			const out = await withStepUp(() => runAction<DomainChange>('domains.use_automatic', { name }));
@@ -254,7 +251,7 @@
 	const rows = $derived(
 		d
 			? ([
-					['Source', d.source === 'upload' ? 'Uploaded by you' : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
+					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
 					['Issuer', d.issuer ?? ''],
 					['Valid from', d.not_before ? absoluteUTC(d.not_before) : ''],
 					['Expires', d.not_after ? absoluteUTC(d.not_after) : ''],
@@ -368,12 +365,12 @@
 			<Card id="cert" title="Certificate" landmark={false}>
 				{#if upload}
 					<div class="acts">
-						<a class="button" href="{domainPath(ref, d.name)}/certificate">{hasCert ? 'Replace certificate' : 'Upload certificate'}<span class="sr"> for {d.name}</span></a>
+						<a class="button" href="{domainPath(ref, d.name)}/certificate">Choose the certificate<span class="sr"> for {d.name}</span></a>
 						<button type="button" onclick={useAutomatic} aria-disabled={busy ? 'true' : undefined}>Switch {d.name} to automatic HTTPS</button>
 					</div>
 				{:else}
-					<div class="acts"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload my own certificate<span class="sr"> for {d.name}</span></a></div>
-					<p class="hint cardtext">Uses a certificate you provide, for example a Cloudflare Origin certificate, instead of Let's Encrypt.</p>
+					<div class="acts"><a class="button" href="{domainPath(ref, d.name)}/certificate">Use my own certificate<span class="sr"> for {d.name}</span></a></div>
+					<p class="hint cardtext">Uses a stored certificate you provide, for example a Cloudflare Origin certificate, instead of Let's Encrypt.</p>
 				{/if}
 			</Card>
 		</div>
@@ -381,7 +378,7 @@
 		<div class="stack">
 			<Card id="remove" title="Remove domain" landmark={false} strong>
 				<div class="cardtext">
-					<p>Visitors can no longer reach <strong>{svcName}</strong> at {d.name}. {upload ? (hasCert ? 'The uploaded certificate and its private key are deleted.' : '') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'}</p>
+					<p>Visitors can no longer reach <strong>{svcName}</strong> at {d.name}. {upload ? (d.certificate_name ? `The stored certificate ${d.certificate_name} is kept.` : '') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'}</p>
 				</div>
 				<div class="actions"><button type="button" class="danger-confirm" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove {d.name}</button></div>
 			</Card>

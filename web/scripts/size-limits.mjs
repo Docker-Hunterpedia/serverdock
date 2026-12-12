@@ -93,7 +93,12 @@ export const JS_TRACKS = {
 	// Plan 0025 (sign-in, setup and status icons): measured +7,761 B after the review fixes, rounded up to 7,800 B; approved by the maintainer 2026-12-12.
 	signInSetupIcons: 7_800,
 	// Plan 0026 (small items): the DNS provider help link and the "Gone from the bucket" row, measured +438 B on the merged build (289,334 B -> 289,772 B), rounded up to 500 B (100 B steps); approved by the maintainer 2026-12-12.
-	smallItems: 500
+	smallItems: 500,
+	// Plan 0027 (Settings home, section pages, dialogs, stored certificates): measured +23,695 B JS against a fresh build of the
+	// parent commit (297,647 B -> 321,342 B), rounded up to 23,700 B (100 B steps). The plan approved about +15 KB, so this is
+	// 8.7 KB over: it needs the maintainer's written approval before merge (the 350 KB ceiling still holds). CSS: +2,847 B
+	// (23,333 B -> 26,180 B), inside the 20 KB allowance.
+	settingsCerts: 23_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

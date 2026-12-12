@@ -5,6 +5,7 @@ import { runAction } from './api';
 import type { components } from './api-types';
 import { domainPath, splitHeading, type Domain, type DomainList, type PanelStatus } from './domains';
 import { checkState, byLabel, deployWord, kindLabel, reasonLabel, statusWord } from './labels';
+import { currentHref } from './settings';
 import { attentionLinkText, attentionIcon, type Maintenance } from './maintenance';
 import type { IconName } from './mark';
 export { checkState };
@@ -140,7 +141,7 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	}
 	out.push(...panelEntries(i.panel));
 	for (const a of i.maintenance?.attention ?? []) {
-		out.push({ key: `maintenance:${a.code}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: a.link, hrefText: attentionLinkText(a), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
+		out.push({ key: `maintenance:${a.code}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: currentHref(a.link), hrefText: attentionLinkText(a), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
 	}
 	return out;
 }
@@ -380,9 +381,9 @@ export type SetupStep = { id: string; title: string; done: boolean; why: string;
 const STEPS: Record<string, { title: string; todo: string; done: string; link: { href: string; text: string; sr: string } }> = {
 	first_service: { title: 'Deploy your first service', todo: 'Run an image and ServerDock keeps it healthy.', done: '', link: { href: '/services/new', text: 'Deploy a service', sr: '' } },
 	panel_domain: { title: 'Give the panel a domain', todo: 'A trusted certificate, and sign-in with a passkey.', done: '', link: { href: '/settings/panel', text: 'Set a domain', sr: ' for the panel' } },
-	s3_target: { title: 'Save an S3 target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups', text: 'Set a target', sr: ' for backups' } },
+	s3_target: { title: 'Save an S3 target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
 	notification_channel: { title: 'Add a notification channel', todo: 'Hear about failed deploys and alerts.', done: '', link: { href: '/settings/notifications', text: 'Add a channel', sr: '' } },
-	backup_passphrase: { title: 'Set the backup passphrase', todo: 'ServerDock can then back up its own data.', done: 'ServerDock backs up its own data daily.', link: { href: '/settings/maintenance#backups', text: 'Set a passphrase', sr: ' for state backups' } }
+	backup_passphrase: { title: 'Set the backup passphrase', todo: 'ServerDock can then back up its own data.', done: 'ServerDock backs up its own data daily.', link: { href: '/settings/backups', text: 'Set a passphrase', sr: ' for state backups' } }
 };
 
 /** The checklist as the card shows it: server order, a fact only where the server sent one; null when it should not show. */

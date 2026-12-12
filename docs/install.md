@@ -110,6 +110,8 @@ What an update does:
 
 Apps keep running during an update; the proxy and the panel are away for a few seconds.
 
+**Stored certificates (plan 0027).** The first start after this upgrade moves every certificate you uploaded for a domain into a stored certificate named after the domain (a clash becomes `-2`, `-3`), seals its key again under the new id and checks that it opens, all in one step; the log says "moved uploaded certificates into stored certificates" and Recent activity records it. Your domains keep serving the same certificate. The old `domain_certificates` rows are kept until the proxy has accepted every moved certificate, then dropped, so a failed first start loses nothing. The upgrade is one-way: to go back to an earlier version restore the state archive made before it. `domains.set_certificate` no longer exists; use `certificates.add` then `domains.use_certificate`.
+
 **From 0.1 (M7a) to the first self-updating release**, update once the old way: `sudo serverdock upgrade`. That also rewrites the unit with what the self-update needs.
 
 Updating an install that cannot update itself, or repairing a working install: `sudo serverdock upgrade` (`--reinstall` to repair with the same version). `install.sh --reinstall` is only for an install whose binary is missing or fails the wrapper's check.

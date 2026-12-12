@@ -10,7 +10,8 @@ const h1 = (page: Page, name: string) => page.getByRole('heading', { level: 1, n
 const status = (page: Page) => page.locator('.alerts [role="status"]'); // the page's one status region (the certificate has its own)
 const alert = (page: Page) => page.getByRole('alert');
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
-const ABSOLUTE = /\d{4}-\d\d-\d\d \d\d:\d\d UTC/;
+/** A form dialog by its exact title (a confirmation may share its first words, such as "Change the password?"). */
+const formDialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true });
 
 async function signIn(page: Page, server: TestServer, admin: Admin, n = 0) {
 	// The admin fixture's own first-run session is not part of what these tests count.
@@ -19,10 +20,20 @@ async function signIn(page: Page, server: TestServer, admin: Admin, n = 0) {
 	await page.context().addCookies(state.cookies);
 	return state;
 }
-async function openSecurity(page: Page, server: TestServer) {
-	await page.goto(url(server, '/settings/security'));
-	await expect(h1(page, 'Security')).toBeVisible();
-	await expect(page.getByRole('heading', { level: 2, name: 'Sessions' })).toBeVisible();
+const SUB: Record<string, [string, string]> = {
+	'': ['Security', 'Overview'],
+	sessions: ['Security: Sessions', 'Sessions'],
+	tokens: ['Security: API tokens', 'API tokens'],
+	passkeys: ['Security: Passkeys', 'Passkeys'],
+	'sign-in': ['Security: Password and 2FA', 'Password'],
+	server: ['Security: This server', 'This server']
+};
+/** Opens one Security page (plan 0027): '' is the Overview. */
+async function openSecurity(page: Page, server: TestServer, where = '') {
+	await page.goto(url(server, '/settings/security' + (where ? '/' + where : '')));
+	const [heading, h2] = SUB[where];
+	await expect(h1(page, heading)).toBeVisible();
+	await expect(page.getByRole('heading', { level: 2, name: h2 })).toBeVisible();
 }
 async function api(server: TestServer, state: Awaited<ReturnType<typeof signInWithRecoveryCode>>) {
 	const ctx = await request.newContext({ baseURL: server.baseURL, ignoreHTTPSErrors: true, storageState: state, extraHTTPHeaders: { Origin: server.baseURL } });
@@ -36,13 +47,25 @@ async function tokenStatus(server: TestServer, token: string) {
 	await ctx.dispose();
 	return code;
 }
-async function createToken(page: Page, name: string, scope = 'read', days = '90') {
-	await page.getByLabel('Name', { exact: true }).fill(name);
-	await page.getByLabel('Scope').selectOption(scope);
-	await page.getByLabel('Expires in (days)').fill(days);
-	await page.getByRole('button', { name: 'Create token' }).click();
+/** Creates a token through the dialog; the token is read from step 2 and the dialog is closed unless keepOpen. */
+async function createToken(page: Page, name: string, scope = 'read', days = '90', keepOpen = false) {
+	await page.getByRole('button', { name: 'Create a token…' }).click();
+	const d = dialog(page, 'Create a token');
+	await d.getByLabel('Name', { exact: true }).fill(name);
+	await d.getByRole('radio', { name: new RegExp(`^${scope}$`, 'i') }).check();
+	if (['30', '90', '180', '365'].includes(days)) await d.getByLabel('Expires').selectOption(days);
+	else {
+		await d.getByLabel('Expires').selectOption('custom');
+		await d.getByLabel('Expires in (days)').fill(days);
+	}
+	await d.getByRole('button', { name: 'Create token…' }).click();
 	await expect(page.locator('#new-token')).toBeVisible();
-	return ((await page.locator('#new-token').textContent()) ?? '').trim();
+	const token = ((await page.locator('#new-token').textContent()) ?? '').trim();
+	if (!keepOpen) {
+		await dialog(page, 'Your new token').getByRole('button', { name: 'I have copied it' }).click();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+	}
+	return token;
 }
 
 test.describe('Settings > Security: the page', () => {
@@ -52,24 +75,40 @@ test.describe('Settings > Security: the page', () => {
 		// D6: the table shows from 900 px up (cards below), so the narrowest table layouts are 900 and 960 px.
 		for (const width of [900, 960]) {
 			await page.setViewportSize({ width, height: 900 });
-			await openSecurity(page, server);
+			await openSecurity(page, server, 'sessions');
 			await expectKeyboardScrollableTable(page, page.getByRole('group', { name: 'Signed-in sessions' }), `Sessions at ${width} px`);
 		}
 	});
 
-	test('loads with its facts, sub-nav, tables and no axe violations', async ({ page, server, admin }) => {
+	test('the Overview has its title, breadcrumb, six sub-pages and no axe violations', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await openSecurity(page, server);
-		await expect(page).toHaveTitle('Security · ServerDock');
+		await expect(page).toHaveTitle('Security · Settings · ServerDock');
 		await expect(h1(page, 'Security')).toHaveCount(1);
-		const sub = page.getByRole('navigation', { name: 'Settings' });
-		await expect(sub.getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Notifications', 'Housekeeping', 'Database backups', 'Panel backups and updates']); // Registries joined in plan 0005 step 14; HTTPS and Panel address in plan 0006 step 13; Builds in plan 0007; Backups in plan 0008; Backups and updates in plan 0010; Notifications and Housekeeping in plan 0011
-		await expect(sub.getByRole('link', { name: 'Security' })).toHaveAttribute('aria-current', 'page');
-		// The panel certificate and where/when the admin was created.
+		const pages = page.getByRole('navigation', { name: 'Security pages' });
+		await expect(pages.getByRole('link')).toHaveText(['Overview', /^Sessions \d+$/, /^API tokens \d+$/, 'Passkeys', 'Password and 2FA', 'This server']);
+		await expect(pages.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+		if (!isPhone(page)) {
+			const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+			await expect(crumbs.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings');
+			await expect(crumbs.locator('[aria-current="page"]')).toHaveText('Security');
+		} else await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeVisible();
+		await expect(page.getByText(/The panel certificate (expires in|has expired)/)).toHaveCount(0); // 825 days left
+		await expectNoAxeViolations(page, 'Security overview');
+	});
+
+	test('This server: the certificate fingerprint and where the admin was created', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await openSecurity(page, server, 'server');
+		await expect(page).toHaveTitle('This server · Security · Settings · ServerDock');
 		await expect(page.locator('#fingerprint')).toHaveText(/^[0-9A-Fa-f:]{20,}$|^[0-9a-f]{64}$/i);
 		await expect(page.locator('#admin-created')).toHaveText(/^Admin created from \S+ at \d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
-		await expect(page.getByText(/The panel certificate (expires in|has expired)/)).toHaveCount(0); // 825 days left
-		// Sessions: a real table (caption, th scope) on wide screens, cards on phones.
+		await expectNoAxeViolations(page, 'Security > This server');
+	});
+
+	test('Sessions: a real table on wide screens, cards on phones, absolute times, no axe violations', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await openSecurity(page, server, 'sessions');
 		if (isPhone(page)) {
 			await expect(page.getByRole('table')).toHaveCount(0);
 			await expect(page.getByRole('list', { name: 'Signed-in sessions' }).getByRole('listitem')).toHaveCount(1);
@@ -80,9 +119,8 @@ test.describe('Settings > Security: the page', () => {
 			await expect(table.locator('tbody th[scope="row"]')).toHaveCount(1);
 		}
 		await expect(page.getByText('This device').locator('visible=true').first()).toBeVisible();
-		await expect(page.getByText(ABSOLUTE).first()).toBeVisible(); // absolute times with the zone
-		await expect(page.getByText('No API tokens yet.')).toBeVisible();
-		await expectNoAxeViolations(page, 'Security page');
+		await expect(page.getByText(/\d\d:\d\d UTC/).filter({ visible: true }).first()).toBeVisible(); // times with the zone
+		await expectNoAxeViolations(page, 'Security > Sessions');
 	});
 
 	test('a certificate with fewer than 60 days left shows a warning', async ({ page, server, admin }) => {
@@ -96,6 +134,7 @@ test.describe('Settings > Security: the page', () => {
 		});
 		await openSecurity(page, server);
 		await expect(page.getByRole('status').filter({ hasText: 'The panel certificate expires in 30 days' })).toBeVisible();
+		await expect(page.getByRole('navigation', { name: 'Security pages' }).getByRole('link', { name: /^This server/ })).toContainText('(problem)');
 		await expectNoAxeViolations(page, 'Security page with a certificate warning');
 	});
 
@@ -114,7 +153,7 @@ test.describe('sessions', () => {
 	test('revoke another session: the dialog names it, Cancel has focus, Escape restores focus, confirming removes the row and moves focus', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
 		await signInWithRecoveryCode(server, admin.recoveryCodes[1]);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sessions');
 		const revoke = page.getByRole('button', { name: /^Sign out session from/ });
 		await expect(revoke).toHaveCount(1);
 		await revoke.click();
@@ -139,24 +178,24 @@ test.describe('sessions', () => {
 		await expect(page.getByRole('button', { name: /^Sign out this device/ }).first()).toBeFocused();
 	});
 
-	test('sign out everywhere else shows the count, then there are none', async ({ page, server, admin }) => {
+	test('sign out all other sessions shows the count, then there are none', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
 		await signInWithRecoveryCode(server, admin.recoveryCodes[1]);
 		await signInWithRecoveryCode(server, admin.recoveryCodes[2]);
-		await openSecurity(page, server);
-		const others = page.getByRole('button', { name: 'Sign out everywhere else (2 other sessions)' });
+		await openSecurity(page, server, 'sessions');
+		const others = page.getByRole('button', { name: 'Sign out all other sessions (2)' });
 		await others.click();
-		const d = dialog(page, 'Sign out everywhere else?');
+		const d = dialog(page, 'Sign out all other sessions?');
 		await expect(d).toContainText('2 other sessions will be signed out. This device stays signed in.');
 		await expect(d.getByRole('button', { name: 'Sign out 2 sessions' })).toBeVisible();
 		await d.getByRole('button', { name: 'Sign out 2 sessions' }).click();
-		await expect(page.getByRole('button', { name: 'Sign out everywhere else (0 other sessions)' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Sign out all other sessions (0)' })).toBeVisible();
 		await expect(page.getByRole('button', { name: /^Sign out session from/ })).toHaveCount(0);
 	});
 
 	test('revoking this device signs you out', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sessions');
 		await page.getByRole('button', { name: /^Sign out this device/ }).first().click();
 		const d = dialog(page, 'Sign out this device?');
 		await expect(d).toContainText('You will be signed out');
@@ -182,7 +221,7 @@ test.describe('API tokens', () => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await signIn(page, server, admin);
 		await page.setViewportSize({ width: 900, height: 900 });
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'tokens');
 		await expect(page.getByText('No API tokens yet.')).toBeVisible(); // 0 rows: no table, no box
 		const group = page.getByRole('group', { name: 'API tokens' });
 		await expect(group).toHaveCount(0);
@@ -213,33 +252,40 @@ test.describe('API tokens', () => {
 	test('create (shown once, copyable), use, revoke with a named confirmation, revoked stays listed', async ({ page, server, admin, context, browserName }) => {
 		if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'tokens');
 
-		// Errors first.
-		await page.getByRole('button', { name: 'Create token' }).click();
-		await expect(alert(page)).toBeFocused();
+		// Errors first, inside the dialog.
+		await page.getByRole('button', { name: 'Create a token…' }).click();
+		const cd = dialog(page, 'Create a token');
+		await expect(cd.getByRole('radio', { name: 'Read' })).toBeChecked();
+		await cd.getByRole('button', { name: 'Create token…' }).click();
+		await expect(cd.getByRole('alert')).toBeFocused();
 		await expect(page.locator('#token-name-error')).toContainText('Say what the token is for.');
-		await page.getByLabel('Name', { exact: true }).fill('backup script');
-		await page.getByLabel('Expires in (days)').fill('0');
-		await page.getByRole('button', { name: 'Create token' }).click();
+		await cd.getByLabel('Name', { exact: true }).fill('backup script');
+		await cd.getByLabel('Expires').selectOption('custom');
+		await cd.getByLabel('Expires in (days)').fill('0');
+		await cd.getByRole('button', { name: 'Create token…' }).click();
 		await expect(page.locator('#token-days-error')).toContainText('from 1 to 365');
 		await expectNoAxeViolations(page, 'create token, errors');
+		await cd.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page.getByRole('button', { name: 'Create a token…' })).toBeFocused(); // back on the opener
 
-		const token = await createToken(page, 'backup script', 'write', '30');
+		const token = await createToken(page, 'backup script', 'write', '30', true);
 		expect(token).toMatch(/^sd_[A-Za-z0-9_-]{43}$/);
-		await expect(page.getByRole('heading', { name: 'Your new token' })).toBeFocused();
-		await expect(status(page)).toContainText('Token created. It is shown once.');
-		await expect(page.getByText('write scope, expires')).toBeVisible();
+		const shown = dialog(page, 'Your new token');
+		await expect(shown.getByRole('heading', { name: 'Copy it now' })).toBeFocused();
+		await expect(shown.locator('.alerts [role="status"]')).toContainText('Token created. It is shown once.');
+		await expect(page.getByText('write access, expires')).toBeVisible();
 		await expectNoAxeViolations(page, 'new token shown once');
-		await page.getByRole('button', { name: 'Copy token' }).click();
-		await expect(status(page)).toHaveText(/Token copied\.|Could not copy/);
+		await shown.getByRole('button', { name: 'Copy token' }).click();
+		await expect(shown.locator('.alerts [role="status"]')).toHaveText(/Token copied\.|Could not copy/);
 		if (browserName === 'chromium') expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(token);
 		expect(await tokenStatus(server, token)).toBe(200); // it works
 
 		// It is listed (prefix only) and gone from the page once hidden or reloaded.
-		await page.getByRole('button', { name: 'I have copied it, hide it' }).click();
-		await expect(page.getByRole('heading', { level: 2, name: 'API tokens' })).toBeFocused(); // the button is gone: focus goes to the section
-		await expect(page.locator('body')).not.toContainText(token);
+		await shown.getByRole('button', { name: 'I have copied it' }).click();
+		await expect(page.getByRole('button', { name: 'Create a token…' })).toBeFocused(); // the dialog is gone: focus is back on its opener
+		await expect(page.locator('body')).not.toContainText(token); // closing clears it from memory
 		await page.reload();
 		await expect(page.getByRole('heading', { level: 2, name: 'API tokens' })).toBeVisible();
 		await expect(page.locator('body')).not.toContainText(token);
@@ -269,7 +315,7 @@ test.describe('API tokens', () => {
 
 	test('an expired token shows as expired', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'tokens');
 		await createToken(page, 'old one');
 		server.sql('UPDATE api_tokens SET expires_at = 1');
 		await page.reload();
@@ -281,7 +327,7 @@ test.describe('API tokens', () => {
 test.describe('sensitive changes', () => {
 	test('regenerate recovery codes: the count, the consequence, then the same screen as setup; old codes stop working', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		await expect(page.locator('#codes-left')).toHaveText('You have 9 unused recovery codes.'); // signing in used one
 		await page.getByRole('button', { name: 'Make new recovery codes…' }).click();
 		const d = dialog(page, 'Make new recovery codes?');
@@ -289,7 +335,10 @@ test.describe('sensitive changes', () => {
 		await expectNoAxeViolations(page, 'regenerate dialog');
 		await d.getByRole('button', { name: 'Make new codes' }).click();
 
-		await expect(page.getByRole('heading', { name: 'Recovery codes' })).toBeFocused();
+		const cdlg = formDialog(page, 'Your new recovery codes');
+		await expect(cdlg).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(cdlg).toBeVisible(); // not dismissable until the codes are saved
 		const items = page.getByRole('list', { name: 'Recovery codes' }).getByRole('listitem');
 		await expect(items).toHaveCount(10);
 		const fresh = await items.allTextContents();
@@ -302,6 +351,7 @@ test.describe('sensitive changes', () => {
 		await page.getByLabel('I have saved these codes').check();
 		await expect(cont).toHaveAttribute('aria-disabled', 'false');
 		await cont.click();
+		await expect(cdlg).toBeHidden();
 		await expect(page.locator('#codes-left')).toHaveText('You have 10 unused recovery codes.');
 
 		// Old codes are dead, new ones work.
@@ -315,7 +365,7 @@ test.describe('sensitive changes', () => {
 
 	test('step-up: a stale session asks for a code, a wrong one is explained, Cancel returns focus, the right one continues', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		server.sql('UPDATE sessions SET mfa_fresh_until = 1');
 		const opener = page.getByRole('button', { name: 'Make new recovery codes…' });
 		await opener.click();
@@ -344,28 +394,30 @@ test.describe('sensitive changes', () => {
 
 	test('change password: tokens kept unticked by default, a wrong current password is explained, success signs you out with reason credentials', async ({ page, server, admin }) => {
 		const state = await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'tokens');
 		const token = await createToken(page, 'to be revoked');
-		await page.getByRole('button', { name: 'I have copied it, hide it' }).click();
-		const keep = page.getByLabel('Keep API tokens').first();
-		await expect(keep).not.toBeChecked();
-		await expect(page.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.').first()).toBeVisible();
-
-		await page.getByLabel('Current password').fill('definitely the wrong password');
-		await page.getByLabel('New password').fill('a brand new long password');
+		await openSecurity(page, server, 'sign-in');
 		await page.getByRole('button', { name: 'Change password…' }).click();
+		const form = formDialog(page, 'Change the password');
+		const keep = form.getByLabel('Keep API tokens');
+		await expect(keep).not.toBeChecked();
+		await expect(form.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.')).toBeVisible();
+
+		await form.getByLabel('Current password').fill('definitely the wrong password');
+		await form.getByLabel('New password').fill('a brand new long password');
+		await form.getByRole('button', { name: 'Change password…' }).click();
 		const d = dialog(page, 'Change the password?');
 		await expect(d).toContainText('All 1 session, including this one, will be signed out.');
 		await expect(d).toContainText('Your 1 active API token will be revoked.');
 		await expectNoAxeViolations(page, 'change password dialog');
 		await d.getByRole('button', { name: 'Change password and sign out' }).click();
-		await expect(alert(page)).toContainText('That is not your current password.');
-		await expect(page.getByLabel('Current password')).toHaveValue(''); // a password is never kept
-		await expect(page.getByLabel('New password')).toHaveValue('a brand new long password'); // typed input is
+		await expect(form.getByRole('alert')).toContainText('That is not your current password.');
+		await expect(form.getByLabel('Current password')).toHaveValue(''); // a password is never kept
+		await expect(form.getByLabel('New password')).toHaveValue('a brand new long password'); // typed input is
 		await expect(page.locator('#current-password-error')).toBeVisible();
 
-		await page.getByLabel('Current password').fill(PASSWORD);
-		await page.getByRole('button', { name: 'Change password…' }).click();
+		await form.getByLabel('Current password').fill(PASSWORD);
+		await form.getByRole('button', { name: 'Change password…' }).click();
 		await dialog(page, 'Change the password?').getByRole('button', { name: 'Change password and sign out' }).click();
 		await expect(page).toHaveURL(/\/signed-out\?reason=credentials$/);
 		await expect(page.locator('#why')).toContainText('password or authenticator changed');
@@ -382,13 +434,15 @@ test.describe('sensitive changes', () => {
 
 	test('change password with Keep API tokens ticked keeps the token', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'tokens');
 		const token = await createToken(page, 'rotating');
-		await page.getByRole('button', { name: 'I have copied it, hide it' }).click();
-		await page.getByLabel('Keep API tokens').first().check();
-		await page.getByLabel('Current password').fill(PASSWORD);
-		await page.getByLabel('New password').fill('another long new password');
+		await openSecurity(page, server, 'sign-in');
 		await page.getByRole('button', { name: 'Change password…' }).click();
+		const form = formDialog(page, 'Change the password');
+		await form.getByLabel('Keep API tokens').check();
+		await form.getByLabel('Current password').fill(PASSWORD);
+		await form.getByLabel('New password').fill('another long new password');
+		await form.getByRole('button', { name: 'Change password…' }).click();
 		const d = dialog(page, 'Change the password?');
 		await expect(d).toContainText('Your 1 active API token will be kept.');
 		await d.getByRole('button', { name: 'Change password and sign out' }).click();
@@ -398,9 +452,10 @@ test.describe('sensitive changes', () => {
 
 	test('re-enrol the authenticator: new key before the QR, a confirmation, then signed out with reason credentials', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		await page.getByRole('button', { name: 'Replace authenticator…' }).click();
-		await expect(page.getByRole('heading', { name: 'Add the new key' })).toBeFocused();
+		const form = formDialog(page, 'Replace the authenticator');
+		await expect(form.getByRole('heading', { name: 'Add the new key' })).toBeVisible();
 		const key = page.locator('#re-key');
 		const secret = ((await key.textContent()) ?? '').replace(/\s/g, '');
 		expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
@@ -408,16 +463,16 @@ test.describe('sensitive changes', () => {
 		await expect(qr).toBeVisible();
 		expect(await qr.getAttribute('aria-label')).not.toContain(secret);
 		expect(await key.evaluate((k, q) => !!(k.compareDocumentPosition(q!) & Node.DOCUMENT_POSITION_FOLLOWING), await qr.elementHandle())).toBe(true);
-		await expect(page.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.').first()).toBeVisible();
-		await expect(page.getByLabel('Keep API tokens').last()).not.toBeChecked();
+		await expect(form.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.')).toBeVisible();
+		await expect(form.getByLabel('Keep API tokens')).not.toBeChecked();
 		await expectNoAxeViolations(page, 're-enrol');
 
-		await page.getByLabel('Code from the new authenticator').fill('000000');
-		await page.getByRole('button', { name: 'Replace authenticator…' }).last().click();
+		await form.getByLabel('Code from the new authenticator').fill('000000');
+		await form.getByRole('button', { name: 'Replace authenticator…' }).click();
 		await dialog(page, 'Replace the authenticator?').getByRole('button', { name: 'Replace authenticator and sign out' }).click();
-		await expect(alert(page)).toContainText('That code is wrong');
-		await page.getByLabel('Code from the new authenticator').fill(totp(secret, Date.now() + 30_000));
-		await page.getByRole('button', { name: 'Replace authenticator…' }).last().click();
+		await expect(form.getByRole('alert')).toContainText('That code is wrong');
+		await form.getByLabel('Code from the new authenticator').fill(totp(secret, Date.now() + 30_000));
+		await form.getByRole('button', { name: 'Replace authenticator…' }).click();
 		const d = dialog(page, 'Replace the authenticator?');
 		await expect(d).toContainText('Codes from your old authenticator stop working.');
 		await expectNoAxeViolations(page, 're-enrol dialog');
@@ -429,38 +484,53 @@ test.describe('sensitive changes', () => {
 test.describe('sizes', () => {
 	test('row actions, create button and dialog buttons are at least 44 px', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
-		for (const name of [/^Sign out this device/, 'Create token', 'Change password…', 'Replace authenticator…', 'Make new recovery codes…', /^Sign out everywhere else/]) {
-			const b = (await page.getByRole('button', { name }).first().boundingBox())!;
-			expect(b.height, String(name)).toBeGreaterThanOrEqual(44);
-		}
+		const heights = async (names: (string | RegExp)[]) => {
+			for (const name of names) {
+				const b = (await page.getByRole('button', { name }).first().boundingBox())!;
+				expect(b.height, String(name)).toBeGreaterThanOrEqual(44);
+			}
+		};
+		await openSecurity(page, server, 'sessions');
+		await heights([/^Sign out this device/, /^Sign out all other sessions/]);
 		await page.getByRole('button', { name: /^Sign out this device/ }).first().click();
 		for (const name of ['Cancel', 'Sign out this device']) {
 			const b = (await dialog(page, 'Sign out this device?').getByRole('button', { name }).boundingBox())!;
 			expect(b.height, name).toBeGreaterThanOrEqual(44);
 		}
+		await page.keyboard.press('Escape');
+		await openSecurity(page, server, 'tokens');
+		await heights(['Create a token…']);
+		await page.getByRole('button', { name: 'Create a token…' }).click();
+		for (const name of ['Cancel', 'Create token…']) {
+			const b = (await formDialog(page, 'Create a token').getByRole('button', { name }).boundingBox())!;
+			expect(b.height, name).toBeGreaterThanOrEqual(44);
+		}
+		await openSecurity(page, server, 'sign-in');
+		await heights(['Change password…', 'Replace authenticator…', 'Make new recovery codes…']);
 	});
 });
 
 test.describe('step 13 review fixes', () => {
 	test('an unrecorded audit outcome is a warning alert, and it follows a session-ending change to Signed-out', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'tokens');
 		await createToken(page, 'audited');
-		await page.getByRole('button', { name: 'I have copied it, hide it' }).click();
 		const unrecorded = (route: import('@playwright/test').Route) =>
 			route.fetch().then(async (res) => route.fulfill({ response: res, json: { ...(await res.json()), audit: 'unrecorded' } }));
 		await page.route('**/api/v1/actions/tokens.revoke', unrecorded);
 		await page.getByRole('button', { name: /^Revoke token audited/ }).click();
 		await dialog(page, 'Revoke this token?').getByRole('button', { name: 'Revoke token' }).click();
-		await expect(alert(page)).toContainText('audit record could not be written');
-		await expect(alert(page)).toBeFocused();
+		await expect(alert(page).filter({ hasText: 'audit record' })).toContainText('audit record could not be written');
+		await expect(alert(page).filter({ hasText: 'audit record' })).toBeFocused();
 		await expectNoAxeViolations(page, 'unrecorded audit warning');
 
+		await openSecurity(page, server, 'sign-in');
 		await page.route('**/api/v1/actions/auth.password_change', unrecorded);
-		await page.getByLabel('Current password').fill(PASSWORD);
-		await page.getByLabel('New password').fill('a brand new long password');
 		await page.getByRole('button', { name: 'Change password…' }).click();
+		const form = formDialog(page, 'Change the password');
+		await form.getByLabel('Current password').fill(PASSWORD);
+		await form.getByLabel('New password').fill('a brand new long password');
+		await form.getByRole('button', { name: 'Change password…' }).click();
 		await dialog(page, 'Change the password?').getByRole('button', { name: 'Change password and sign out' }).click();
 		await expect(page).toHaveURL(/\/signed-out\?reason=credentials$/);
 		await expect(page.getByRole('alert')).toContainText('audit record for the change that signed you out could not be written');
@@ -470,10 +540,11 @@ test.describe('step 13 review fixes', () => {
 	test('the dialog is named by its new title the moment it opens', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
 		await signInWithRecoveryCode(server, admin.recoveryCodes[1]);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sessions');
 		await page.getByRole('button', { name: /^Sign out session from/ }).click();
 		await expect(page.getByRole('dialog')).toHaveAccessibleName('Sign out this session?');
 		await page.keyboard.press('Escape');
+		await openSecurity(page, server, 'sign-in');
 		await page.getByRole('button', { name: 'Make new recovery codes…' }).click();
 		await expect(page.getByRole('dialog')).toHaveAccessibleName('Make new recovery codes?');
 		await expect(page.getByRole('dialog')).toHaveAccessibleDescription(/unused codes will stop working/);
@@ -481,7 +552,7 @@ test.describe('step 13 review fixes', () => {
 
 	test('the step-up error belongs to the field; 401 and 429 are mapped', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		server.sql('UPDATE sessions SET mfa_fresh_until = 1');
 		await page.getByRole('button', { name: 'Make new recovery codes…' }).click();
 		await dialog(page, 'Make new recovery codes?').getByRole('button', { name: 'Make new codes' }).click();
@@ -511,7 +582,7 @@ test.describe('step 13 review fixes', () => {
 			const state = await signInWithRecoveryCode(server, admin.recoveryCodes[code === 'revoked' ? 0 : 1]);
 			await page.context().clearCookies();
 			await page.context().addCookies(state.cookies);
-			await openSecurity(page, server);
+			await openSecurity(page, server, 'sign-in');
 			server.sql('UPDATE sessions SET mfa_fresh_until = 1');
 			await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code, message: 'x', request_id: 'r' } }) }));
 			await page.getByRole('button', { name: 'Make new recovery codes…' }).click();
@@ -526,30 +597,39 @@ test.describe('step 13 review fixes', () => {
 
 	test('the error summary links to each failing field', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		await page.getByRole('button', { name: 'Change password…' }).click();
-		await expect(alert(page)).toBeFocused();
-		await alert(page).getByRole('link', { name: 'Current password' }).click();
-		await expect(page.getByLabel('Current password')).toBeFocused();
-		await alert(page).getByRole('link', { name: 'New password' }).click();
-		await expect(page.getByLabel('New password')).toBeFocused();
-		await page.getByRole('button', { name: 'Create token' }).click();
-		await alert(page).getByRole('link', { name: 'Name' }).click();
-		await expect(page.getByLabel('Name', { exact: true })).toBeFocused();
+		const pw = formDialog(page, 'Change the password');
+		await pw.getByRole('button', { name: 'Change password…' }).click();
+		await expect(pw.getByRole('alert')).toBeFocused();
+		await pw.getByRole('alert').getByRole('link', { name: 'Current password' }).click();
+		await expect(pw.getByLabel('Current password')).toBeFocused();
+		await pw.getByRole('alert').getByRole('link', { name: 'New password' }).click();
+		await expect(pw.getByLabel('New password')).toBeFocused();
+		await pw.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page.getByRole('button', { name: 'Change password…' })).toBeFocused(); // back on the opener
+
 		await page.getByRole('button', { name: 'Replace authenticator…' }).click();
-		await page.getByLabel('Code from the new authenticator').fill('12');
-		await page.getByRole('button', { name: 'Replace authenticator…' }).last().click();
-		await alert(page).getByRole('link', { name: 'Code from the new authenticator' }).click();
-		await expect(page.getByLabel('Code from the new authenticator')).toBeFocused();
-		// Cancelling re-enrolment returns focus to the button that started it.
-		await page.getByRole('button', { name: 'Cancel' }).click();
+		const re = formDialog(page, 'Replace the authenticator');
+		await re.getByLabel('Code from the new authenticator').fill('12');
+		await re.getByRole('button', { name: 'Replace authenticator…' }).click();
+		await re.getByRole('alert').getByRole('link', { name: 'Code from the new authenticator' }).click();
+		await expect(re.getByLabel('Code from the new authenticator')).toBeFocused();
+		await re.getByRole('button', { name: 'Cancel' }).click();
 		await expect(page.getByRole('button', { name: 'Replace authenticator…' })).toBeFocused();
+
+		await openSecurity(page, server, 'tokens');
+		await page.getByRole('button', { name: 'Create a token…' }).click();
+		const tk = formDialog(page, 'Create a token');
+		await tk.getByRole('button', { name: 'Create token…' }).click();
+		await tk.getByRole('alert').getByRole('link', { name: 'Name' }).click();
+		await expect(tk.getByLabel('Name', { exact: true })).toBeFocused();
 	});
 
-	test('a shown token survives the page being hidden and another action, until it is explicitly hidden', async ({ page, server, admin }) => {
+	test('a shown token survives the page being hidden, until it is explicitly hidden or the dialog is closed', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
-		const token = await createToken(page, 'one');
+		await openSecurity(page, server, 'tokens');
+		const token = await createToken(page, 'one', 'read', '90', true);
 		const visibility = (v: 'hidden' | 'visible') =>
 			page.evaluate((state) => {
 				Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
@@ -558,63 +638,60 @@ test.describe('step 13 review fixes', () => {
 		await visibility('hidden'); // switching apps to paste it must not destroy it
 		await visibility('visible');
 		await expect(page.locator('#new-token')).toHaveText(token);
-		// Another action: the first token is still there until the new one replaces it, never silently dropped.
-		await page.getByLabel('Name', { exact: true }).fill('two');
-		await page.getByRole('button', { name: 'Create token' }).click();
-		await expect(page.locator('#new-token')).not.toHaveText(token);
-		const second = ((await page.locator('#new-token').textContent()) ?? '').trim();
-		await page.getByRole('button', { name: /^Revoke token one/ }).click();
-		await dialog(page, 'Revoke this token?').getByRole('button', { name: 'Cancel' }).click();
-		await expect(page.locator('#new-token')).toHaveText(second);
-		await page.getByRole('button', { name: 'I have copied it, hide it' }).click(); // only this removes it
-		await expect(page.locator('body')).not.toContainText(second);
+		await page.keyboard.press('Escape'); // closing the dialog by any means clears the token
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.locator('body')).not.toContainText(token);
+		await page.getByRole('button', { name: 'Create a token…' }).click();
+		await expect(page.locator('#new-token')).toHaveCount(0); // a fresh dialog never shows the old one
 	});
 
-	test('Sign out in the navigation asks first while recovery codes are unsaved', async ({ page, server, admin }) => {
+	test('the new recovery codes cannot be dismissed before they are saved', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		await page.getByRole('button', { name: 'Make new recovery codes…' }).click();
 		await dialog(page, 'Make new recovery codes?').getByRole('button', { name: 'Make new codes' }).click();
-		await expect(page.getByRole('list', { name: 'Recovery codes' })).toBeVisible();
-		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
-		const nav = page.getByRole('navigation', { name: 'Main' });
-		await nav.getByRole('button', { name: 'Sign out' }).click();
-		const d = dialog(page, 'Sign out and lose the recovery codes?');
-		await expect(d).toContainText('not marked as saved');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
-		await expectNoAxeViolations(page, 'sign out with unsaved codes');
-		await d.getByRole('button', { name: 'Cancel' }).click();
-		await expect(page.getByRole('list', { name: 'Recovery codes' })).toBeVisible(); // still signed in, codes still shown
-		await nav.getByRole('button', { name: 'Sign out' }).click();
-		await dialog(page, 'Sign out and lose the recovery codes?').getByRole('button', { name: 'Sign out and lose codes' }).click();
-		await expect(page).toHaveURL(/\/signed-out\?reason=signed_out$/);
+		const d = formDialog(page, 'Your new recovery codes');
+		await expect(d.getByRole('list', { name: 'Recovery codes' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(d).toBeVisible(); // Escape does not close it
+		await expect(d.getByRole('button', { name: 'Continue' })).toHaveAttribute('aria-disabled', 'true');
+		await d.getByRole('button', { name: 'Continue' }).click({ force: true });
+		await expect(d).toBeVisible(); // aria-disabled until the box is ticked
+		await expect(d.getByText('Tick the box to confirm you saved the codes first.').first()).toBeVisible();
+		await expectNoAxeViolations(page, 'new recovery codes dialog');
+		await d.getByLabel('I have saved these codes').check();
+		await d.getByRole('button', { name: 'Continue' }).click();
+		await expect(d).toBeHidden();
 	});
 
 	test('markup details: cards are lists, the current session button has no suffix, the password form names its account', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sessions');
 		const btn = page.getByRole('button', { name: /^Sign out this device/ });
 		await expect(btn.first()).toHaveAccessibleName('Sign out this device');
-		await expect(page.locator('input[name="username"][autocomplete="username"]')).toHaveValue('admin');
 		await expect(page.locator('ul.cards').first()).toHaveAttribute('role', 'list');
 		await expect(page.locator('ul.cards li').first()).not.toHaveAttribute('role', /.+/); // a li in a list is already a list item
+		await openSecurity(page, server);
 		await expect(page.locator('.cert-status')).toHaveAttribute('role', 'status'); // present before the certificate is known
-		await expect(page.getByLabel('Keep API tokens').first()).not.toBeChecked();
-		await expect(page.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.').first()).toBeVisible();
+		await openSecurity(page, server, 'sign-in');
+		await page.getByRole('button', { name: 'Change password…' }).click();
+		const form = formDialog(page, 'Change the password');
+		await expect(form.locator('input[name="username"][autocomplete="username"]')).toHaveValue('admin');
+		await expect(form.getByLabel('Keep API tokens')).not.toBeChecked();
+		await expect(form.getByText('Tick this only if you are rotating routinely, not after a suspected compromise.')).toBeVisible();
 	});
 
 	test('tokens are listed as sd_<prefix>…', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'tokens');
 		const token = await createToken(page, 'shown');
-		await page.getByRole('button', { name: 'I have copied it, hide it' }).click();
 		await expect(page.locator('code', { hasText: /^sd_.{6,12}…$/ }).first()).toBeAttached();
 		expect(token.startsWith('sd_')).toBe(true);
 	});
 
 	test('step-up: the countdown goes to a status region only; code errors are the field\'s and are mirrored to the status', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		server.sql('UPDATE sessions SET mfa_fresh_until = 1');
 		await page.clock.install();
 		await page.getByRole('button', { name: 'Make new recovery codes…' }).click();
@@ -648,7 +725,7 @@ test.describe('step 13 review fixes', () => {
 
 	test('step-up: the local "6 digits" check is also announced through the status region', async ({ page, server, admin }) => {
 		await signIn(page, server, admin, 0);
-		await openSecurity(page, server);
+		await openSecurity(page, server, 'sign-in');
 		server.sql('UPDATE sessions SET mfa_fresh_until = 1');
 		await page.getByRole('button', { name: 'Make new recovery codes…' }).click();
 		await dialog(page, 'Make new recovery codes?').getByRole('button', { name: 'Make new codes' }).click();
