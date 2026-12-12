@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ServerDock home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#090D12}
+a{color:#E8ECF1}a:hover{color:#C8F36A}
+</style>
+</helmet>
+<div style="background: #090D12; color: #E8ECF1; font-family: Inter, system-ui, sans-serif; min-height: 100vh">
+
+<header style="border-bottom: 1px solid #1D2730">
+<div style="max-width: 1200px; margin: 0 auto; padding: 0 24px; min-height: 68px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+<a href="#" style="display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; font-size: 19px; letter-spacing: -0.01em">
+<svg width="30" height="30" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#101720"></rect><g transform="translate(11 9.4) scale(0.17)"><g transform="translate(-150 -28)"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="#F5F8FC"></path><path d="M160 145H262L246 179H160Z" fill="#C8F36A"></path></g></g></svg>
+ServerDock</a>
+<nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 22px; font-size: 15px; color: #A6B0BC; flex: 1 1 auto">
+<a href="#" style="color: #A6B0BC; text-decoration: none">Features</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Docs</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Security</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Roadmap</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Changelog</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Contact</a>
+</nav>
+<a href="#" style="display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid #35424E; border-radius: 10px; text-decoration: none; font-size: 15px; font-weight: 600"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7-.7z" fill="#C8F36A"></path></svg>Star on GitHub</a>
+</div>
+</header>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px 40px; text-align: center">
+<p style="display: inline-flex; align-items: center; gap: 8px; margin: 0 0 28px; padding: 6px 14px; border: 1px solid #25313D; border-radius: 999px; font-size: 14px; color: #A6B0BC"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>v0.1.0 · open source · AGPL-3.0</p>
+<h1 style="margin: 0 auto; max-width: 900px; font-size: clamp(40px, 6vw, 76px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800">Your own PaaS, on the server <span style="color: #C8F36A">you already pay for.</span></h1>
+<p style="margin: 24px auto 0; max-width: 660px; font-size: 20px; line-height: 1.55; color: #A6B0BC">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and one-click rollback. A self-hosted alternative to Heroku, Render and Railway that idles at about 54 MB.</p>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 36px">
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; background: #C8F36A; color: #11170B; border-radius: 10px; font-weight: 700; text-decoration: none">Install on your server</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid #35424E; border-radius: 10px; font-weight: 600; text-decoration: none">Read the docs</a>
+</div>
+<div style="margin: 32px auto 0; max-width: 760px; display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: #101720; border: 1px solid #25313D; border-radius: 12px; text-align: left">
+<span style="font-family: 'JetBrains Mono', monospace; color: #C8F36A">$</span>
+<code style="flex: 1 1 auto; min-width: 0; overflow-x: auto; white-space: nowrap; font-family: 'JetBrains Mono', monospace; font-size: 14px; color: #E8ECF1">curl -fsSL https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh</code>
+<button type="button" style="min-height: 44px; padding: 0 14px; background: #141E29; color: #E8ECF1; border: 1px solid #35424E; border-radius: 8px; font: inherit; font-size: 14px">Copy</button>
+</div>
+</section>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 32px 24px 72px">
+<div style="border: 1px solid #25313D; border-radius: 16px; background: #101720; padding: 10px; box-shadow: 0 40px 120px rgba(0,0,0,0.55)">
+<img src="/_blob/53ffc445ccda4ea2918dbb367b509e9c" alt="The ServerDock Overview: usage rings, needs attention and recent activity" style="display: block; width: 100%; height: auto; border-radius: 10px">
+</div>
+<p style="margin: 14px 0 0; text-align: center; font-size: 14px; color: #8A94A1">The real panel, from CI. <a href="#" style="color: #A6B0BC">See all screenshots</a></p>
+</section>
+
+<section style="border-top: 1px solid #1D2730; border-bottom: 1px solid #1D2730; background: #0C1218">
+<div style="max-width: 1200px; margin: 0 auto; padding: 72px 24px">
+<p style="margin: 0; font-size: 14px; font-weight: 600; color: #C8F36A">How it works</p>
+<h2 style="margin: 10px 0 0; font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.02em; line-height: 1.1">Push. Build. Running on your server.</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 36px">
+<div style="padding: 24px; border: 1px solid #25313D; border-radius: 14px; background: #101720"><p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #8A94A1">01</p><h3 style="margin: 10px 0 6px; font-size: 19px">git push or an image</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55">Connect a GitHub repo, or paste any registry image. Compose files work too.</p></div>
+<div style="padding: 24px; border: 1px solid #25313D; border-radius: 14px; background: #101720"><p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #8A94A1">02</p><h3 style="margin: 10px 0 6px; font-size: 19px">Built and checked</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55">ServerDock builds the image, starts it, and waits for its health check before switching traffic.</p></div>
+<div style="padding: 24px; border: 1px solid #25313D; border-radius: 14px; background: #101720"><p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #8A94A1">03</p><h3 style="margin: 10px 0 6px; font-size: 19px">Live, with HTTPS</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55">Your domain gets a certificate automatically. A bad deploy rolls back by itself.</p></div>
+</div>
+</div>
+</section>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px">
+<p style="margin: 0; font-size: 14px; font-weight: 600; color: #C8F36A">Features</p>
+<h2 style="margin: 10px 0 0; max-width: 720px; font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.02em; line-height: 1.1">Everything a small team needs. Nothing it has to babysit.</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1px; margin-top: 40px; background: #1D2730; border: 1px solid #1D2730; border-radius: 16px; overflow: hidden">
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Small footprint</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">One binary. Built to run on a 1 GB VPS beside your apps.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Automatic HTTPS</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Let's Encrypt for every domain, or bring your own certificate, such as a Cloudflare Origin one.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">One-click rollback</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Keep past versions and go back in seconds. It says honestly when an old image is gone.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Databases and backups</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Postgres, MySQL and Redis, with scheduled, verified backups to any S3 bucket, and restore.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Git push to deploy</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Build from a GitHub repo on every push, with live build logs.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Opt-in auto-updates</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Per service, in your time window, with a backup first. Never across a major version.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">ShieldDock</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Host checks for open ports, SSH, firewall and pending restarts, in plain words.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Logs and usage</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Live logs and CPU, memory and disk per service, without an extra monitoring stack.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">The Docker page</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">See every container, image, volume and network, and clean up safely with a preview.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Passkeys and 2FA</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Two-factor sign-in from day one, plus passkeys and scoped API tokens.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Alerts that don't nag</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">E-mail, Telegram or webhook. One message per problem, a reminder after a day.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Every action audited</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Who did what and when, for people, tokens and the system itself.</p></div>
+</div>
+</section>
+
+<section style="border-top: 1px solid #1D2730; background: #0C1218">
+<div style="max-width: 1200px; margin: 0 auto; padding: 72px 24px">
+<h2 style="margin: 0; font-size: clamp(26px, 2.8vw, 34px); letter-spacing: -0.02em">See it before you install it</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 28px">
+<figure style="margin: 0"><img src="/_blob/6d20724c838f6b14b33eb15bac15869b" alt="A live deploy with its log" style="display: block; width: 100%; height: auto; border: 1px solid #25313D; border-radius: 12px"><figcaption style="margin-top: 8px; font-size: 14px; color: #A6B0BC">A live deploy</figcaption></figure>
+<figure style="margin: 0"><img src="/_blob/05b8308bd24a93bad9708a390c8a6edf" alt="The services list" style="display: block; width: 100%; height: auto; border: 1px solid #25313D; border-radius: 12px"><figcaption style="margin-top: 8px; font-size: 14px; color: #A6B0BC">Services</figcaption></figure>
+<figure style="margin: 0"><img src="/_blob/fd2a2047fc9ed5d0c0b52cbba97ee510" alt="One service with its status and domains" style="display: block; width: 100%; height: auto; border: 1px solid #25313D; border-radius: 12px"><figcaption style="margin-top: 8px; font-size: 14px; color: #A6B0BC">One service</figcaption></figure>
+<figure style="margin: 0"><img src="/_blob/f9b399258b64f3497924bef0848bb91f" alt="The rollback dialog" style="display: block; width: 100%; height: auto; border: 1px solid #25313D; border-radius: 12px"><figcaption style="margin-top: 8px; font-size: 14px; color: #A6B0BC">Rollback</figcaption></figure>
+<figure style="margin: 0"><img src="/_blob/c5bf61cad361eeb2ebf870a4ade4ccb6" alt="The new service form" style="display: block; width: 100%; height: auto; border: 1px solid #25313D; border-radius: 12px"><figcaption style="margin-top: 8px; font-size: 14px; color: #A6B0BC">New service</figcaption></figure>
+</div>
+</div>
+</section>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px; text-align: center">
+<h2 style="margin: 0; font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.02em">Open source. Yours to run.</h2>
+<p style="margin: 16px auto 0; max-width: 600px; color: #A6B0BC; font-size: 18px; line-height: 1.55">No account, no cloud lock-in. Signed releases, a public security model, and every limit written down.</p>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 30px">
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; background: #C8F36A; color: #11170B; border-radius: 10px; font-weight: 700; text-decoration: none">Install ServerDock</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid #35424E; border-radius: 10px; font-weight: 600; text-decoration: none">Star on GitHub</a>
+</div>
+</section>
+
+<footer style="border-top: 1px solid #1D2730">
+<div style="max-width: 1200px; margin: 0 auto; padding: 56px 24px 36px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 32px; font-size: 15px">
+<div><p style="margin: 0; font-weight: 800; font-size: 17px">ServerDock</p><p style="margin: 8px 0 0; color: #8A94A1; line-height: 1.5">A small, safe, self-hosted server manager.</p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Product</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Features</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Roadmap</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">Changelog</a></p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Docs</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Install</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">First deploy</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">Backups</a></p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Trust</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Security model</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Benchmarks</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">GitHub</a></p></div>
+</div>
+<p style="max-width: 1200px; margin: 0 auto; padding: 0 24px 40px; font-size: 14px; color: #8A94A1">AGPL-3.0 · Idle RAM figure from the CI benchmark.</p>
+</footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":4300}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

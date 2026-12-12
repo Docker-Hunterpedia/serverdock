@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ServerDock home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#090D12}
+a{color:#E8ECF1}a:hover{color:#C8F36A}
+.lt a{color:#0E141B}.lt a:hover{color:#0A6B45}
+</style>
+</helmet>
+<div style="background: #090D12; color: #E8ECF1; font-family: Inter, system-ui, sans-serif; min-height: 100vh">
+
+<header style="border-bottom: 1px solid #1D2730">
+<div style="max-width: 1200px; margin: 0 auto; padding: 0 24px; min-height: 68px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+<a href="#" style="display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; font-size: 19px; letter-spacing: -0.01em">
+<svg width="30" height="30" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#101720"></rect><g transform="translate(11 9.4) scale(0.17)"><g transform="translate(-150 -28)"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="#F5F8FC"></path><path d="M160 145H262L246 179H160Z" fill="#C8F36A"></path></g></g></svg>
+ServerDock</a>
+<nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 22px; font-size: 15px; color: #A6B0BC; flex: 1 1 auto">
+<a href="#" style="color: #A6B0BC; text-decoration: none">Features</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Docs</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Security</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Roadmap</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Changelog</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Contact</a>
+</nav>
+<a href="#" style="display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid #35424E; border-radius: 10px; text-decoration: none; font-size: 15px; font-weight: 600"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7-.7z" fill="#C8F36A"></path></svg>Star on GitHub</a>
+</div>
+</header>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px 40px; text-align: center">
+<p style="display: inline-flex; align-items: center; gap: 8px; margin: 0 0 28px; padding: 6px 14px; border: 1px solid #25313D; border-radius: 999px; font-size: 14px; color: #A6B0BC"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>v0.1.0 · open source · AGPL-3.0</p>
+<h1 style="margin: 0 auto; max-width: 900px; font-size: clamp(40px, 6vw, 76px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800">Your own PaaS, on the server <span style="color: #C8F36A">you already pay for.</span></h1>
+<p style="margin: 24px auto 0; max-width: 660px; font-size: 20px; line-height: 1.55; color: #A6B0BC">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and one-click rollback. A self-hosted alternative to Heroku, Render and Railway that idles at about 54 MB.</p>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 36px">
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; background: #C8F36A; color: #11170B; border-radius: 10px; font-weight: 700; text-decoration: none">Install on your server</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid #35424E; border-radius: 10px; font-weight: 600; text-decoration: none">Read the docs</a>
+</div>
+<div style="margin: 32px auto 0; max-width: 760px; display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: #101720; border: 1px solid #25313D; border-radius: 12px; text-align: left">
+<span style="font-family: 'JetBrains Mono', monospace; color: #C8F36A">$</span>
+<code style="flex: 1 1 auto; min-width: 0; overflow-x: auto; white-space: nowrap; font-family: 'JetBrains Mono', monospace; font-size: 14px; color: #E8ECF1">curl -fsSL https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh</code>
+<button type="button" style="min-height: 44px; padding: 0 14px; background: #141E29; color: #E8ECF1; border: 1px solid #35424E; border-radius: 8px; font: inherit; font-size: 14px">Copy</button>
+</div>
+</section>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 32px 24px 72px">
+<div style="border: 1px solid #25313D; border-radius: 16px; background: #101720; padding: 10px; box-shadow: 0 40px 120px rgba(0,0,0,0.55)">
+<div style="border-radius: 10px; overflow: hidden; border: 1px solid #1D2730; text-align: left"><div style="display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #0C1218; border-bottom: 1px solid #1D2730"><span style="width: 11px; height: 11px; border-radius: 50%; background: #25313D"></span><span style="width: 11px; height: 11px; border-radius: 50%; background: #25313D"></span><span style="width: 11px; height: 11px; border-radius: 50%; background: #25313D"></span><span style="margin-left: 14px; padding: 4px 14px; border-radius: 6px; background: #101720; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8A94A1">panel.example.com</span></div><div style="min-height: 680px; background: #090D12; color: #E8ECF1; font-family: Inter, system-ui, sans-serif; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 220px; max-width: 240px; border-right: 1px solid #1D2730; padding: 20px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; align-items: center; gap: 10px; padding: 6px 10px 22px; font-weight: 800; font-size: 17px">
+<svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#101720"></rect><g transform="translate(11 9.4) scale(0.17)"><g transform="translate(-150 -28)"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="#F5F8FC"></path><path d="M160 145H262L246 179H160Z" fill="#C8F36A"></path></g></g></svg>
+ServerDock</div>
+<nav aria-label="Main" style="display: flex; flex-direction: column; gap: 2px; font-size: 15px">
+<a href="#" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; background: #141E29; color: #E8ECF1; font-weight: 600; text-decoration: none; box-shadow: inset 3px 0 0 #C8F36A">Overview</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Services</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Databases</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Docker</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">ShieldDock</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Settings</a>
+</nav>
+<p style="margin: auto 10px 0; font-size: 13px; color: #8A94A1">admin · v0.1.0</p>
+</aside>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px">
+<div style="flex: 1 1 300px"><h1 style="margin: 0; font-size: 30px; letter-spacing: -0.02em">Overview</h1><p style="margin: 6px 0 0; color: #A6B0BC; font-size: 15px">demo-server · Ubuntu 24.04 · up 3 days 4 h · updated 10:00 UTC</p></div>
+<button type="button" style="min-height: 44px; padding: 0 18px; background: transparent; color: #E8ECF1; border: 1px solid #35424E; border-radius: 10px; font: inherit; font-weight: 600">Refresh</button>
+<button type="button" style="min-height: 44px; padding: 0 18px; background: #C8F36A; color: #11170B; border: 0; border-radius: 10px; font: inherit; font-weight: 700">New service</button>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px">
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #101720; border: 1px solid #1D2730; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#1D2730" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#C8F36A" stroke-width="8" stroke-linecap="round" stroke-dasharray="25.6 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#E8ECF1">12%</text></svg>
+<div><p style="margin: 0; font-weight: 700">CPU</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">4 cores</p><p style="margin: 2px 0 0; font-size: 13px; color: #8A94A1">Load 0.24 · 0.31</p></div></div>
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #101720; border: 1px solid #1D2730; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#1D2730" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#C8F36A" stroke-width="8" stroke-linecap="round" stroke-dasharray="102.5 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#E8ECF1">48%</text></svg>
+<div><p style="margin: 0; font-weight: 700">Memory</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">1.9 of 4.0 GiB</p><p style="margin: 2px 0 0; font-size: 13px; color: #8A94A1">2.1 GiB available</p></div></div>
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #101720; border: 1px solid #1D2730; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#1D2730" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#C8F36A" stroke-width="8" stroke-linecap="round" stroke-dasharray="87.6 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#E8ECF1">41%</text></svg>
+<div><p style="margin: 0; font-weight: 700">Disk</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">33.0 of 80.0 GiB</p><p style="margin: 2px 0 0; font-size: 13px; color: #8A94A1">47.0 GiB free</p></div></div>
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #101720; border: 1px solid #1D2730; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#1D2730" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#C8F36A" stroke-width="8" stroke-linecap="round" stroke-dasharray="42.7 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#E8ECF1">20%</text></svg>
+<div><p style="margin: 0; font-weight: 700">Swap</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">0.2 of 1.0 GiB</p></div></div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); background: #101720; border: 1px solid #1D2730; border-radius: 14px">
+<div style="padding: 16px 18px"><p style="margin: 0; font-size: 13px; color: #8A94A1">Services</p><p style="margin: 4px 0 0; font-weight: 700"><a href="#">2 of 3 running</a></p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #1D2730"><p style="margin: 0; font-size: 13px; color: #8A94A1">Databases</p><p style="margin: 4px 0 0; font-weight: 700"><a href="#">1 Postgres</a></p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #1D2730"><p style="margin: 0; font-size: 13px; color: #8A94A1">Docker</p><p style="margin: 4px 0 0; font-weight: 700">29.7.2 · 4 containers</p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #1D2730"><p style="margin: 0; font-size: 13px; color: #8A94A1">Panel</p><p style="margin: 4px 0 0; font-weight: 700">HTTPS · Let's Encrypt</p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #1D2730"><p style="margin: 0; font-size: 13px; color: #8A94A1">Uptime</p><p style="margin: 4px 0 0; font-weight: 700">3 d 4 h</p></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 14px">
+<section style="flex: 1 1 380px; padding: 18px 20px; background: #101720; border: 1px solid #1D2730; border-radius: 14px">
+<h2 style="margin: 0 0 12px; font-size: 17px">Needs attention</h2>
+<p style="margin: 0; display: flex; gap: 10px; align-items: flex-start; line-height: 1.5"><svg width="16" height="16" viewBox="0 0 16 16" style="flex: none; margin-top: 3px" fill="none" stroke="#F5B83D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.9 14.9 14H1.1Z"></path><path d="M8 6.2v3.6"></path></svg><span><strong>Warning:</strong> <a href="#">demo/worker</a> is using 92% of its memory limit.</span></p>
+</section>
+<section style="flex: 2 1 480px; padding: 18px 20px; background: #101720; border: 1px solid #1D2730; border-radius: 14px">
+<h2 style="margin: 0 0 6px; font-size: 17px">Busiest services</h2>
+<table style="width: 100%; border-collapse: collapse; font-size: 15px">
+<thead><tr><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #8A94A1">Service</th><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #8A94A1">Status</th><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #8A94A1">CPU</th><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #8A94A1">Memory</th></tr></thead>
+<tbody>
+<tr><td style="padding: 9px 0; border-top: 1px solid #1D2730"><a href="#">demo/api</a></td><td style="padding: 9px 0; border-top: 1px solid #1D2730"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #35424E; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>Running</span></td><td style="padding: 9px 0; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 14px">1.4 %</td><td style="padding: 9px 0; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 14px">412 of 512 MiB</td></tr>
+<tr><td style="padding: 9px 0; border-top: 1px solid #1D2730"><a href="#">demo/web</a></td><td style="padding: 9px 0; border-top: 1px solid #1D2730"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #35424E; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>Running</span></td><td style="padding: 9px 0; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 14px">0.6 %</td><td style="padding: 9px 0; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 14px">96 MiB</td></tr>
+<tr><td style="padding: 9px 0; border-top: 1px solid #1D2730"><a href="#">demo/worker</a></td><td style="padding: 9px 0; border-top: 1px solid #1D2730"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px dashed #5B6B80; border-radius: 999px; font-size: 13px; font-weight: 600; color: #A6B0BC"><span style="width: 8px; height: 8px; border-radius: 50%; border: 1.5px dashed #A6B0BC; box-sizing: border-box"></span>Unknown</span></td><td style="padding: 9px 0; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 14px">0.3 %</td><td style="padding: 9px 0; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 14px">471 of 512 MiB</td></tr>
+</tbody>
+</table>
+</section>
+</div>
+</main>
+</div></div>
+</div>
+<p style="margin: 14px 0 0; text-align: center; font-size: 14px; color: #8A94A1">The panel in its new colours. Real screenshots from CI replace this at release.</p>
+</section>
+
+<section style="border-top: 1px solid #1D2730; border-bottom: 1px solid #1D2730; background: #0C1218">
+<div style="max-width: 1200px; margin: 0 auto; padding: 80px 24px; text-align: center">
+<p style="margin: 0; font-size: 14px; font-weight: 600; color: #C8F36A">How it works</p>
+<h2 style="margin: 10px auto 0; max-width: 760px; font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.02em; line-height: 1.1">From a push to a live app, on one small server.</h2>
+<p style="margin: 16px auto 0; max-width: 640px; font-size: 18px; line-height: 1.55; color: #A6B0BC">ServerDock builds each commit, waits for the health check, then switches traffic. If the check fails, the old version keeps running.</p>
+<svg viewBox="0 0 1100 420" role="img" aria-label="A git push or a Docker image goes to ServerDock, which builds it, checks its health and sets up HTTPS, then runs it on your server beside your other apps." style="display: block; width: 100%; height: auto; margin-top: 48px; font-family: 'JetBrains Mono', monospace">
+<g fill="none" stroke="#35424E" stroke-width="1.5" stroke-dasharray="5 7">
+<path d="M240 142 C330 142 330 195 420 195"></path>
+<path d="M240 278 C330 278 330 225 420 225"></path>
+<path d="M680 210 C750 210 750 135 820 135"></path>
+<path d="M680 210 L820 225"></path>
+<path d="M680 210 C750 210 750 315 820 315"></path>
+</g>
+<g fill="#C8F36A"><circle cx="420" cy="195" r="4"></circle><circle cx="420" cy="225" r="4"></circle><circle cx="820" cy="135" r="4"></circle><circle cx="820" cy="225" r="4"></circle><circle cx="820" cy="315" r="4"></circle></g>
+
+<rect x="20" y="110" width="220" height="64" rx="12" fill="#101720" stroke="#25313D"></rect>
+<g transform="translate(44 128)" fill="none" stroke="#A6B0BC" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="5" r="4"></circle><circle cx="5" cy="25" r="4"></circle><circle cx="21" cy="9" r="4"></circle><path d="M5 9v12M21 13c0 7-16 3-16 8"></path></g>
+<text x="86" y="148" font-size="17" fill="#E8ECF1">git push</text>
+<rect x="20" y="246" width="220" height="64" rx="12" fill="#101720" stroke="#25313D"></rect>
+<g transform="translate(42 266)" fill="none" stroke="#A6B0BC" stroke-width="2" stroke-linejoin="round"><path d="M13 1 25 7v12l-12 6L1 19V7Z"></path><path d="M1 7l12 6 12-6M13 13v12"></path></g>
+<text x="86" y="284" font-size="17" fill="#E8ECF1">Docker image</text>
+
+<rect x="420" y="150" width="260" height="120" rx="16" fill="#101720" stroke="#C8F36A" stroke-width="2"></rect>
+<text x="550" y="204" text-anchor="middle" font-size="26" font-weight="800" fill="#E8ECF1" font-family="Inter, system-ui, sans-serif">ServerDock</text>
+<text x="550" y="236" text-anchor="middle" font-size="13" fill="#A6B0BC">build · health check · HTTPS</text>
+
+<rect x="800" y="30" width="280" height="360" rx="16" fill="#0B1118" stroke="#25313D"></rect>
+<text x="822" y="64" font-size="13" fill="#8A94A1">your-server · 1 GB VPS</text>
+<g>
+<rect x="820" y="100" width="240" height="70" rx="10" fill="#101720" stroke="#1D2730"></rect><circle cx="842" cy="126" r="4.5" fill="#C8F36A"></circle><text x="856" y="131" font-size="15" fill="#E8ECF1">web</text><text x="842" y="154" font-size="12" fill="#8A94A1">shop.example.com · HTTPS</text>
+<rect x="820" y="190" width="240" height="70" rx="10" fill="#101720" stroke="#1D2730"></rect><circle cx="842" cy="216" r="4.5" fill="#C8F36A"></circle><text x="856" y="221" font-size="15" fill="#E8ECF1">api</text><text x="842" y="244" font-size="12" fill="#8A94A1">api.example.com · HTTPS</text>
+<rect x="820" y="280" width="240" height="70" rx="10" fill="#101720" stroke="#1D2730"></rect><circle cx="842" cy="306" r="4.5" fill="#C8F36A"></circle><text x="856" y="311" font-size="15" fill="#E8ECF1">db</text><text x="842" y="334" font-size="12" fill="#8A94A1">postgres:17 · backed up to S3</text>
+</g>
+</svg>
+</div>
+</section>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px">
+<p style="margin: 0; font-size: 14px; font-weight: 600; color: #C8F36A">Features</p>
+<h2 style="margin: 10px 0 0; max-width: 720px; font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.02em; line-height: 1.1">Everything a small team needs. Nothing it has to babysit.</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1px; margin-top: 40px; background: #1D2730; border: 1px solid #1D2730; border-radius: 16px; overflow: hidden">
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Small footprint</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">One binary. Built to run on a 1 GB VPS beside your apps.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Automatic HTTPS</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Let's Encrypt for every domain, or bring your own certificate, such as a Cloudflare Origin one.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">One-click rollback</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Keep past versions and go back in seconds. It says honestly when an old image is gone.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Databases and backups</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Postgres, MySQL and Redis, with scheduled, verified backups to any S3 bucket, and restore.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Git push to deploy</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Build from a GitHub repo on every push, with live build logs.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Opt-in auto-updates</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Per service, in your time window, with a backup first. Never across a major version.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">ShieldDock</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Host checks for open ports, SSH, firewall and pending restarts, in plain words.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Logs and usage</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Live logs and CPU, memory and disk per service, without an extra monitoring stack.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">The Docker page</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">See every container, image, volume and network, and clean up safely with a preview.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Passkeys and 2FA</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Two-factor sign-in from day one, plus passkeys and scoped API tokens.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Alerts that don't nag</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">E-mail, Telegram or webhook. One message per problem, a reminder after a day.</p></div>
+<div style="padding: 26px; background: #090D12"><h3 style="margin: 0 0 8px; font-size: 17px">Every action audited</h3><p style="margin: 0; color: #A6B0BC; line-height: 1.55; font-size: 15px">Who did what and when, for people, tokens and the system itself.</p></div>
+</div>
+</section>
+
+<section style="border-top: 1px solid #1D2730; background: #0C1218">
+<div style="max-width: 1200px; margin: 0 auto; padding: 72px 24px">
+<h2 style="margin: 0; font-size: clamp(26px, 2.8vw, 34px); letter-spacing: -0.02em">See it before you install it</h2>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 28px">
+<figure style="margin: 0; min-width: 0"><div style="border: 1px solid #25313D; border-radius: 12px; overflow: hidden"><div class="" style="width: 1280px; zoom: 0.44; text-align: left"><div style="min-height: 800px; background: #090D12; color: #E8ECF1; font-family: Inter, system-ui, sans-serif; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 220px; max-width: 240px; border-right: 1px solid #1D2730; padding: 20px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; align-items: center; gap: 10px; padding: 6px 10px 22px; font-weight: 800; font-size: 17px">
+<svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#101720"></rect><g transform="translate(11 9.4) scale(0.17)"><g transform="translate(-150 -28)"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="#F5F8FC"></path><path d="M160 145H262L246 179H160Z" fill="#C8F36A"></path></g></g></svg>
+ServerDock</div>
+<nav aria-label="Main" style="display: flex; flex-direction: column; gap: 2px; font-size: 15px">
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Overview</a>
+<a href="#" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; background: #141E29; color: #E8ECF1; font-weight: 600; text-decoration: none; box-shadow: inset 3px 0 0 #C8F36A">Services</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Databases</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Docker</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">ShieldDock</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #A6B0BC; text-decoration: none">Settings</a>
+</nav>
+<p style="margin: auto 10px 0; font-size: 13px; color: #8A94A1">admin · v0.1.0</p>
+</aside>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px">
+<div style="flex: 1 1 300px"><h1 style="margin: 0; font-size: 30px; letter-spacing: -0.02em">Services</h1><p style="margin: 6px 0 0; color: #A6B0BC; font-size: 15px">5 services in 2 projects · 4 running</p></div>
+<button type="button" style="min-height: 44px; padding: 0 18px; background: #C8F36A; color: #11170B; border: 0; border-radius: 10px; font: inherit; font-weight: 700">New service</button>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<label style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #A6B0BC">Filter
+<input type="search" value="" placeholder="Name, image or domain" style="min-height: 44px; padding: 0 14px; background: #101720; color: #E8ECF1; border: 1px solid #5B6B80; border-radius: 10px; font: inherit; font-size: 15px"></label>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-self: flex-end">
+<button type="button" aria-pressed="true" style="min-height: 44px; padding: 0 14px; background: #C8F36A; color: #11170B; border: 0; border-radius: 999px; font: inherit; font-size: 14px; font-weight: 700">✓ All 5</button>
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 14px; background: transparent; color: #E8ECF1; border: 1px solid #35424E; border-radius: 999px; font: inherit; font-size: 14px">Needs attention 1</button>
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 14px; background: transparent; color: #E8ECF1; border: 1px solid #35424E; border-radius: 999px; font: inherit; font-size: 14px">Stopped 0</button>
+</div>
+</div>
+
+<section style="background: #101720; border: 1px solid #1D2730; border-radius: 14px; overflow: hidden">
+<h2 style="margin: 0; padding: 14px 20px; font-size: 16px; border-bottom: 1px solid #1D2730; display: flex; gap: 10px; align-items: center">shop <span style="font-size: 13px; font-weight: 500; color: #8A94A1">3 services · 3 running</span></h2>
+<div style="overflow-x: auto">
+<table style="width: 100%; border-collapse: collapse; font-size: 15px; min-width: 760px">
+<thead><tr><th scope="col" style="text-align: left; padding: 10px 20px; font-weight: 500; font-size: 13px; color: #8A94A1">Service</th><th scope="col" style="text-align: left; padding: 10px 12px; font-weight: 500; font-size: 13px; color: #8A94A1">Status</th><th scope="col" style="text-align: left; padding: 10px 12px; font-weight: 500; font-size: 13px; color: #8A94A1">Image</th><th scope="col" style="text-align: left; padding: 10px 12px; font-weight: 500; font-size: 13px; color: #8A94A1">Address</th><th scope="col" style="text-align: left; padding: 10px 20px 10px 12px; font-weight: 500; font-size: 13px; color: #8A94A1">Last deploy</th></tr></thead>
+<tbody>
+<tr><td style="padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 600"><a href="#">api</a></td><td style="padding: 12px; border-top: 1px solid #1D2730"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #35424E; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>Running</span></td><td style="padding: 12px; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">ghcr.io/acme/api:1.4.2</td><td style="padding: 12px; border-top: 1px solid #1D2730"><a href="#">api.example.com</a></td><td style="padding: 12px 20px 12px 12px; border-top: 1px solid #1D2730; color: #A6B0BC">12 min ago</td></tr>
+<tr><td style="padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 600"><a href="#">web</a></td><td style="padding: 12px; border-top: 1px solid #1D2730"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #35424E; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>Running</span></td><td style="padding: 12px; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">built from main @ 3f2a91c</td><td style="padding: 12px; border-top: 1px solid #1D2730"><a href="#">shop.example.com</a></td><td style="padding: 12px 20px 12px 12px; border-top: 1px solid #1D2730; color: #A6B0BC">2 h ago</td></tr>
+<tr><td style="padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 600"><a href="#">db</a></td><td style="padding: 12px; border-top: 1px solid #1D2730"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #35424E; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>Running</span></td><td style="padding: 12px; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">postgres:17</td><td style="padding: 12px; border-top: 1px solid #1D2730; color: #8A94A1">Not exposed</td><td style="padding: 12px 20px 12px 12px; border-top: 1px solid #1D2730; color: #A6B0BC">3 days ago</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section style="background: #101720; border: 1px solid #1D2730; border-radius: 14px; overflow: hidden">
+<h2 style="margin: 0; padding: 14px 20px; font-size: 16px; border-bottom: 1px solid #1D2730; display: flex; gap: 10px; align-items: center">demo <span style="font-size: 13px; font-weight: 500; color: #8A94A1">2 services · 1 running</span><span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #E8ECF1"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#F5B83D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.9 14.9 14H1.1Z"></path><path d="M8 6.2v3.6"></path></svg>1 needs attention</span></h2>
+<div style="overflow-x: auto">
+<table style="width: 100%; border-collapse: collapse; font-size: 15px; min-width: 760px">
+<tbody>
+<tr><td style="padding: 12px 20px; font-weight: 600; width: 18%"><a href="#">worker</a></td><td style="padding: 12px; width: 16%"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #F5B83D; border-radius: 999px; font-size: 13px; font-weight: 600"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#F5B83D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.9 14.9 14H1.1Z"></path></svg>Restarting</span></td><td style="padding: 12px; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">ghcr.io/acme/worker:2.0.1</td><td style="padding: 12px; color: #8A94A1">Not exposed</td><td style="padding: 12px 20px 12px 12px; color: #A6B0BC">5 min ago</td></tr>
+<tr><td style="padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 600"><a href="#">docs</a></td><td style="padding: 12px; border-top: 1px solid #1D2730"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #35424E; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C8F36A"></span>Running</span></td><td style="padding: 12px; border-top: 1px solid #1D2730; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #A6B0BC">nginx:1.27-alpine</td><td style="padding: 12px; border-top: 1px solid #1D2730"><a href="#">docs.example.com</a></td><td style="padding: 12px 20px 12px 12px; border-top: 1px solid #1D2730; color: #A6B0BC">yesterday</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</main>
+</div></div></div><figcaption style="margin-top: 8px; font-size: 14px; color: #A6B0BC">Services, dark</figcaption></figure>
+<figure style="margin: 0; min-width: 0"><div style="border: 1px solid #25313D; border-radius: 12px; overflow: hidden"><div class="lt" style="width: 1280px; zoom: 0.44; text-align: left"><div style="min-height: 800px; background: #F5F7FA; color: #0E141B; font-family: Inter, system-ui, sans-serif; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 220px; max-width: 240px; border-right: 1px solid #DCE2E9; background: #FFFFFF; padding: 20px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; align-items: center; gap: 10px; padding: 6px 10px 22px; font-weight: 800; font-size: 17px">
+<svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#090D12"></rect><g transform="translate(11 9.4) scale(0.17)"><g transform="translate(-150 -28)"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="#F5F8FC"></path><path d="M160 145H262L246 179H160Z" fill="#C8F36A"></path></g></g></svg>
+ServerDock</div>
+<nav aria-label="Main" style="display: flex; flex-direction: column; gap: 2px; font-size: 15px">
+<a href="#" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; background: #EDF1F5; color: #0E141B; font-weight: 600; text-decoration: none; box-shadow: inset 3px 0 0 #0A6B45">Overview</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #3D4752; text-decoration: none">Services</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #3D4752; text-decoration: none">Databases</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #3D4752; text-decoration: none">Docker</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #3D4752; text-decoration: none">ShieldDock</a>
+<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: #3D4752; text-decoration: none">Settings</a>
+</nav>
+<p style="margin: auto 10px 0; font-size: 13px; color: #5E6875">admin · v0.1.0</p>
+</aside>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px">
+<div style="flex: 1 1 300px"><h1 style="margin: 0; font-size: 30px; letter-spacing: -0.02em">Overview</h1><p style="margin: 6px 0 0; color: #3D4752; font-size: 15px">demo-server · Ubuntu 24.04 · up 3 days 4 h · updated 10:00 UTC</p></div>
+<button type="button" style="min-height: 44px; padding: 0 18px; background: #FFFFFF; color: #0E141B; border: 1px solid #8792A0; border-radius: 10px; font: inherit; font-weight: 600">Refresh</button>
+<button type="button" style="min-height: 44px; padding: 0 18px; background: #C8F36A; color: #11170B; border: 1px solid #7FA62B; border-radius: 10px; font: inherit; font-weight: 700">New service</button>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px">
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #FFFFFF; border: 1px solid #DCE2E9; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#E6EBF0" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#0A6B45" stroke-width="8" stroke-linecap="round" stroke-dasharray="25.6 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#0E141B">12%</text></svg>
+<div><p style="margin: 0; font-weight: 700">CPU</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #3D4752">4 cores</p><p style="margin: 2px 0 0; font-size: 13px; color: #5E6875">Load 0.24 · 0.31</p></div></div>
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #FFFFFF; border: 1px solid #DCE2E9; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#E6EBF0" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#0A6B45" stroke-width="8" stroke-linecap="round" stroke-dasharray="102.5 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#0E141B">48%</text></svg>
+<div><p style="margin: 0; font-weight: 700">Memory</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #3D4752">1.9 of 4.0 GiB</p><p style="margin: 2px 0 0; font-size: 13px; color: #5E6875">2.1 GiB available</p></div></div>
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #FFFFFF; border: 1px solid #DCE2E9; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#E6EBF0" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#0A6B45" stroke-width="8" stroke-linecap="round" stroke-dasharray="87.6 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#0E141B">41%</text></svg>
+<div><p style="margin: 0; font-weight: 700">Disk</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #3D4752">33.0 of 80.0 GiB</p><p style="margin: 2px 0 0; font-size: 13px; color: #5E6875">47.0 GiB free</p></div></div>
+<div style="display: flex; gap: 16px; align-items: center; padding: 18px; background: #FFFFFF; border: 1px solid #DCE2E9; border-radius: 14px">
+<svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" stroke="#E6EBF0" stroke-width="8"></circle><circle cx="40" cy="40" r="34" fill="none" stroke="#0A6B45" stroke-width="8" stroke-linecap="round" stroke-dasharray="42.7 214" transform="rotate(-90 40 40)"></circle><text x="40" y="45" text-anchor="middle" font-size="16" font-weight="700" fill="#0E141B">20%</text></svg>
+<div><p style="margin: 0; font-weight: 700">Swap</p><p style="margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #3D4752">0.2 of 1.0 GiB</p></div></div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); background: #FFFFFF; border: 1px solid #DCE2E9; border-radius: 14px">
+<div style="padding: 16px 18px"><p style="margin: 0; font-size: 13px; color: #5E6875">Services</p><p style="margin: 4px 0 0; font-weight: 700"><a href="#">2 of 3 running</a></p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #E6EBF0"><p style="margin: 0; font-size: 13px; color: #5E6875">Databases</p><p style="margin: 4px 0 0; font-weight: 700"><a href="#">1 Postgres</a></p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #E6EBF0"><p style="margin: 0; font-size: 13px; color: #5E6875">Docker</p><p style="margin: 4px 0 0; font-weight: 700">29.7.2 · 4 containers</p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #E6EBF0"><p style="margin: 0; font-size: 13px; color: #5E6875">Panel</p><p style="margin: 4px 0 0; font-weight: 700">HTTPS · Let's Encrypt</p></div>
+<div style="padding: 16px 18px; border-left: 1px solid #E6EBF0"><p style="margin: 0; font-size: 13px; color: #5E6875">Uptime</p><p style="margin: 4px 0 0; font-weight: 700">3 d 4 h</p></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 14px">
+<section style="flex: 1 1 380px; padding: 18px 20px; background: #FFFFFF; border: 1px solid #DCE2E9; border-radius: 14px">
+<h2 style="margin: 0 0 12px; font-size: 17px">Needs attention</h2>
+<p style="margin: 0; display: flex; gap: 10px; align-items: flex-start; line-height: 1.5"><svg width="16" height="16" viewBox="0 0 16 16" style="flex: none; margin-top: 3px" fill="none" stroke="#A15C00" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.9 14.9 14H1.1Z"></path><path d="M8 6.2v3.6"></path></svg><span><strong>Warning:</strong> <a href="#">demo/worker</a> is using 92% of its memory limit.</span></p>
+</section>
+<section style="flex: 2 1 480px; padding: 18px 20px; background: #FFFFFF; border: 1px solid #DCE2E9; border-radius: 14px">
+<h2 style="margin: 0 0 6px; font-size: 17px">Busiest services</h2>
+<table style="width: 100%; border-collapse: collapse; font-size: 15px">
+<thead><tr><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #5E6875">Service</th><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #5E6875">Status</th><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #5E6875">CPU</th><th scope="col" style="text-align: left; padding: 8px 0; font-weight: 500; font-size: 13px; color: #5E6875">Memory</th></tr></thead>
+<tbody>
+<tr><td style="padding: 9px 0; border-top: 1px solid #E6EBF0"><a href="#">demo/api</a></td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #C3CCD6; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #0A6B45"></span>Running</span></td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0; font-family: 'JetBrains Mono', monospace; font-size: 14px">1.4 %</td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0; font-family: 'JetBrains Mono', monospace; font-size: 14px">412 of 512 MiB</td></tr>
+<tr><td style="padding: 9px 0; border-top: 1px solid #E6EBF0"><a href="#">demo/web</a></td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid #C3CCD6; border-radius: 999px; font-size: 13px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #0A6B45"></span>Running</span></td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0; font-family: 'JetBrains Mono', monospace; font-size: 14px">0.6 %</td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0; font-family: 'JetBrains Mono', monospace; font-size: 14px">96 MiB</td></tr>
+<tr><td style="padding: 9px 0; border-top: 1px solid #E6EBF0"><a href="#">demo/worker</a></td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0"><span style="display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px dashed #6B7684; border-radius: 999px; font-size: 13px; font-weight: 600; color: #3D4752"><span style="width: 8px; height: 8px; border-radius: 50%; border: 1.5px dashed #3D4752; box-sizing: border-box"></span>Unknown</span></td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0; font-family: 'JetBrains Mono', monospace; font-size: 14px">0.3 %</td><td style="padding: 9px 0; border-top: 1px solid #E6EBF0; font-family: 'JetBrains Mono', monospace; font-size: 14px">471 of 512 MiB</td></tr>
+</tbody>
+</table>
+</section>
+</div>
+</main>
+</div></div></div><figcaption style="margin-top: 8px; font-size: 14px; color: #A6B0BC">Overview, light</figcaption></figure>
+</div>
+</div>
+</section>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px; text-align: center">
+<h2 style="margin: 0; font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.02em">Open source. Yours to run.</h2>
+<p style="margin: 16px auto 0; max-width: 600px; color: #A6B0BC; font-size: 18px; line-height: 1.55">No account, no cloud lock-in. Signed releases, a public security model, and every limit written down.</p>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 30px">
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; background: #C8F36A; color: #11170B; border-radius: 10px; font-weight: 700; text-decoration: none">Install ServerDock</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid #35424E; border-radius: 10px; font-weight: 600; text-decoration: none">Star on GitHub</a>
+</div>
+</section>
+
+<footer style="border-top: 1px solid #1D2730">
+<div style="max-width: 1200px; margin: 0 auto; padding: 56px 24px 36px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 32px; font-size: 15px">
+<div><p style="margin: 0; font-weight: 800; font-size: 17px">ServerDock</p><p style="margin: 8px 0 0; color: #8A94A1; line-height: 1.5">A small, safe, self-hosted server manager.</p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Product</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Features</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Roadmap</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">Changelog</a></p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Docs</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Install</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">First deploy</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">Backups</a></p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Trust</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Security model</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Benchmarks</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">GitHub</a></p></div>
+</div>
+<p style="max-width: 1200px; margin: 0 auto; padding: 0 24px 40px; font-size: 14px; color: #8A94A1">AGPL-3.0 · Idle RAM figure from the CI benchmark.</p>
+</footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":4900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -50,6 +50,8 @@
 
 **Features (v0.31).** GitHub/GitLab/Bitbucket/Gitea/git/image/upload; Postgres/MySQL/MariaDB/Mongo/Redis/libSQL with S3 backups, restore, self-backup; 600+ templates; Traefik + Let's Encrypt, Cloudflare/Route53 DNS; remote servers, build servers, Swarm multi-node, move services between servers; metrics with alerts, export via Vector; terminal, container & network management; many notification channels; orgs/roles (SSO, SCIM, custom roles, audit logs are Enterprise); OpenAPI REST, CLI (449 commands), MCP (508 tools); **AI log analysis** with BYO provider; Sandboxes; app previews (Compose previews highly requested, [#2028](https://github.com/Dokploy/dokploy/issues/2028)); rollbacks, cron, environments, Vault; project export/import.
 
+**Passkeys and 2FA.** Dokploy has passkeys: confirmed by the ServerDock maintainer on 2026-12-12 (not in the sources above).
+
 **Top complaints.**
 1. Next.js monolith RAM growth; CPU storms from Docker polling.
 2. Swarm/Traefik fragility — Traefik not starting after reboot ([#5131](https://github.com/Dokploy/dokploy/issues/5131)), overlay 502s ([#3375](https://github.com/Dokploy/dokploy/issues/3375)), log floods filling disk ([#5112](https://github.com/Dokploy/dokploy/issues/5112)), labels lost ([#5453](https://github.com/Dokploy/dokploy/issues/5453)); Caddy requested ([#1246](https://github.com/Dokploy/dokploy/issues/1246)).
