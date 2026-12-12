@@ -1084,7 +1084,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept; an uploaded certificate and its key are deleted, which needs fresh two-factor confirmation (tokens cannot). */
+        /** Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot). */
         post: operations["domains.remove"];
         delete?: never;
         options?: never;
@@ -3327,7 +3327,7 @@ export interface components {
                 not_before: string;
                 sans: string[];
                 sha256: string;
-                /** @description valid, expiring (30 days or fewer left) or expired */
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
                 state: string;
                 uploaded_at: string;
                 /** @description the domains that use it */
@@ -3363,7 +3363,7 @@ export interface components {
                 not_before: string;
                 sans: string[];
                 sha256: string;
-                /** @description valid, expiring (30 days or fewer left) or expired */
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
                 state: string;
                 uploaded_at: string;
                 /** @description the domains that use it */
@@ -3461,7 +3461,7 @@ export interface components {
                 not_before: string;
                 sans: string[];
                 sha256: string;
-                /** @description valid, expiring (30 days or fewer left) or expired */
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
                 state: string;
                 uploaded_at: string;
                 /** @description the domains that use it */
@@ -3500,7 +3500,7 @@ export interface components {
                 not_before: string;
                 sans: string[];
                 sha256: string;
-                /** @description valid, expiring (30 days or fewer left) or expired */
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
                 state: string;
                 uploaded_at: string;
                 /** @description the domains that use it */

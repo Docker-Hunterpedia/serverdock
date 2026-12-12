@@ -11,7 +11,7 @@
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, runAction, setStepUpHandler, signedOutReason } from '../../../../lib/api';
-	import { certStatus, dateOnly, isWildcard, stepCtx, usedByCount, worstCert, type Cert } from '../../../../lib/certs';
+	import { certStatus, dateOnly, dateOrUnknown, isWildcard, stepCtx, usedByCount, worstCert, type Cert } from '../../../../lib/certs';
 	import { loadErrorMessage } from '../../../../lib/services';
 
 	let certs: Cert[] | undefined = $state();
@@ -98,7 +98,7 @@
 				{#if key === 'name'}<a href="/settings/certificates/{encodeURIComponent(c.name)}">{c.name}</a>
 				{:else if key === 'covers'}{#each shown(c) as s, i (s)}{#if i > 0}{', '}{/if}{s}{#if isWildcard(s)}{' '}<span class="tag">wildcard</span>{/if}{/each}{#if c.covers.length > 3}{' '}and {c.covers.length - 3} more{/if}{#if c.covers.length === 0}{c.sans.slice(0, 3).join(', ')}{/if}
 				{:else if key === 'issuer'}{c.issuer}
-				{:else if key === 'expires'}<span class="nw">{dateOnly(c.not_after)}</span>
+				{:else if key === 'expires'}<span class="nw">{dateOrUnknown(c.not_after)}</span>
 				{:else if key === 'used'}{#if c.used_by.length === 0}No domain{:else if c.used_by.length <= 3}{c.used_by.join(', ')}{:else}{usedByCount(c.used_by.length)}{/if}
 				{:else}{@const s = certStatus(c)}<span class="nowrap"><StatusIcon name={s.icon} /> {s.text}</span>
 				{/if}

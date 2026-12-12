@@ -92,8 +92,13 @@
 	.attn :global(.status-icon) {
 		margin-top: 0.2rem;
 	}
-	.sgroup {
-		margin-top: 1.5rem;
+	/* A plain group, not a card: the global ".setmain > section" box does not apply here (mockup 01). */
+	:global(.setmain) > section.sgroup {
+		margin: 1.5rem 0 0;
+		padding: 0;
+		background: none;
+		border: 0;
+		border-radius: 0;
 	}
 	.sgroup h2 {
 		margin: 0 0 0.625rem;

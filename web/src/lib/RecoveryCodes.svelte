@@ -53,7 +53,7 @@
 
 <svelte:window onbeforeunload={guard} />
 
-<p>{lead}</p>
+<p id="codes-lead">{lead}</p>
 <ol class="codes" aria-label="Recovery codes">
 	{#each codes as c (c)}
 		<li><code>{c}</code></li>

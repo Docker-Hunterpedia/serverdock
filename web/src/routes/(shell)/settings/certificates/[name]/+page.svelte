@@ -111,7 +111,7 @@
 {:else if !cert}
 	<p class="note">Loading…</p>
 {:else}
-	<p class="state" data-testid="cert-state">{#if st}<StatusIcon name={st.icon} /> {st.text} ({dateOnly(cert.not_after)}){/if}</p>
+	<p class="state" data-testid="cert-state">{#if st}<StatusIcon name={st.icon} /> {st.text}{#if cert.not_after}{' '}({dateOnly(cert.not_after)}){/if}{/if}</p>
 	<div class="actions"><button type="button" onclick={() => replace?.open('replace', cert)}>Replace with a renewed certificate…</button></div>
 	<div class="stack">
 		<Card id="facts" title="Certificate">
@@ -121,7 +121,7 @@
 				<dt>Issuer</dt>
 				<dd>{cert.issuer}</dd>
 				<dt>Valid</dt>
-				<dd>{dateOnly(cert.not_before)} to {dateOnly(cert.not_after)}</dd>
+				<dd>{#if cert.not_after}{dateOnly(cert.not_before)} to {dateOnly(cert.not_after)}{:else}Unknown{/if}</dd>
 				<dt>Fingerprint (SHA-256)</dt>
 				<dd><code>{cert.sha256}</code></dd>
 				<dt>Private key</dt>

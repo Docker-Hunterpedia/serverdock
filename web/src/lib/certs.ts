@@ -18,8 +18,14 @@ export const stepCtx = { why: '', verb: 'Confirm' };
 
 export type CertStatus = { icon: IconName; text: string; tone: 'ok' | 'info' | 'warn' | 'error' };
 
+/** A stored row whose dates could not be read: the server sends empty dates and 0 days. It is never counted as expired or expiring. */
+export const isUnknown = (c: Pick<Cert, 'state'>) => (c.state as string) === 'unknown';
+/** A certificate date for people: the day, or "unknown" when the server had none. */
+export const dateOrUnknown = (iso: string) => (iso ? dateOnly(iso) : 'unknown');
+
 /** The status of one stored certificate: always an icon plus words. */
 export function certStatus(c: Pick<Cert, 'days_left' | 'state' | 'used_by'>): CertStatus {
+	if (isUnknown(c)) return { icon: 'info', tone: 'info', text: 'Expiry date unknown' };
 	if (c.state === 'expired' || c.days_left < 0) {
 		const n = Math.abs(c.days_left);
 		return { icon: 'error', tone: 'error', text: `Expired ${n === 0 ? 'today' : n === 1 ? '1 day ago' : `${n} days ago`}. Browsers reject it.` };
@@ -37,7 +43,7 @@ export const dateOnly = (iso: string) => iso.slice(0, 10);
 
 /** The certificate that needs attention first (an expired one, then the soonest to expire, among those in use). */
 export function worstCert(list: Cert[]): Cert | undefined {
-	const bad = list.filter((c) => c.used_by.length > 0 && (c.state === 'expired' || c.state === 'expiring' || c.days_left <= 30));
+	const bad = list.filter((c) => !isUnknown(c) && c.used_by.length > 0 && (c.state === 'expired' || c.state === 'expiring' || c.days_left <= 30));
 	return bad.sort((a, b) => a.days_left - b.days_left)[0];
 }
 

@@ -156,7 +156,7 @@
 						<div class="field">
 							<label for="cert-pick">Certificate</label>
 							<select id="cert-pick" bind:value={picked} disabled={choice !== 'stored'} aria-describedby="cert-pick-h">
-								{#each covering as c (c.id)}<option value={c.id}>{c.name} ({c.sans.slice(0, 2).join(', ')}, until {dateOnly(c.not_after).slice(0, 4)})</option>{/each}
+								{#each covering as c (c.id)}<option value={c.id}>{c.name} ({c.sans.slice(0, 2).join(', ')}, {c.not_after ? `until ${dateOnly(c.not_after).slice(0, 4)}` : 'expiry date unknown'})</option>{/each}
 							</select>
 						</div>
 						<p id="cert-pick-h" class="hint">Only certificates that cover {name} are listed: {covering.length} of {certs.length}.</p>

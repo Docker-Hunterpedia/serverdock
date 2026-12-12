@@ -3,6 +3,7 @@
 	// is a dialog. The fields, the confirmation, the step-up, "Keep API tokens" and the leave guard of the recovery codes are
 	// the same as before.
 	import { getContext, tick } from 'svelte';
+	import { guard as unsaved } from '../../../../../lib/flow.svelte';
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Dialog from '../../../../../lib/Dialog.svelte';
 	import Field from '../../../../../lib/Field.svelte';
@@ -159,6 +160,12 @@
 			await view.handle(e);
 		}
 	}
+	/** Escape does not close the codes: say why, and say it again on a second try (clear first so the region re-reads). */
+	async function refused() {
+		dlgStatus = '';
+		await tick();
+		dlgStatus = unsaved.unsavedCodes ? 'Tick "I have saved these codes" before you close. They are not shown again.' : 'Use Continue to close this dialog.';
+	}
 </script>
 
 <section aria-labelledby="password-heading">
@@ -223,7 +230,7 @@
 	{/if}
 </Dialog>
 
-<Dialog bind:this={codesDlg} title="Your new recovery codes" dismissable={false} onclose={() => (newCodes = [])}>
+<Dialog bind:this={codesDlg} title="Your new recovery codes" dismissable={false} describedby="codes-lead" onrefuse={refused} onclose={() => (newCodes = [])}>
 	<Alerts status={dlgStatus} />
 	{#if newCodes.length}
 		<RecoveryCodes

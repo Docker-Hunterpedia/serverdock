@@ -3,10 +3,13 @@
 	// focus trap and Escape; focus goes back to the control that opened it. On a phone it fills the screen and the row of
 	// buttons (class "actions") stays at the bottom. `onclose` runs on every way out (Cancel, Escape, a finished save), so
 	// a page can wipe what it holds, such as a private key or a token shown once.
-	import { onMount, type Snippet } from 'svelte';
+	import { onMount, tick, type Snippet } from 'svelte';
 	import { currentOpener, trackOpener } from './opener';
-	type Props = { title: string; onclose?: () => void; children: Snippet; wide?: boolean; /** false: Escape does not close it (recovery codes that are not saved yet); the page closes it. */ dismissable?: boolean };
-	let { title, onclose, children, wide, dismissable = true }: Props = $props();
+	type Props = { title: string; onclose?: () => void; children: Snippet; wide?: boolean; /** false: Escape does not close it (recovery codes that are not saved yet); the page closes it. */ dismissable?: boolean;
+		/** The id of the lead paragraph, read after the title when the dialog opens. */ describedby?: string;
+		/** For a dialog that is not dismissable: called when Escape or the browser tried to close it and it stayed open (say why). */ onrefuse?: () => void };
+	let { title, onclose, children, wide, dismissable = true, describedby, onrefuse }: Props = $props();
+	let finishing = false;
 	let dialog: HTMLDialogElement | undefined = $state();
 	let isOpen = $state(false);
 	let opener: HTMLElement | null = null;
@@ -17,12 +20,35 @@
 		opener = currentOpener();
 		isOpen = true;
 		dialog?.showModal();
+		void tick().then(focusFirst);
+	}
+	/** The children render after showModal(), so focus first sits on the dialog itself: move it to the first field, or the heading. */
+	function focusFirst() {
+		if (!dialog?.open) return;
+		const first = dismissable ? dialog.querySelector<HTMLElement>('input:not([type=hidden]):not([readonly]):not([disabled]), textarea:not([disabled]), select:not([disabled])') : null;
+		(first ?? dialog.querySelector<HTMLElement>('h2'))?.focus();
 	}
 	export function close() {
+		finishing = true;
 		if (dialog?.open) dialog.close();
+		else finishing = false;
+	}
+	/** With closedby="none" Chromium sends no cancel event, so Escape itself is caught here to say why nothing happened. */
+	function refuseEscape(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || dismissable) return;
+		e.preventDefault();
+		onrefuse?.();
 	}
 	export const opened = () => isOpen;
 	function closed() {
+		// Chromium lets a second Escape through despite preventDefault on "cancel": a dialog that must not close yet comes back.
+		if (!dismissable && !finishing) {
+			dialog?.showModal();
+			void tick().then(focusFirst);
+			onrefuse?.();
+			return;
+		}
+		finishing = false;
 		isOpen = false;
 		onclose?.();
 		if (opener?.isConnected) opener.focus();
@@ -30,9 +56,9 @@
 	}
 </script>
 
-<dialog bind:this={dialog} class="formdlg" class:wide aria-labelledby="dlg-{uid}" onclose={closed} oncancel={(e) => !dismissable && e.preventDefault()}>
+<dialog bind:this={dialog} class="formdlg" class:wide aria-labelledby="dlg-{uid}" aria-describedby={describedby} closedby={dismissable ? undefined : 'none'} onclose={closed} oncancel={(e) => !dismissable && (e.preventDefault(), onrefuse?.())} onkeydown={refuseEscape}>
 	{#if isOpen}
-		<h2 id="dlg-{uid}">{title}</h2>
+		<h2 id="dlg-{uid}" tabindex="-1">{title}</h2>
 		{@render children()}
 	{/if}
 </dialog>
@@ -48,6 +74,7 @@
 		border-radius: 0.75rem;
 		overflow-y: auto;
 		overflow-wrap: anywhere;
+		scroll-padding-bottom: 6rem; /* a focused field or alert is never under the pinned button bar */
 	}
 	dialog.wide {
 		width: min(44rem, calc(100vw - 2rem));
@@ -58,6 +85,9 @@
 	}
 	h2 {
 		margin-top: 0;
+	}
+	h2:focus {
+		outline: none;
 	}
 	dialog :global(.actions) {
 		display: flex;
@@ -74,11 +104,15 @@
 			border-radius: 0;
 			border-width: 0;
 		}
+		dialog :global(.actions > button) {
+			flex: 1 1 auto;
+			padding-inline: 0.75rem;
+		}
 		dialog :global(.actions) {
 			position: sticky;
 			bottom: -1.5rem;
 			margin: 1rem -1.5rem -1.5rem;
-			padding: 0.75rem 1.5rem;
+			padding: 0.5rem 1rem;
 			background: var(--surface);
 			border-top: 1px solid var(--line2);
 		}

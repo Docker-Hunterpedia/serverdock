@@ -118,7 +118,8 @@ test.describe('Domain details (faked states)', () => {
 		await mockAction(page, 'domains.check', { name: 'shop.example.com', checked_at: '2026-12-02T14:05:00Z', code: 'dns_elsewhere', stored: true, server_addrs: ['203.0.113.7'], message: msg('dns_elsewhere', '▲ Points to another server', 'shop.example.com points to 198.51.100.20, which is not this server.', 'Change the A record to 203.0.113.7.'), findings: [msg('dns_elsewhere', '▲ Points to another server', 'x', 'y'), msg('served_mismatch', '▲ Wrong certificate served', 'This server sends a certificate for other.example.net when asked for shop.example.com.', 'Upload a certificate that covers shop.example.com, or switch to automatic HTTPS.')] });
 		await page.goto(`${server.baseURL}${DETAIL('shop.example.com')}`);
 		const b = page.getByRole('button', { name: 'Check again for shop.example.com' });
-		await b.click();
+		await b.focus(); // WebKit does not focus a button on click; the keyboard path is the one that keeps focus
+		await page.keyboard.press('Enter');
 		await expect(page.getByTestId('dns-result')).toContainText('Wrong certificate served');
 		await expect(status(page)).toContainText('shop.example.com: Points to another server. shop.example.com points to 198.51.100.20');
 		await expect(b).toBeFocused();

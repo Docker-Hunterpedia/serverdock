@@ -218,12 +218,16 @@
 	}
 
 	const lost = $derived(mode === 'replace' && cert && read ? dropped(cert.used_by, read.covers) : []);
+	const spoken = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+	const readSentence = $derived(
+		read && !reading ? `Certificate read: ${read.sans.length} ${read.sans.length === 1 ? 'name' : 'names'}, ${read.expired ? 'expired' : 'valid until'} ${spoken(read.not_after)}` : ''
+	);
 	const title = $derived(mode === 'add' ? 'Add a certificate' : `Replace ${cert?.name ?? ''}`);
 	const nUsers = $derived(cert?.used_by.length ?? 0);
 </script>
 
 <Dialog bind:this={dlg} {title} onclose={closed} wide>
-	<form novalidate onsubmit={submit} aria-busy={busy}>
+	<form novalidate onsubmit={submit}>
 		{#if mode === 'add'}
 			<p>Upload it once. Then choose it on any domain it covers.</p>
 			<p class="help">
@@ -251,7 +255,9 @@
 			onproblem={problem}
 			onchosen={chosen}
 		/>
-		<div role="status" class="read" data-testid="chain-read">
+		<!-- The one live sentence: short, and only when the answer changes. The details below are not a live region. -->
+		<div role="status" class="sr" data-testid="chain-read-live">{readSentence}</div>
+		<div class="read" data-testid="chain-read">
 			{#if reading}
 				<p class="hint">Reading the chain…</p>
 			{:else if read}
