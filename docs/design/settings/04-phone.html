@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings on a phone (mockup)</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--red:#B42318;--amber:#A15C00;--info:#1D4ED8;--ok:#137333;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--red:#FF7B72;--amber:#F5B83D;--info:#8AB4F8;--ok:#4ADE80;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible,.is-focus{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1280px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:100ch}
+.note{max-width:1280px;margin:8px auto 28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note li+li{margin-top:4px}.note code{font-family:var(--mono);font-size:12.5px}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.t-error{color:var(--red)}.t-warn{color:var(--amber)}.t-info{color:var(--info)}.t-ok{color:var(--ok)}
+.ni{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.phones{max-width:1280px;margin:0 auto 24px;display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+.cap{font-weight:600;font-size:13px;color:#3A3A3A;margin-bottom:6px;max-width:390px}
+.phone{position:relative;width:390px;min-height:800px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:28px;overflow:hidden}
+.top{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--soft)}
+.top .ib{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px;border:0;background:none;color:var(--text)}
+.top b{font-size:16px}
+.top .ctx{font-size:12.5px;color:var(--faint);display:block;line-height:1.2}
+.body{padding:14px 14px 28px}
+.h1{font-size:24px;letter-spacing:-.02em}
+.desc{color:var(--muted);font-size:14px;margin-top:2px}
+.group{margin-top:18px}
+.group h2{font-size:13px;font-weight:700;color:var(--muted);margin-bottom:6px}
+.list{list-style:none;background:var(--surface);border:1px solid var(--line2);border-radius:14px;overflow:hidden}
+.list li+li{border-top:1px solid var(--line)}
+.list a{display:grid;grid-template-columns:36px 1fr 18px;gap:0 12px;align-items:center;min-height:60px;padding:10px 12px;text-decoration:none}
+.list .ibox{width:36px;height:36px;border-radius:9px;background:var(--s2);display:grid;place-items:center}
+.list b{font-size:15px;display:block}
+.list .st{display:flex;gap:6px;align-items:flex-start;font-size:13px;color:var(--muted);font-weight:500}
+.list .st .i{margin-top:2px}
+.list .chev{width:18px;height:18px;color:var(--faint)}
+.tabs{list-style:none;display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--line2);margin:12px -14px 14px;padding:0 14px;scrollbar-width:none}
+.tabs a{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;text-decoration:none;color:var(--muted);font-weight:500;font-size:14.5px;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a[aria-current="page"]{color:var(--text);font-weight:700;border-bottom-color:var(--text)}
+.tabs .count{font-size:12px;font-weight:600;padding:0 7px;border:1px solid var(--field);border-radius:999px}
+.fade{position:relative}
+.fade::after{content:"";position:absolute;right:-14px;top:0;bottom:1px;width:36px;background:linear-gradient(90deg,transparent,var(--bg));pointer-events:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;font:600 14.5px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.full{width:100%}
+.btn.danger{border-width:2px}
+.cards{list-style:none;display:grid;gap:10px;margin-top:12px}
+.card{background:var(--surface);border:1px solid var(--line2);border-radius:14px;padding:12px 14px}
+.card.me{border:2px solid var(--text);padding:11px 13px}
+.card h3{font-size:15px}
+.card dl{display:grid;grid-template-columns:96px 1fr;gap:2px 8px;font-size:13.5px;margin-top:6px}
+.card dt{color:var(--faint)}
+.card .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
+.state{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600}
+.mono{font-family:var(--mono);font-size:13px}
+.hint{color:var(--faint);font-size:13px}
+.sheet{position:absolute;inset:0;background:var(--surface);display:flex;flex-direction:column}
+.sheet .top{background:var(--surface)}
+.sheet .body{flex:1}
+.field{display:grid;gap:6px;margin-top:14px}
+.field>label,legend{font-weight:600;font-size:14px}
+.input,select{height:44px;width:100%;font:15px var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:10px;padding:0 12px}
+fieldset{border:0;margin-top:14px}
+.choice{display:grid;grid-template-columns:22px 1fr;gap:2px 10px;padding:10px 12px;border:1px solid var(--line2);border-radius:12px;margin-top:6px;min-height:44px}
+.choice.on{border:2px solid var(--text);padding:9px 11px}
+.choice input{width:18px;height:18px;margin-top:2px;accent-color:var(--text)}
+.choice b{font-size:14px}.choice .hint{grid-column:2}
+.foot{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
+.strip{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:2px solid var(--amber);border-radius:12px;background:var(--surface);font-size:13.5px;margin-top:14px}
+.strip .i{margin-top:3px}
+.strip a{font-weight:600}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 4.6v4.1"/><circle cx="8" cy="11.3" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.9 14.9 14H1.1Z"/><path d="M8 6.2v3.6"/><circle cx="8" cy="12" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 7.3v4.2"/><circle cx="8" cy="4.8" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="m5.2 8.3 1.9 1.9 3.7-4"/></symbol>
+  <symbol id="n-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="n-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+  <symbol id="n-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="n-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="n-lockshield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/><rect x="9" y="11" width="6" height="5" rx="1"/><path d="M10 11V9.5a2 2 0 0 1 4 0V11"/></symbol>
+  <symbol id="n-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="n-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3M13.5 9.5l2 2"/></symbol>
+  <symbol id="n-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+  <symbol id="n-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="n-cert" viewBox="0 0 24 24"><path d="M14 3H6v17h7"/><path d="M14 3l5 5v4M14 3v5h5"/><circle cx="17.5" cy="16" r="3"/><path d="m16 18.6-.6 2.9 2.1-1.1 2.1 1.1-.6-2.9"/></symbol>
+  <symbol id="n-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="n-pkg" viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l2-3h12l2 3M9.5 11h5"/></symbol>
+  <symbol id="n-wrench" viewBox="0 0 24 24"><path d="M14.5 5.5a4 4 0 0 0-5.3 5.3L4 16v4h4l5.2-5.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.4-.4-2.4z"/></symbol>
+  <symbol id="n-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></symbol>
+  <symbol id="n-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3l1.7-1.8M20 20v-4.5h-4.5"/></symbol>
+  <symbol id="n-disk" viewBox="0 0 24 24"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13 7.5 5h9L19 13M16.5 16.5h.01"/></symbol>
+</svg>
+
+<div class="page-h">
+  <h1>Settings on a phone (390 px)</h1>
+  <p>On a phone, the home is a stacked list. A section page swaps the breadcrumb for a back arrow plus the section name. Sub-page tabs scroll sideways, and tables become cards. Dialogs fill the screen. Static HTML, no scripts, sample data only.</p>
+</div>
+
+<div class="phones">
+  <div><p class="cap">1. Home (light)</p>
+  <div class="phone light">
+    <div class="top"><button class="ib" type="button" aria-label="Menu"><svg class="ni" aria-hidden="true"><use href="#n-menu"/></svg></button><b>Settings</b></div>
+    <main class="body">
+      <h1 class="sr">Settings</h1>
+      <div class="strip" role="note" style="margin-top:0"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg><p><b>Needs action:</b> HTTPS for shop.example.com. <a href="#">Open HTTPS</a></p></div>
+      <section class="group" aria-labelledby="pg1"><h2 id="pg1">Account and security</h2><ul class="list">
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-lockshield"/></svg></span><span><b>Security</b><span class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Two-factor on · 1 passkey</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-monitor"/></svg></span><span><b>Sessions</b><span class="st"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg>20 sessions</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-key"/></svg></span><span><b>API tokens</b><span class="st"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>1 expires in 6 days</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+      </ul></section>
+      <section class="group" aria-labelledby="pg2"><h2 id="pg2">Server and network</h2><ul class="list">
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-globe"/></svg></span><span><b>Panel address</b><span class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>panel.example.com</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-lock"/></svg></span><span><b>HTTPS</b><span class="st"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>1 domain needs action</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-cert"/></svg></span><span><b>Certificates</b><span class="st"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>1 expires in 12 days</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-bell"/></svg></span><span><b>Notifications</b><span class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>2 channels</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+      </ul></section>
+      <section class="group" aria-labelledby="pg3"><h2 id="pg3">Apps and builds</h2><ul class="list">
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-pkg"/></svg></span><span><b>Registries</b><span class="st"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg>1 registry</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-wrench"/></svg></span><span><b>Builds</b><span class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>GitHub App connected</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+      </ul></section>
+      <section class="group" aria-labelledby="pg4"><h2 id="pg4">Backups and maintenance</h2><ul class="list">
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-archive"/></svg></span><span><b>Backups</b><span class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Last panel backup 03:00</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-refresh"/></svg></span><span><b>Updates</b><span class="st"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg>v0.1.1 available</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+        <li><a href="#"><span class="ibox"><svg class="ni" aria-hidden="true"><use href="#n-disk"/></svg></span><span><b>Housekeeping</b><span class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Disk 61% used</span></span><svg class="ni chev" aria-hidden="true"><use href="#n-chev"/></svg></a></li>
+      </ul></section>
+    </main>
+  </div></div>
+
+  <div><p class="cap">2. Security › Sessions (dark): back arrow, tabs scroll sideways, rows as cards</p>
+  <div class="phone dark">
+    <div class="top"><a class="ib" href="#" aria-label="Back to Settings"><svg class="ni" aria-hidden="true"><use href="#n-back"/></svg></a><span><span class="ctx">Settings</span><b>Security</b></span></div>
+    <main class="body">
+      <h1 class="sr">Security: Sessions</h1>
+      <nav aria-label="Security pages" class="fade"><ul class="tabs" style="margin-top:0">
+        <li><a href="#">Overview</a></li><li><a href="#" aria-current="page">Sessions <span class="count">20</span></a></li><li><a href="#">API tokens <span class="count">2</span></a></li><li><a href="#">Passkeys <span class="count">1</span></a></li><li><a href="#">Password and 2FA</a></li><li><a href="#">This server</a></li>
+      </ul></nav>
+      <button class="btn danger full" type="button">Sign out all other sessions (19)</button>
+      <ul class="cards">
+        <li class="card me"><h3>Firefox on macOS</h3><dl><dt>Address</dt><dd class="mono">203.0.113.24</dd><dt>Last active</dt><dd>Now</dd></dl><div class="row"><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>This device</span><button class="btn" type="button">Sign out</button></div></li>
+        <li class="card"><h3>Safari on iPhone</h3><dl><dt>Address</dt><dd class="mono">198.51.100.7</dd><dt>Signed in</dt><dd>Yesterday 21:40</dd><dt>Last active</dt><dd>Today 07:55</dd></dl><div class="row"><span class="state">Active</span><button class="btn" type="button">Sign out<span class="sr"> Safari on iPhone, 198.51.100.7</span></button></div></li>
+        <li class="card"><h3>Chrome on Windows</h3><dl><dt>Address</dt><dd class="mono">203.0.113.80</dd><dt>Signed in</dt><dd>Dec 9 14:12</dd><dt>Last active</dt><dd>Today 06:30</dd></dl><div class="row"><span class="state">Active</span><button class="btn" type="button">Sign out<span class="sr"> Chrome on Windows, 203.0.113.80</span></button></div></li>
+      </ul>
+      <button class="btn full" type="button" style="margin-top:12px">Show all 20 sessions</button>
+    </main>
+  </div></div>
+
+  <div><p class="cap">3. Create token as a full-screen dialog (light)</p>
+  <div class="phone light">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pt-h">
+      <div class="top"><button class="ib" type="button" aria-label="Close"><svg class="ni" aria-hidden="true"><use href="#n-x"/></svg></button><b id="pt-h">Create an API token</b></div>
+      <div class="body">
+        <p class="desc">You see the token once, right after it is created.</p>
+        <div class="field"><label for="pn">Name</label><input class="input" id="pn" value="nightly-report" autocomplete="off"></div>
+        <fieldset><legend>Access</legend>
+          <label class="choice on"><input type="radio" name="ps" checked><b>Read</b><span class="hint">Can only look.</span></label>
+          <label class="choice"><input type="radio" name="ps"><b>Write</b><span class="hint">Can also deploy and change non-sensitive settings.</span></label>
+          <label class="choice"><input type="radio" name="ps"><b>Admin</b><span class="hint">Everything an API token may do.</span></label>
+        </fieldset>
+        <div class="field"><label for="pe">Expires</label><select id="pe"><option>In 30 days</option><option selected>In 90 days</option><option>In 365 days</option><option>Custom…</option></select></div>
+      </div>
+      <div class="foot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Create token</button></div>
+    </div>
+  </div></div>
+
+  <div><p class="cap">4. A section with problems on its tabs (dark)</p>
+  <div class="phone dark" style="min-height:560px">
+    <div class="top"><a class="ib" href="#" aria-label="Back to Settings"><svg class="ni" aria-hidden="true"><use href="#n-back"/></svg></a><span><span class="ctx">Settings</span><b>Backups</b></span></div>
+    <main class="body">
+      <h1 class="sr">Backups: Overview</h1>
+      <nav aria-label="Backups pages"><ul class="tabs" style="margin-top:0"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Storage <svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg><span class="sr">(problem)</span></a></li><li><a href="#">Archives</a></li></ul></nav>
+      <div class="strip" role="note" style="border-color:var(--red);margin-top:0"><svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg><p><b>The last upload failed</b> (03:01). The S3 target refused the access key. <a href="#">Fix it in Storage</a></p></div>
+      <ul class="cards">
+        <li class="card"><h3>Daily panel backup</h3><dl><dt>Status</dt><dd>On, at 03:00</dd><dt>Newest</dt><dd>3 days old</dd></dl><div class="row"><span class="state"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Old</span><button class="btn" type="button">Back up now</button></div></li>
+      </ul>
+    </main>
+  </div></div>
+</div>
+
+<div class="note"><b>Notes for review</b>
+  <ul>
+    <li><b>Back arrow.</b> On a phone, the breadcrumb "Settings › Security" becomes a 44 px back arrow labelled "Back to Settings", with the small "Settings" line above the section name. The visible <code>h1</code> moves into the top bar, so the page keeps a hidden <code>h1</code> ("Security: Sessions") for screen readers and for focus on arrival.</li>
+    <li><b>Tabs scroll sideways.</b> They have no scroll buttons, and a fade at the right edge shows there is more. The current tab is scrolled into view on load. The tabs stay real links, and every target is 44 px tall.</li>
+    <li><b>Tables become cards</b>, which ResponsiveTable already does below its breakpoint. The current device's card has a 2 px border and says "This device" in words.</li>
+    <li><b>Dialogs</b> (Create token, Add certificate, Change passphrase) fill the screen. They have a Close button in the top bar, actions pinned at the bottom, and focus kept inside. They use the same FormDialog component, with no separate phone code.</li>
+    <li><b>Menu.</b> The phone main menu (hamburger) lists the five main items, as today. Settings is one item there too.</li>
+  </ul>
+</div>
+</body>
+</html>

@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings › Backups and Housekeeping (mockup)</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--red:#B42318;--amber:#A15C00;--info:#1D4ED8;--ok:#137333;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--red:#FF7B72;--amber:#F5B83D;--info:#8AB4F8;--ok:#4ADE80;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible,.is-focus{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1280px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:100ch}
+.sec{max-width:1280px;margin:30px auto 8px;font-size:17px}
+.tag{max-width:1280px;margin:0 auto 6px;font-weight:600;font-size:13px;color:#3A3A3A}
+.note{max-width:1280px;margin:8px auto 28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note li+li{margin-top:4px}.note code{font-family:var(--mono);font-size:12.5px}
+.frame{position:relative;max-width:1280px;margin:0 auto 24px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.t-error{color:var(--red)}.t-warn{color:var(--amber)}.t-info{color:var(--info)}.t-ok{color:var(--ok)}
+.ni{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:640px}
+.side{background:var(--soft);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;padding:4px 10px 18px}
+.brand svg{width:24px;height:24px}
+.nav{list-style:none;display:grid;gap:2px}
+.nav a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border-radius:9px;text-decoration:none;color:var(--muted);font:500 15px var(--sans)}
+.nav a[aria-current="page"]{background:var(--s2);color:var(--text);font-weight:600}
+.self{margin-top:auto;border-top:1px solid var(--line);padding:12px 10px 0;font-size:12.5px;color:var(--faint)}
+.self b{display:block;font:500 13px var(--mono);color:var(--text)}
+main.m{padding:18px 32px 40px;min-width:0}
+.crumb ol{list-style:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.crumb a{display:inline-flex;align-items:center;gap:4px;min-height:44px;font-weight:600;color:var(--text)}
+.crumb .back{width:16px;height:16px}.crumb .sep{color:var(--faint)}
+.h1{font-size:26px;letter-spacing:-.02em}
+.desc{color:var(--muted);font-size:14px;margin-top:2px;max-width:72ch}
+.tabs{list-style:none;display:flex;gap:2px;border-bottom:1px solid var(--line2);margin:16px 0 20px;overflow-x:auto}
+.tabs a{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;text-decoration:none;color:var(--muted);font-weight:500;font-size:14.5px;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a[aria-current="page"]{color:var(--text);font-weight:700;border-bottom-color:var(--text)}
+.tabs .i{margin-right:-2px}
+.h2{font-size:18px;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:14px;margin-top:2px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;font:600 14.5px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.sm{padding:0 12px;font-size:13.5px}
+.panel{background:var(--surface);border:1px solid var(--line2);border-radius:14px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fact{padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+.fact h3{font-size:13px;color:var(--muted);font-weight:600}
+.fact .v{font-size:17px;font-weight:700}
+.fact .st{display:flex;gap:6px;align-items:flex-start;font-size:13.5px;font-weight:600}
+.fact .st .i{margin-top:2px}
+.fact p{font-size:13.5px;color:var(--muted)}
+.fact .acts{margin-top:auto;padding-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+.strip{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:2px solid var(--amber);border-radius:12px;background:var(--surface);font-size:14px;margin-bottom:16px}
+.strip.err{border-color:var(--red)}
+.strip .i{margin-top:3px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12.5px;font-weight:600;color:var(--muted);padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap;background:var(--soft)}
+th:first-child,td:first-child{padding-left:16px}
+td,tbody th{padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:middle;text-align:left}
+tbody th{font-weight:600}
+tr:last-child td,tr:last-child th{border-bottom:0}
+.mono{font-family:var(--mono);font-size:13px}
+.small{display:block;font-size:12.5px;color:var(--faint);font-weight:400}
+.state{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;white-space:nowrap}
+.hint{color:var(--faint);font-size:13px}
+.kv{display:grid;grid-template-columns:220px 1fr;font-size:14px}
+.kv dt,.kv dd{padding:10px 16px;border-bottom:1px solid var(--line)}
+.kv dt{color:var(--muted);font-weight:600}
+.kv dt:last-of-type,.kv dd:last-of-type{border-bottom:0}
+.meter{height:10px;border-radius:999px;background:var(--s2);border:1px solid var(--line2);overflow:hidden;margin-top:6px}
+.meter span{display:block;height:100%;background:var(--text)}
+.scrim{background:rgba(10,10,10,.5);display:flex;align-items:center;justify-content:center;padding:24px;min-height:560px}
+.light .scrim{background:var(--s2)}
+.dialog{width:100%;max-width:520px;background:var(--surface);color:var(--text);border:1px solid var(--line2);border-radius:16px;padding:22px 24px 20px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.dialog h2{font-size:19px}
+.dialog .lead{color:var(--muted);font-size:14px;margin-top:4px}
+.field{display:grid;gap:6px;margin-top:14px}
+.field>label{font-weight:600;font-size:14px}
+.input{height:44px;width:100%;font:15px var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:10px;padding:0 12px}
+.input[aria-invalid="true"]{border:2px solid var(--red);padding:0 11px}
+.ferr{color:var(--red);font-size:13.5px;font-weight:600}
+.warnline{display:flex;gap:8px;align-items:flex-start;font-weight:600;font-size:14px;margin-top:12px}
+.warnline .i{margin-top:3px}
+.dacts{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.pair{max-width:1280px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.pair .frame{margin:0 0 24px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 4.6v4.1"/><circle cx="8" cy="11.3" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.9 14.9 14H1.1Z"/><path d="M8 6.2v3.6"/><circle cx="8" cy="12" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-high" viewBox="0 0 16 16"><path d="M8 13.5V2.8"/><path d="M3.9 6.9 8 2.8l4.1 4.1"/><path d="M3 14.2h10"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 7.3v4.2"/><circle cx="8" cy="4.8" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="m5.2 8.3 1.9 1.9 3.7-4"/></symbol>
+  <symbol id="n-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="n-box" viewBox="0 0 24 24"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></symbol>
+  <symbol id="n-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13"/><path d="M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></symbol>
+  <symbol id="n-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/></symbol>
+  <symbol id="n-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
+  <symbol id="n-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+</svg>
+
+<div class="page-h">
+  <h1>Settings › Backups, and Settings › Housekeeping</h1>
+  <p><b>Backups</b> joins today's "Database backups" page (the S3 target) and the backup half of "Panel backups and updates" (passphrase, daily panel backup, archives). It has three sub-pages: <b>Overview</b>, <b>Storage</b> and <b>Archives</b>. <b>Housekeeping</b> is short, so it has no tabs, which shows the rule: tabs only when a section is long. Static HTML, no scripts, sample data only.</p>
+</div>
+
+<h2 class="sec">Backups › Overview (light) · <code>/settings/backups</code></h2>
+<div class="frame light"><div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Backups</li></ol></nav>
+    <h1 class="h1">Backups</h1>
+    <p class="desc">ServerDock backs up its own state (settings, services, secrets, sealed with your passphrase) every day. Database backups are set per database.</p>
+    <nav aria-label="Backups pages"><ul class="tabs"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Storage</a></li><li><a href="#">Archives</a></li></ul></nav>
+    <div class="grid3">
+      <section class="panel fact" aria-labelledby="b1"><h3 id="b1">Daily panel backup</h3><p class="v">On, at 03:00</p><p class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Last run today 03:00 · 2.1 MB</p><p>Next run tomorrow 03:00.</p><div class="acts"><button class="btn sm" type="button">Back up now</button></div></section>
+      <section class="panel fact" aria-labelledby="b2"><h3 id="b2">Passphrase</h3><p class="v">Set</p><p class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Strong</p><p>Without it no archive can be opened. ServerDock can't recover it.</p><div class="acts"><button class="btn sm" type="button">Change passphrase…</button></div></section>
+      <section class="panel fact" aria-labelledby="b3"><h3 id="b3">Copies off this server</h3><p class="v">S3: backups-eu</p><p class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Last upload today 03:01</p><p>Panel archives and database backups go here.</p><div class="acts"><a class="btn sm" href="#">Open Storage</a></div></section>
+    </div>
+    <p class="hint" style="margin-top:14px">Database backups and their schedules are on each database's Backups tab. <a href="#">Go to Databases</a></p>
+  </main>
+</div></div>
+
+<h2 class="sec">Backups › Overview with problems (dark)</h2>
+<div class="frame dark"><div class="app" style="min-height:420px">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Backups</li></ol></nav>
+    <h1 class="h1">Backups</h1>
+    <nav aria-label="Backups pages"><ul class="tabs"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Storage <svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg><span class="sr">(problem)</span></a></li><li><a href="#">Archives</a></li></ul></nav>
+    <div class="strip err" role="note"><svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg><p><b>The last upload failed</b> (today 03:01): the S3 target refused the access key. Archives are still made on this server. <a href="#">Fix it in Storage</a></p></div>
+    <div class="grid3">
+      <section class="panel fact" aria-labelledby="c1"><h3 id="c1">Daily panel backup</h3><p class="v">On, at 03:00</p><p class="st"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Newest archive is 3 days old</p><div class="acts"><button class="btn sm" type="button">Back up now</button></div></section>
+      <section class="panel fact" aria-labelledby="c2"><h3 id="c2">Passphrase</h3><p class="v">Set</p><p class="st"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Weak: 2 words. Use 4 or more.</p><div class="acts"><button class="btn sm" type="button">Change passphrase…</button></div></section>
+      <section class="panel fact" aria-labelledby="c3"><h3 id="c3">Copies off this server</h3><p class="v">S3: backups-eu</p><p class="st"><svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg>Upload failed today 03:01</p><div class="acts"><a class="btn sm" href="#">Open Storage</a></div></section>
+    </div>
+  </main>
+</div></div>
+
+<h2 class="sec">Backups › Archives (light) · <code>/settings/backups/archives</code></h2>
+<div class="frame light"><div class="app" style="min-height:460px">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li><a href="#">Backups</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Archives</li></ol></nav>
+    <h1 class="h1">Backups</h1>
+    <nav aria-label="Backups pages"><ul class="tabs"><li><a href="#">Overview</a></li><li><a href="#">Storage</a></li><li><a href="#" aria-current="page">Archives</a></li></ul></nav>
+    <div class="bar"><div><h2 class="h2">Archives on this server</h2><p class="sub">Each holds the database, keys and certificates, encrypted with your passphrase. Your apps' volumes are not in it. Check or restore one from the server's console (<code>state restore --rehearse</code>). <a href="#">State backups and restore (opens GitHub)</a></p></div></div>
+    <div class="panel tw"><table>
+      <thead><tr><th scope="col">Made</th><th scope="col">Size</th><th scope="col">Copied to S3</th><th scope="col">How</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Today 03:00</th><td>2.1 MB</td><td><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Yes</span></td><td>Daily</td></tr>
+        <tr><th scope="row">Yesterday 03:00</th><td>2.1 MB</td><td><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Yes</span></td><td>Daily</td></tr>
+        <tr><th scope="row">Dec 9 16:42</th><td>2.0 MB</td><td><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Yes</span></td><td>Back up now</td></tr>
+        <tr><th scope="row">Dec 9 03:00</th><td>2.0 MB</td><td><span class="state">No S3 target then</span></td><td>Daily</td></tr>
+      </tbody>
+    </table></div>
+  </main>
+</div></div>
+
+<div class="pair">
+  <div><p class="tag" style="margin:0 0 6px">Change passphrase dialog, with a field error (dark)</p>
+  <div class="frame dark"><div class="scrim">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pp-h">
+      <h2 id="pp-h">Change the backup passphrase</h2>
+      <p class="lead">New archives use the new passphrase. Archives made before the change still need the passphrase they were made with, so keep the old one too.</p>
+      <div class="field"><label for="pp1">New passphrase</label><input class="input" id="pp1" type="password" value="hunter22" aria-invalid="true" aria-describedby="pp1-e pp1-h"><p class="ferr" id="pp1-e">Too easy to guess. Use 4 or more ordinary words.</p><p class="hint" id="pp1-h">ServerDock can't recover it. Store it in your password manager.</p></div>
+      <div class="field"><label for="pp2">Type it again</label><input class="input" id="pp2" type="password"></div>
+      <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Change passphrase…</button></div>
+    </div>
+  </div></div></div>
+  <div><p class="tag" style="margin:0 0 6px">The "…" means a two-factor step-up follows (light)</p>
+  <div class="frame light"><div class="scrim">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="su-h">
+      <h2 id="su-h">Confirm with a code</h2>
+      <p class="lead">Changing the backup passphrase needs a fresh code from your authenticator.</p>
+      <div class="field"><label for="su1">Code</label><input class="input" id="su1" inputmode="numeric" autocomplete="one-time-code"></div>
+      <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Confirm</button></div>
+    </div>
+  </div></div></div>
+</div>
+
+<h2 class="sec">Housekeeping, no tabs (dark) · <code>/settings/housekeeping</code></h2>
+<div class="frame dark"><div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Housekeeping</li></ol></nav>
+    <h1 class="h1">Housekeeping</h1>
+    <p class="desc">Keeps the disk from filling up: old images, stopped containers and build cache. Nothing a running service uses is removed.</p>
+    <div class="grid2" style="margin-top:20px">
+      <section class="panel fact" aria-labelledby="h1"><h3 id="h1">Disk</h3><p class="v">91% used · 36.4 of 40 GB</p><div class="meter" aria-hidden="true"><span style="width:91%"></span></div><p class="st"><svg class="i t-high" aria-hidden="true" style="color:var(--amber)"><use href="#i-high"/></svg>High. Cleanup can free about 3.2 GB.</p><div class="acts"><button class="btn sm primary" type="button">Clean up…</button><button class="btn sm" type="button">Empty build cache…</button></div></section>
+      <section class="panel fact" aria-labelledby="h2"><h3 id="h2">Daily run</h3><p class="v">On, at 04:00</p><p class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Last run today 04:00 · freed 410 MB</p><p>Removes what the cleanup preview below lists.</p><div class="acts"><button class="btn sm" type="button">Change…</button></div></section>
+    </div>
+    <section class="panel tw" style="margin-top:12px" aria-labelledby="h3"><div class="bar" style="padding:12px 16px 0"><h2 class="h2" id="h3">What cleanup would remove</h2></div>
+      <table><thead><tr><th scope="col">Image</th><th scope="col">Size</th><th scope="col">Last used</th></tr></thead><tbody>
+        <tr><th scope="row" class="mono">shop:2026-11-28</th><td>1.4 GB</td><td>Nov 30</td></tr>
+        <tr><th scope="row" class="mono">postgres:16.3</th><td>420 MB</td><td>Dec 1</td></tr>
+        <tr><th scope="row" class="mono">Build cache</th><td>1.4 GB</td><td><span class="hint">Kept by "Empty build cache"</span></td></tr>
+      </tbody></table></section>
+  </main>
+</div></div>
+
+<div class="note"><b>Notes for review</b>
+  <ul>
+    <li><b>What moves.</b> "Database backups" (S3 target form) becomes <b>Backups › Storage</b>. In "Panel backups and updates", the passphrase and daily backup go to <b>Backups › Overview</b>, "Archives on this server" goes to <b>Backups › Archives</b>, and the Updates card becomes its own <b>Updates</b> section (one page, no tabs, same content as today). Nothing is removed. The Storage tab is today's S3 target form unchanged, with its Test button.</li>
+    <li><b>Tab problems.</b> A tab with a problem gets the error or warning icon plus hidden text "(problem)", and the strip at the top says what is wrong in words. The icon is never the only signal.</li>
+    <li><b>Dialogs.</b> "Set / Change passphrase" moves into a dialog using the existing FormDialog. A label ending "…" means a step-up follows, as today. Field errors have no icon: red text, a 2 px red border, <code>aria-invalid</code> and <code>aria-describedby</code>.</li>
+    <li><b>Housekeeping</b> keeps DiskUse and the cleanup preview as they are. The disk "High" line uses the approved <i>high</i> icon in amber. Clean up and Empty build cache keep their ConfirmDialog.</li>
+    <li><b>Restore</b> stays a console command, as today. The mockup doesn't add a restore button. The "Copied to S3" column and the "Copies off this server" card assume plan 0020 D9 (state archives copied to the S3 target) has landed. Without it, the card says "Stored only on this server", as today.</li>
+    <li><b>Sample values</b> such as times, sizes and the 04:00 run are made up. Real retention and schedules come from <code>system.maintenance</code> and housekeeping.</li>
+  </ul>
+</div>
+</body>
+</html>

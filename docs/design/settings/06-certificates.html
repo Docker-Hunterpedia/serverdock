@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings › Certificates: stored certificates that domains use (mockup)</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--red:#B42318;--amber:#A15C00;--info:#1D4ED8;--ok:#137333;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--red:#FF7B72;--amber:#F5B83D;--info:#8AB4F8;--ok:#4ADE80;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible,.is-focus{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1280px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:100ch}
+.sec{max-width:1280px;margin:30px auto 8px;font-size:17px}
+.tag{max-width:1280px;margin:0 auto 6px;font-weight:600;font-size:13px;color:#3A3A3A}
+.note{max-width:1280px;margin:8px auto 28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note li+li{margin-top:4px}.note code{font-family:var(--mono);font-size:12.5px}
+.frame{position:relative;max-width:1280px;margin:0 auto 24px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.t-error{color:var(--red)}.t-warn{color:var(--amber)}.t-info{color:var(--info)}.t-ok{color:var(--ok)}
+.ni{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:600px}
+.side{background:var(--soft);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;padding:4px 10px 18px}
+.brand svg{width:24px;height:24px}
+.nav{list-style:none;display:grid;gap:2px}
+.nav a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border-radius:9px;text-decoration:none;color:var(--muted);font:500 15px var(--sans)}
+.nav a[aria-current="page"]{background:var(--s2);color:var(--text);font-weight:600}
+.self{margin-top:auto;border-top:1px solid var(--line);padding:12px 10px 0;font-size:12.5px;color:var(--faint)}
+.self b{display:block;font:500 13px var(--mono);color:var(--text)}
+main.m{padding:18px 32px 40px;min-width:0}
+.crumb ol{list-style:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.crumb a{display:inline-flex;align-items:center;gap:4px;min-height:44px;font-weight:600;color:var(--text)}
+.crumb .back{width:16px;height:16px}.crumb .sep{color:var(--faint)}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.h1{font-size:26px;letter-spacing:-.02em}
+.desc{color:var(--muted);font-size:14px;margin-top:2px;max-width:72ch}
+.h2{font-size:18px;letter-spacing:-.01em}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;font:600 14.5px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.sm{padding:0 12px;font-size:13.5px}
+.btn[aria-disabled="true"]{border-style:dashed;color:var(--faint);border-color:var(--field)}
+.panel{background:var(--surface);border:1px solid var(--line2);border-radius:14px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12.5px;font-weight:600;color:var(--muted);padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap;background:var(--soft)}
+th:first-child,td:first-child{padding-left:16px}
+td,tbody th{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
+tbody th{font-weight:600}
+tbody th a{font-weight:700}
+tr:last-child td,tr:last-child th{border-bottom:0}
+.mono{font-family:var(--mono);font-size:13px}
+.small{display:block;font-size:12.5px;color:var(--faint);font-weight:400}
+.sans{list-style:none;display:grid;gap:2px}
+.sans li{font:13px var(--mono)}
+.wild{font:700 11px var(--sans);border:1px solid var(--text);border-radius:999px;padding:0 6px;margin-left:4px;vertical-align:1px}
+.used{list-style:none;display:grid;gap:0}
+.used a{display:inline-flex;align-items:center;min-height:32px;font-size:13.5px}
+.state{display:inline-flex;align-items:flex-start;gap:6px;font-size:13px;font-weight:600}
+.state .i{margin-top:2px}
+.hint{color:var(--faint);font-size:13px}
+.strip{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:2px solid var(--amber);border-radius:12px;background:var(--surface);font-size:14px;margin-bottom:14px}
+.strip.err{border-color:var(--red)}.strip.inf{border-color:var(--info)}
+.strip .i{margin-top:3px}
+.kv{display:grid;grid-template-columns:200px 1fr;font-size:14px}
+.kv dt,.kv dd{padding:10px 16px;border-bottom:1px solid var(--line)}
+.kv dt{color:var(--muted);font-weight:600}
+.kv dd{min-width:0;overflow-wrap:anywhere}
+.kv .last{border-bottom:0}
+.cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;align-items:start}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.ph h2{font-size:15px}
+.rows{list-style:none}
+.rows li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--line);font-size:14px;flex-wrap:wrap}
+.rows li:last-child{border-bottom:0}
+.danger{padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;border:1px solid var(--line2)}
+.danger h2{font-size:15px}.danger p{font-size:13.5px;color:var(--muted)}
+/* dialog */
+.scrim{background:rgba(10,10,10,.5);display:flex;align-items:center;justify-content:center;padding:24px;min-height:600px}
+.light .scrim{background:var(--s2)}
+.dialog{width:100%;max-width:600px;background:var(--surface);color:var(--text);border:1px solid var(--line2);border-radius:16px;padding:22px 24px 20px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.dialog.narrow{max-width:500px}
+.dialog h2{font-size:19px}
+.dialog .lead{color:var(--muted);font-size:14px;margin-top:4px}
+.field{display:grid;gap:6px;margin-top:14px}
+.field>label,.lbl,legend{font-weight:600;font-size:14px}
+.input,select{height:44px;width:100%;font:15px var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:10px;padding:0 12px}
+textarea{width:100%;font:12.5px/1.45 var(--mono);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:10px;padding:10px 12px;resize:vertical}
+textarea[aria-invalid="true"]{border:2px solid var(--red);padding:9px 11px}
+.ferr{color:var(--red);font-size:13.5px;font-weight:600}
+.pemrow{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.pemrow .btn{min-height:44px}
+.help{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line2);border-left:3px solid var(--info);border-radius:10px;font-size:13.5px;color:var(--muted);margin-top:12px}
+.help .i{margin-top:2px}
+.help b{color:var(--text)}
+.read{margin-top:14px;border:1px solid var(--line2);border-radius:12px}
+.read h3{font-size:14px;padding:10px 14px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center}
+.read .kv{grid-template-columns:120px 1fr;font-size:13.5px}
+.read .kv dt,.read .kv dd{padding:7px 14px}
+.errbox{display:flex;gap:10px;align-items:flex-start;border:2px solid var(--red);border-radius:12px;padding:10px 12px;margin-top:14px;font-size:14px}
+.errbox .i{margin-top:3px}
+.dacts{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:14px;border-top:1px solid var(--line);flex-wrap:wrap}
+fieldset{border:0}
+.choice{display:grid;grid-template-columns:22px 1fr;gap:2px 10px;padding:10px 12px;border:1px solid var(--line2);border-radius:12px;margin-top:8px;min-height:44px}
+.choice.on{border:2px solid var(--text);padding:9px 11px}
+.choice input{width:18px;height:18px;margin-top:2px;accent-color:var(--text)}
+.choice b{font-size:14px}.choice .more{grid-column:2;display:grid;gap:6px;margin-top:6px}
+.pair{max-width:1280px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.pair .frame{margin:0 0 24px}
+/* phone */
+.phones{max-width:1280px;margin:0 auto 24px;display:flex;gap:24px;flex-wrap:wrap}
+.phone{width:390px;min-height:760px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:28px;overflow:hidden}
+.ptop{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--soft)}
+.ptop a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px}
+.ptop b{font-size:16px}
+.pbody{padding:14px 14px 24px}
+.pcards{list-style:none;display:grid;gap:10px;margin-top:12px}
+.pcards a.card{display:block;padding:12px 14px;background:var(--surface);border:1px solid var(--line2);border-radius:14px;text-decoration:none}
+.pcards b{font-size:15px}
+.pcards .meta{display:grid;grid-template-columns:78px 1fr;gap:2px 8px;font-size:13px;margin-top:6px}
+.pcards .meta dt{color:var(--faint)}
+.pcards .state{margin-top:8px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 4.6v4.1"/><circle cx="8" cy="11.3" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.9 14.9 14H1.1Z"/><path d="M8 6.2v3.6"/><circle cx="8" cy="12" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 7.3v4.2"/><circle cx="8" cy="4.8" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="m5.2 8.3 1.9 1.9 3.7-4"/></symbol>
+  <symbol id="n-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="n-box" viewBox="0 0 24 24"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></symbol>
+  <symbol id="n-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13"/><path d="M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></symbol>
+  <symbol id="n-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/></symbol>
+  <symbol id="n-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
+  <symbol id="n-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+</svg>
+
+<div class="page-h">
+  <h1>Settings › Certificates: stored certificates, chosen by domains</h1>
+  <p>Certificates you bring yourself (for example a Cloudflare Origin CA certificate, or one from your company's authority) get their own page, <code>/settings/certificates</code>, reached from its own card in "Server and network" on the Settings home. You upload a certificate once, and any domain it covers can use it. Domains choose between Let's Encrypt and a stored certificate. Let's Encrypt certificates are not listed here; they stay on each domain. <b>This needs a server change</b> (see the notes and index.html). Static HTML, no scripts, sample data only.</p>
+</div>
+
+<h2 class="sec">1 · List page (light) · <code>/settings/certificates</code></h2>
+<div class="frame light"><div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Certificates</li></ol></nav>
+    <div class="head">
+      <div><h1 class="h1">Certificates</h1><p class="desc">Certificates you upload yourself. A domain can use any certificate whose names cover it. Let's Encrypt certificates are made and renewed on each domain, so they aren't listed here.</p></div>
+      <button class="btn primary" type="button">Add certificate</button>
+    </div>
+    <div class="strip" role="note"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg><p><b>shop-origin expires in 12 days</b> and is used by 2 domains. Cloudflare doesn't remind you. Make a new Origin certificate, then <a href="#">replace it</a>.</p></div>
+    <div class="panel tw"><table>
+      <caption class="sr">Stored certificates, 4 in all</caption>
+      <thead><tr><th scope="col">Name</th><th scope="col">Covers</th><th scope="col">Issuer</th><th scope="col">Expires</th><th scope="col">Used by</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="#">example-wildcard</a><span class="small">Added Dec 1</span></th>
+          <td><ul class="sans"><li>*.example.com<span class="wild">wildcard</span></li><li>example.com</li></ul></td>
+          <td>Cloudflare Origin CA</td><td>2041-11-27</td>
+          <td><ul class="used"><li><a href="#">api.example.com</a></li><li><a href="#">www.example.com</a></li><li><a href="#">example.com</a></li></ul></td>
+          <td><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Valid</span></td></tr>
+        <tr><th scope="row"><a href="#">shop-origin</a><span class="small">Added Dec 23, 2025</span></th>
+          <td><ul class="sans"><li>shop.example.net</li><li>cdn.shop.example.net</li></ul></td>
+          <td>Cloudflare Origin CA</td><td>2026-12-23</td>
+          <td><ul class="used"><li><a href="#">shop.example.net</a></li><li><a href="#">cdn.shop.example.net</a></li></ul></td>
+          <td><span class="state"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Expires in 12 days</span></td></tr>
+        <tr><th scope="row"><a href="#">blog-2025</a><span class="small">Added Dec 2, 2025</span></th>
+          <td><ul class="sans"><li>blog.example.org</li></ul></td>
+          <td>Sectigo RSA DV CA</td><td>2026-12-02</td>
+          <td><ul class="used"><li><a href="#">blog.example.org</a></li></ul></td>
+          <td><span class="state"><svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg>Expired 9 days ago. Browsers reject it.</span></td></tr>
+        <tr><th scope="row"><a href="#">intranet-ca</a><span class="small">Added Nov 20</span></th>
+          <td><ul class="sans"><li>*.corp.example.com<span class="wild">wildcard</span></li></ul></td>
+          <td>Example Corp Issuing CA</td><td>2027-11-20</td>
+          <td><span class="hint">No domain</span></td>
+          <td><span class="state"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg>Not used</span></td></tr>
+      </tbody>
+    </table></div>
+  </main>
+</div></div>
+
+<p class="tag">Empty state (dark)</p>
+<div class="frame dark" style="padding:28px 32px">
+  <h1 class="h1">Certificates</h1>
+  <div class="panel" style="margin-top:16px;padding:28px;text-align:center">
+    <h2 class="h2">No certificates yet</h2>
+    <p class="desc" style="margin:6px auto 14px">Most domains don't need one: ServerDock gets a free Let's Encrypt certificate for each domain on its own. Add one here if you use Cloudflare's proxy with Full (strict), or your company gives you certificates.</p>
+    <button class="btn primary" type="button">Add certificate</button>
+  </div>
+</div>
+
+<h2 class="sec">2 · Add certificate dialog</h2>
+<div class="pair">
+  <div><p class="tag" style="margin:0 0 6px">a. Filled in, and what was read from the chain (light)</p>
+  <div class="frame light"><div class="scrim" style="min-height:980px">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ad-h">
+      <h2 id="ad-h">Add a certificate</h2>
+      <p class="lead">Upload it once. Then choose it on any domain it covers.</p>
+      <div class="help"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg><p><b>Using Cloudflare?</b> Make an Origin certificate in Cloudflare (SSL/TLS › Origin Server) and set SSL/TLS to <b>Full (strict)</b>. Only Cloudflare trusts it, so keep the proxy on (orange cloud) for every domain that uses it, or browsers will reject it. Cloudflare doesn't remind you before it expires; ServerDock warns you 30, 14 and 3 days ahead.</p></div>
+      <form novalidate>
+        <div class="field"><label for="ad-n">Name</label><input class="input" id="ad-n" value="example-wildcard" autocomplete="off" aria-describedby="ad-nh"><p class="hint" id="ad-nh">Only for you, to tell certificates apart. Letters, digits and dashes.</p></div>
+        <div class="field"><div class="pemrow"><label for="ad-c">Certificate chain (PEM)</label><button class="btn sm" type="button">Choose a file<span class="sr"> for the certificate chain</span></button></div>
+          <textarea id="ad-c" rows="5" aria-describedby="ad-ch" spellcheck="false">-----BEGIN CERTIFICATE-----
+MIIEpzCCA4+gAwIBAgIUSAMPLEONLYnotarealcert0123...
+-----END CERTIFICATE-----</textarea>
+          <p class="hint" id="ad-ch">The certificate first, then any intermediates. At most 32 KiB and 5 certificates.</p></div>
+        <div class="read" role="group" aria-labelledby="rd-h">
+          <h3 id="rd-h"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Read from the chain</h3>
+          <dl class="kv">
+            <dt>Covers</dt><dd><ul class="sans"><li>*.example.com<span class="wild">wildcard</span></li><li>example.com</li></ul></dd>
+            <dt>Issuer</dt><dd>Cloudflare Origin CA</dd>
+            <dt>Valid</dt><dd>2026-12-01 to 2041-11-27 (15 years)</dd>
+            <dt class="last">Can be used by</dt><dd class="last">3 of your domains: api.example.com, www.example.com, example.com</dd>
+          </dl>
+        </div>
+        <div class="field"><div class="pemrow"><label for="ad-k">Private key (PEM)</label><button class="btn sm" type="button">Choose a file<span class="sr"> for the private key</span></button></div>
+          <textarea id="ad-k" rows="3" aria-describedby="ad-kh" spellcheck="false" autocomplete="off">-----BEGIN PRIVATE KEY-----
+••••••••••••••••••••••••••••••••
+-----END PRIVATE KEY-----</textarea>
+          <p class="hint" id="ad-kh">Without a passphrase. At most 16 KiB. Stored encrypted and never shown again, not even to you.</p></div>
+        <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="submit">Save certificate…</button></div>
+      </form>
+    </div>
+  </div></div></div>
+
+  <div><p class="tag" style="margin:0 0 6px">b. Saved, but the key doesn't match (dark)</p>
+  <div class="frame dark"><div class="scrim" style="min-height:980px;align-items:flex-start">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ae-h">
+      <h2 id="ae-h">Add a certificate</h2>
+      <div class="errbox" role="alert"><svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg><p><b>Not saved: the private key doesn't belong to this certificate.</b> Paste the key that was made with it. In Cloudflare, the key is shown only once, when you create the Origin certificate. If you lost it, make a new certificate.</p></div>
+      <form novalidate>
+        <div class="field"><label for="ae-n">Name</label><input class="input" id="ae-n" value="shop-origin-2027" autocomplete="off"></div>
+        <div class="field"><div class="pemrow"><label for="ae-c">Certificate chain (PEM)</label><button class="btn sm" type="button">Choose a file<span class="sr"> for the certificate chain</span></button></div>
+          <textarea id="ae-c" rows="3" spellcheck="false">-----BEGIN CERTIFICATE-----
+MIIEqDCCA5CgAwIBAgIUSAMPLEONLY...
+-----END CERTIFICATE-----</textarea></div>
+        <div class="read" role="group" aria-labelledby="rd2-h">
+          <h3 id="rd2-h"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Read from the chain</h3>
+          <dl class="kv"><dt>Covers</dt><dd><ul class="sans"><li>shop.example.net</li><li>cdn.shop.example.net</li></ul></dd><dt>Issuer</dt><dd>Cloudflare Origin CA</dd><dt class="last">Valid</dt><dd class="last">2026-12-11 to 2027-12-11</dd></dl>
+        </div>
+        <div class="field"><div class="pemrow"><label for="ae-k">Private key (PEM)</label><button class="btn sm" type="button">Choose a file<span class="sr"> for the private key</span></button></div>
+          <textarea id="ae-k" rows="3" aria-invalid="true" aria-describedby="ae-ke ae-kh" spellcheck="false" autocomplete="off">-----BEGIN PRIVATE KEY-----
+••••••••••••••••••••••••••••••••
+-----END PRIVATE KEY-----</textarea>
+          <p class="ferr" id="ae-ke">This key doesn't match the certificate above.</p>
+          <p class="hint" id="ae-kh">Without a passphrase. At most 16 KiB. Stored encrypted and never shown again.</p></div>
+        <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="submit">Save certificate…</button></div>
+      </form>
+      <p class="hint" style="margin-top:14px">Other errors read the same way, for example: "This chain has no certificate for a domain name", "This certificate expired on 2026-12-02", "The key is protected by a passphrase. Remove it first", "The chain is larger than 32 KiB".</p>
+    </div>
+  </div></div></div>
+</div>
+
+<h2 class="sec">3 · Certificate detail (dark) · <code>/settings/certificates/shop-origin</code></h2>
+<div class="frame dark"><div class="app" style="min-height:700px">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li><a href="#">Certificates</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">shop-origin</li></ol></nav>
+    <div class="head">
+      <div><h1 class="h1">shop-origin</h1><p class="state" style="margin-top:4px"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Expires in 12 days (2026-12-23)</p></div>
+      <button class="btn primary" type="button">Replace with a renewed certificate…</button>
+    </div>
+    <div class="cols">
+      <section class="panel" aria-labelledby="f-h"><div class="ph"><h2 id="f-h">Certificate</h2></div>
+        <dl class="kv">
+          <dt>Covers</dt><dd><ul class="sans"><li>shop.example.net</li><li>cdn.shop.example.net</li></ul></dd>
+          <dt>Issuer</dt><dd>Cloudflare Origin CA</dd>
+          <dt>Valid</dt><dd>2025-12-23 to 2026-12-23</dd>
+          <dt>Fingerprint (SHA-256)</dt><dd class="mono">4F:1A:9C:…:E2:07</dd>
+          <dt>Private key</dt><dd>Stored encrypted. It can't be shown or downloaded.</dd>
+          <dt class="last">Added</dt><dd class="last">2025-12-23 by admin</dd>
+        </dl>
+      </section>
+      <section class="panel" aria-labelledby="u-h"><div class="ph"><h2 id="u-h">Used by 2 domains</h2></div>
+        <ul class="rows">
+          <li><a href="#">shop.example.net</a><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Secure, through Cloudflare</span></li>
+          <li><a href="#">cdn.shop.example.net</a><span class="state"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Not through Cloudflare's proxy: browsers reject it</span></li>
+        </ul>
+        <p class="hint" style="padding:10px 16px">To use another certificate on a domain, open the domain.</p>
+      </section>
+    </div>
+    <section class="panel danger" aria-labelledby="d-h"><div><h2 id="d-h">Delete this certificate</h2><p id="d-why">You can't delete it while domains use it. Switch shop.example.net and cdn.shop.example.net to another certificate or to Let's Encrypt first.</p></div><button class="btn" type="button" aria-disabled="true" aria-describedby="d-why">Delete…</button></section>
+  </main>
+</div></div>
+
+<div class="pair">
+  <div><p class="tag" style="margin:0 0 6px">Replace dialog (light): same fields, plus what changes</p>
+  <div class="frame light"><div class="scrim" style="min-height:760px">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rp-h">
+      <h2 id="rp-h">Replace shop-origin</h2>
+      <p class="lead">Upload the renewed certificate and its key. Both domains that use it switch to it at once. The old certificate and key are deleted.</p>
+      <div class="field"><div class="pemrow"><label for="rp-c">Certificate chain (PEM)</label><button class="btn sm" type="button">Choose a file<span class="sr"> for the certificate chain</span></button></div><textarea id="rp-c" rows="3" spellcheck="false">-----BEGIN CERTIFICATE-----
+MIIEqDCCA5CgAwIBAgIUSAMPLEONLY...
+-----END CERTIFICATE-----</textarea></div>
+      <div class="read" role="group" aria-labelledby="rd3-h">
+        <h3 id="rd3-h"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Still covers both domains</h3>
+        <dl class="kv"><dt>Covers</dt><dd><ul class="sans"><li>shop.example.net</li><li>cdn.shop.example.net</li></ul></dd><dt>Issuer</dt><dd>Cloudflare Origin CA</dd><dt class="last">Valid</dt><dd class="last">2026-12-11 to 2027-12-11 (was until 2026-12-23)</dd></dl>
+      </div>
+      <div class="field"><div class="pemrow"><label for="rp-k">Private key (PEM)</label><button class="btn sm" type="button">Choose a file<span class="sr"> for the private key</span></button></div><textarea id="rp-k" rows="2" spellcheck="false" autocomplete="off" aria-describedby="rp-kh"></textarea><p class="hint" id="rp-kh">Never shown again.</p></div>
+      <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Replace for 2 domains…</button></div>
+    </div>
+  </div></div></div>
+  <div><p class="tag" style="margin:0 0 6px">Replace refused: the new one drops a domain in use (dark)</p>
+  <div class="frame dark"><div class="scrim" style="min-height:760px">
+    <div class="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="rx-h">
+      <h2 id="rx-h">Replace shop-origin</h2>
+      <div class="errbox" role="alert"><svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg><p><b>Not replaced: the new certificate doesn't cover cdn.shop.example.net</b>, which uses this one. Add that name when you make the certificate, or switch cdn.shop.example.net to another certificate first.</p></div>
+      <div class="read" role="group" aria-labelledby="rd4-h"><h3 id="rd4-h">Read from the new chain</h3><dl class="kv"><dt class="last">Covers</dt><dd class="last"><ul class="sans"><li>shop.example.net</li></ul></dd></dl></div>
+      <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Replace for 2 domains…</button></div>
+    </div>
+  </div></div></div>
+</div>
+
+<p class="tag">Delete an unused certificate (light): confirm, then the step-up</p>
+<div class="frame light"><div class="scrim" style="min-height:330px">
+  <div class="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="dl-h" aria-describedby="dl-d">
+    <h2 id="dl-h">Delete intranet-ca?</h2>
+    <p class="lead" id="dl-d">No domain uses it. The certificate and its private key are deleted from this server, and can't be brought back. Keep your own copy if you might need it.</p>
+    <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Delete certificate…</button></div>
+  </div>
+</div></div>
+
+<h2 class="sec">4 · On the domain: choose the certificate (light, then dark)</h2>
+<p class="tag">Domain page › HTTPS, for <code>api.example.com</code>. Replaces today's "use your own certificate" upload page as the way in. The per-domain page stays.</p>
+<div class="pair">
+  <div class="frame light" style="padding:22px 24px">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>api</a></li><li class="sep" aria-hidden="true">›</li><li><a href="#">Domains</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">api.example.com</li></ol></nav>
+    <h1 class="h1" style="font-size:22px">api.example.com</h1>
+    <form class="panel" style="margin-top:14px;padding:16px" novalidate>
+      <fieldset><legend>Certificate</legend>
+        <label class="choice"><input type="radio" name="c1"><span><b>Let's Encrypt (automatic)</b></span><span class="hint" style="grid-column:2">Free. ServerDock gets it and renews it. The domain must point at this server.</span></label>
+        <div class="choice on"><input type="radio" name="c1" id="c1s" checked aria-describedby="c1s-h"><label for="c1s"><b>A stored certificate</b></label>
+          <div class="more"><label for="c1sel" class="lbl" style="font-weight:500">Certificate</label>
+            <select id="c1sel" aria-describedby="c1s-h"><option selected>example-wildcard (*.example.com, until 2041)</option><option>Upload new…</option></select>
+            <p class="hint" id="c1s-h">Only certificates that cover api.example.com are listed: 1 of 4.</p></div></div>
+      </fieldset>
+      <div class="help"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg><p>example-wildcard is a Cloudflare Origin certificate. Keep the orange cloud on for api.example.com, with SSL/TLS set to <b>Full (strict)</b>.</p></div>
+      <div class="dacts" style="justify-content:space-between"><a href="#" style="display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:14px">Manage certificates</a><button class="btn primary" type="submit">Use this certificate…</button></div>
+    </form>
+  </div>
+  <div class="frame dark" style="padding:22px 24px">
+    <h1 class="h1" style="font-size:22px">status.example.io</h1>
+    <form class="panel" style="margin-top:14px;padding:16px" novalidate>
+      <fieldset><legend>Certificate</legend>
+        <label class="choice"><input type="radio" name="c2"><span><b>Let's Encrypt (automatic)</b></span><span class="hint" style="grid-column:2">Free. ServerDock gets it and renews it.</span></label>
+        <div class="choice on"><input type="radio" name="c2" id="c2s" checked aria-describedby="c2s-h"><label for="c2s"><b>A stored certificate</b></label>
+          <div class="more"><p class="hint" id="c2s-h">None of your 4 stored certificates covers status.example.io.</p><button class="btn" type="button" style="justify-self:start">Upload new…</button></div></div>
+      </fieldset>
+      <div class="dacts"><button class="btn primary" type="submit" aria-disabled="true">Use this certificate…</button></div>
+    </form>
+    <p class="hint" style="margin-top:10px">"Upload new…" opens the same Add certificate dialog. After saving, the new certificate is chosen if it covers this domain; if not, the dialog says so and the certificate is kept for later.</p>
+  </div>
+</div>
+
+<h2 class="sec">5 · Phone (390 px): the list as cards, light and dark</h2>
+<div class="phones">
+  <div class="phone light">
+    <div class="ptop"><a href="#" aria-label="Back to Settings"><svg class="ni" aria-hidden="true"><use href="#n-back"/></svg></a><b>Certificates</b></div>
+    <div class="pbody">
+      <button class="btn primary" type="button" style="width:100%">Add certificate</button>
+      <ul class="pcards">
+        <li><a class="card" href="#"><b>example-wildcard</b><dl class="meta"><dt>Covers</dt><dd class="mono">*.example.com, example.com</dd><dt>Issuer</dt><dd>Cloudflare Origin CA</dd><dt>Used by</dt><dd>3 domains</dd></dl><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Valid until 2041-11-27</span></a></li>
+        <li><a class="card" href="#"><b>shop-origin</b><dl class="meta"><dt>Covers</dt><dd class="mono">shop.example.net, cdn.shop.example.net</dd><dt>Issuer</dt><dd>Cloudflare Origin CA</dd><dt>Used by</dt><dd>2 domains</dd></dl><span class="state"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Expires in 12 days</span></a></li>
+        <li><a class="card" href="#"><b>blog-2025</b><dl class="meta"><dt>Covers</dt><dd class="mono">blog.example.org</dd><dt>Issuer</dt><dd>Sectigo RSA DV CA</dd><dt>Used by</dt><dd>1 domain</dd></dl><span class="state"><svg class="i t-error" aria-hidden="true"><use href="#i-error"/></svg>Expired 9 days ago</span></a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="phone dark">
+    <div class="ptop"><a href="#" aria-label="Back to Settings"><svg class="ni" aria-hidden="true"><use href="#n-back"/></svg></a><b>Certificates</b></div>
+    <div class="pbody">
+      <button class="btn primary" type="button" style="width:100%">Add certificate</button>
+      <ul class="pcards">
+        <li><a class="card" href="#"><b>intranet-ca</b><dl class="meta"><dt>Covers</dt><dd class="mono">*.corp.example.com</dd><dt>Issuer</dt><dd>Example Corp Issuing CA</dd><dt>Used by</dt><dd>No domain</dd></dl><span class="state"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg>Not used</span></a></li>
+        <li><a class="card" href="#"><b>shop-origin</b><dl class="meta"><dt>Covers</dt><dd class="mono">shop.example.net, cdn.shop.example.net</dd><dt>Issuer</dt><dd>Cloudflare Origin CA</dd><dt>Used by</dt><dd>2 domains</dd></dl><span class="state"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Expires in 12 days</span></a></li>
+      </ul>
+      <p class="hint" style="margin-top:12px">On a phone the dialogs fill the screen. The chain and key fields keep "Choose a file", which is easier than pasting.</p>
+    </div>
+  </div>
+</div>
+
+<div class="note"><b>Notes for review</b>
+  <ul>
+    <li><b>Server change needed.</b> Today an uploaded certificate belongs to one domain: <code>domain_certificates</code> (migration 0006) is keyed by <code>domain_id</code>. Its key is sealed with AAD <code>domain_certificates/&lt;domain name&gt;/key</code>, and <code>domains.set_certificate</code> uploads per domain. The plan needs to:
+      <ul>
+        <li>add a <code>certificates</code> table (id, name, chain, sealed key, sha256, issuer, SANs, dates, <code>cloudflare_origin</code>, who and when);</li>
+        <li>add <code>domains.certificate_id</code> (<code>ON DELETE RESTRICT</code>);</li>
+        <li>migrate each existing upload into a certificate named after its domain, re-sealing the key under a new AAD such as <code>certificates/&lt;id&gt;/key</code>;</li>
+        <li>add <code>certificates.list / get / add / replace / delete</code> and <code>domains.use_certificate</code>.</li>
+      </ul>
+      Matching is by SAN. A wildcard covers exactly one label: <code>*.example.com</code> covers <code>api.example.com</code> but not <code>example.com</code> or <code>a.b.example.com</code>. The panel's own domain stays Let's Encrypt only, as today's schema requires.</li>
+    <li><b>What was read.</b> Pasting or choosing a chain sends only the chain to a read-only <code>certificates.inspect</code> (no key, no step-up, same limits). It shows the SANs, the issuer, the dates and which of your domains it could serve. The key is checked only on Save, and a mismatch comes back as the error in 2b. This keeps the key out of every request except the one that stores it.</li>
+    <li><b>The key is write-only.</b> It lives only in page memory, is wiped when the dialog closes or the page hides (as the PemField flow does today), and is never returned by any action. Add, Replace, Delete and "Use this certificate" are Sensitive actions: each needs a fresh two-factor step-up ("…"), and API tokens are always refused. These are the same rules as today's upload.</li>
+    <li><b>Replace</b> keeps the name and the domain links, and switches every domain at once in a single proxy reload. It is refused if the new certificate doesn't cover every domain using it. <b>Delete</b> is refused while in use: the button is <code>aria-disabled</code> with the reason as its description. It stays focusable, so the reason is heard. Expiry warnings at 30, 14 and 3 days move from per domain to per certificate, one alert per certificate that names the domains.</li>
+    <li><b>States</b> are always icon plus words: <i>Valid</i> (ok), <i>Expires in N days</i> (warn, 30 days or less), <i>Expired N days ago. Browsers reject it.</i> (error), <i>Not used</i> (info). A domain using an Origin certificate without Cloudflare's proxy keeps today's <code>byo_origin_not_proxied</code> warning, shown on the detail page beside that domain.</li>
+    <li><b>This replaces the "Certificates" tab under HTTPS</b> asked for earlier (formerly planned as 05). HTTPS keeps its contact email, authority and addresses, and links here.</li>
+  </ul>
+</div>
+</body>
+</html>
