@@ -15,13 +15,13 @@ func TestBootPutPassSurvivesAnUnreadableRow(t *testing.T) {
 		uploadDomain(t, s, n)
 	}
 	for _, n := range names[:5] {
-		if err := s.PutCertificate(ctx, n, validated(t, n), actor); err != nil {
+		if err := s.putFor(ctx, n, validated(t, n), actor); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// The key of one row cannot be opened; another row's JSON is damaged.
-	exec(t, s.DB, `UPDATE domain_certificates SET key_ciphertext = x'00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' WHERE domain_id = (SELECT id FROM domains WHERE name = 'lostkey.example.com')`)
-	exec(t, s.DB, `UPDATE domain_certificates SET sans_json = 'not json' WHERE domain_id = (SELECT id FROM domains WHERE name = 'badrow.example.com')`)
+	exec(t, s.DB, `UPDATE certificates SET key_ciphertext = x'00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' WHERE id = (SELECT certificate_id FROM domains WHERE name = 'lostkey.example.com')`)
+	exec(t, s.DB, `UPDATE certificates SET sans_json = 'not json' WHERE id = (SELECT certificate_id FROM domains WHERE name = 'badrow.example.com')`)
 
 	var putKeys []string
 	put := func(_ context.Context, host, chain, key string) (string, error) {
@@ -77,7 +77,7 @@ func TestBootPutPassClearsFlagsAfterASuccessfulPut(t *testing.T) {
 	s := newStore(t, 1)
 	ctx := context.Background()
 	uploadDomain(t, s, "back.example.com")
-	if err := s.PutCertificate(ctx, "back.example.com", validated(t, "back.example.com"), actor); err != nil {
+	if err := s.putFor(ctx, "back.example.com", validated(t, "back.example.com"), actor); err != nil {
 		t.Fatal(err)
 	}
 	exec(t, s.DB, `UPDATE domains SET cert_key_lost = 1, cert_put_refused = 1 WHERE name = 'back.example.com'`)

@@ -110,8 +110,11 @@ type ServiceDeps struct {
 	// AutoUpdate is where the auto-update policy actions send their alerts and audit rows
 	// (plan 0021). Nil: they still work, without either.
 	AutoUpdate *autoupdate.Hub
-	Now        func() time.Time
-	Log        *slog.Logger
+	// ResolveAlert ends an open alert by key at once (plan 0027, D12: a certificate's expiry
+	// alert when it is deleted or its last domain leaves). Nil: the daily check does it.
+	ResolveAlert func(key string)
+	Now          func() time.Time
+	Log          *slog.Logger
 }
 
 type svcDeps struct {
@@ -739,6 +742,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		registerWebhookActions(r, d, deps.Builds)
 	}
 	registerDomainActions(r, d)
+	registerCertificateActions(r, d)
 	registerACMEActions(r, d)
 	registerPanelActions(r, d)
 	registerDomainCheck(r, d)

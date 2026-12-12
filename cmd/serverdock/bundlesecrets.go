@@ -84,6 +84,16 @@ func appSecretValues(data string) ([]string, error) {
 		})
 	}
 	if err == nil {
+		err = collect("certificates", `SELECT id, key_ciphertext FROM certificates WHERE key_ciphertext IS NOT NULL`, func(sc func(...any) error) (ct, error) {
+			var id int64
+			var b []byte
+			if err := sc(&id, &b); err != nil {
+				return ct{}, err
+			}
+			return ct{"cert", fmt.Sprintf("certificates/%d/key", id), b}, nil
+		})
+	}
+	if err == nil {
 		err = collect("domain_certificates", `SELECT d.name, c.key_ciphertext FROM domain_certificates c JOIN domains d ON d.id = c.domain_id WHERE c.key_ciphertext IS NOT NULL`, func(sc func(...any) error) (ct, error) {
 			var name string
 			var b []byte

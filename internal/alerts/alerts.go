@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -755,9 +757,27 @@ type Cert struct {
 	Service  int64
 	Upload   bool
 	NotAfter time.Time // zero: unknown (no alert)
+	// StoredID and StoredName are set when the domain uses a stored certificate (plan 0027):
+	// the alert is then one per certificate, not one per domain.
+	StoredID   int64
+	StoredName string
 }
 
-// Certs is the daily certificate check.
+// CertKeyPrefix is the alert key prefix of a stored certificate: "cert_expiring:cert:<id>".
+const CertKeyPrefix = KindCertExpiring + ":cert:"
+
+// maxCertAlertDomains is how many using domains an alert's detail names.
+const maxCertAlertDomains = 5
+
+// Certs is the daily certificate check (plan 0027, D12).
+//
+//   - A domain on Let's Encrypt, or an upload that has no stored certificate: one alert per
+//     domain, key "cert_expiring:<domain>", as before.
+//   - A stored certificate in use: one alert per certificate, key "cert_expiring:cert:<id>",
+//     naming up to five of the domains that use it. An unused certificate raises none.
+//   - The resolve rule runs on EVERY run: "cert_expiring:<domain>" is resolved for each
+//     domain that now uses a stored certificate, and "cert_expiring:cert:<id>" for each open
+//     alert whose certificate is unused or gone.
 func (e *Engine) Certs(cs []Cert) {
 	if e == nil {
 		return
@@ -765,8 +785,29 @@ func (e *Engine) Certs(cs []Cert) {
 	cp := append([]Cert(nil), cs...)
 	e.enqueue(func(ctx context.Context) {
 		now := e.now()
+		type group struct {
+			name     string
+			notAfter time.Time
+			service  int64
+			domains  []string
+		}
+		stored := map[int64]*group{}
+		var order []int64
 		for _, c := range cp {
-			if c.NotAfter.IsZero() {
+			if c.StoredID == 0 {
+				continue
+			}
+			e.resolve(ctx, KindCertExpiring+":"+c.Domain) // the per-domain alert of an older run
+			g := stored[c.StoredID]
+			if g == nil {
+				g = &group{name: c.StoredName, notAfter: c.NotAfter, service: c.Service}
+				stored[c.StoredID] = g
+				order = append(order, c.StoredID)
+			}
+			g.domains = append(g.domains, c.Domain)
+		}
+		for _, c := range cp {
+			if c.StoredID != 0 || c.NotAfter.IsZero() {
 				continue
 			}
 			key := KindCertExpiring + ":" + c.Domain
@@ -790,6 +831,50 @@ func (e *Engine) Certs(cs []Cert) {
 				d += " Automatic renewal has not succeeded: the domain's page in the panel says why."
 			}
 			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: title, Detail: d})
+		}
+		for _, id := range order {
+			g := stored[id]
+			key := CertKeyPrefix + strconv.FormatInt(id, 10)
+			if g.notAfter.IsZero() {
+				continue
+			}
+			left := g.notAfter.Sub(now)
+			if left >= CertDays*24*time.Hour {
+				e.resolve(ctx, key)
+				continue
+			}
+			sort.Strings(g.domains)
+			list := g.domains
+			more := ""
+			if len(list) > maxCertAlertDomains {
+				more = fmt.Sprintf(" and %d more", len(list)-maxCertAlertDomains)
+				list = list[:maxCertAlertDomains]
+			}
+			var title, d string
+			if left <= 0 {
+				title = "Certificate expired: " + g.name
+				d = "The certificate " + g.name + " expired on " + g.notAfter.UTC().Format("2006-01-02") + ". Browsers refuse " + strings.Join(list, ", ") + more + "."
+			} else {
+				title = fmt.Sprintf("Certificate expires in %d days: %s", int(left.Hours()/24), g.name)
+				d = "The certificate " + g.name + " expires on " + g.notAfter.UTC().Format("2006-01-02") + ". It is used by " + strings.Join(list, ", ") + more + "."
+			}
+			d += " It is a stored certificate: replace it in Settings > Certificates."
+			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: g.service, Title: title, Detail: d})
+		}
+		// The resolve rule: an open stored-certificate alert whose certificate is unused or gone.
+		e.loadOpen(ctx)
+		var stale []string
+		for k := range e.open {
+			if !strings.HasPrefix(k, CertKeyPrefix) {
+				continue
+			}
+			id, err := strconv.ParseInt(strings.TrimPrefix(k, CertKeyPrefix), 10, 64)
+			if err != nil || stored[id] == nil {
+				stale = append(stale, k)
+			}
+		}
+		for _, k := range stale {
+			e.resolve(ctx, k)
 		}
 	})
 }

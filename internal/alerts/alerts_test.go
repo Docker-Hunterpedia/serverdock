@@ -384,3 +384,78 @@ func TestCloseIsBoundedAndDropsTheQueue(t *testing.T) {
 		t.Fatalf("Close of a cancellable item took %v", d)
 	}
 }
+
+func openAlertKeys(t *testing.T, st *store.Store) string {
+	t.Helper()
+	rows, err := st.R.Query(`SELECT key FROM alerts WHERE resolved_at IS NULL ORDER BY key`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		_ = rows.Scan(&k)
+		keys = append(keys, k)
+	}
+	return strings.Join(keys, ",")
+}
+
+// Plan 0027, D12: a stored certificate in use raises one alert per certificate naming up to five
+// domains; an unused one raises none; Let's Encrypt domains keep their per-domain key.
+func TestStoredCertificateAlertsAndTheResolveRule(t *testing.T) {
+	e, f, c, st := rig(t)
+	now := c.Now()
+	soon := now.Add(5 * 24 * time.Hour)
+	var cs []Cert
+	for _, d := range []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com", "f.example.com", "g.example.com"} {
+		cs = append(cs, Cert{Domain: d, Upload: true, NotAfter: soon, StoredID: 7, StoredName: "wild"})
+	}
+	cs = append(cs, Cert{Domain: "le.example.com", NotAfter: soon}, Cert{Domain: "ok.example.com", Upload: true, NotAfter: now.Add(90 * 24 * time.Hour), StoredID: 8, StoredName: "fine"})
+	// An alert from before the move, keyed by domain: the domain now uses a stored certificate.
+	e.Raise(Alert{Key: "cert_expiring:a.example.com", Kind: KindCertExpiring, Title: "old"})
+	e.Wait()
+	f.sent = nil
+	e.Certs(cs)
+	e.Wait()
+	if got := openAlertKeys(t, st); got != "cert_expiring:cert:7,cert_expiring:le.example.com" {
+		t.Fatalf("open alerts: %s", got)
+	}
+	var detail string
+	if err := st.R.QueryRow(`SELECT detail FROM alerts WHERE key = 'cert_expiring:cert:7'`).Scan(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, "a.example.com, b.example.com, c.example.com, d.example.com, e.example.com and 2 more") ||
+		!strings.Contains(detail, "It is a stored certificate: replace it in Settings > Certificates.") || strings.Contains(detail, "g.example.com") {
+		t.Errorf("detail: %q", detail)
+	}
+	titles := ""
+	for _, m := range f.sent {
+		titles += m.Title + "|"
+	}
+	if !strings.Contains(titles, "Certificate expires in 5 days: wild") {
+		t.Errorf("titles: %s", titles)
+	}
+	// An unused certificate is not in the input at all: no alert (and none is raised for 8, which is fine).
+	// The certificate is detached: the next run has no entry for id 7, and the alert is resolved.
+	e.Certs([]Cert{{Domain: "le.example.com", NotAfter: soon}})
+	e.Wait()
+	if got := openAlertKeys(t, st); got != "cert_expiring:le.example.com" {
+		t.Fatalf("after the detach: %s", got)
+	}
+	// A deleted certificate's open alert is resolved by a run with nothing at all.
+	e.Raise(Alert{Key: "cert_expiring:cert:9", Kind: KindCertExpiring, Title: "gone"})
+	e.Wait()
+	e.Certs(nil)
+	e.Wait()
+	if got := openAlertKeys(t, st); got != "cert_expiring:le.example.com" {
+		t.Errorf("after an empty run: %s", got)
+	}
+	// Expired: the title and the browsers line.
+	e.Certs([]Cert{{Domain: "x.example.com", Upload: true, NotAfter: now.Add(-48 * time.Hour), StoredID: 3, StoredName: "old"}})
+	e.Wait()
+	var title string
+	if err := st.R.QueryRow(`SELECT title FROM alerts WHERE key = 'cert_expiring:cert:3'`).Scan(&title); err != nil || title != "Certificate expired: old" {
+		t.Errorf("%q %v", title, err)
+	}
+}

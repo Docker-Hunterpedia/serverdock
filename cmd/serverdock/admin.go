@@ -49,7 +49,7 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	fs.SetOutput(stderr)
 	data := fs.String("data", "/var/lib/serverdock", "data directory")
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
-	forget := fs.Bool("forget-app-secrets", false, "if the master key is lost, delete the app environment variables, registry credentials and uploaded certificate keys it protected (they are listed first)")
+	forget := fs.Bool("forget-app-secrets", false, "if the master key is lost, delete the app environment variables, registry credentials and stored certificate keys it protected (they are listed first)")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

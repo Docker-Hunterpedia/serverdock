@@ -5,15 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -55,6 +58,12 @@ func bootDomains(ctx context.Context, st *store.Store, acme acmeFlags, routes *d
 	})
 	if err != nil {
 		log.Warn("the uploaded certificates could not all be loaded at start", "err", err.Error())
+	}
+	// Old rows of moved uploads go only for a domain the proxy accepted unchanged (plan 0027, D7).
+	if dropped, derr := ds.DropMovedLegacy(ctx, rep.Accepted, rep.Mismatch); derr != nil {
+		log.Warn("the old certificate rows could not be removed at start; they are kept and tried again at the next start", "err", derr.Error())
+	} else if dropped > 0 {
+		log.Info("removed the old certificate rows of moved uploads", "count", dropped)
 	}
 	if n := len(rep.KeyLost) + len(rep.Refused); n > 0 {
 		log.Warn("some uploaded certificates are not served: see the domains list", "key_lost", len(rep.KeyLost), "refused", len(rep.Refused))
@@ -164,4 +173,33 @@ func recordKeepIPFlag(ctx context.Context, st *store.Store, inv *actions.SystemI
 	} else {
 		log.Info("--panel-keep-ip is off again")
 	}
+}
+
+// moveLegacyCertificates runs domainstore.MoveLegacyCertificates and records it: one log
+// line and one audit row (action certificates.moved, system actor) with the count. Names of
+// domains whose key could not be opened are logged, never bytes. A failed verification
+// refuses the start with a clear message and nothing changed.
+func moveLegacyCertificates(ctx context.Context, ds *domainstore.Store, aud audit.Appender, log *slog.Logger) error {
+	rep, err := ds.MoveLegacyCertificates(ctx)
+	if err != nil {
+		if errors.Is(err, domainstore.ErrMoveVerify) {
+			return errors.New("moving the uploaded certificates into stored certificates failed its check and was undone; nothing was changed. Restore the previous version or ask for help: " + err.Error())
+		}
+		return fmt.Errorf("moving the uploaded certificates into stored certificates: %w", err)
+	}
+	for _, d := range rep.KeyLost {
+		log.Warn("an uploaded certificate's key could not be opened; the domain is marked as needing a certificate", "domain", d)
+	}
+	if rep.Moved == 0 {
+		return nil
+	}
+	log.Info("moved uploaded certificates into stored certificates", "count", rep.Moved)
+	if aud != nil {
+		args, _ := json.Marshal(map[string]int{"count": rep.Moved})
+		if _, err := audit.Execute(ctx, aud, log, redact.New(), audit.Entry{ActorKind: "system", ActorID: "system", Executor: "system", Action: "certificates.moved",
+			Target: "certificates", Risk: "mutate", ArgsJSON: string(args)}, func(context.Context) (struct{}, error) { return struct{}{}, nil }); err != nil {
+			log.Warn("the certificate move could not be recorded in the activity log", "err", err.Error())
+		}
+	}
+	return nil
 }

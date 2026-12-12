@@ -442,7 +442,7 @@
                   "type": "string"
                 },
                 "kind": {
-                  "description": "what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down",
+                  "description": "what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down",
                   "type": "string"
                 },
                 "number": {
@@ -2080,6 +2080,715 @@
           "service",
           "build",
           "status"
+        ],
+        "type": "object"
+      },
+      "CertificatesAddInput": {
+        "additionalProperties": false,
+        "properties": {
+          "chain_pem": {
+            "description": "the certificate and any intermediates, PEM, no private key",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "key_pem": {
+            "description": "the private key, PEM, without a passphrase; stored encrypted and never shown again",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "name": {
+            "description": "lowercase letters, digits, dots and dashes, starting with a letter or digit; at most 253 characters",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "chain_pem",
+          "key_pem"
+        ],
+        "type": "object"
+      },
+      "CertificatesAddOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "every domain that uses it serves it now (true when none uses it)",
+            "type": "boolean"
+          },
+          "certificate": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "covers": {
+                "description": "the app domains of this server whose names the certificate covers",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "days_left": {
+                "description": "whole days left; negative when expired",
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "moved_from": {
+                "description": "the domain a certificate uploaded before stored certificates came from",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "sans": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "state": {
+                "description": "valid, expiring (30 days or fewer left) or expired",
+                "type": "string"
+              },
+              "uploaded_at": {
+                "type": "string"
+              },
+              "used_by": {
+                "description": "the domains that use it",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "issuer",
+              "sans",
+              "not_before",
+              "not_after",
+              "sha256",
+              "uploaded_at",
+              "state",
+              "days_left",
+              "used_by",
+              "covers"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "switched": {
+            "description": "replace: how many domains use the new certificate",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "certificate",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "CertificatesDeleteInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CertificatesDeleteOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CertificatesGetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CertificatesGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "certificate": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "covers": {
+                "description": "the app domains of this server whose names the certificate covers",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "days_left": {
+                "description": "whole days left; negative when expired",
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "moved_from": {
+                "description": "the domain a certificate uploaded before stored certificates came from",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "sans": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "state": {
+                "description": "valid, expiring (30 days or fewer left) or expired",
+                "type": "string"
+              },
+              "uploaded_at": {
+                "type": "string"
+              },
+              "used_by": {
+                "description": "the domains that use it",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "issuer",
+              "sans",
+              "not_before",
+              "not_after",
+              "sha256",
+              "uploaded_at",
+              "state",
+              "days_left",
+              "used_by",
+              "covers"
+            ],
+            "type": "object"
+          },
+          "domains": {
+            "description": "the domains that use it, with their states",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "domain": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "domain"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "certificate",
+          "domains"
+        ],
+        "type": "object"
+      },
+      "CertificatesInspectInput": {
+        "additionalProperties": false,
+        "properties": {
+          "chain_pem": {
+            "description": "the certificate and any intermediates, PEM, no private key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chain_pem"
+        ],
+        "type": "object"
+      },
+      "CertificatesInspectOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "cloudflare_origin": {
+            "type": "boolean"
+          },
+          "covers": {
+            "description": "the app domains of this server the certificate covers",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "not_after": {
+            "type": "string"
+          },
+          "not_before": {
+            "type": "string"
+          },
+          "sans": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "sans",
+          "not_before",
+          "not_after",
+          "sha256",
+          "covers"
+        ],
+        "type": "object"
+      },
+      "CertificatesListInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "CertificatesListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "certificates": {
+            "description": "at most 200, by name",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cloudflare_origin": {
+                  "type": "boolean"
+                },
+                "covers": {
+                  "description": "the app domains of this server whose names the certificate covers",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "days_left": {
+                  "description": "whole days left; negative when expired",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "issuer": {
+                  "type": "string"
+                },
+                "moved_from": {
+                  "description": "the domain a certificate uploaded before stored certificates came from",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "not_after": {
+                  "type": "string"
+                },
+                "not_before": {
+                  "type": "string"
+                },
+                "sans": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "state": {
+                  "description": "valid, expiring (30 days or fewer left) or expired",
+                  "type": "string"
+                },
+                "uploaded_at": {
+                  "type": "string"
+                },
+                "used_by": {
+                  "description": "the domains that use it",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "issuer",
+                "sans",
+                "not_before",
+                "not_after",
+                "sha256",
+                "uploaded_at",
+                "state",
+                "days_left",
+                "used_by",
+                "covers"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "certificates"
+        ],
+        "type": "object"
+      },
+      "CertificatesReplaceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "chain_pem": {
+            "description": "the certificate and any intermediates, PEM, no private key",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "key_pem": {
+            "description": "the private key, PEM, without a passphrase; stored encrypted and never shown again",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "name": {
+            "description": "lowercase letters, digits, dots and dashes, starting with a letter or digit; at most 253 characters",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "chain_pem",
+          "key_pem"
+        ],
+        "type": "object"
+      },
+      "CertificatesReplaceOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "every domain that uses it serves it now (true when none uses it)",
+            "type": "boolean"
+          },
+          "certificate": {
+            "additionalProperties": false,
+            "properties": {
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "covers": {
+                "description": "the app domains of this server whose names the certificate covers",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "days_left": {
+                "description": "whole days left; negative when expired",
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "moved_from": {
+                "description": "the domain a certificate uploaded before stored certificates came from",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "sans": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "state": {
+                "description": "valid, expiring (30 days or fewer left) or expired",
+                "type": "string"
+              },
+              "uploaded_at": {
+                "type": "string"
+              },
+              "used_by": {
+                "description": "the domains that use it",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "issuer",
+              "sans",
+              "not_before",
+              "not_after",
+              "sha256",
+              "uploaded_at",
+              "state",
+              "days_left",
+              "used_by",
+              "covers"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "switched": {
+            "description": "replace: how many domains use the new certificate",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "certificate",
+          "applied"
         ],
         "type": "object"
       },
@@ -3999,6 +4708,13 @@
           "domain": {
             "additionalProperties": false,
             "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -4390,6 +5106,13 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "certificate_id": {
+                  "description": "upload: the stored certificate the domain uses",
+                  "type": "integer"
+                },
+                "certificate_name": {
+                  "type": "string"
+                },
                 "cloudflare_origin": {
                   "type": "boolean"
                 },
@@ -4584,6 +5307,13 @@
           "domain": {
             "additionalProperties": false,
             "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -4774,6 +5504,13 @@
           "domain": {
             "additionalProperties": false,
             "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -4964,210 +5701,13 @@
           "domain": {
             "additionalProperties": false,
             "properties": {
-              "cloudflare_origin": {
-                "type": "boolean"
-              },
-              "code": {
-                "description": "the row of the diagnostics table that explains the state",
-                "type": "string"
-              },
-              "days_left": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
                 "type": "integer"
               },
-              "detail": {
-                "description": "the CA's cleaned problem text for the last failure",
+              "certificate_name": {
                 "type": "string"
               },
-              "dns": {
-                "additionalProperties": false,
-                "properties": {
-                  "checked_at": {
-                    "description": "when the check ran (UTC)",
-                    "type": "string"
-                  },
-                  "code": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "code": {
-                        "type": "string"
-                      },
-                      "happened": {
-                        "type": "string"
-                      },
-                      "heading": {
-                        "description": "the state symbol and word",
-                        "type": "string"
-                      },
-                      "todo": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "code",
-                      "heading",
-                      "happened",
-                      "todo"
-                    ],
-                    "type": "object"
-                  }
-                },
-                "required": [
-                  "checked_at",
-                  "code",
-                  "message"
-                ],
-                "type": [
-                  "object",
-                  "null"
-                ]
-              },
-              "issuer": {
-                "type": "string"
-              },
-              "message": {
-                "additionalProperties": false,
-                "properties": {
-                  "code": {
-                    "type": "string"
-                  },
-                  "happened": {
-                    "type": "string"
-                  },
-                  "heading": {
-                    "description": "the state symbol and word",
-                    "type": "string"
-                  },
-                  "todo": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "code",
-                  "heading",
-                  "happened",
-                  "todo"
-                ],
-                "type": [
-                  "object",
-                  "null"
-                ]
-              },
-              "name": {
-                "description": "the ASCII name",
-                "type": "string"
-              },
-              "not_after": {
-                "type": "string"
-              },
-              "not_before": {
-                "type": "string"
-              },
-              "obtained_at": {
-                "type": "string"
-              },
-              "paused_until": {
-                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
-                "type": "string"
-              },
-              "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
-                "type": "boolean"
-              },
-              "retry_available_at": {
-                "description": "when Try again now becomes available, if it is not available now",
-                "type": "string"
-              },
-              "route_error": {
-                "description": "why the proxy leaves this name out",
-                "type": "string"
-              },
-              "service": {
-                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
-                "type": "string"
-              },
-              "sha256": {
-                "type": "string"
-              },
-              "source": {
-                "description": "automatic or upload",
-                "type": "string"
-              },
-              "state": {
-                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
-                "type": "string"
-              },
-              "test_certs": {
-                "description": "uses Let's Encrypt's test service",
-                "type": "boolean"
-              },
-              "unicode": {
-                "description": "the Unicode form, when it differs from the ASCII one",
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "service",
-              "source",
-              "state"
-            ],
-            "type": "object"
-          },
-          "notice": {
-            "type": "string"
-          },
-          "warnings": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "domain",
-          "applied"
-        ],
-        "type": "object"
-      },
-      "DomainsSetCertificateInput": {
-        "additionalProperties": false,
-        "properties": {
-          "chain_pem": {
-            "description": "the certificate and any intermediates, PEM, no private key",
-            "format": "password",
-            "type": "string",
-            "writeOnly": true
-          },
-          "key_pem": {
-            "description": "the private key, PEM, without a passphrase; stored encrypted and never shown again",
-            "format": "password",
-            "type": "string",
-            "writeOnly": true
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "chain_pem",
-          "key_pem"
-        ],
-        "type": "object"
-      },
-      "DomainsSetCertificateOutput": {
-        "additionalProperties": false,
-        "properties": {
-          "applied": {
-            "description": "the proxy serves this change now",
-            "type": "boolean"
-          },
-          "domain": {
-            "additionalProperties": false,
-            "properties": {
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -5362,6 +5902,13 @@
           "domain": {
             "additionalProperties": false,
             "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -5552,6 +6099,215 @@
           "domain": {
             "additionalProperties": false,
             "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsUseCertificateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "certificate_id": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "the domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "certificate_id"
+        ],
+        "type": "object"
+      },
+      "DomainsUseCertificateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -8337,6 +9093,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -9348,6 +10111,13 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "certificate_id": {
+                  "description": "upload: the stored certificate the domain uses",
+                  "type": "integer"
+                },
+                "certificate_name": {
+                  "type": "string"
+                },
                 "cloudflare_origin": {
                   "type": "boolean"
                 },
@@ -10026,6 +10796,13 @@
                   "items": {
                     "additionalProperties": false,
                     "properties": {
+                      "certificate_id": {
+                        "description": "upload: the stored certificate the domain uses",
+                        "type": "integer"
+                      },
+                      "certificate_name": {
+                        "type": "string"
+                      },
                       "cloudflare_origin": {
                         "type": "boolean"
                       },
@@ -10947,6 +11724,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -11859,6 +12643,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -12664,6 +13455,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -13438,6 +14236,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -14222,6 +15027,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -14990,6 +15802,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -15787,6 +16606,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -16622,6 +17448,13 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -25773,6 +26606,1095 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/certificates.add": {
+      "post": {
+        "operationId": "certificates.add",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesAddInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesAddOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/certificates.delete": {
+      "post": {
+        "operationId": "certificates.delete",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesDeleteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesDeleteOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Delete a stored certificate and its key. Refused while a domain uses it. Needs the certificate's name as confirmation and fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/certificates.get": {
+      "post": {
+        "operationId": "certificates.get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One stored certificate, with the domains that use it and each one's state. Public data only: never a key.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/certificates.inspect": {
+      "post": {
+        "operationId": "certificates.inspect",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesInspectInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesInspectOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Read a certificate chain before saving it: the names, issuer and dates, and which of your domains it covers. It takes the chain only (never a key), stores nothing and is not recorded.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/certificates.list": {
+      "post": {
+        "operationId": "certificates.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the stored certificates: name, names covered, issuer, dates, state and the domains that use each. Public data only: never a key.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/certificates.replace": {
+      "post": {
+        "operationId": "certificates.replace",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesReplaceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesReplaceOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/cleanup.preview": {
       "post": {
         "operationId": "cleanup.preview",
@@ -29419,185 +31341,6 @@
         "x-sd-session-only": false
       }
     },
-    "/api/v1/actions/domains.set_certificate": {
-      "post": {
-        "operationId": "domains.set_certificate",
-        "parameters": [
-          {
-            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
-            "in": "header",
-            "name": "SD-Dry-Run",
-            "required": false,
-            "schema": {
-              "enum": [
-                "1"
-              ],
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DomainsSetCertificateInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "audit": {
-                      "enum": [
-                        "recorded",
-                        "unrecorded",
-                        "not_audited"
-                      ],
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/DomainsSetCertificateOutput"
-                    },
-                    "plan": {
-                      "properties": {
-                        "steps": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "summary": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "request_id",
-                    "audit"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "The action ran (or, with SD-Dry-Run, its plan)."
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (invalid_input)."
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (unknown_action or not_found)."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (conflict or needs_ack)."
-          },
-          "421": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (misdirected)."
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (rate_limited)."
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (action_failed)."
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error (audit_unavailable, busy or unavailable)."
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "summary": "Upload a certificate and private key for a domain, or replace the one it has. Switches the domain to an uploaded certificate. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied.",
-        "tags": [
-          "domains"
-        ],
-        "x-sd-removes-access": false,
-        "x-sd-risk": "mutate",
-        "x-sd-scope": "admin",
-        "x-sd-sensitive": true,
-        "x-sd-session-only": false
-      }
-    },
     "/api/v1/actions/domains.set_test_certs": {
       "post": {
         "operationId": "domains.set_test_certs",
@@ -29951,7 +31694,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Switch a domain from an uploaded certificate to an automatic one. The uploaded certificate and its key are deleted (the proxy keeps serving them until the new configuration loads), which needs fresh two-factor confirmation; API tokens cannot.",
+        "summary": "Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs fresh two-factor confirmation; API tokens cannot.",
         "tags": [
           "domains"
         ],
@@ -29959,6 +31702,185 @@
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.use_certificate": {
+      "post": {
+        "operationId": "domains.use_certificate",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsUseCertificateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsUseCertificateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs fresh two-factor confirmation; API tokens are always denied. The panel domain stays on Let's Encrypt.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
         "x-sd-session-only": false
       }
     },

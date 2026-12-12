@@ -52,6 +52,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/settingssum"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -724,6 +725,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
 	domStore := domainstore.New(st, box)
+	// Plan 0027: the one-way move of per-domain uploads into stored certificates. It needs the
+	// master key (loaded above, which already refused to start without the right one) and runs
+	// before the proxy starts, so before the boot put pass.
+	if err := moveLegacyCertificates(ctx, domStore, auditLog, log); err != nil {
+		return err
+	}
 	wireDomainJobs(domStore, jobStore, sched)
 	if cfg.Proxy {
 		if err := routes.SetDomains(domainConfig(st, domStore, opsClient, sched, cfg)); err != nil {
@@ -790,6 +797,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		maint.upd.HTTP = newReleaseClient()
 	}
 	maint.register(reg)
+	// The Settings home's status lines (plan 0027 D5): stored values only, one statfs, no network.
+	settingssum.Register(reg, settingssum.Deps{DB: st, Log: log, Maintenance: maint.statusRaw, Disk: func() (uint64, uint64, bool) {
+		total, free, err := checks.OSFS{}.DiskSize(cfg.Data)
+		return total, free, err == nil
+	}})
 	// Environment variables and registry credentials (plan 0005 steps 5 to 7): the
 	// actions, the resolver the runner asks for each pull, and the redactor of every
 	// text a deploy records. All of them decrypt per call and cache nothing.
@@ -837,7 +849,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub,
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve,
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})

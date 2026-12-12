@@ -181,7 +181,7 @@ func readme(t time.Time, notes []string) string {
 	b.WriteString("Every text was cleaned of the install's known secrets and of common secret shapes (a password in a URL,\n")
 	b.WriteString("Authorization and Bearer values, PEM blocks, ServerDock tokens, token=, password= and secret= values).\n")
 	b.WriteString("That is a safety net, not a promise: read it before you share it. Values that an app stored encrypted in\n")
-	b.WriteString("the database (secret environment variables, registry passwords, uploaded certificate keys) are decrypted\n")
+	b.WriteString("the database (secret environment variables, registry passwords, stored certificate keys) are decrypted\n")
 	b.WriteString("in memory only to search for them and remove them; they are never written to the bundle. Not covered:\n")
 	b.WriteString("values shorter than 8 bytes, environment variables not marked secret, TOTP seeds, and escaped forms of a\n")
 	b.WriteString("secret such as JSON-escaped text.\n")

@@ -927,7 +927,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 	got := 0
 	for _, info := range g.reg.List() {
 		if !strings.HasPrefix(info.Name, "domains.") && !strings.HasPrefix(info.Name, "acme.") &&
-			!strings.HasPrefix(info.Name, "panel.") && info.Name != "auth.totp_reenrol_dismiss" { // the domain, acme and panel actions have their own tests
+			!strings.HasPrefix(info.Name, "panel.") && !strings.HasPrefix(info.Name, "certificates.") && info.Name != "auth.totp_reenrol_dismiss" { // the domain, acme, panel and certificate actions have their own tests
 			got++
 		}
 	}

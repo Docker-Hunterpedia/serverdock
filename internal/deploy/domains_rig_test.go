@@ -208,24 +208,26 @@ func (f *fakeDomProxy) calls() []agentops.ApplyArgs {
 // ---- the rig ----
 
 type domRig struct {
-	t       *testing.T
-	st      *store.Store
-	ds      *domainstore.Store
-	routes  *Routes
-	px      *fakeDomProxy
-	certs   *fakeAgentCerts
-	reg     *actions.Registry
-	inv     *actions.SystemInvoker
-	js      *jobs.Store
-	jobsEQ  *recordingJobs
-	now     time.Time
-	nowMu   sync.Mutex
-	status  map[string]agentops.HostCertStatus
-	stMu    sync.Mutex
-	svc     int64
-	svc2    int64
-	deploys int
-	chk     *switchableCheck
+	t        *testing.T
+	st       *store.Store
+	ds       *domainstore.Store
+	routes   *Routes
+	px       *fakeDomProxy
+	certs    *fakeAgentCerts
+	reg      *actions.Registry
+	inv      *actions.SystemInvoker
+	js       *jobs.Store
+	jobsEQ   *recordingJobs
+	now      time.Time
+	nowMu    sync.Mutex
+	status   map[string]agentops.HostCertStatus
+	stMu     sync.Mutex
+	svc      int64
+	svc2     int64
+	deploys  int
+	chk      *switchableCheck
+	resMu    sync.Mutex
+	resolved []string // alert keys the actions asked to resolve at once (plan 0027, D12)
 }
 
 // switchableCheck is the rig's DomainChecker: a test sets what it does.
@@ -338,7 +340,8 @@ func newDomRigCfg(t *testing.T, mod func(*DomainConfig)) *domRig {
 		t.Fatal(err)
 	}
 	g.chk = &switchableCheck{}
-	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log, Check: g.chk})
+	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log, Check: g.chk,
+		ResolveAlert: func(k string) { g.resMu.Lock(); g.resolved = append(g.resolved, k); g.resMu.Unlock() }})
 	g.svc = addServiceTo(t, st, ensureProject(t, st), "web")
 	g.svc2 = addServiceTo(t, st, ensureProject(t, st), "api")
 	d := addDeploy(t, st, g.svc, 1, "succeeded", "10.250.0.2")
@@ -410,13 +413,28 @@ func (g *domRig) setStatus(name string, st agentops.HostCertStatus) {
 
 // selfSigned makes a PEM chain and key for name, valid for the rig's now.
 func (g *domRig) selfSigned(name string, valid time.Duration) (chain, key string) {
+	return g.selfSignedFor([]string{name}, valid)
+}
+
+func (g *domRig) resolvedKeys() []string {
+	g.resMu.Lock()
+	defer g.resMu.Unlock()
+	return append([]string(nil), g.resolved...)
+}
+
+// selfSignedFor makes a PEM chain and key naming every name in names.
+func (g *domRig) selfSignedFor(names []string, valid time.Duration) (chain, key string) {
+	name := "no-names.example"
+	if len(names) > 0 {
+		name = names[0]
+	}
 	g.t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		g.t.Fatal(err)
 	}
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name, Organization: []string{"Test Org"}},
-		NotBefore: g.clock().Add(-time.Hour), NotAfter: g.clock().Add(valid), DNSNames: []string{name}, KeyUsage: x509.KeyUsageDigitalSignature, BasicConstraintsValid: true}
+		NotBefore: g.clock().Add(-time.Hour), NotAfter: g.clock().Add(valid), DNSNames: names, KeyUsage: x509.KeyUsageDigitalSignature, BasicConstraintsValid: true}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
 	if err != nil {
 		g.t.Fatal(err)
@@ -427,7 +445,27 @@ func (g *domRig) selfSigned(name string, valid time.Duration) (chain, key string
 
 func (g *domRig) upload(a actions.Actor, name string, valid time.Duration) (DomainChangeOut, error) {
 	chain, key := g.selfSigned(name, valid)
-	out, err := g.invoke(a, "domains.set_certificate", DomainCertIn{Name: name, ChainPEM: chain, KeyPEM: key})
+	return g.setCert(a, name, chain, key)
+}
+
+// setCert is what the old per-domain upload did, in the two steps that replaced it (plan 0027):
+// a stored certificate named after the domain (added, or replaced when it exists), then the
+// domain chooses it.
+func (g *domRig) setCert(a actions.Actor, domain, chain, key string) (DomainChangeOut, error) {
+	in := CertificateAddIn{Name: domain, ChainPEM: chain, KeyPEM: key}
+	if _, err := g.invoke(a, "certificates.add", in); err != nil {
+		if !errors.Is(err, actions.ErrConflict) {
+			return DomainChangeOut{}, err
+		}
+		if _, err := g.invoke(a, "certificates.replace", in); err != nil {
+			return DomainChangeOut{}, err
+		}
+	}
+	si, err := g.ds.GetStored(context.Background(), domain)
+	if err != nil {
+		return DomainChangeOut{}, err
+	}
+	out, err := g.invoke(a, "domains.use_certificate", DomainUseCertIn{Name: domain, CertificateID: si.ID})
 	if err != nil {
 		return DomainChangeOut{}, err
 	}

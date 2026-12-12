@@ -354,8 +354,15 @@ func validInput(name string) string {
 		return `{"name":"app.example.com","service":"p/x"}`
 	case "domains.set_test_certs":
 		return `{"name":"app.example.com","on":true}`
-	case "domains.set_certificate":
-		return `{"name":"app.example.com","chain_pem":"x","key_pem":"y"}`
+	// Stored certificates (plan 0027).
+	case "certificates.add", "certificates.replace":
+		return `{"name":"wild","chain_pem":"x","key_pem":"y"}`
+	case "certificates.get", "certificates.delete":
+		return `{"name":"wild"}`
+	case "certificates.inspect":
+		return `{"chain_pem":"x"}`
+	case "domains.use_certificate":
+		return `{"name":"app.example.com","certificate_id":1}`
 	case "acme.set":
 		return `{"email":"ops@example.org"}`
 	case "services.set_volumes":
@@ -474,8 +481,10 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 403
 					case "t.limited":
 						want = 429
-					case "domains.check":
-						want = 503 // the fixture has no checker: an authorised call says "unavailable"
+					case "domains.check", "certificates.get":
+						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "certificates.inspect":
+						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
 					}
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {

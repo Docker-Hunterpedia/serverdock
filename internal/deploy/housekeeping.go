@@ -1162,6 +1162,9 @@ type CertExpiry struct {
 	Service  int64
 	Upload   bool
 	NotAfter time.Time
+	// StoredID and StoredName: the stored certificate the domain uses (plan 0027), 0 for none.
+	StoredID   int64
+	StoredName string
 }
 
 // UploadLister is the uploaded certificates' summary: *domainstore.Store.
@@ -1224,6 +1227,7 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 		if c.Upload {
 			if u, ok := ups[c.Domain]; ok {
 				c.NotAfter = u.NotAfter
+				c.StoredID, c.StoredName = u.CertID, u.CertName
 			}
 			continue
 		}

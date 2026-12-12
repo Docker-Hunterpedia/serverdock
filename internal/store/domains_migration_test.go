@@ -11,7 +11,7 @@ import (
 // domainCols is the exact column list of the domains table (plan 0006, step 2).
 var domainCols = []string{"id", "name", "kind", "service_id", "cert_source", "test_certs", "route_error", "acme_started_at", "cert_error_code",
 	"cert_error_detail", "cert_error_at", "cert_retry_after", "cert_obtained_at", "cert_fail_times", "acme_paused", "acme_pause_streak",
-	"acme_le_paused", "paused_until", "cert_key_lost", "cert_put_refused", "dns_check_json", "dns_checked_at", "created_at"}
+	"acme_le_paused", "paused_until", "cert_key_lost", "cert_put_refused", "dns_check_json", "dns_checked_at", "created_at", "certificate_id"}
 
 var certCols = []string{"domain_id", "chain_pem", "key_ciphertext", "sha256", "issuer", "sans_json", "not_before", "not_after", "cloudflare_origin",
 	"actor_kind", "actor_id", "uploaded_at"}
